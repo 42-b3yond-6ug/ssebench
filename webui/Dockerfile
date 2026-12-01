@@ -17,7 +17,7 @@
 # Most build steps run on the build platform, so a multi-platform build needs
 # little emulation; the CLI is pure Python and installs on the target platform.
 
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.4 AS web
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.5 AS web
 WORKDIR /src
 COPY package.json bun.lock bunfig.toml ./
 COPY webui/package.json webui/
@@ -38,15 +38,15 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /pty-proxy .
 
 
-FROM ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
 
 
 # The uv of the build platform: the target's uv would run under emulation and
 # fetch a Python for the target, which the build stage cannot run.
-FROM --platform=$BUILDPLATFORM ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 AS build-uv
+FROM --platform=$BUILDPLATFORM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS build-uv
 
 
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.4-slim AS cli-wheel
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.5-slim AS cli-wheel
 # The wheel of the CLI carries the assets it needs (see bench/hatch_build.py).
 COPY --from=build-uv /uv /usr/local/bin/uv
 WORKDIR /repo
@@ -54,13 +54,13 @@ COPY . .
 RUN uv build --package ssebench --wheel --out-dir /wheel
 
 
-FROM docker:29.9.2-cli AS docker-cli
+FROM docker:29.10.0-cli AS docker-cli
 
 
-FROM registry.k8s.io/kubectl:v1.37.2@sha256:fe049faa65ae483ac200009a949a68fa4c9985daea12c9cb1195c9c7965301fc AS kubectl
+FROM registry.k8s.io/kubectl:v1.37.3@sha256:82f06779a0dcd86225ffdb96c005418b9716093a39907a5ecf686d7a22e6b788 AS kubectl
 
 
-FROM oven/bun:1.4.4-slim
+FROM oven/bun:1.4.5-slim
 COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 # `ssebench runs endpoint` and `runs exec` run kubectl on the Kubernetes backend.
 COPY --from=kubectl /bin/kubectl /usr/local/bin/kubectl
