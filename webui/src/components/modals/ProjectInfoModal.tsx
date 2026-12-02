@@ -9,12 +9,15 @@ import type { ProjectInfo } from "../../types/container"
 
 interface ProjectInfoModalProps {
   project: ProjectInfo
+  /** The real task ID, from the container's label. */
+  taskId: string
   isOpen: boolean
   onClose: () => void
 }
 
 export function ProjectInfoModal({
   project,
+  taskId,
   isOpen,
   onClose,
 }: ProjectInfoModalProps) {
@@ -59,7 +62,7 @@ export function ProjectInfoModal({
           <div className="grid grid-cols-2 gap-2 text-sm">
             <div>
               <span className="text-fg-4">Task ID:</span>
-              <div className="text-gruvbox-yellow font-mono">{project.id}</div>
+              <div className="text-gruvbox-yellow font-mono">{taskId}</div>
             </div>
             <div>
               <span className="text-fg-4">Project:</span>

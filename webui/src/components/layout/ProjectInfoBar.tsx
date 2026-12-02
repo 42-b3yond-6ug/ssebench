@@ -61,6 +61,9 @@ export function ProjectInfoBar() {
     return null
   }
 
+  // The daemon gives the agent an opaque ID below hint level 5; the label has the real one.
+  const taskId = activeContainer?.taskId || project.id
+
   return (
     <>
       <div className="border-border-subtle bg-bg-1 flex h-10 items-center gap-3 border-b px-4 text-sm">
@@ -70,7 +73,7 @@ export function ProjectInfoBar() {
             <LanguageIcon language={project.language} />
           </div>
           <span className="text-gruvbox-yellow font-mono font-medium">
-            {project.id}
+            {taskId}
           </span>
         </div>
 
@@ -157,6 +160,7 @@ export function ProjectInfoBar() {
 
       {/* Modal */}
       <ProjectInfoModal
+        taskId={taskId}
         project={project}
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
