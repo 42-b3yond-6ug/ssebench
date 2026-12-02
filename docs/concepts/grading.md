@@ -295,8 +295,11 @@ does not pass. The score also gets a band: `exact` from 85, `close` from 60,
 scores from different rubrics are never mixed.
 
 **The judge's model is not the run's model.** `--judge-model` names a model
-from `models/`, and `SSEBENCH_JUDGE_MODEL` sets the default; a `detect` run
-without one is refused before it starts. The CLI creates a second proxy key for
+from `models/`, and `SSEBENCH_JUDGE_MODEL` sets the default. There is no
+built-in default: a `detect` run without either is refused before it starts.
+We recommend `google/gemini-3.8-flash`, which was calibrated against this
+rubric and gives the same score when a finding is judged again; pick a judge
+from a different model family than the model under test. The CLI creates a second proxy key for
 the run, limited to the judge model and to `--judge-budget` (0.50 US dollars by
 default), and gives it only to the root process that grades; see
 [the integrity model](/concepts/integrity#task-kinds-and-hint-levels). The judge

@@ -78,11 +78,35 @@ full text one request away, so the **daemon** filters:
 - `GET /project` returns `hints`, the joined text of levels 1 to the run's
   level (`null` at level 0), and returns `task_description` and the PoC
   paths only at level 5;
+- below level 5 it returns an opaque task ID instead of the real one; see
+  [below](#the-task-id);
 - the hints file, like the config, is readable by root only, so neither the
   agent nor the task scripts read the other levels from disk.
 
 The [integrity model](/concepts/integrity#task-kinds-and-hint-levels) lists the
 bypass tests that hold this in place.
+
+### The task ID
+
+A task ID often names the bug: `gjson-196-bf4efcb` carries the upstream issue
+number and the fix commit's short hash, and a model may remember either. So
+below level 5 nothing the agent can reach carries the real ID:
+
+- `GET /project` returns `id` as an **opaque ID**, `task-` and 12 random hex
+  digits, which the daemon makes at startup and keeps for the whole run. It is
+  unrelated to the task ID and to the run ID. An agent's wrapper that records
+  the ID, such as the `task` field of `dialog.jsonl`, records the opaque one;
+- in sidecar mode, the task container is named `ssebench-env-<run id>`, without
+  the task ID, since the agent container can resolve that name on the shared
+  network.
+
+The real ID stays where only the host and root read it: the run directory's
+path (`results/<task>/…`), `task.id` in `summary.json`, the containers'
+`ssebench.task-id` label and the CLI's output. The web UI shows the real ID,
+from the label or the summary, never the one in `dialog.jsonl`. `result.json`
+carries no task ID, in 1.1 or 1.2; it sits in the run directory named after the
+task. At level 5 the agent gets the real ID, as in 1.1, since the report it
+reads names the bug anyway.
 
 ## The hints file
 

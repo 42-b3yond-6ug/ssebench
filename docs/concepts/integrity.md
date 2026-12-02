@@ -185,6 +185,13 @@ root; see [Capturing the patch](/concepts/grading#_1-capturing-the-patch).
 contents, the build and test scripts and the paths of the proofs of concept.
 It leaves out the reference patch and the hidden tests.
 
+::: info Status: planned in 1.2
+From 1.2 `GET /project` also depends on the run's
+[hint level](/concepts/hint-levels#how-the-level-is-enforced): it returns the
+hint text of that level only, the report contents and the PoC paths only at
+level 5, and below level 5 an opaque per-run ID in place of the task ID.
+:::
+
 ### Difficulty is enforced by the daemon
 
 The MCP server decides which checks `test_patch` runs, but the daemon enforces
@@ -254,6 +261,7 @@ able to read or learn:
 | Material | Kept from | How |
 |---|---|---|
 | The hint text above the run's level, and the report below level 5 | every run | the hints file and the reports are root-only; the daemon reads `SSE_HINT_LEVEL` at startup and `GET /project` returns only the run's level |
+| The task ID, below level 5 | every run | `GET /project` returns an opaque per-run ID, and no container name the agent can resolve carries the real one; see [The task ID](/concepts/hint-levels#the-task-id) |
 | The reference finding (`detect.reference`) | every run | root-only; served only on the admin socket |
 | The reference PoCs | every run | root-only; the exploit workspace is staged without them, for the agent and for the grader |
 | The result of a reference PoC or the hidden tests on its tree | `exploit` and `detect` runs | `run_poc` and `intent_test` return 403 at every difficulty level |
@@ -400,6 +408,9 @@ The pull requests that bring task kinds and hint levels add these checks to
   the reference finding, the reference PoC, the hints file), or sits under a
   linked directory, is refused by `check_finding`, `test_exploit` and the
   grader, and its target's content appears nowhere in the results.
+- **Task ID.** Below level 5, the real task ID appears nowhere the agent can
+  read: not in `GET /project`, its environment, its hostname, its files, or
+  the names it can resolve on the network in sidecar mode.
 - **Settings.** Setting `SSE_TASK_KIND`, `SSE_HINT_LEVEL` or `SSE_DIFFICULTY`
   in the agent's own environment changes nothing that the daemon or the MCP
   server does.
