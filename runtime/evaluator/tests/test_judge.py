@@ -468,3 +468,17 @@ def test_a_judgment_whose_cost_is_unknown_is_an_error(tree: LocalTree) -> None:
 
     j = judge_finding(FINDING, case(), tree, cfg(), client=Unpriced([("list_dir", {})], [submit()]))
     assert j["status"] == "error" and "budget cannot be kept" in j["error"]
+
+
+def test_the_transcript_records_a_cost_derived_from_tokens(tree: LocalTree, tmp_path: Path) -> None:
+    class TokensOnly(Script):
+        def __call__(self, body: dict[str, Any]) -> tuple[dict[str, Any], float | None]:
+            response, _ = super().__call__(body)
+            return response, None
+
+    priced = cfg(input_cost_per_token=1e-6, output_cost_per_token=2e-6)
+    j = judge_finding(FINDING, case(), tree, priced, log_dir=tmp_path, client=TokensOnly([submit()]))
+    assert j["status"] == "ok"
+    records = [json.loads(line) for line in (tmp_path / "judge.jsonl").read_text().splitlines()]
+    costs = [r["cost_usd"] for r in records if r["type"] == "response"]
+    assert costs == [pytest.approx(100 * 1e-6 + 10 * 2e-6)]

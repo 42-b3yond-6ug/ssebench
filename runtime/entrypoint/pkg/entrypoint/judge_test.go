@@ -3,6 +3,7 @@ package entrypoint
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -161,5 +162,23 @@ func TestTheJudgesSettingsGoWhenTheRunEndsWithoutGrading(t *testing.T) {
 	}
 	if _, err := os.Stat(judgePath); !os.IsNotExist(err) {
 		t.Errorf("the judge's settings outlive a run that was never graded: %v", err)
+	}
+}
+
+func TestAStopSignalRemovesTheJudgesSettings(t *testing.T) {
+	judgePath := filepath.Join(t.TempDir(), "judge.json")
+	if err := os.WriteFile(judgePath, []byte(judgeSettings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := defaultConfig()
+	cfg.JudgePath = judgePath
+	cfg.CleanupWait = 0
+	rt := newRuntime(cfg, []string{"true"})
+	rt.hasJudge = true
+
+	_ = rt.stopOn(syscall.SIGTERM)
+
+	if _, err := os.Stat(judgePath); !os.IsNotExist(err) {
+		t.Errorf("the judge's settings outlive a stop signal: %v", err)
 	}
 }
