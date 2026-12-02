@@ -45,7 +45,6 @@ class PiDialog:
         self.turns = 0
         self.tokens_in = 0
         self.tokens_out = 0
-        self.cost = 0.0
         # The error of the last assistant message; pi retries transient ones, so
         # an error followed by a good message does not count.
         self.error: str | None = None
@@ -125,7 +124,6 @@ class PiDialog:
         tokens_out = int(usage.get("output") or 0)
         self.tokens_in += tokens_in
         self.tokens_out += tokens_out
-        self.cost += float((usage.get("cost") or {}).get("total") or 0)
 
         tokens: dict[str, Any] = {"tokens": {"in": tokens_in, "out": tokens_out}}
         for block in message.get("content") or []:

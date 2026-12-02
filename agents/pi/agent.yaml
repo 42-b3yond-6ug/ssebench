@@ -3,13 +3,6 @@ settings:
   - name: PI_MAX_CALLS
     type: integer
     minimum: 1
-    description: The most model calls pi makes; the call past it is never sent. No limit unless set.
-  - name: PI_MAX_COST_USD
-    type: number
-    exclusive_minimum: 0
     description: >-
-      The most pi's model calls may cost, in US dollars: pi's token counts at
-      the proxy's prices; the response that reaches it runs none of its tool
-      calls. Approximate: it can count less than the proxy books (about 20% less
-      in a GLM 5.3 Flash run, likely cached tokens), and the proxy's budget for
-      the run stays the hard limit. No limit unless set.
+      The most model calls pi makes; the call past it is never sent. No limit
+      unless set; the proxy's budget for the run caps what it spends either way.
