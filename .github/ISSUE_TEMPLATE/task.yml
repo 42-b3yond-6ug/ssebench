@@ -35,6 +35,8 @@ body:
         - C
         - Go
         - Rust
+        - TypeScript
+        - JavaScript
         - Other
     validations:
       required: true

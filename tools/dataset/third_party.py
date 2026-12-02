@@ -38,8 +38,10 @@ KNOWN_SPDX = {
     "Vim",
     "libtiff",
 }
-LANGUAGES = {"c": "C", "go": "Go", "rust": "Rust"}
-ADVISORY_RE = re.compile(r"\b(CVE-\d{4}-\d{4,}|GHSA(?:-[0-9a-z]{4}){3}|GO-\d{4}-\d{4,}|RUSTSEC-\d{4}-\d{4})\b")
+LANGUAGES = {"c": "C", "go": "Go", "rust": "Rust", "typescript": "TypeScript", "javascript": "JavaScript"}
+# npm advisories are GitHub advisories (GHSA). Their IDs are case-insensitive;
+# third_party.json lists them in lowercase, and references may use either.
+ADVISORY_RE = re.compile(r"\b(CVE-\d{4}-\d{4,}|GHSA(?:-[0-9a-zA-Z]{4}){3}|GO-\d{4}-\d{4,}|RUSTSEC-\d{4}-\d{4})\b")
 ADVISORY_URLS = {
     "CVE": "https://nvd.nist.gov/vuln/detail/{}",
     "GHSA": "https://github.com/advisories/{}",
@@ -198,6 +200,10 @@ def cargo_license(value: str) -> str:
     return " OR ".join(part.strip() for part in value.split("/"))
 
 
+def canonical_advisory(advisory: str) -> str:
+    return "GHSA" + advisory[4:].lower() if advisory.startswith("GHSA-") else advisory
+
+
 def advisory_key(advisory: str) -> tuple[int, str]:
     return list(ADVISORY_URLS).index(advisory.split("-", 1)[0]), advisory
 
@@ -314,7 +320,8 @@ def load(dataset: Path) -> tuple[list[Task], dict[str, Any], list[str]]:
 
         advisories = sorted(entry.get("advisories", []), key=advisory_key)
         references = " ".join(r for r in config.get("reference") or [] if r)
-        missing = sorted(set(ADVISORY_RE.findall(references)) - set(advisories))
+        cited = {canonical_advisory(a) for a in ADVISORY_RE.findall(references)}
+        missing = sorted(cited - set(advisories))
         if missing:
             errors.append(f"{name}: config cites advisories {missing} not listed")
         links = [advisory_link(a, advisory_urls) for a in advisories]

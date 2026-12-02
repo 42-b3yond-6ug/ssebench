@@ -240,7 +240,7 @@ The task, as the daemon's `GET /project` returns it. Reference material is left 
 |---|---|---|
 | `id` | `str` | Task ID. |
 | `project` | `str` | Name of the upstream project. |
-| `language` | `str` | Language of the project: `c`, `go` or `rust`. |
+| `language` | `str` | Language of the project: `c`, `go`, `rust`, `typescript` or `javascript`. |
 | `source` | `Path` | The project's source tree, which the agent edits. |
 | `task_description` | `TaskDescription` | What the agent is told about the vulnerability. |
 | `poc` | `list[Path]` | Proof-of-concept inputs, to pass to `sse.project.run_poc`. Only the daemon can read them. |

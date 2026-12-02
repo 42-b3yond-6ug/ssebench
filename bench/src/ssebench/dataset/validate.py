@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from pydantic_core import ErrorDetails
 
 from ssebench.tasks.manifest import DatasetInfo
-from ssebench.tasks.metadata import TaskMetadata, load_task_metadata
+from ssebench.tasks.metadata import BASE_IMAGES, TaskMetadata, load_task_metadata
 
 from .dockerfile import REGISTRY_ARG, REGISTRY_PREFIX, Dockerfile, DockerfileError
 
@@ -124,6 +124,11 @@ def validate_task(path: Path) -> TaskReport:
         errors.append(f"Dockerfile: FROM uses {REGISTRY_ARG}, but no ARG {REGISTRY_ARG} precedes it")
     elif not pinned(report.base):
         errors.append(f"Dockerfile: the base image must have a version tag or a digest, not {report.base}")
+    if report.metadata is not None and dockerfile.base.startswith(REGISTRY_PREFIX):
+        name = report.base.partition("@")[0].partition(":")[0]
+        expected = BASE_IMAGES[report.metadata.language]
+        if name != expected:
+            errors.append(f"Dockerfile: a {report.metadata.language} task builds on {expected}, not {name}")
     for copy in dockerfile.copies:
         if not (path / copy.source).exists():
             errors.append(f"Dockerfile: copies {copy.source}, which does not exist")

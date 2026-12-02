@@ -282,7 +282,7 @@ part_nix() {
 part_agents() {
 	need docker uv
 	docker_up
-	build_base_image generic-go
+	build_base_image generic-go generic-node
 	uv run pytest tests/agents -m agents -q
 }
 
@@ -295,6 +295,7 @@ part_images() {
 		base-generic-c "docker build -f images/base-images/generic-c/Dockerfile -t $r/base-generic-c:$v images/base-images" \
 		base-generic-go "docker build -f images/base-images/generic-go/Dockerfile -t $r/base-generic-go:$v images/base-images" \
 		base-generic-rust "docker build -f images/base-images/generic-rust/Dockerfile -t $r/base-generic-rust:$v images/base-images" \
+		base-generic-node "docker build -f images/base-images/generic-node/Dockerfile -t $r/base-generic-node:$v images/base-images" \
 		runtime "docker build -f images/runtime/Dockerfile --build-arg VERSION=$v -t $r/runtime:$v ." \
 		litellm "docker build -f images/litellm/Dockerfile -t $r/litellm:$v ." \
 		catalog "docker build -f catalog/Dockerfile --build-arg VERSION=$v -t $r/catalog:$v ." \

@@ -87,7 +87,7 @@ container exits, so the `artifact` plugin's manifest does not list them.
 | `archive/dialog.jsonl` | the agent's wrapper | The agent's session, one JSON object per line, in the [dialog protocol](/reference/dialog-protocol) format. The web UI renders it. An agent without a wrapper, such as `dummy`, writes none. |
 | `final.patch` | daemon, when grading starts | The patch the grader applied, as a git diff; empty when the agent changed nothing. See [Capturing the patch](/concepts/grading#_1-capturing-the-patch). |
 | `commits.log` | daemon, when grading starts | Hash, subject and body of each commit the agent made, separated by `---`; empty when it made none. |
-| `source.tar.gz` | evaluator | The source tree the agent worked in, as it was after grading. |
+| `source.tar.gz` | evaluator | The source tree the agent worked in, as it was after grading, without the `node_modules` directories of Node tasks. |
 | `reference.patch` | the CLI, after the run | The task's reference patch, copied from the task folder when the task has one, for reports and the web UI. |
 | `post-review.txt` | a reviewer, after the run | An optional plain-text note about the run. Neither the agent nor the runtime writes it; the web UI shows it in a **Review** tab when it is there. It sits at the top of the run directory, not in `archive/`. |
 | `agent.log` | entrypoint | Standard output and error of the agent command. |

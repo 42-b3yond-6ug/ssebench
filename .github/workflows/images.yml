@@ -80,6 +80,10 @@ jobs:
               - *shared
               - VERSION
               - images/base-images/generic-rust/**
+            base-generic-node:
+              - *shared
+              - VERSION
+              - images/base-images/generic-node/**
             runtime:
               - *shared
               - VERSION
@@ -129,6 +133,8 @@ jobs:
                "description": "SSEBench base image for Go tasks"},
               {"name": "base-generic-rust", "context": "images/base-images", "file": "images/base-images/generic-rust/Dockerfile",
                "description": "SSEBench base image for Rust tasks"},
+              {"name": "base-generic-node", "context": "images/base-images", "file": "images/base-images/generic-node/Dockerfile",
+               "description": "SSEBench base image for TypeScript and JavaScript tasks"},
               {"name": "runtime", "context": ".", "file": "images/runtime/Dockerfile",
                "description": "The static ssebench-daemon and the SSEBench container entrypoint"},
               {"name": "litellm", "context": ".", "file": "images/litellm/Dockerfile",

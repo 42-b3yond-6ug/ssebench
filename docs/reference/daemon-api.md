@@ -295,7 +295,7 @@ Served on: admin socket only.
 |---|---|---|---|
 | `id` | `string` | yes | Task ID. |
 | `project` | `string` | yes | Name of the upstream project. |
-| `language` | `string` | yes | Language of the project, such as `c`, `go` or `rust`. |
+| `language` | `string` | yes | Language of the project, such as `c`, `go`, `rust` or `typescript`. |
 | `source` | `string` | yes | Absolute path of the source tree that the agent edits. |
 | `task_description` | [TaskDescription](#taskdescription) | yes |  |
 | `poc` | array of `string` | yes | Absolute paths of the proof-of-concept inputs, to pass to `run_poc`. |

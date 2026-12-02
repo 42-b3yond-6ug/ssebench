@@ -17,6 +17,16 @@ TASK_ID_PATTERN = r"^[A-Za-z0-9]+(?:(?:[._]|__|-+)[A-Za-z0-9]+)*$"
 ImagePath = Annotated[str, Field(min_length=1, pattern=r"^[^/]")]
 Text = Annotated[str, Field(pattern=r"\S")]
 
+Language = Literal["c", "go", "rust", "typescript", "javascript"]
+BASE_IMAGES: dict[str, str] = {
+    "c": "base-generic-c",
+    "go": "base-generic-go",
+    "rust": "base-generic-rust",
+    "typescript": "base-generic-node",
+    "javascript": "base-generic-node",
+}
+"""The base image that a case image of each language builds on, without the registry and the version."""
+
 
 class _Config(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -93,8 +103,9 @@ class TaskMetadata(_Config):
     id: str = Field(pattern=TASK_ID_PATTERN, max_length=128, description="Task ID, equal to the task's folder name.")
     project: Text = Field(description="Name of the upstream project.")
     repository: str = Field(pattern=r"^https://\S+$", description="URL of the upstream repository.")
-    language: Literal["c", "go", "rust"] = Field(
-        description="Language of the project. The case image builds on the base image of that language."
+    language: Language = Field(
+        description="Language of the project. The case image builds on the base image of that language: "
+        "base-generic-c, base-generic-go, base-generic-rust, or base-generic-node for typescript and javascript."
     )
     source: str = Field(pattern=r"^/\S*$", description="Absolute path of the project's source tree in the case image.")
     task_description: TaskDescription

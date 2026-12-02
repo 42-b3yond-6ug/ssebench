@@ -19,7 +19,8 @@ def backup_src():
     logger.info("[evaluator] backup source...")
     try:
         _ = subprocess.run(
-            ["tar", "czf", f"{Path(archive) / 'source.tar.gz'}", "-C", source, "."],
+            # Installed Node packages are the case image's, and can take gigabytes.
+            ["tar", "czf", f"{Path(archive) / 'source.tar.gz'}", "--exclude=node_modules", "-C", source, "."],
             check=False,
             capture_output=True,
         )

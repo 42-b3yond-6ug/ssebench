@@ -345,7 +345,9 @@ The tool image is the case image plus the SSEBench runtime. So, in sandbox
 mode, an agent starts from:
 
 - Ubuntu 24.04 with `git`, `curl`, `wget`, `patch` and `uv`, and the task's
-  language toolchain (Go, or Clang and the C tooling, or Rust);
+  language toolchain (Go, or Clang and the C tooling, or Rust, or for a
+  TypeScript or JavaScript task the Node.js and package manager the task
+  installed, in `/opt/node/current` and linked into `/usr/local/bin`);
 - the project's source tree at the `source` path of the task, owned by `model`,
   with its history replaced by a single commit;
 - the user `model` (uid 1000), and the runtime: the entrypoint, the daemon, the
@@ -428,6 +430,14 @@ The `Dockerfile` above shows the pattern for Python:
   has to sync the environment would need the network. The bundled wrappers
   install their environments in their images, and their `run.sh` scripts start
   with `uv run --offline --no-sync main.py`.
+
+An agent that runs on Node.js brings its own and keeps it off `PATH`, as the
+`codex` agent does: a stage `FROM node:<version>` installs the CLI with
+`npm install --global --prefix /opt/<agent>`, the final image copies that
+prefix with the `node` binary, and a script in `/usr/local/bin` starts the CLI
+with that `node`. Installing Node.js with apt or into `/usr/local` would
+replace the Node.js of a Node task, which the agent's shell commands and the
+task's scripts must use, or be replaced by it.
 
 Do not pass `--egress open` to make an agent work: it gives the agent the
 upstream repository and its fix, and such results are not comparable with

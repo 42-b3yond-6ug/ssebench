@@ -70,7 +70,7 @@ Everything that runs inside the task container besides the agent. The entrypoint
 
 | Directory | Purpose |
 |-----------|---------|
-| `base-images/` | Toolchain images: `generic-c`, `generic-go`, `generic-rust` |
+| `base-images/` | Toolchain images: `generic-c`, `generic-go`, `generic-rust`, `generic-node` |
 | `litellm/` | LiteLLM proxy image, configured from `models/` |
 | `runtime/` | The daemon and the entrypoint, in an image that other images copy them from |
 | `sandbox/` | Tool layer for sandbox mode (agent and project in one container) |
