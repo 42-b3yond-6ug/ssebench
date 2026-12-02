@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from sse import project
+from sse.prompt import build_prompt
 
 REFERENCE_PATCH = Path("/reference/patch.diff")
 REFERENCE_FINDING = Path("/reference/finding.json")
@@ -140,6 +141,12 @@ def main() -> int:
             "agent": "reference",
         },
     )
+    # The prompt a model would get in this run, at its hint level, so a
+    # reference run shows what the task tells an agent.
+    try:
+        dialog.write("prompt", content=build_prompt(project.metadata))
+    except NotImplementedError:
+        pass
     dialog.write(
         "message",
         role="assistant",

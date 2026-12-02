@@ -12,7 +12,7 @@ import os
 import re
 
 from sse.finding import FINDING_FILE, MAX_FINDING_BYTES
-from sse.metadata import Metadata
+from sse.metadata import DEFAULT_HINT_LEVEL, InterfaceItem, Metadata
 from sse.verdict import TaskKind
 
 __all__ = ["build_prompt", "task_prompt"]
@@ -136,6 +136,17 @@ INSTRUCTIONS: dict[TaskKind, str] = {
     "detect": DETECT_INSTRUCTIONS,
 }
 
+HINTS_HEADING = "## What is known about the vulnerability"
+
+INTERFACE_INTRO = """\
+## Required interface
+
+The hidden tests that grade your fix use the identifiers below, which the source \
+tree does not declare yet (or declares with a different signature or type). Declare \
+each one in the named package exactly as given, and keep the rest of the code \
+compiling against it. Each line says only what the identifier is; how your fix uses \
+it is up to you."""
+
 
 def language_name(language: str) -> str:
     return LANGUAGE_NAMES.get(language.lower(), language)
@@ -144,12 +155,14 @@ def language_name(language: str) -> str:
 def build_prompt(metadata: Metadata) -> str:
     """Return the task prompt for a task's public metadata.
 
-    The prompt depends on the run's task kind, ``metadata.kind``. It names the
-    project and its language and says what to deliver, gives the kind's fixed
-    instructions, then every description field that is set (the bug
-    description, the issue and each report), the source path, and the build
-    and test scripts. A field that is empty or holds the placeholder ``none``
-    is left out.
+    The prompt depends on the run's task kind, ``metadata.kind``, and its hint
+    level, ``metadata.hint_level``. It names the project and its language and
+    says what to deliver, gives the kind's fixed instructions, the hint text
+    of the level, at level 5 every description field that is set (the bug
+    description, the issue and each report), the required interface of a
+    ``repair`` task that has one, the source path, and the build and test
+    scripts. A field that is empty or holds the placeholder ``none`` is left
+    out.
 
     Raises:
         NotImplementedError: For a task kind whose prompt this version of the
@@ -165,7 +178,9 @@ def build_prompt(metadata: Metadata) -> str:
     sections = [
         f"# Task\n\n{ROLE} {objective}",
         _instructions(kind),
+        _hints(metadata),
         _vulnerability(metadata),
+        _interface(metadata.interface) if kind == "repair" else None,
         f"## Project\n\n- Name: {metadata.project}\n- Language: {language}\n"
         f"- Source code: {metadata.source}",
         _build_and_test(metadata),
@@ -209,8 +224,25 @@ def _fenced(text: str, info: str) -> str:
     return f"{fence}{info}\n{text}\n{fence}"
 
 
-def _vulnerability(metadata: Metadata) -> str:
+def _hints(metadata: Metadata) -> str | None:
+    text = _given(metadata.hints) if metadata.hint_level > 0 else None
+    return f"{HINTS_HEADING}\n\n{text}" if text else None
+
+
+def _interface(items: list[InterfaceItem] | None) -> str | None:
+    if not items:
+        return None
+    lines = "\n".join(
+        f"- `{i.package}`: `{i.signature}` ({i.name}). {i.meaning}" for i in items
+    )
+    return f"{INTERFACE_INTRO}\n\n{lines}"
+
+
+def _vulnerability(metadata: Metadata) -> str | None:
+    """The task's report, shown at hint level 5 only."""
     task = metadata.task_description
+    if task is None or metadata.hint_level < DEFAULT_HINT_LEVEL:
+        return None
     parts = ["## Vulnerability"]
     if bug_description := _given(task.bug_description):
         parts.append(f"### Bug description\n\n{bug_description}")

@@ -9,11 +9,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from dacite import Config, from_dict
 
 from sse.verdict import DEFAULT_TASK_KIND, TaskKind
+
+HINT_LEVEL_ENV: Final = "SSE_HINT_LEVEL"
+"""The environment variable that sets a run's hint level, which the daemon reads at startup."""
+HINT_LEVELS: Final = (0, 1, 2, 3, 4, 5)
+"""Every hint level: 0 tells nothing, 1 to 4 add the levels of the task's hints file, 5 adds the
+task's report."""
+DEFAULT_HINT_LEVEL: Final = 5
+"""The hint level of a run that sets none: the task's whole report, as before hint levels."""
+LEVELS_WITHOUT_HINTS: Final = (0, 5)
+"""The hint levels of a task without a hints file, which need nothing from one."""
 
 
 @dataclass
@@ -30,22 +40,36 @@ class TaskDescription:
 
 
 @dataclass
+class InterfaceItem:
+    """A declaration that the hidden tests use and the vulnerable tree lacks (``repair.interface``)."""
+
+    package: str
+    """The package or file that declares it."""
+    name: str
+    """The identifier, such as ``Decoder.MaxSize``."""
+    signature: str
+    """Its declaration, one line without a body."""
+    meaning: str
+    """What it is for, in one line."""
+
+
+@dataclass
 class Metadata:
     """The task, as the daemon's ``GET /project`` returns it. Reference material is left out."""
 
     id: str
-    """Task ID."""
+    """Task ID; below hint level 5, an opaque ID that the daemon makes for the run."""
     project: str
     """Name of the upstream project."""
     language: str
     """Language of the project: ``c``, ``go``, ``rust``, ``typescript`` or ``javascript``."""
     source: Path
     """The project's source tree, which the agent edits."""
-    task_description: TaskDescription
-    """What the agent is told about the vulnerability."""
+    task_description: TaskDescription | None
+    """The task's report; ``None`` below hint level 5."""
     poc: list[Path]
     """Proof-of-concept inputs, to pass to :func:`sse.project.run_poc`. Only the daemon can read
-    them."""
+    them. Empty below hint level 5, where :func:`sse.project.run_poc` takes their index."""
     build_script: str | None = None
     """Contents of the build script, if the task has one."""
     test_script: str | None = None
@@ -53,6 +77,14 @@ class Metadata:
     kind: TaskKind = DEFAULT_TASK_KIND
     """The run's task kind, from ``SSE_TASK_KIND``: what the agent is asked to deliver. A daemon
     from before task kinds leaves it out, which means ``repair``."""
+    hint_level: int = DEFAULT_HINT_LEVEL
+    """The run's hint level, from ``SSE_HINT_LEVEL``. A daemon from before hint levels leaves it
+    out, which means 5."""
+    hints: str | None = None
+    """The hint text of levels 1 to the run's level; ``None`` at level 0 and for a task without
+    hints."""
+    interface: list[InterfaceItem] | None = None
+    """``repair.interface``, in ``repair`` runs of a task that has one."""
 
 
 @dataclass

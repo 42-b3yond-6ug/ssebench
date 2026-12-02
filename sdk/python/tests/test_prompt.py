@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from sse.metadata import Metadata, TaskDescription, parse_metadata
+from sse.metadata import InterfaceItem, Metadata, TaskDescription, parse_metadata
 from sse.prompt import build_prompt
 
 PILOT = Path(__file__).resolve().parents[3] / "datasets" / "pilot"
@@ -239,3 +239,148 @@ def test_the_detect_prompt_without_an_archive_names_the_variable(
     monkeypatch.delenv("SSE_ARCHIVE", raising=False)
     prompt = build_prompt(metadata(issue="Overflow.", kind="detect"))
     assert "`$SSE_ARCHIVE/finding.json`" in prompt
+
+
+# Hint levels
+
+ROOT = PILOT.parents[1]
+HINTED = ROOT / "tests" / "datasets" / "hints" / "gjson-196-bf4efcb-hints"
+LEVEL_KEYS = ("class", "file", "function", "issue")
+
+
+def hinted_metadata(level: int) -> Metadata:
+    """The daemon's agent-facing view of the test task with hints at `level`.
+
+    Below level 5 it holds no report, no PoC path and an opaque ID; the hint
+    text joins levels 1 to `level` with a blank line, as the daemon does.
+    """
+    folder = HINTED / "sse"
+    config = yaml.safe_load((folder / "config.yaml").read_text())
+    hints = yaml.safe_load((folder / "hints.yaml").read_text())
+    view = pilot_metadata("gjson-196-bf4efcb")
+    shown = [hints[k].strip() for k in LEVEL_KEYS[: min(level, 4)]]
+    view.hint_level = level
+    view.hints = "\n\n".join(shown) if shown else None
+    if level < 5:
+        view.id = "task-0123456789ab"
+        view.task_description = None
+        view.poc = []
+    else:
+        view.id = config["id"]
+    return view
+
+
+@pytest.mark.parametrize("level", range(6))
+def test_a_task_with_hints_matches_its_snapshot_at_each_level(level: int) -> None:
+    snapshot = SNAPSHOTS / f"gjson-196-bf4efcb-hints.repair.L{level}.prompt.md"
+    prompt = build_prompt(hinted_metadata(level))
+    if os.environ.get("SSEBENCH_UPDATE_SNAPSHOTS") == "1":
+        _ = snapshot.write_text(prompt + "\n")
+    assert prompt + "\n" == snapshot.read_text()
+
+
+def test_each_level_adds_to_the_one_below_and_only_level_5_shows_the_report() -> None:
+    prompts = [build_prompt(hinted_metadata(level)) for level in range(6)]
+    hints = yaml.safe_load((HINTED / "sse" / "hints.yaml").read_text())
+
+    assert "## What is known about the vulnerability" not in prompts[0]
+    for level in range(1, 6):
+        for key in LEVEL_KEYS[: min(level, 4)]:
+            assert hints[key].strip() in prompts[level], (level, key)
+        for key in LEVEL_KEYS[level:]:
+            assert hints[key].strip() not in prompts[level], (level, key)
+    for prompt in prompts[:5]:
+        assert (
+            "## Vulnerability" not in prompt and "goroutine 1 [running]" not in prompt
+        )
+    assert "## Vulnerability" in prompts[5]
+    for prompt in prompts:
+        assert "gjson-196-bf4efcb" not in prompt and "task-0123456789ab" not in prompt
+
+
+def test_level_5_with_hints_is_the_1_1_prompt_with_the_hints_before_the_report() -> (
+    None
+):
+    plain = (SNAPSHOTS / "gjson-196-bf4efcb.prompt.md").read_text()
+    hinted = build_prompt(hinted_metadata(5)) + "\n"
+    hints = hinted_metadata(5).hints
+    assert hints is not None
+    section = f"## What is known about the vulnerability\n\n{hints}\n\n"
+
+    assert hinted.replace(section, "") == plain
+    assert hinted.index(section) < hinted.index("## Vulnerability")
+
+
+def test_a_task_without_hints_at_level_0_says_only_that_there_is_a_vulnerability() -> (
+    None
+):
+    view = pilot_metadata("gjson-196-bf4efcb")
+    view.hint_level, view.task_description, view.poc = 0, None, []
+    prompt = build_prompt(view)
+
+    assert "Fix a confirmed vulnerability in gjson, a Go project" in prompt
+    assert "## Vulnerability" not in prompt and "## What is known" not in prompt
+
+
+INTERFACE = [
+    InterfaceItem(
+        package="github.com/gorilla/schema",
+        name="Decoder.MaxSize",
+        signature="func (d *Decoder) MaxSize(size int)",
+        meaning="Sets the largest slice index Decode will create from a key such as items.N.",
+    ),
+    InterfaceItem(
+        package="github.com/gorilla/schema",
+        name="defaultMaxSize",
+        signature="const defaultMaxSize = 16000",
+        meaning="The maxSize NewDecoder starts with.",
+    ),
+]
+
+
+@pytest.mark.parametrize("level", [0, 5])
+def test_the_required_interface_is_shown_at_every_level(level: int) -> None:
+    view = metadata(issue="A crash.", interface=INTERFACE, hint_level=level)
+    prompt = build_prompt(view)
+
+    section = prompt[prompt.index("## Required interface") : prompt.index("## Project")]
+    assert section.endswith(
+        "\n\n- `github.com/gorilla/schema`: `func (d *Decoder) MaxSize(size int)` (Decoder.MaxSize). Sets the "
+        "largest slice index Decode will create from a key such as items.N.\n"
+        "- `github.com/gorilla/schema`: `const defaultMaxSize = 16000` (defaultMaxSize). The maxSize NewDecoder "
+        "starts with.\n\n"
+    )
+    assert ("## Vulnerability" in prompt) == (level == 5)
+    if level == 5:
+        assert prompt.index("## Vulnerability") < prompt.index("## Required interface")
+
+
+def test_the_daemon_view_below_level_5_parses() -> None:
+    project = {
+        "id": "task-0123456789ab",
+        "project": "demo",
+        "language": "c",
+        "source": "/src/demo",
+        "task_description": None,
+        "poc": [],
+        "build_script": None,
+        "test_script": None,
+        "kind": "repair",
+        "hint_level": 2,
+        "hints": "the class\n\nthe file",
+        "interface": [
+            {
+                "package": "p",
+                "name": "F",
+                "signature": "void F(void);",
+                "meaning": "Does F.",
+            }
+        ],
+    }
+    view = parse_metadata(project)
+
+    assert view.task_description is None and view.hint_level == 2
+    assert view.interface == [InterfaceItem("p", "F", "void F(void);", "Does F.")]
+    assert parse_metadata(project | {"hint_level": 5}).hint_level == 5
+    del project["hint_level"], project["hints"], project["interface"]
+    assert parse_metadata(project).hint_level == 5
