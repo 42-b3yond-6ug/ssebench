@@ -50,7 +50,7 @@
             }
           ],
           "default": null,
-          "description": "A directory that holds exploit.poc and the support files a PoC needs, such as a Go module. The agent gets a copy without the files in files.poc.",
+          "description": "A directory below the task directory, not the task directory itself, that holds exploit.poc and the support files a PoC needs, such as a Go module. The agent gets a copy without the files in files.poc.",
           "title": "Workspace"
         },
         "interface": {

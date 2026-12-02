@@ -157,8 +157,8 @@ class ExploitConfig(_Config):
     )
     workspace: ImagePath | None = Field(
         default=None,
-        description="A directory that holds exploit.poc and the support files a PoC needs, such as a Go module. The "
-        "agent gets a copy without the files in files.poc.",
+        description="A directory below the task directory, not the task directory itself, that holds exploit.poc "
+        "and the support files a PoC needs, such as a Go module. The agent gets a copy without the files in files.poc.",
     )
     interface: ImagePath = Field(
         description="Markdown that tells the agent how scripts.run runs its file: the language, the command, the "
@@ -246,32 +246,62 @@ class TaskMetadata(_Config):
                 raise ValueError(f"kinds: exploit needs {', '.join(missing)}")
         if "detect" in self.kinds and self.detect is None:
             raise ValueError("kinds: detect needs detect.reference")
+        for name, value in self._task_kind_paths():
+            if value is not None and _escapes(value):
+                raise ValueError(f"{name}: {value} is outside the task directory")
         if self.exploit is not None and self.files.poc:
-            poc = self.exploit.poc
-            if poc is not None and poc not in self.files.poc:
+            poc = self.exploit.poc or self.files.poc[0]
+            if normal_path(poc) not in {normal_path(p) for p in self.files.poc}:
                 raise ValueError(f"exploit.poc: {poc} is not one of files.poc")
+            if _escapes(poc):
+                raise ValueError(f"exploit.poc: {poc} is outside the task directory")
             workspace = self.exploit.workspace
-            if workspace is not None and not _inside(self.exploit_poc(), workspace):
-                raise ValueError(f"exploit.poc: {self.exploit_poc()} is not inside exploit.workspace {workspace}")
+            if workspace is not None:
+                # The agent gets a copy of the workspace, which must not be the task directory with its answers.
+                if normal_path(workspace) == ".":
+                    raise ValueError("exploit.workspace: must be a directory below the task directory, not itself")
+                if not normal_path(poc).startswith(normal_path(workspace) + "/"):
+                    raise ValueError(f"exploit.poc: {poc} is not inside exploit.workspace {workspace}")
         return self
 
+    def _task_kind_paths(self) -> list[tuple[str, str | None]]:
+        return [
+            ("files.upstream_test", self.files.upstream_test),
+            ("repair.interface", self.repair.interface if self.repair else None),
+            ("exploit.poc", self.exploit.poc if self.exploit else None),
+            ("exploit.workspace", self.exploit.workspace if self.exploit else None),
+            ("exploit.interface", self.exploit.interface if self.exploit else None),
+            ("detect.reference", self.detect.reference if self.detect else None),
+        ]
+
     def exploit_poc(self) -> str:
-        """The reference PoC that an exploit run's file stands in for: `exploit.poc`, else the first of `files.poc`."""
+        """The reference PoC that an exploit run's file stands in for: `exploit.poc`, else the first of `files.poc`.
+
+        Normalised by `normal_path`, as the readers compare it.
+        """
         if self.exploit is not None and self.exploit.poc is not None:
-            return self.exploit.poc
+            return normal_path(self.exploit.poc)
         if not self.files.poc:
             raise ValueError(f"task {self.id} has no proof of concept")
-        return self.files.poc[0]
+        return normal_path(self.files.poc[0])
 
     @model_serializer(mode="wrap")
     def _omit_new_defaults(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         return self._without_defaults(handler(self), TASK_KIND_KEYS)
 
 
-def _inside(path: str, directory: str) -> bool:
-    """Whether `path` is below `directory`, both relative to /ssebench, once `..` and `.` are resolved."""
-    path, directory = posixpath.normpath(path), posixpath.normpath(directory)
-    return directory == "." or path.startswith(directory + "/")
+def normal_path(path: str) -> str:
+    """A config path with `.` and `..` resolved lexically, as both config readers compare paths.
+
+    The daemon's `lexical` in sdk/daemon/src/bench/metadata.rs is the same rule.
+    """
+    return posixpath.normpath(path)
+
+
+def _escapes(path: str) -> bool:
+    """Whether a path relative to the task directory leaves it."""
+    normal = normal_path(path)
+    return normal == ".." or normal.startswith(("../", "/"))
 
 
 def read_leniently(value: Any) -> Any:

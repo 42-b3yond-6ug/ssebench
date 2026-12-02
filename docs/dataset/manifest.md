@@ -226,7 +226,7 @@ notes: >-
 | `hints` | | The [hints file](/concepts/hint-levels#the-hints-file), which gives the task hint levels 1 to 4. Root-only in the container. |
 | `repair.interface` | | API the hidden tests need that the vulnerable tree lacks, as a YAML list; shown in `repair` prompts at every hint level. See [Contract text](/concepts/hint-levels#contract-text-shown-at-every-level). |
 | `exploit.poc` | | The reference PoC that the agent's file stands in for: its name and place. Default: the first entry of `files.poc`. |
-| `exploit.workspace` | | A directory under `/ssebench` that holds `exploit.poc` and the support files a PoC needs, such as a Go module. The agent gets a copy without the files in `files.poc`. |
+| `exploit.workspace` | | A directory below `/ssebench`, not `/ssebench` itself, that holds `exploit.poc` and the support files a PoC needs, such as a Go module. The agent gets a copy without the files in `files.poc`. |
 | `exploit.interface` | with `exploit` | Markdown that tells the agent how `run.sh` runs its file: the language, the command, the working directory, what it provides. Shown in `exploit` prompts at every hint level. |
 | `exploit.timeout` | | Seconds that one run of `run.sh` may take in an `exploit` run. Default 300. |
 | `detect.reference` | with `detect` | The [reference finding](#reference-finding) the judge compares a finding with. Root-only. |
@@ -234,7 +234,10 @@ notes: >-
 | `notes` | | Free text for maintainers and reviewers. Never shown to the agent. |
 
 Every path is relative to `/ssebench`, like the other keys, and must be a file
-or directory the Dockerfile copies. `ssebench dataset validate` also checks:
+or directory the Dockerfile copies. Paths are compared after `.` and `..` are
+resolved, so `pocs/./poc.go` is `pocs/poc.go`, and none may leave `/ssebench`;
+the CLI and the daemon apply the same rule. `ssebench dataset validate` also
+checks:
 
 - that every kind in `kinds` has what [it needs](/concepts/task-kinds#declaring-kinds-in-a-task),
   and that a `repair`, `exploit` or `detect` section is there only for a kind
