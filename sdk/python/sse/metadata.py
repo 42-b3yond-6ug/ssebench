@@ -54,6 +54,18 @@ class InterfaceItem:
 
 
 @dataclass
+class Exploit:
+    """How the agent's proof of concept is run, in a run that delivers one."""
+
+    poc: str
+    """The deliverable's file name: the agent writes ``$SSE_ARCHIVE/exploit/<poc>``."""
+    interface: str
+    """The task's ``exploit.interface``: how the run script runs the file, as Markdown."""
+    timeout: int
+    """Seconds that one run of the run script may take."""
+
+
+@dataclass
 class Metadata:
     """The task, as the daemon's ``GET /project`` returns it. Reference material is left out."""
 
@@ -85,6 +97,9 @@ class Metadata:
     hints."""
     interface: list[InterfaceItem] | None = None
     """``repair.interface``, in ``repair`` runs of a task that has one."""
+    exploit: Exploit | None = None
+    """How the agent's proof of concept is run: set in ``exploit`` runs, and in ``detect`` runs of
+    a task that declares ``exploit``."""
 
 
 @dataclass

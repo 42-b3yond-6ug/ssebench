@@ -5,7 +5,7 @@ from sse.verdict import TaskKind
 from ssebench.errors import UserError
 from ssebench.tasks.metadata import TaskMetadata
 
-GRADED_KINDS: tuple[TaskKind, ...] = ("repair", "detect")
+GRADED_KINDS: tuple[TaskKind, ...] = ("repair", "exploit", "detect")
 """The task kinds that this build's evaluator grades and its agents can be prompted for."""
 
 

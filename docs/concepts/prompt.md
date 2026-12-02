@@ -119,11 +119,10 @@ prompt shows up there. Regenerate it with
 ::: info Status: planned in 1.2
 The prompt is built per [task kind](/concepts/task-kinds), from the `kind` that
 `GET /project` reports, and per [hint level](/concepts/hint-levels); the
-`repair` prompt at level 5 is the one above, byte for byte. The `detect` prompt
-is in place, as the snapshot
-`sdk/python/tests/snapshots/gjson-196-bf4efcb.detect.L5.prompt.md` shows. The
-`exploit` prompt is still planned: `build_prompt` raises `NotImplementedError`
-for `exploit`.
+`repair` prompt at level 5 is the one above, byte for byte. The `exploit` and
+`detect` prompts are in place, as the snapshots
+`sdk/python/tests/snapshots/gjson-196-exploit.exploit.L5.prompt.md` and
+`sdk/python/tests/snapshots/gjson-196-bf4efcb.detect.L5.prompt.md` show.
 :::
 
 `GET /project` tells the prompt builder the run's kind and hint level and gives
@@ -133,7 +132,7 @@ sections, in order:
 | Section | `repair` | `exploit` | `detect` |
 |---|---|---|---|
 | Task | fix a confirmed vulnerability | write a proof of concept that triggers it | find it and explain it |
-| Instructions | Objective, Requirements and Validation, as above | the deliverable's path; the [exit-code contract](/concepts/task-kinds#the-exit-code-contract); that it is graded on a pristine vulnerable build and on one with the upstream fix, which the agent cannot see; the time limit of one run | the deliverable's path and [the finding format](/concepts/task-kinds#the-finding); that changes to the source tree are not graded |
+| Instructions | Objective, Requirements and Validation, as above | the deliverable's path; the [exit-code contract](/concepts/task-kinds#the-exit-code-contract); that it is graded on a pristine vulnerable build, on the same build with changes that do not alter what it does, and on one with the upstream fix, which the agent cannot see; the time limit of one run | the deliverable's path and [the finding format](/concepts/task-kinds#the-finding); that changes to the source tree are not graded |
 | What is known about the vulnerability | the [hint text](/concepts/hint-levels) of levels 1 to the run's level; left out at level 0 and on a task without hints | same | same |
 | Vulnerability | the report, as above, at level 5 only | same | same |
 | Required interface | `repair.interface`, when the task has one | — | — |

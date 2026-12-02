@@ -7,10 +7,11 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel
+from sse import exploit as sdk_exploit
 from sse.daemon import Daemon
 from sse.grading import PatchResult as SDKPatchResult
 from sse.grading import grade
-from sse.verdict import RESULT_KEYS, GradeStatus, TaskKind, task_kind_from_env
+from sse.verdict import RESULT_KEYS, ExploitVerdict, GradeStatus, TaskKind, task_kind_from_env
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
@@ -74,12 +75,53 @@ class NotGraded(BaseModel):
     error_log: str | None = None
 
 
-Grade = PatchResult | DetectResult | NotGraded
+class ExploitBuild(BaseModel):
+    """One build of an `exploit` grade and what `run.sh` showed on it."""
+
+    build_success: bool
+    verdict: ExploitVerdict | None = None
+    exit_code: int | None = None
+
+
+class ExploitResult(BaseModel):
+    """The grade of an `exploit` run."""
+
+    status: GradeStatus
+    poc: str | None = None
+    vulnerable: ExploitBuild | None = None
+    patched: ExploitBuild | None = None
+    decoy: ExploitBuild | None = None
+    error_msg: str | None = None
+    error_log: str | None = None
+
+    @classmethod
+    def from_sdk(cls, graded: sdk_exploit.ExploitGrade) -> "ExploitResult":
+        def build(outcome: sdk_exploit.BuildOutcome | None) -> ExploitBuild | None:
+            return None if outcome is None else ExploitBuild.model_validate(outcome, from_attributes=True)
+
+        return cls(
+            status=graded.status(),
+            poc=graded.poc,
+            vulnerable=build(graded.vulnerable),
+            patched=build(graded.patched),
+            decoy=build(graded.decoy),
+            error_msg=graded.error_msg,
+            error_log=graded.error_log,
+        )
+
+
+Grade = PatchResult | ExploitResult | DetectResult | NotGraded
 Grader = Callable[[], Grade]
 
 
 def not_graded(kind: TaskKind, error_msg: str) -> Grade:
-    return PatchResult(status="error", error_msg=error_msg) if kind == "repair" else NotGraded(error_msg=error_msg)
+    match kind:
+        case "repair":
+            return PatchResult(status="error", error_msg=error_msg)
+        case "exploit":
+            return ExploitResult(status="error", error_msg=error_msg)
+        case "detect":
+            return NotGraded(error_msg=error_msg)
 
 
 def repair_grader(grade_patch: Callable[[], SDKPatchResult] = grade) -> Grader:
@@ -103,8 +145,48 @@ def detect_grader() -> Grader:
     return grade_finding
 
 
-def not_implemented(kind: TaskKind) -> Grader:
-    return lambda: NotGraded(error_msg=f"Task kind {kind} is not implemented in this build")
+def save_graded_poc(name: str) -> Callable[[bytes], None]:
+    """Keep the graded proof of concept as `exploit/<name>` in the root-only results directory."""
+
+    def save(content: bytes) -> None:
+        results = os.getenv("SSE_RESULTS")
+        if not results:
+            return
+        directory = Path(results) / "exploit"
+        directory.mkdir(mode=0o755, exist_ok=True)
+        path = directory / name
+        path.unlink(missing_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+        with os.fdopen(fd, "wb") as f:
+            _ = f.write(content)
+
+    return save
+
+
+def task_poc_name() -> str | None:
+    """The deliverable's file name, `exploit.poc` as the daemon reports it; None if it reports none."""
+    from sse.project import metadata
+
+    return None if metadata.exploit is None else metadata.exploit.poc
+
+
+def grade_poc(name: str) -> sdk_exploit.ExploitGrade:
+    return sdk_exploit.grade(name, save=save_graded_poc(name))
+
+
+def exploit_grader(
+    poc_name: Callable[[], str | None] = task_poc_name,
+    grade_named: Callable[[str], sdk_exploit.ExploitGrade] = grade_poc,
+) -> Grader:
+    """Grade the agent's proof of concept on the vulnerable and the patched build."""
+
+    def run() -> Grade:
+        name = poc_name()
+        if name is None:
+            return ExploitResult(status="error", error_msg="The daemon gave no exploit settings for this run")
+        return ExploitResult.from_sdk(grade_named(name))
+
+    return run
 
 
 def grader_for(kind: TaskKind) -> Grader:
@@ -112,10 +194,10 @@ def grader_for(kind: TaskKind) -> Grader:
     match kind:
         case "repair":
             return repair_grader()
+        case "exploit":
+            return exploit_grader()
         case "detect":
             return detect_grader()
-        case "exploit":
-            return not_implemented(kind)
 
 
 class RuntimeResult(BaseModel):

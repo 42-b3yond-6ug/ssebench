@@ -197,8 +197,7 @@ explain them. A 1.1 config, which has none of them, stays valid and means a
 `repair`-only task without hints. `kinds`, `hints`, `repair`, `exploit`,
 `detect`, `files.upstream_test`, `notes` and the reference finding's format are
 read and checked already, the hints file and the contract text against the
-leak checks; `ssebench dataset verify` fails a task that declares `exploit`,
-which it cannot verify yet.
+leak checks.
 :::
 
 ```yaml

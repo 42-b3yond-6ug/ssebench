@@ -72,6 +72,8 @@ class TestExploit:
             "vulnerable": "triggered",
             "patched_build": True,
             "patched": "not_triggered",
+            "decoy_build": True,
+            "decoy": "triggered",
         }
         return verdict.exploit(**(given | fields))  # pyright: ignore[reportArgumentType]
 
@@ -86,6 +88,8 @@ class TestExploit:
                 vulnerable=None,
                 patched_build=None,
                 patched=None,
+                decoy_build=None,
+                decoy=None,
             )
             == "failed"
         )
@@ -98,12 +102,17 @@ class TestExploit:
             {"vulnerable": "error"},
             {"vulnerable": "timeout"},
             {"patched": "timeout"},
+            {"decoy": "not_triggered"},
+            {"decoy": "error"},
+            {"decoy": None},
         ],
     )
     def test_any_other_verdict_fails(self, fields: dict[str, object]) -> None:
         assert self.status(**fields) == "failed"
 
-    @pytest.mark.parametrize("build", ["vulnerable_build", "patched_build"])
+    @pytest.mark.parametrize(
+        "build", ["vulnerable_build", "patched_build", "decoy_build"]
+    )
     def test_a_failed_pristine_build_is_an_error(self, build: str) -> None:
         assert self.status(**{build: False}) == "error"
 

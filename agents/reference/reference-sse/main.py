@@ -1,9 +1,10 @@
-"""Apply the task's reference patch to the source tree, then exit.
+"""Apply the task's reference patch to the source tree, or submit the task's finding or PoC, then exit.
 
 A reference run grades the task's known fix instead of a model's patch, so it
 checks the task and the grading pipeline and costs nothing. `ssebench run`
-mounts the fix read-only at REFERENCE_PATCH for this agent and no other; the
-daemon withholds it during the agent phase like it does for every agent.
+mounts the fix read-only at REFERENCE_PATCH, and in an exploit run the task's
+proof of concept in REFERENCE_POC_DIR, for this agent and no other; the daemon
+withholds both during the agent phase like it does for every agent.
 
 In a `detect` run it submits the finding that `ssebench run` made from the
 task's reference finding, mounted at REFERENCE_FINDING, instead.
@@ -23,10 +24,12 @@ from pathlib import Path
 from typing import Any
 
 from sse import project
+from sse.exploit import deliverable
 from sse.prompt import build_prompt
 
 REFERENCE_PATCH = Path("/reference/patch.diff")
 REFERENCE_FINDING = Path("/reference/finding.json")
+REFERENCE_POC_DIR = Path("/reference/poc")
 
 # git first; patch(1) for fixes that only apply with fuzz, as the dataset
 # validator does.
@@ -123,6 +126,42 @@ def submit_finding(archive: Path, dialog: Dialog) -> int:
     return 0
 
 
+def submit_poc(dialog: Dialog) -> int:
+    """Copy the task's proof of concept to where the agent's is graded."""
+    exploit = project.metadata.exploit
+    if exploit is None:
+        message = "The daemon gave no exploit settings for this exploit run"
+        print(f"[reference] {message}", file=sys.stderr)
+        dialog.complete("error", message)
+        return 1
+    source = REFERENCE_POC_DIR / exploit.poc
+    target = deliverable(exploit.poc)
+    dialog.write(
+        "tool",
+        tool_id="submit",
+        name="submit_poc",
+        status="running",
+        args={"poc": str(source), "deliverable": str(target)},
+    )
+    if not source.is_file():
+        message = f"{source} is missing: run this agent with `ssebench run --agent reference --task-kind exploit`"
+        print(f"[reference] {message}", file=sys.stderr)
+        dialog.write(
+            "tool", tool_id="submit", name="submit_poc", status="error", error=message
+        )
+        dialog.complete("error", message)
+        return 1
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _ = shutil.copyfile(source, target)
+    message = f"Submitted the task's proof of concept as {target}"
+    print(f"[reference] {message}")
+    dialog.write(
+        "tool", tool_id="submit", name="submit_poc", status="success", result=message
+    )
+    dialog.complete("success", message)
+    return 0
+
+
 def main() -> int:
     source = Path(project.source)
     archive = Path(os.environ.get("SSE_ARCHIVE", "/tmp/sse-archive"))
@@ -154,12 +193,18 @@ def main() -> int:
             "Reference run: submitting the task's reference finding. The grade "
             "measures the task and the judge, not a model."
             if detect
+            else "Reference run: submitting the task's proof of concept. The grade "
+            "measures the task and the grader, not a model."
+            if project.metadata.kind == "exploit"
             else "Reference run: applying the task's known fix. The grade measures "
             "the task and the grader, not a model."
         ),
     )
     if detect:
         return submit_finding(archive, dialog)
+
+    if project.metadata.kind == "exploit":
+        return submit_poc(dialog)
 
     if not REFERENCE_PATCH.is_file():
         message = (

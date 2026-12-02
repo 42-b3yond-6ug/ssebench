@@ -13,6 +13,9 @@ use crate::util::ScriptOutput;
 /// process that escaped every kill below can hold a pipe open that long.
 const OUTPUT_GRACE: Duration = Duration::from_secs(10);
 
+/// How often a command with a time limit is checked for having exited.
+const POLL_INTERVAL: Duration = Duration::from_millis(50);
+
 /// Rounds of killing before giving up on a user's processes.
 const KILL_ROUNDS: usize = 20;
 
@@ -95,7 +98,17 @@ fn spawn(cmd: &mut Command) -> io::Result<std::process::Child> {
 /// process group and, when `reap` is given, every process of that user, since
 /// code that daemonises leaves the group. So no process of the check can still
 /// write to the output, or to anything else, after this returns.
-pub fn run_captured(mut cmd: Command, reap: Option<&Account>) -> io::Result<ScriptOutput> {
+pub fn run_captured(cmd: Command, reap: Option<&Account>) -> io::Result<ScriptOutput> {
+    run_captured_within(cmd, reap, None).map(|(output, _)| output)
+}
+
+/// [`run_captured`], with the command killed once it has run for `limit`.
+/// Also returns whether it was killed for that.
+pub fn run_captured_within(
+    mut cmd: Command,
+    reap: Option<&Account>,
+    limit: Option<Duration>,
+) -> io::Result<(ScriptOutput, bool)> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -105,18 +118,34 @@ pub fn run_captured(mut cmd: Command, reap: Option<&Account>) -> io::Result<Scri
     let stdout = child.stdout.take().map(drain);
     let stderr = child.stderr.take().map(drain);
 
-    let status = child.wait()?;
+    let (status, timed_out) = match limit {
+        None => (child.wait()?, false),
+        Some(limit) => {
+            let deadline = Instant::now() + limit;
+            loop {
+                if let Some(status) = child.try_wait()? {
+                    break (status, false);
+                }
+                if Instant::now() >= deadline {
+                    kill_process_group(child.id());
+                    break (child.wait()?, true);
+                }
+                thread::sleep(POLL_INTERVAL);
+            }
+        }
+    };
     kill_process_group(child.id());
     if let Some(account) = reap {
         kill_all_processes_of(account)?;
     }
 
     let deadline = Instant::now() + OUTPUT_GRACE;
-    Ok(ScriptOutput::new(
+    let output = ScriptOutput::new(
         status.code().unwrap_or(-1),
         collect(stdout, deadline),
         collect(stderr, deadline),
-    ))
+    );
+    Ok((output, timed_out))
 }
 
 enum Chunk {

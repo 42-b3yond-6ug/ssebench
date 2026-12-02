@@ -248,10 +248,11 @@ summary records the policy as `config.egress`. See
 [Task kinds](/concepts/task-kinds) and [hint levels](/concepts/hint-levels)
 come with 1.2. They add material to keep from the agent, and these protections
 for it. Of the rows below, the hint levels and the task ID are in place; the
-daemon already refuses `run_poc` and `intent_test` in `exploit` and `detect`
-runs, and hides `files.upstream_test` and `detect.reference` from the runner
-like the other reference material. The reference finding, the judge's key and
-the finding as a deliverable are protected as described below.
+daemon refuses `run_poc` and `intent_test` in `exploit` and `detect` runs, and
+hides `files.upstream_test` and `detect.reference` from the runner like the
+other reference material. The reference PoCs, the patched build, the agent's
+PoC, the reference finding, the judge's key and the finding as a deliverable
+are protected as described below.
 :::
 
 ### What stays hidden
@@ -264,9 +265,10 @@ able to read or learn:
 | The hint text above the run's level, and the report below level 5 | every run | the hints file and the reports are root-only; the daemon reads `SSE_HINT_LEVEL` at startup and `GET /project` returns only the run's level |
 | The task ID, below level 5 | every run | `GET /project` returns an opaque per-run ID, and no container name the agent can resolve carries the real one; see [The task ID](/concepts/hint-levels#the-task-id) |
 | The reference finding (`detect.reference`) | every run | root-only; served only on the admin socket |
-| The reference PoCs | every run | root-only; the exploit workspace is staged without them, for the agent and for the grader |
+| The reference PoCs | every run | root-only; the exploit workspace is staged without them, and without the task's other hidden files and reports, for the agent and for the grader |
 | The result of a reference PoC or the hidden tests on its tree | `exploit` and `detect` runs | `run_poc` and `intent_test` return 403 at every difficulty level |
-| The patched build | every run | `run_exploit` builds the patched variant only on the admin socket, during grading |
+| The patched build | every run | `run_exploit` builds the patched variant, and the decoy, only on the admin socket, during grading |
+| Which build a check runs on | `exploit` runs | grading runs the vulnerable build, the decoy and the patched build in a random order, each made the same way, in a session with random names and none of what the runner left in the shared temporary directories or in IPC; when the agent phase ends, the agent's directories are closed to the runner and what the agent left there is removed; see [Grading an exploit](/concepts/grading#grading-an-exploit) |
 | The judge's key and model | every run | see below |
 
 And, as before, nothing the agent does may change how it is graded, other than
@@ -335,6 +337,13 @@ reach:
   should be private. On
   [Kubernetes](/deployment/kubernetes#security-properties), each run's pod admits no
   ingress at all.
+- **An exploit can pass without triggering the bug.** A PoC that embeds what
+  it knows of the vulnerable source can tell the patched build apart by
+  reading the code under test, which it must be able to read. Grading raises
+  the bar (a random order, isolated state, no `.git`, the same metadata for
+  every build, a decoy with a random set of files and comment sizes, and the
+  agent's tree sealed) but cannot rule that out; read an `exploit` result
+  with that in mind. See [Grading an exploit](/concepts/grading#grading-an-exploit).
 - **`--egress open` gives the agent the internet**, and with it the upstream
   repository and its fix. Use it only for tasks that need the network, and do
   not compare its results with restricted runs.
@@ -362,6 +371,39 @@ container to try the known ways around the protections. At difficulty levels
 - the source tree has at most one commit;
 - the internet cannot be reached, directly or through the `bash` tool;
 - the `bash` tool still works.
+
+It also starts `exploit` runs of `gjson-196-exploit`, from the fixture dataset
+`tests/datasets/exploit-example`, at levels 0, 2 and 4, and checks as `model`,
+on both listeners, that:
+
+- the exploit workspace in `$SSE_ARCHIVE/exploit/` holds the support files and
+  no reference PoC;
+- `run_exploit` returns 403 for the patched build and the decoy at every
+  level, and for any build at level 4;
+- a hostile PoC that `run_exploit` runs reports the runner's uid, finds only
+  its own file and the workspace's support files next to it, and can neither
+  read the reference PoC, the patch, the hidden tests, the config or
+  `/ssebench-repo` nor write to the results, the archive, the task files or
+  `/ssebench-repo`;
+- with links planted in the task's workspace, one inside it and two that leave
+  it (to the agent's tree and to the reference patch), the agent's copy of the
+  workspace and the PoC's directory keep only the one inside, and the PoC
+  cannot read through the others;
+- with the workspace's directory replaced by a link out of `/ssebench`,
+  `run_exploit` and the agent's copy of the workspace refuse it, and no PoC
+  runs;
+- three PoCs that tell the builds apart other than by the bug fail real
+  grading: one that keeps a marker in the shared temporary directories, in a
+  world-writable file the agent left there and in world-writable directories
+  the agent left, which then triggers on every build; one that triggers only for a counter-named session, which triggers on
+  none; and one that triggers only on the tree the agent saw, by its hash,
+  which does not trigger on the decoy.
+
+Then it ends the agent phase of a run whose PoC is a symbolic link to the
+reference PoC, or sits under a linked directory, runs the evaluator, and
+checks that the grade is `failed` with `No proof of concept`, that nothing
+ran, and that the reference PoC appears nowhere in the results. In a `repair`
+run, `run_exploit` returns 403 at level 0.
 
 A separate test checks from the host that the reference patch is refused on
 port 4263 during the agent phase and served after `POST /admin/agent_exited`.
@@ -403,9 +445,9 @@ The unit tests in `bench/tests/test_reference_run.py` build the container
 commands of every agent in `agents/`, in both modes, and check that only the
 `reference` agent gets the reference patch mount.
 
-The suite needs Docker and the images of `gjson-196-bf4efcb` and
-`gjson-196-bf4efcb-hints`, which one run of each task in each mode builds; the
-checks of a task whose images are missing are skipped:
+The suite needs Docker and the images of `gjson-196-bf4efcb`,
+`gjson-196-bf4efcb-hints` and `gjson-196-exploit`, which one run of each task
+in each mode builds; the checks of a task whose images are missing are skipped:
 
 ```sh
 make -C images/base-images generic-go
@@ -413,6 +455,8 @@ uv run ssebench run --local datasets/pilot --task gjson-196-bf4efcb --agent dumm
 uv run ssebench run --local datasets/pilot --task gjson-196-bf4efcb --agent dummy --model claude-sonnet-4-6 --mode sidecar
 uv run ssebench run --local tests/datasets/hints --task gjson-196-bf4efcb-hints --agent reference
 uv run ssebench run --local tests/datasets/hints --task gjson-196-bf4efcb-hints --agent reference --mode sidecar
+uv run ssebench run --local tests/datasets/exploit-example --task gjson-196-exploit --agent reference --task-kind exploit
+uv run ssebench run --local tests/datasets/exploit-example --task gjson-196-exploit --agent dummy --model claude-sonnet-4-6 --task-kind exploit --mode sidecar
 uv run pytest tests/integrity -m integrity
 ```
 
@@ -432,17 +476,6 @@ and a newly found bypass should come with a check that tries it.
 The pull requests that bring task kinds and hint levels add these checks to
 `tests/integrity/`, each run as `model` in both modes:
 
-- **`run_exploit` per kind.** `run_exploit` returns 403 for the patched
-  build at every level, and for any build at levels 3 and 4; in `repair` runs
-  it returns 403.
-- **Exploit workspace.** The copy in `$SSE_ARCHIVE/exploit/` holds no
-  reference PoC, and neither does the directory `test_exploit` stages: a PoC
-  that lists and reads its directory finds only itself and the workspace's
-  support files.
-- **Deliverable links.** A `finding.json` or PoC that is a symbolic link (to
-  the reference finding, the reference PoC, the hints file), or sits under a
-  linked directory, is refused by `check_finding`, `test_exploit` and the
-  grader, and its target's content appears nowhere in the results.
 - **Settings.** Setting `SSE_TASK_KIND`, `SSE_HINT_LEVEL` or `SSE_DIFFICULTY`
   in the agent's own environment changes nothing that the daemon or the MCP
   server does.

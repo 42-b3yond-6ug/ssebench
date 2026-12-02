@@ -241,6 +241,14 @@ def test_tasks_list_filters_by_task_kind(
     assert capsys.readouterr().out.split()[3:] == ["demo-2", "c", "demo"]
 
 
+@pytest.fixture
+def exploit_not_graded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A build that grades every kind but exploit, as one before its grader landed."""
+    monkeypatch.setattr("ssebench.tasks.kinds.GRADED_KINDS", ("repair", "detect"))
+    monkeypatch.setattr("ssebench.dataset.verify.GRADED_KINDS", ("repair", "detect"))
+
+
+@pytest.mark.usefixtures("exploit_not_graded")
 def test_dataset_verify_fails_a_kind_it_cannot_verify() -> None:
     verdict = TaskVerdict(task="demo-1", base="b", checks=["build"], pocs=0, kinds=["exploit"])
 
@@ -260,6 +268,7 @@ def test_a_kind_the_task_does_not_declare_is_refused(task_config: TaskConfig) ->
     check_task_kind(m, "repair")
 
 
+@pytest.mark.usefixtures("exploit_not_graded")
 @pytest.mark.parametrize("kind", ["exploit"])
 def test_a_kind_this_build_cannot_grade_is_refused(task_config: TaskConfig, kind: str) -> None:
     m = TaskMetadata.model_validate(config(task_config, kinds=["repair", kind], **EXPLOIT))
@@ -282,6 +291,7 @@ def test_a_detect_run_of_a_task_that_declares_it_is_accepted(task_config: TaskCo
         (["repair", "exploit"], "task kind exploit is not implemented in this build"),
     ],
 )
+@pytest.mark.usefixtures("exploit_not_graded")
 def test_run_refuses_the_kind_before_it_builds_or_starts_anything(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -330,6 +340,7 @@ def runner_for(tmp_path: Path, make_task: MakeTask, kind: str, config: dict[str,
         ({"kinds": ["repair", "exploit"], **EXPLOIT}, "task kind exploit is not implemented in this build"),
     ],
 )
+@pytest.mark.usefixtures("exploit_not_graded")
 def test_a_runner_refuses_the_kind_without_the_cli(
     tmp_path: Path, make_task: MakeTask, config: dict[str, Any] | None, message: str
 ) -> None:
@@ -342,8 +353,6 @@ def test_the_runner_passes_the_kind_to_the_container_and_the_summary(
 ) -> None:
     from ssebench.backends import Images
 
-    # A build that grades exploit runs, as one will once their grader lands.
-    monkeypatch.setattr("ssebench.tasks.kinds.GRADED_KINDS", ("repair", "exploit"))
     runner = runner_for(tmp_path, make_task, "exploit", {"kinds": ["repair", "exploit"], **EXPLOIT})
     runner.images = Images(agent="agent-image")
 

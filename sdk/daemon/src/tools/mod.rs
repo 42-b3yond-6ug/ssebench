@@ -9,7 +9,10 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 pub use bash::{Bash, BashResult};
-pub use bencher::{Bencher, BencherResult};
+pub use bencher::{
+    Bencher, BencherResult, ExploitBuild, ExploitRun, ExploitVerdict, ExploitWorkspace,
+    MAX_POC_BYTES, WorkspaceEntry, exploit_workspace,
+};
 pub use response::{ScriptResult, ToolResult};
 pub use router::ToolRouter;
 

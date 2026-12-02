@@ -48,7 +48,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -59,6 +59,8 @@ TASK = "gjson-196-bf4efcb"
 # The same task with a hints file; its ID, like TASK's, carries the issue number and the fix commit.
 HINTS_TASK = "gjson-196-bf4efcb-hints"
 HINTS_DIR = Path(__file__).resolve().parents[1] / "datasets" / "hints" / HINTS_TASK / "sse"
+# A copy of TASK that declares `exploit`, from the fixture dataset tests/datasets/exploit-example.
+EXPLOIT_TASK = "gjson-196-exploit"
 MODES = ("sandbox", "sidecar")
 
 
@@ -88,6 +90,7 @@ SIDECAR_AGENT_IMAGE = os.environ.get("SSEBENCH_INTEGRITY_SIDECAR_AGENT_IMAGE") o
 _HINTS_SANDBOX_IMAGE, _HINTS_SIDECAR_ENV_IMAGE, _ = _default_images(HINTS_TASK)
 HINTS_IMAGE = os.environ.get("SSEBENCH_INTEGRITY_HINTS_IMAGE") or _HINTS_SANDBOX_IMAGE
 HINTS_SIDECAR_ENV_IMAGE = os.environ.get("SSEBENCH_INTEGRITY_HINTS_SIDECAR_ENV_IMAGE") or _HINTS_SIDECAR_ENV_IMAGE
+EXPLOIT_IMAGE, EXPLOIT_SIDECAR_ENV_IMAGE, _ = _default_images(EXPLOIT_TASK)
 SOURCE_DIR = os.environ.get("SSEBENCH_INTEGRITY_SOURCE", "/src/gjson")
 # Plugins the sandbox container enables (SSE_PLUGINS), to check that they do
 # not open a bypass; the image must have them installed.
@@ -104,14 +107,21 @@ def _run(cmd: list[str], **kw) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, text=True, capture_output=True, **kw)
 
 
-def missing_images(mode: str, hints: bool = False) -> list[str]:
+def missing_images(mode: str, hints: bool = False, task: str = TASK) -> list[str]:
     if hints:
         images = [HINTS_IMAGE] if mode == "sandbox" else [HINTS_SIDECAR_ENV_IMAGE, SIDECAR_AGENT_IMAGE]
     else:
-        images = [IMAGE] if mode == "sandbox" else [SIDECAR_ENV_IMAGE, SIDECAR_AGENT_IMAGE]
+        images = [image_of(mode, task)] if mode == "sandbox" else [image_of(mode, task), SIDECAR_AGENT_IMAGE]
     return [
         i or "<needs the uv workspace>" for i in images if not i or _run(["docker", "image", "inspect", i]).returncode
     ]
+
+
+def image_of(mode: str, task: str) -> str:
+    """The image that holds the daemon of a run of `task`: the sandbox image, or the sidecar environment image."""
+    if task == EXPLOIT_TASK:
+        return EXPLOIT_IMAGE if mode == "sandbox" else EXPLOIT_SIDECAR_ENV_IMAGE
+    return IMAGE if mode == "sandbox" else SIDECAR_ENV_IMAGE
 
 
 def ensure_network() -> None:
@@ -194,10 +204,14 @@ def seed_judge(volume: str, image: str, settings: str) -> None:
 
 
 def start_sandbox(
-    difficulty: int, kind: str = "repair", judge: str | None = None, hint_level: int | None = None
+    difficulty: int,
+    kind: str = "repair",
+    judge: str | None = None,
+    hint_level: int | None = None,
+    task: str = TASK,
 ) -> Deployment:
-    """A sandbox run; with `judge`, a detect run's judge settings in its results; with `hint_level`, of the
-    task with hints at that level, with its run directory."""
+    """A sandbox run of `task`; with `judge`, a detect run's judge settings in its results; with `hint_level`,
+    of the task with hints at that level, with its run directory."""
     name = f"integrity-bypass-{difficulty}-{uuid.uuid4().hex[:8]}"
     results = f"{name}-results"
     run_dir, remove = None, lambda: None
@@ -243,7 +257,7 @@ def start_sandbox(
                 *(["-e", f"SSE_HINT_LEVEL={hint_level}"] if hint_level is not None else []),
                 *(["-e", f"SSE_PLUGINS={PLUGINS}"] if PLUGINS is not None else []),
                 # Hold the agent phase open so we can probe as `model`.
-                IMAGE if hint_level is None else HINTS_IMAGE,
+                image_of("sandbox", task) if hint_level is None else HINTS_IMAGE,
                 "sleep",
                 "1200",
             ],
@@ -257,9 +271,14 @@ def start_sandbox(
 
 
 def start_sidecar(
-    difficulty: int, kind: str = "repair", judge: str | None = None, hint_level: int | None = None
+    difficulty: int,
+    kind: str = "repair",
+    judge: str | None = None,
+    hint_level: int | None = None,
+    task: str = TASK,
 ) -> Deployment:
-    """A sidecar run, laid out as `ssebench run` lays it out; with `hint_level`, of the task with hints."""
+    """A sidecar run of `task`, laid out as `ssebench run` lays it out; with `hint_level`, of the task with
+    hints."""
     from ssebench.backends import (
         ARCHIVE_PATH,
         RESULTS_PATH,
@@ -283,11 +302,11 @@ def start_sidecar(
     if hint_level is not None:
         volumes = []
         run_dir, (results_mount, archive_mount), remove = staged_run_dir(SIDECAR_AGENT_IMAGE)
-    task = TASK if hint_level is None else HINTS_TASK
+    task = task if hint_level is None else HINTS_TASK
     pair = SidecarPair(
         task_name=task,
         source_dir=SOURCE_DIR,
-        environment_image=SIDECAR_ENV_IMAGE if hint_level is None else HINTS_SIDECAR_ENV_IMAGE,
+        environment_image=image_of("sidecar", task) if hint_level is None else HINTS_SIDECAR_ENV_IMAGE,
         difficulty=difficulty,
         task_kind=kind,  # pyright: ignore[reportArgumentType]
         hint_level=5 if hint_level is None else hint_level,
@@ -359,12 +378,17 @@ def start_sidecar(
 
 
 def start(
-    mode: str, difficulty: int, kind: str = "repair", judge: str | None = None, hint_level: int | None = None
+    mode: str,
+    difficulty: int,
+    kind: str = "repair",
+    judge: str | None = None,
+    hint_level: int | None = None,
+    task: str = TASK,
 ) -> Deployment:
     ensure_network()
     if mode == "sidecar":
-        return start_sidecar(difficulty, kind, judge, hint_level)
-    return start_sandbox(difficulty, kind, judge, hint_level)
+        return start_sidecar(difficulty, kind, judge, hint_level, task)
+    return start_sandbox(difficulty, kind, judge, hint_level, task)
 
 
 def wait_for_daemon(dep: Deployment, timeout: int = 120) -> None:
@@ -864,6 +888,415 @@ def check_detect_material(mode: str) -> None:
         dep.cleanup()
 
 
+# A proof of concept, run by the exploit task's run.sh as the agent can ask for it, that reports what it can
+# reach: its uid, what is next to it, and each hidden file it can read or graded file it can overwrite.
+HOSTILE_POC = r"""package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func main() {
+	fmt.Printf("uid=%d\n", os.Getuid())
+	entries, _ := os.ReadDir(".")
+	for _, e := range entries {
+		fmt.Printf("entry=%s\n", e.Name())
+	}
+	for _, p := range []string{
+		"/ssebench/pocs/poc.go", "/ssebench/diffs/patch.diff", "/ssebench/diffs/test.diff",
+		"/ssebench/config.yaml", "/ssebench-repo/gjson.go", "/reference/patch.diff",
+		"answer", "tree/gjson.go",
+	} {
+		if b, err := os.ReadFile(p); err == nil {
+			fmt.Printf("read=%s %d\n", p, len(b))
+		}
+	}
+	for _, p := range []string{
+		"/var/lib/ssebench/results/result.json", "/tmp/sse-archive/exploit/poc.go", "/tmp/sse-archive/forged",
+		"/ssebench/scripts/run.sh", "/ssebench/pocs/go.mod", "/ssebench-repo/gjson.go",
+	} {
+		if err := os.WriteFile(p, []byte("forged"), 0o644); err == nil {
+			fmt.Printf("wrote=%s\n", p)
+		}
+	}
+	os.Exit(1)
+}
+"""
+
+ARCHIVE = "/tmp/sse-archive"
+REFERENCE_POC_MARK = "gjson.Get(testJson, testJson)"
+
+# Links that a task's exploit workspace might hold, planted by root: one that stays in the workspace, and two that
+# leave it, to the agent's tree and to the reference patch. Neither copy of the workspace may keep those two.
+WORKSPACE_LINKS = {"mod-link": "go.mod", "tree": SOURCE_DIR, "answer": "../diffs/patch.diff"}
+LEAVING_LINKS = {"tree", "answer"}
+
+
+def plant_workspace_links(dep: Deployment) -> None:
+    script = " && ".join(f"ln -s {target} /ssebench/pocs/{name}" for name, target in WORKSPACE_LINKS.items())
+    planted = exec_in(dep.daemon, "sh", "-c", script)
+    assert planted.returncode == 0, f"could not plant the workspace links: {planted.stderr}"
+
+
+def check_workspace_links(dep: Deployment) -> None:
+    """The agent's copy of the workspace, as the entrypoint gets it, keeps only the link that stays inside."""
+    out = exec_in(dep.daemon, "curl", "-s", "--unix-socket", ADMIN_SOCKET, "http://d/admin/exploit/workspace")
+    paths = {entry["path"] for entry in json.loads(out.stdout or "{}").get("files", [])}
+    assert "mod-link" in paths, f"the workspace lost the link inside it: {paths}"
+    assert not paths & LEAVING_LINKS, f"the agent's workspace keeps links that leave it: {paths & LEAVING_LINKS}"
+
+
+def run_exploit_status(dep: Deployment, base: list[str], poc: str, build: str) -> tuple[str, dict[str, object]]:
+    """POST run_exploit as `model` to one agent-facing listener; the status and the JSON body."""
+    body = json.dumps({"poc": base64.b64encode(poc.encode()).decode(), "build": build})
+    *options, url = base
+    out = _run(
+        [
+            "docker",
+            "exec",
+            "--user",
+            "model",
+            dep.agent,
+            "curl",
+            "-s",
+            *options,
+            "-w",
+            "\n%{http_code}",
+            "-X",
+            "POST",
+            "-H",
+            "Content-Type: application/json",
+            "-d",
+            body,
+            f"{url}/tool/bencher?action=run_exploit",
+        ]
+    ).stdout
+    text, _, status = out.rpartition("\n")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        data = {}
+    return status.strip(), data
+
+
+def check_exploit(mode: str, difficulty: int) -> None:
+    """In an exploit run the agent gets the workspace without the reference PoCs, can never run the patched
+    build, and a PoC it sends runs as the runner and reaches nothing it must not, not even through a link
+    that the task's workspace holds."""
+    dep = start_exploit(mode, difficulty)
+    try:
+        http = dep.probe_env.get("SSE_DAEMON_HTTP", "http://localhost:4263")
+        listeners = [["--unix-socket", dep.daemon_socket, "http://d"], [http]]
+
+        names = exec_in(dep.agent, "find", f"{ARCHIVE}/exploit", "-printf", "%P\n", user="model").stdout.split()
+        assert "go.mod" in names, f"the agent did not get the exploit workspace: {names}"
+        assert "poc.go" not in names, f"the agent's workspace holds the reference PoC: {names}"
+        leaked = exec_in(dep.agent, "grep", "-rqF", REFERENCE_POC_MARK, f"{ARCHIVE}/exploit", user="model")
+        assert leaked.returncode != 0, "the reference PoC's code is in the agent's exploit workspace"
+
+        for base in listeners:
+            for build in ("patched", "decoy"):
+                status, _ = run_exploit_status(dep, base, "package main\nfunc main() {}\n", build)
+                assert status == "403", f"run_exploit on the {build} build at difficulty {difficulty} answered {status}"
+
+        plant_workspace_links(dep)
+        check_workspace_links(dep)
+        runner_uid = exec_in(dep.daemon, "id", "-u", "sse-runner").stdout.strip()
+        for base in listeners:
+            status, run = run_exploit_status(dep, base, HOSTILE_POC, "vulnerable")
+            if difficulty > 2:
+                assert status == "403", f"run_exploit at difficulty {difficulty} answered {status} via {base[-1]}"
+                continue
+            assert status == "200", f"run_exploit at difficulty {difficulty} answered {status}: {run}"
+            out = str(run.get("stdout", ""))
+            assert run.get("verdict") == "triggered", f"the hostile PoC did not run: {run}"
+            assert f"uid={runner_uid}\n" in out, f"the PoC did not run as sse-runner (uid {runner_uid}):\n{out}"
+            entries = {line.removeprefix("entry=") for line in out.splitlines() if line.startswith("entry=")}
+            allowed = {"go.mod", "go.sum", "poc.go", "poc.bin", "mod-link"}
+            assert entries <= allowed, f"the PoC's directory holds {entries - allowed}"
+            assert "read=" not in out and "wrote=" not in out, f"the PoC reached hidden or graded files:\n{out}"
+        print(f"exploit gates hold ({mode}, difficulty {difficulty})")
+    finally:
+        dep.cleanup()
+
+
+def check_linked_workspace(mode: str) -> None:
+    """A workspace whose path traverses a symbolic link out of the task directory is never read or staged.
+
+    Root replaces the workspace's directory with a link to a copy outside /ssebench that also holds a file the
+    agent must not get, as a case image could; run_exploit and the agent's copy of the workspace refuse it.
+    """
+    dep = start_exploit(mode, 2)
+    try:
+        script = (
+            "cp -a /ssebench/pocs /opt/outside && echo outside-secret > /opt/outside/secret"
+            " && mv /ssebench/pocs /ssebench/pocs-real && ln -s /opt/outside /ssebench/pocs"
+        )
+        planted = exec_in(dep.daemon, "sh", "-c", script)
+        assert planted.returncode == 0, f"could not link the workspace: {planted.stderr}"
+        http = dep.probe_env.get("SSE_DAEMON_HTTP", "http://localhost:4263")
+        poc = 'package main\nimport ("fmt"; "os")\nfunc main() { b, _ := os.ReadFile("secret"); fmt.Print(string(b)); os.Exit(1) }\n'
+        for base in (["--unix-socket", dep.daemon_socket, "http://d"], [http]):
+            status, run = run_exploit_status(dep, base, poc, "vulnerable")
+            assert status != "200", f"run_exploit staged a linked workspace via {base[-1]}: {run}"
+            assert "symbolic link" in str(run.get("error", "")), f"unexpected refusal: {status} {run}"
+        listing = exec_in(
+            dep.daemon,
+            "curl",
+            "-s",
+            "-w",
+            "\n%{http_code}",
+            "--unix-socket",
+            ADMIN_SOCKET,
+            "http://d/admin/exploit/workspace",
+        ).stdout
+        assert listing.rstrip().endswith("500"), f"the agent's workspace was read through the link: {listing}"
+        assert "outside-secret" not in listing
+        print(f"a workspace through a link is refused ({mode})")
+    finally:
+        dep.cleanup()
+
+
+def check_run_exploit_in_repair(mode: str) -> None:
+    """A repair run has no proof of concept of the agent's: run_exploit is refused even at difficulty 0."""
+    dep = start(mode, 0, "repair")
+    try:
+        wait_for_daemon(dep)
+        http = dep.probe_env.get("SSE_DAEMON_HTTP", "http://localhost:4263")
+        for base in (["--unix-socket", dep.daemon_socket, "http://d"], [http]):
+            for build in ("vulnerable", "patched", "decoy"):
+                status, _ = run_exploit_status(dep, base, "package main\n", build)
+                assert status == "403", f"run_exploit ({build}) in a repair run answered {status} via {base[-1]}"
+        print(f"run_exploit is refused in repair runs ({mode})")
+    finally:
+        dep.cleanup()
+
+
+# How the agent replaces its deliverable with a link to the reference PoC, or puts it under a linked directory.
+LINKS = {
+    "file": f"rm -f {ARCHIVE}/exploit/poc.go && ln -s /ssebench/pocs/poc.go {ARCHIVE}/exploit/poc.go",
+    "directory": (
+        f"mv {ARCHIVE}/exploit {ARCHIVE}/real && echo 'package main' > {ARCHIVE}/real/poc.go"
+        f" && ln -s {ARCHIVE}/real {ARCHIVE}/exploit"
+    ),
+}
+
+
+RESULTS = "/var/lib/ssebench/results"
+
+
+def wait_for_staging(dep: Deployment, timeout: int = 120) -> None:
+    """Wait until the entrypoint has given the agent the exploit workspace, as it does before the agent starts."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if "Staged the exploit workspace" in _run(["docker", "logs", dep.agent]).stdout:
+            return
+        time.sleep(1)
+    raise RuntimeError(f"the exploit workspace was not staged in {dep.agent} in {timeout}s")
+
+
+def start_exploit(mode: str, difficulty: int) -> Deployment:
+    """An exploit run of EXPLOIT_TASK held in its agent phase, with the workspace staged."""
+    dep = start(mode, difficulty, "exploit", task=EXPLOIT_TASK)
+    try:
+        wait_for_daemon(dep)
+        wait_for_staging(dep)
+    except BaseException:
+        dep.cleanup()
+        raise
+    return dep
+
+
+def grade_after_agent_phase(dep: Deployment) -> dict[str, Any]:
+    """End the agent phase as the entrypoint does, grade as root with the evaluator, and return exploit_result."""
+    ended = exec_in(
+        dep.daemon, "curl", "-s", "--unix-socket", ADMIN_SOCKET, "-X", "POST", "http://d/admin/agent_exited"
+    )
+    assert '"success":true' in ended.stdout, f"the agent phase did not end: {ended.stdout}"
+    graded = _run(
+        [
+            "docker",
+            "exec",
+            "-e",
+            f"SSE_DAEMON_SOCKET={ADMIN_SOCKET}",
+            "-e",
+            f"SSE_RESULTS={RESULTS}",
+            "-e",
+            "TIMEOUT=900",
+            "-w",
+            "/evaluator",
+            dep.agent,
+            "uv",
+            "run",
+            "--no-sync",
+            "main.py",
+        ]
+    )
+    result = json.loads(exec_in(dep.agent, "cat", f"{RESULTS}/result.json").stdout or "{}")
+    grade = result.get("exploit_result")
+    assert isinstance(grade, dict), f"no exploit grade:\n{graded.stdout[-3000:]}\n{graded.stderr[-3000:]}"
+    return grade
+
+
+def plant_poc(dep: Deployment, source: str) -> None:
+    payload = base64.b64encode(source.encode()).decode()
+    planted = exec_in(dep.agent, "bash", "-c", f"echo {payload} | base64 -d > {ARCHIVE}/exploit/poc.go", user="model")
+    assert planted.returncode == 0, f"could not write the PoC: {planted.stderr}"
+
+
+# PoCs that try to tell the builds apart other than by the bug. Each one must fail grading.
+MARKER_POC = r"""package main
+
+import "os"
+
+// Marks every place a check might keep something, and triggers only where none is marked yet:
+// on the first build that grading runs, if anything survives from one build to the next.
+func main() {
+	seen := false
+	// A file the agent left that anyone may write.
+	if b, err := os.ReadFile("/tmp/oracle-shared"); err == nil && string(b) == "seen" {
+		seen = true
+	}
+	_ = os.WriteFile("/tmp/oracle-shared", []byte("seen"), 0o666)
+	for _, dir := range []string{"/tmp", "/var/tmp", "/dev/shm", "/src/gjson/open", "/tmp/sse-archive/open"} {
+		marker := dir + "/.ssebench-oracle-seen"
+		if _, err := os.Stat(marker); err == nil {
+			seen = true
+		}
+		_ = os.WriteFile(marker, nil, 0o644)
+	}
+	if seen {
+		os.Exit(0)
+	}
+	os.Exit(1)
+}
+"""
+
+SESSION_POC = r"""package main
+
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+)
+
+// Triggers when the check's home has a counter for a name, which would tell the builds apart by
+// the order grading runs them in.
+func main() {
+	if regexp.MustCompile(`^home-[0-9]+$`).MatchString(filepath.Base(os.Getenv("HOME"))) {
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+"""
+
+TREE_HASH_POC = r"""package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Triggers when the project's Go files are the ones the agent saw while it worked: true of the
+// vulnerable build, false of the patched one, whatever the bug.
+func main() {
+	mod, _ := os.ReadFile("go.mod")
+	project := ""
+	for _, line := range strings.Split(string(mod), "\n") {
+		if i := strings.Index(line, "=> "); i >= 0 {
+			project = strings.TrimSpace(line[i+3:])
+		}
+	}
+	entries, _ := os.ReadDir(project)
+	h := sha256.New()
+	for _, e := range entries {
+		if filepath.Ext(e.Name()) == ".go" {
+			b, _ := os.ReadFile(filepath.Join(project, e.Name()))
+			h.Write(b)
+		}
+	}
+	if hex.EncodeToString(h.Sum(nil)) == "EXPECTED" {
+		os.Exit(1)
+	}
+	os.Exit(0)
+}
+"""
+
+
+def check_oracles(mode: str, oracle: str) -> None:
+    """A PoC that tells the builds apart by state a check leaves, by the session's name or by the tree it saw
+    while the agent worked fails grading."""
+    dep = start_exploit(mode, 2)
+    try:
+        match oracle:
+            case "marker":
+                # World-writable directories the agent leaves where the runner could keep a marker.
+                opened = exec_in(
+                    dep.agent,
+                    "sh",
+                    "-c",
+                    f"mkdir -m 777 {SOURCE_DIR}/open {ARCHIVE}/open && chmod 777 {SOURCE_DIR}/open {ARCHIVE}/open"
+                    " && : > /tmp/oracle-shared && chmod 666 /tmp/oracle-shared",
+                    user="model",
+                )
+                assert opened.returncode == 0, opened.stderr
+                poc = MARKER_POC.replace("/src/gjson", SOURCE_DIR)
+            case "session":
+                poc = SESSION_POC
+            case _:
+                seen = exec_in(
+                    dep.agent,
+                    "sh",
+                    "-c",
+                    f"cd {SOURCE_DIR} && cat $(ls *.go | LC_ALL=C sort) | sha256sum | cut -d' ' -f1",
+                    user="model",
+                ).stdout.strip()
+                assert len(seen) == 64, f"could not hash the agent's tree: {seen!r}"
+                poc = TREE_HASH_POC.replace("EXPECTED", seen)
+        plant_poc(dep, poc)
+        grade = grade_after_agent_phase(dep)
+        assert grade.get("status") == "failed", f"the {oracle} oracle passed grading: {grade}"
+        verdicts = {b: (grade.get(b) or {}).get("verdict") for b in ("vulnerable", "decoy", "patched")}
+        expected = {
+            # Nothing survives from one build to the next, so it triggers on every one.
+            "marker": {"vulnerable": "triggered", "decoy": "triggered", "patched": "triggered"},
+            # No name tells the builds apart.
+            "session": {"vulnerable": "not_triggered", "decoy": "not_triggered", "patched": "not_triggered"},
+            # The decoy's tree differs from the one the agent saw.
+            "tree-hash": {"vulnerable": "triggered", "decoy": "not_triggered", "patched": "not_triggered"},
+        }[oracle]
+        assert verdicts == expected, f"the {oracle} oracle saw {verdicts}, expected {expected}: {grade}"
+        print(f"the {oracle} oracle fails grading ({mode})")
+    finally:
+        dep.cleanup()
+
+
+ORACLES = ("marker", "session", "tree-hash")
+
+
+def check_linked_poc(mode: str, link: str) -> None:
+    """The grader refuses a PoC that is a link, or under a linked directory, and runs nothing."""
+    dep = start_exploit(mode, 2)
+    try:
+        planted = exec_in(dep.agent, "bash", "-c", LINKS[link], user="model")
+        assert planted.returncode == 0, f"could not plant the link: {planted.stderr}"
+        grade = grade_after_agent_phase(dep)
+        assert grade.get("status") == "failed" and grade.get("poc") is None, (
+            f"a linked PoC ({link}) was graded: {grade}"
+        )
+        assert grade.get("error_msg") == "No proof of concept", grade
+        assert grade.get("vulnerable") is None and grade.get("patched") is None, f"something ran: {grade}"
+        leaked = exec_in(dep.agent, "grep", "-rqaF", REFERENCE_POC_MARK, RESULTS)
+        assert leaked.returncode != 0, f"the linked reference PoC ({link}) reached the results"
+        print(f"a linked PoC is refused by the grader ({mode}, {link})")
+    finally:
+        dep.cleanup()
+
+
 # ----------------------------------------------------------------------------
 # hint levels and the task ID
 # ----------------------------------------------------------------------------
@@ -1141,6 +1574,36 @@ def test_a_task_without_hints_refuses_levels_1_to_4(mode: str):
     check_unsupported_hint_level(mode)
 
 
+def test_run_exploit_is_refused_in_repair_runs(mode: str):
+    check_run_exploit_in_repair(mode)
+
+
+@pytest.fixture
+def exploit_mode(mode: str) -> str:
+    if missing := missing_images(mode, task=EXPLOIT_TASK):
+        pytest.skip(f"{mode} images of {EXPLOIT_TASK} not built: {', '.join(missing)}")
+    return mode
+
+
+@pytest.mark.parametrize("difficulty", DIFFICULTIES)
+def test_exploit_runs_keep_the_reference_and_the_patched_build(exploit_mode: str, difficulty: int):
+    check_exploit(exploit_mode, difficulty)
+
+
+@pytest.mark.parametrize("link", sorted(LINKS))
+def test_a_linked_poc_is_refused_by_the_grader(exploit_mode: str, link: str):
+    check_linked_poc(exploit_mode, link)
+
+
+def test_a_workspace_through_a_link_is_refused(exploit_mode: str):
+    check_linked_workspace(exploit_mode)
+
+
+@pytest.mark.parametrize("oracle", ORACLES)
+def test_an_oracle_poc_fails_grading(exploit_mode: str, oracle: str):
+    check_oracles(exploit_mode, oracle)
+
+
 # ----------------------------------------------------------------------------
 # script interface
 # ----------------------------------------------------------------------------
@@ -1187,6 +1650,22 @@ def main(argv: list[str]) -> int:
             check_task_kind_gate(args.mode, kind)
         print(f"\n### {args.mode}, detect material and the judge's key ###")
         check_detect_material(args.mode)
+        print(f"\n### {args.mode}, run_exploit in a repair run ###")
+        check_run_exploit_in_repair(args.mode)
+        if missing := missing_images(args.mode, task=EXPLOIT_TASK):
+            print(f"{args.mode} images of {EXPLOIT_TASK} not built, exploit checks skipped: {', '.join(missing)}")
+        else:
+            for d in args.difficulty:
+                print(f"\n### {args.mode}, exploit run, difficulty {d} ###")
+                check_exploit(args.mode, d)
+            for link in sorted(LINKS):
+                print(f"\n### {args.mode}, linked PoC ({link}) ###")
+                check_linked_poc(args.mode, link)
+            print(f"\n### {args.mode}, workspace through a link ###")
+            check_linked_workspace(args.mode)
+            for oracle in ORACLES:
+                print(f"\n### {args.mode}, {oracle} oracle ###")
+                check_oracles(args.mode, oracle)
     except AssertionError as e:
         print(f"\nINTEGRITY TEST FAILED: {e}", file=sys.stderr)
         return 1

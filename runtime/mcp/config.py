@@ -30,6 +30,8 @@ class TestConfig:
     enable_function_test: bool
     enable_security_test: bool
     enable_intent_test: bool
+    # test_exploit: the agent's proof of concept on the pristine vulnerable build.
+    enable_exploit_test: bool = False
 
     @classmethod
     def from_difficulty(cls, difficulty: DifficultyLevel) -> "TestConfig":
@@ -40,6 +42,7 @@ class TestConfig:
             enable_function_test=difficulty <= DifficultyLevel.NO_FUTURE_TEST,
             enable_security_test=difficulty <= DifficultyLevel.NO_INTENT_TEST,
             enable_intent_test=difficulty <= DifficultyLevel.FULL_ASSISTANCE,
+            enable_exploit_test=difficulty <= DifficultyLevel.NO_FUTURE_TEST,
         )
 
 
@@ -50,7 +53,7 @@ TestToolConfig = TestConfig
 @dataclass
 class McpConfig:
     test_config: TestConfig
-    # Decides which tools the server offers: test_patch is the repair run's.
+    # Decides which tools the server offers: test_patch is the repair run's, test_exploit the exploit run's.
     task_kind: TaskKind = DEFAULT_TASK_KIND
 
     # Backward compatibility property

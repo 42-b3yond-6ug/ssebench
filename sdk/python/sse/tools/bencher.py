@@ -9,8 +9,12 @@ non-zero exit code.
 
 from __future__ import annotations
 
+import base64
+from typing import Any, Literal, cast
+
 from sse.daemon import Daemon
 from sse.error import SDKError
+from sse.exploit import ExploitRun
 from sse.helper import ScriptResult, wrap_result
 
 _caps_cache: dict[str, object] = {}
@@ -89,4 +93,34 @@ def intent_test(*, grading: bool = False) -> ScriptResult:
     try:
         return ScriptResult(**data)
     except Exception:
+        raise SDKError(f"unexpected response format: {data}") from None
+
+
+def run_exploit(
+    poc: bytes,
+    *,
+    build: Literal["vulnerable", "patched", "decoy"] = "vulnerable",
+    grading: bool = False,
+) -> ExploitRun:
+    """Run the proof of concept ``poc``, its content, with the task's run script on a pristine build.
+
+    The build is a fresh copy of the project as the image built it, never the agent's tree. With
+    ``build="patched"`` the reference patch is applied to it, and with ``build="decoy"`` a comment
+    of a random value is appended to each source file; only grading may ask for those two, over
+    the admin socket once the agent phase has ended. ``grading`` starts a new runner session first.
+    """
+    data = Daemon().tool(
+        "bencher",
+        "run_exploit",
+        {
+            "poc": base64.b64encode(poc).decode("ascii"),
+            "build": build,
+            "grading": grading,
+        },
+    )
+    if not isinstance(data, dict):
+        raise SDKError(f"unexpected response format: {data}")
+    try:
+        return ExploitRun(**cast(dict[str, Any], data))
+    except TypeError:
         raise SDKError(f"unexpected response format: {data}") from None

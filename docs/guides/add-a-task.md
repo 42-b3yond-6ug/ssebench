@@ -449,7 +449,23 @@ location whose `code` differs from the tree.
 | `detect` | the finding made from the reference is valid; with `--judge-model`, `passed` | `failed`: no finding, and no judge call |
 
 The malformed-PoC probe checks the exit-code contract: a file that is not a
-valid program must give an `error` verdict, never `triggered`.
+valid program must give an `error` verdict, never `triggered`. It is a third
+`exploit` run, in which the `reference` agent submits such a file instead of
+the task's PoC (`SSEBENCH_REFERENCE_POC`), and it must give `error` on both
+builds. The summary has a table of the three runs:
+
+```text
+| Task | Ref vulnerable | Ref patched | Dummy | Malformed vulnerable | Malformed patched |
+|---|---|---|---|---|---|
+| gjson-196-exploit | ok | ok | ok | ok | ok |
+```
+
+A worked example is the fixture `tests/datasets/exploit-example`, a copy of
+`gjson-196-bf4efcb` whose `run.sh` builds the PoC first:
+
+```sh
+uv run ssebench dataset verify --dir tests/datasets/exploit-example
+```
 
 ## Record the upstream project
 

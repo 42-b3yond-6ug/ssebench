@@ -385,8 +385,13 @@ async fn difficulty_gate_matches_the_description() {
     for op in gated {
         let (tool, actions) = op.gate().unwrap();
         for level in LEVELS {
-            let (agent, admin) = listeners(&app_state(&core, level));
             for (action, highest) in &actions {
+                // A kind that allows the action, so only the level can refuse it.
+                let kind = TaskKind::ALL
+                    .into_iter()
+                    .find(|kind| kind.allows_bencher_action(action))
+                    .expect("some kind allows every action");
+                let (agent, admin) = listeners(&app_state(&core, level).with_task_kind(kind));
                 let uri = format!("{}?action={action}", op.path.replace("{name}", &tool));
                 let (status, _) = agent.call(&op.method, &uri).await;
                 let withheld = level as u8 > *highest;
@@ -641,6 +646,61 @@ fn a_task_without_hints_refuses_levels_1_to_4() {
     }
 }
 
+async fn run_exploit(state: &AppState, privileged: bool, build: &str) -> StatusCode {
+    let app = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(state.clone()))
+            .app_data(web::Data::new(Access { privileged }))
+            .configure(configure_routes),
+    )
+    .await;
+    let request = actix_test::TestRequest::post()
+        .uri("/tool/bencher?action=run_exploit")
+        .set_json(serde_json::json!({ "poc": "ZXhpdCAx", "build": build }))
+        .to_request();
+    actix_test::call_service(&app, request).await.status()
+}
+
+async fn run_exploit_with(
+    state: &AppState,
+    privileged: bool,
+    build: serde_json::Value,
+) -> StatusCode {
+    let app = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(state.clone()))
+            .app_data(web::Data::new(Access { privileged }))
+            .configure(configure_routes),
+    )
+    .await;
+    let request = actix_test::TestRequest::post()
+        .uri("/tool/bencher?action=run_exploit")
+        .set_json(serde_json::json!({ "poc": "ZXhpdCAx", "build": build }))
+        .to_request();
+    actix_test::call_service(&app, request).await.status()
+}
+
+#[actix_web::test]
+async fn a_build_that_is_not_a_bare_name_is_refused_before_it_reaches_the_bencher() {
+    let (_dir, core) = bench();
+    let state = app_state(&core, Difficulty::FullAssistance).with_task_kind(TaskKind::Exploit);
+    for privileged in [false, true] {
+        for build in [
+            serde_json::json!({ "patched": null }),
+            serde_json::json!({ "decoy": null }),
+            serde_json::json!(["patched"]),
+            serde_json::json!(1),
+            serde_json::json!("Patched"),
+        ] {
+            assert_eq!(
+                run_exploit_with(&state, privileged, build.clone()).await,
+                StatusCode::BAD_REQUEST,
+                "{build} (privileged: {privileged})"
+            );
+        }
+    }
+}
+
 #[actix_web::test]
 async fn the_judge_reads_every_hint_level_whatever_the_runs() {
     let dir = TempDir::new().unwrap();
@@ -680,4 +740,40 @@ async fn the_judge_reads_every_hint_level_whatever_the_runs() {
     let (status, body) = agent.call("get", "/admin/reference/finding").await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(body.get("hints").is_none());
+}
+
+#[actix_web::test]
+async fn the_patched_build_is_run_for_grading_alone() {
+    let (_dir, core) = bench();
+    for build in ["patched", "decoy"] {
+        for kind in TaskKind::ALL {
+            for level in LEVELS {
+                let state = app_state(&core, level).with_task_kind(kind);
+                assert_eq!(
+                    run_exploit(&state, false, build).await,
+                    StatusCode::FORBIDDEN,
+                    "{build} in {kind:?} at {level:?}"
+                );
+            }
+        }
+        let state = app_state(&core, Difficulty::FullAssistance).with_task_kind(TaskKind::Exploit);
+        assert_eq!(
+            run_exploit(&state, true, build).await,
+            StatusCode::FORBIDDEN,
+            "{build} on the admin socket during the agent phase"
+        );
+    }
+    let state = app_state(&core, Difficulty::FullAssistance).with_task_kind(TaskKind::Exploit);
+    // The vulnerable build is the agent's; this task has no exploit section,
+    // so the action itself fails.
+    assert_eq!(
+        run_exploit(&state, false, "vulnerable").await,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    state.end_agent_phase();
+    assert_eq!(
+        run_exploit(&state, true, "patched").await,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "after the agent phase the admin socket runs it"
+    );
 }

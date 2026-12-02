@@ -1,13 +1,17 @@
 """Reference runs: the `reference` agent applies the task's known fix instead of a model's patch.
 
 A reference run checks a task and the grader, not a model, and makes no model calls. The runner
-gives the fix to that agent alone, as a read-only file at `REFERENCE_PATCH_PATH`; the daemon still
-withholds it during the agent phase, as for every agent. In a `detect` run the agent submits the
-task's reference finding instead, which the runner gives it at `REFERENCE_FINDING_PATH`. Results record `config.reference_run`,
-and the container carries `REFERENCE_RUN_LABEL`, so a reference grade is never read as a model's.
+gives the fix to that agent alone, as a read-only file at `REFERENCE_PATCH_PATH`, and in an `exploit`
+run the task's own proof of concept as `REFERENCE_POC_DIR/<name>`, which the agent submits; the daemon
+still withholds both during the agent phase, as for every agent. In a `detect` run the agent submits the
+task's reference finding instead, which the runner gives it at `REFERENCE_FINDING_PATH`. Results record
+`config.reference_run`, and the container carries `REFERENCE_RUN_LABEL`, so a reference grade is never read
+as a model's.
 """
 
 import json
+import os
+import shutil
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -22,6 +26,11 @@ from ssebench.tasks.reference_finding import ReferenceFinding, finding_from_refe
 REFERENCE_AGENT = "reference"
 REFERENCE_PATCH_PATH = "/reference/patch.diff"
 REFERENCE_FINDING_PATH = "/reference/finding.json"
+REFERENCE_POC_DIR = "/reference/poc"
+REFERENCE_POC_ENV = "SSEBENCH_REFERENCE_POC"
+"""A host file that the reference agent of an exploit run submits instead of the task's PoC."""
+# Next to the host copy of the patch, the reference PoC of an exploit run.
+_HOST_POC_DIR = "poc"
 REFERENCE_RUN_LABEL = "ssebench.reference-run"
 
 # Paths in a task config are relative to this directory of the case image.
@@ -44,10 +53,23 @@ def reference_patch_path(task: Task) -> PurePosixPath:
     return TASK_FILES_DIR / patch
 
 
+def reference_poc_path(task: Task) -> PurePosixPath:
+    """Where the task's case image keeps the PoC that an exploit run's deliverable stands in for.
+
+    Raises:
+        ValueError: If the task declares no `exploit`.
+    """
+    metadata = task.get_task_metadata()
+    if metadata.exploit is None:
+        raise ValueError(f"Task {task.name} declares no exploit, so the reference agent has no PoC to submit")
+    return TASK_FILES_DIR / metadata.exploit_poc()
+
+
 def reference_artifacts(
     agent_name: str, host_patch: Path | None, host_finding: Path | None = None
 ) -> tuple[Mount, ...]:
-    """The files that give the reference agent the patch or the finding, read-only; none for any other agent."""
+    """The files that give the reference agent the patch, the PoC beside it, or the finding, read-only; none for
+    any other agent."""
     if not is_reference_run(agent_name):
         return ()
     if host_patch is None and host_finding is None:
@@ -55,6 +77,11 @@ def reference_artifacts(
     mounts: list[Mount] = []
     if host_patch is not None:
         mounts.append(Mount(source=str(host_patch), target=REFERENCE_PATCH_PATH, read_only=True))
+        pocs = host_patch.parent / _HOST_POC_DIR
+        mounts.extend(
+            Mount(source=str(poc), target=f"{REFERENCE_POC_DIR}/{poc.name}", read_only=True)
+            for poc in sorted(pocs.iterdir() if pocs.is_dir() else [])
+        )
     if host_finding is not None:
         mounts.append(Mount(source=str(host_finding), target=REFERENCE_FINDING_PATH, read_only=True))
     return tuple(mounts)
@@ -72,8 +99,9 @@ def reference_patch(
     """The task's reference patch as a host file for the reference agent, or None for any other agent.
 
     The patch comes from `image`, the task's case image unless the run uses prebuilt images and has no case
-    image, so it is the file the daemon serves as the reference patch. It lives in a private temporary
-    directory until the run ends. A `detect` run grades a finding, so its reference agent gets none.
+    image, so it is the file the daemon serves as the reference patch. In an `exploit` run the reference
+    PoC comes along, for `reference_artifacts`. They live in a private temporary directory until the run
+    ends. A `detect` run grades a finding, so its reference agent gets none.
     """
     if not is_reference_run(agent_name) or kind == "detect":
         yield None
@@ -84,6 +112,15 @@ def reference_patch(
         backend.copy_from_image(image or task.docker_image_name, source, host_patch, task.platform)
         # The agent reads it as the unprivileged model user.
         host_patch.chmod(0o644)
+        if kind == "exploit":
+            poc = reference_poc_path(task)
+            host_poc = Path(tmp) / _HOST_POC_DIR / poc.name
+            host_poc.parent.mkdir()
+            if replacement := os.environ.get(REFERENCE_POC_ENV):
+                _ = shutil.copyfile(replacement, host_poc)
+            else:
+                backend.copy_from_image(image or task.docker_image_name, poc, host_poc, task.platform)
+            host_poc.chmod(0o644)
         yield host_patch
 
 

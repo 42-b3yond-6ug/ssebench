@@ -110,7 +110,11 @@ paths:
         fails is a 200 with a non-zero `code`. The agent-facing listeners serve
         tools during the agent phase only, and never with `grading: true`; the
         task kind and the difficulty level withhold some `bencher` actions from
-        them.
+        them. `run_exploit` runs a proof of concept sent as content with the
+        task's run script on a pristine build: the vulnerable project, or for
+        grading only the project with the reference patch applied or the
+        decoy, which the agent-facing listeners always refuse and the admin
+        socket refuses until the agent phase has ended.
       operationId: tool
       x-access: agent-phase
       x-difficulty-gate:
@@ -120,10 +124,11 @@ paths:
           function_test: 2
           run_poc: 1
           intent_test: 0
+          run_exploit: 2
       x-task-kind-gate:
         tool: bencher
         withheld:
-          repair: []
+          repair: [run_exploit]
           exploit: [run_poc, intent_test]
           detect: [run_poc, intent_test]
       parameters:
@@ -138,8 +143,8 @@ paths:
           in: query
           required: true
           description: >-
-            The action: `build`, `run_poc`, `function_test` or `intent_test` for
-            `bencher`. `bash` has one action and ignores the value; the SDK sends
+            The action: `build`, `run_poc`, `function_test`, `intent_test` or
+            `run_exploit` for `bencher`. `bash` has one action and ignores the value; the SDK sends
             `execute`.
           schema:
             type: string
@@ -153,21 +158,30 @@ paths:
               oneOf:
                 - $ref: "#/components/schemas/GradingArgument"
                 - $ref: "#/components/schemas/PocArgument"
+                - $ref: "#/components/schemas/ExploitArgument"
                 - $ref: "#/components/schemas/BashArgument"
       responses:
         "200":
-          description: The action ran; its script's exit code and output.
+          description: >-
+            The action ran: its script's exit code and output, or for
+            `run_exploit` the build and the verdict.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ScriptResult"
+                oneOf:
+                  - $ref: "#/components/schemas/ScriptResult"
+                  - $ref: "#/components/schemas/ExploitRun"
         "400":
-          description: The `action` parameter is missing, or the body is not JSON.
+          description: >-
+            The `action` parameter is missing, the body is not JSON, or the
+            `build` of `run_exploit` is not one of its names as a string.
         "403":
           description: >-
-            On an agent-facing listener: a `bencher` action that the difficulty
-            level withholds, an argument with `grading: true`, or any tool after
-            the agent phase.
+            On an agent-facing listener: a `bencher` action that the task kind
+            or the difficulty level withholds, an argument with `grading: true`,
+            `run_exploit` on the patched build or the decoy, or any tool after
+            the agent phase. On the admin socket: `run_exploit` on those builds
+            before the agent phase has ended.
           content:
             application/json:
               schema:
@@ -175,7 +189,9 @@ paths:
         "500":
           description: >-
             An unknown tool or action, an invalid argument, a script the task does
-            not have, or hidden tests that do not apply (`git apply failed`).
+            not have, hidden tests that do not apply (`git apply failed`), or for
+            `run_exploit` a task without `exploit` or a proof of concept that is
+            empty or larger than 1 MiB.
           content:
             application/json:
               schema:
@@ -325,8 +341,12 @@ paths:
       description: >-
         The entrypoint calls it once the agent process has exited. From then on
         the agent-facing listeners refuse tools, and every process of the agent's
-        user in the daemon's container is killed. Calling it again has no other
-        effect.
+        user in the daemon's container is killed. Then, once no tool call runs,
+        the agent's archive, the source tree and the agent's home are closed to
+        the task runner, and what the agent left in the shared temporary
+        directories and its IPC objects are removed; only after that does
+        grading get the builds that only it may run. Calling it again does the
+        same.
       operationId: agentExited
       x-access: admin
       responses:
@@ -343,7 +363,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "500":
-          description: A process of the agent's user could not be killed.
+          description: A process of the agent's user could not be killed, or the agent's directories could not be closed; the builds that only grading may run stay refused.
           content:
             application/json:
               schema:
@@ -562,6 +582,43 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /admin/exploit/workspace:
+    get:
+      tags: [tools]
+      summary: The agent's copy of the exploit workspace.
+      description: >-
+        The task's `exploit.workspace` without the reference PoCs, the other
+        hidden files and the reports, and the deliverable's file name. The
+        entrypoint writes it to `$SSE_ARCHIVE/exploit/` before the agent starts.
+      operationId: exploitWorkspace
+      x-access: admin
+      responses:
+        "200":
+          description: The workspace; `files` is empty when the task has none.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExploitWorkspace"
+        "403":
+          description: The request came from an agent-facing listener.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: >-
+            The run has no proof of concept: a `repair` run, or a task that does
+            not declare `exploit`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The workspace could not be read.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 components:
   schemas:
     Version:
@@ -647,6 +704,8 @@ components:
           description: >-
             `repair.interface`: API the hidden tests use that the vulnerable
             tree lacks. Null outside `repair` runs and for a task without one.
+        exploit:
+          $ref: "#/components/schemas/PublicExploit"
     InterfaceItem:
       type: object
       required: [package, name, signature, meaning]
@@ -663,6 +722,22 @@ components:
         meaning:
           type: string
           description: What it is for, in one line.
+    PublicExploit:
+      type: object
+      description: >-
+        How the agent's proof of concept is run. Present in `exploit` runs, and
+        in `detect` runs of a task that declares `exploit`.
+      required: [poc, interface, timeout]
+      properties:
+        poc:
+          type: string
+          description: The deliverable's file name; the agent writes `$SSE_ARCHIVE/exploit/<poc>`.
+        interface:
+          type: string
+          description: The task's `exploit.interface`, which says how `run.sh` runs the file.
+        timeout:
+          type: integer
+          description: Seconds that one run of `run.sh` may take (`exploit.timeout`).
     TaskDescription:
       type: object
       required: [issue, crash_report, bug_description]
@@ -722,6 +797,86 @@ components:
           description: >-
             Position of the proof of concept in the task config's `files.poc`,
             from 0 to `poc_count` - 1 of `GET /capabilities`.
+    ExploitArgument:
+      type: object
+      description: The argument of `run_exploit`.
+      required: [poc]
+      additionalProperties: false
+      properties:
+        poc:
+          type: string
+          description: The proof of concept's content, base64-encoded; at most 1 MiB once decoded.
+        build:
+          type: string
+          enum: [vulnerable, patched, decoy]
+          default: vulnerable
+          description: >-
+            The pristine build to run it on: a copy of `$SSE_REPO_PATH`; with
+            `patched` the reference patch applied to it; with `decoy` a comment
+            of a random value appended to each of its source files. `patched`
+            and `decoy` need `grading: true`.
+        grading:
+          type: boolean
+          default: false
+          description: Start a new runner session first, so nothing an earlier check left behind takes part.
+    ExploitRun:
+      type: object
+      required: [build, build_success, verdict, exit_code, stdout, stderr]
+      properties:
+        build:
+          type: string
+          enum: [vulnerable, patched, decoy]
+          description: The build the proof of concept ran on.
+        build_success:
+          type: boolean
+          description: Whether the pristine build succeeded; the proof of concept runs only if it did.
+        verdict:
+          type: [string, "null"]
+          enum: [triggered, not_triggered, error, timeout, null]
+          description: >-
+            By the exit status of `run.sh`: 1 `triggered`, 0 `not_triggered`,
+            any other `error`, and `timeout` when it was killed at
+            `exploit.timeout`; `null` when it did not run.
+        exit_code:
+          type: [integer, "null"]
+          description: The exit status of `run.sh`; `null` when it did not run or timed out.
+        stdout:
+          type: string
+          description: Standard output of `run.sh`, or of the build when it failed.
+        stderr:
+          type: string
+          description: Standard error of `run.sh`, or of the build when it failed.
+    ExploitWorkspace:
+      type: object
+      required: [poc, files]
+      properties:
+        poc:
+          type: string
+          description: The deliverable's file name.
+        files:
+          type: array
+          description: The workspace's entries, each directory before what it holds.
+          items:
+            $ref: "#/components/schemas/WorkspaceEntry"
+    WorkspaceEntry:
+      type: object
+      required: [type, path]
+      properties:
+        type:
+          type: string
+          enum: [dir, file, link]
+        path:
+          type: string
+          description: Path relative to the workspace.
+        mode:
+          type: integer
+          description: Permission bits of a directory or file.
+        content:
+          type: string
+          description: A file's content, base64-encoded.
+        target:
+          type: string
+          description: A link's target.
     BashArgument:
       type: object
       description: The argument of `bash`.
@@ -799,9 +954,17 @@ components:
       properties:
         available:
           type: boolean
-          description: Whether the evaluator has written the grade.
+          description: >-
+            Whether the evaluator has written the grade. Exactly one grade
+            object comes with it, the one of the run's kind.
         patch_result:
           $ref: "#/components/schemas/PatchResult"
+        exploit_result:
+          type: object
+          description: The grade of an `exploit` run, as `result.json` holds it.
+        detect_result:
+          type: object
+          description: The grade of a `detect` run, as `result.json` holds it.
         runtime_result:
           $ref: "#/components/schemas/RuntimeResult"
     PatchResult:

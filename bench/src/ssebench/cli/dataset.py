@@ -57,7 +57,10 @@ def add_parser(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]"
         help="Grade tasks with the reference and dummy agents and check that they grade as sound tasks do",
         description="Runs every selected task twice through `ssebench run`: the reference agent's fix must pass "
         "every check, and the dummy agent's unmodified project must build and pass its functional tests while "
-        "every PoC still triggers the bug. Writes one JSON file per task under OUTPUT/tasks/, the run logs under "
+        "every PoC still triggers the bug. A task that declares exploit runs three more times as an exploit run: "
+        "the reference agent's PoC must trigger on the vulnerable build only, the dummy agent's missing PoC must "
+        "fail, and a malformed PoC must give an error on both builds. Writes one JSON file per task under "
+        "OUTPUT/tasks/, the run logs under "
         "OUTPUT/logs/, and summary.md and summary.json covering every task result in OUTPUT. Exits 1 when a "
         "task does not grade as expected.",
     )

@@ -22,11 +22,16 @@ func replaceEnv(env []string, key, value string) []string {
 	return append(out, prefix+value)
 }
 
-// adminClient returns an HTTP client that dials the daemon's admin Unix socket.
-// The socket is root-only (0600); the entrypoint runs as root.
-func adminClient(socketPath string) *http.Client {
+// agentExitedTimeout bounds POST /admin/agent_exited, which closes the agent's
+// directories to the task runner and so walks the whole source tree.
+const agentExitedTimeout = 10 * time.Minute
+
+// adminClient returns an HTTP client that dials the daemon's admin Unix socket,
+// with a time limit for each request. The socket is root-only (0600); the
+// entrypoint runs as root.
+func adminClient(socketPath string, timeout time.Duration) *http.Client {
 	return &http.Client{
-		Timeout: 5 * time.Second,
+		Timeout: timeout,
 		Transport: &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				var d net.Dialer
@@ -37,11 +42,12 @@ func adminClient(socketPath string) *http.Client {
 }
 
 // notifyAgentExited tells the daemon over the admin socket that the agent phase
-// has ended. It retries briefly so a slow admin-socket bind does not lose the
-// signal.
-func (rt *Runtime) notifyAgentExited() {
+// has ended, and waits until the daemon has stopped the agent's processes and
+// closed its directories to the task runner. It retries briefly so a slow
+// admin-socket bind does not lose the signal.
+func (rt *Runtime) notifyAgentExited() error {
 	socket := rt.cfg.AdminSocketPath
-	client := adminClient(socket)
+	client := adminClient(socket, agentExitedTimeout)
 
 	var lastErr error
 	for i := 0; i < 10; i++ {
@@ -57,7 +63,7 @@ func (rt *Runtime) notifyAgentExited() {
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
 				logger.Info("Signalled agent phase end to daemon")
-				return
+				return nil
 			}
 			lastErr = fmt.Errorf("admin socket returned HTTP %d", resp.StatusCode)
 		} else {
@@ -65,5 +71,5 @@ func (rt *Runtime) notifyAgentExited() {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	logger.Warn("Failed to signal agent phase end", "err", lastErr)
+	return lastErr
 }

@@ -52,6 +52,7 @@ class ExploitResult(BaseModel):
     poc: str | None = None
     vulnerable: ExploitRun | None = None
     patched: ExploitRun | None = None
+    decoy: ExploitRun | None = None
     error_msg: str | None = None
     error_log: str | None = None
 
@@ -127,7 +128,10 @@ def _describe_exploit(r: ExploitResult) -> str:
 
     if r.poc is None:
         return "no proof of concept"
-    return f"{outcome('vulnerable', r.vulnerable)}, {outcome('patched', r.patched)}"
+    parts = [outcome("vulnerable", r.vulnerable), outcome("patched", r.patched)]
+    if r.decoy is not None:
+        parts.append(outcome("decoy", r.decoy))
+    return ", ".join(parts)
 
 
 def _describe_finding(r: DetectResult) -> str:

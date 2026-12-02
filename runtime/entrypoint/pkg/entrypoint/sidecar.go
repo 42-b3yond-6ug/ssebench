@@ -21,6 +21,7 @@ func (sidecar) Run(rt *Runtime) int {
 	if err := rt.WaitForDaemon(); err != nil {
 		return 1
 	}
+	rt.StageExploitWorkspace()
 	if err := rt.StartMCPServer(); err != nil {
 		return 1
 	}
