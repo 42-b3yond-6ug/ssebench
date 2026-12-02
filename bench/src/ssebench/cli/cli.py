@@ -11,7 +11,7 @@ from typing import Literal
 from sse.verdict import DEFAULT_TASK_KIND, TASK_KINDS, TaskKind
 
 from ssebench import arch, doctor, paths, settings, stack
-from ssebench.agents import Agent
+from ssebench.agents import Agent, parse_agent_env
 from ssebench.backends import Egress
 from ssebench.errors import UserError
 from ssebench.extensions import (
@@ -87,6 +87,13 @@ class RunArgs(argparse.Namespace):
 def run_id_arg(value: str) -> str:
     try:
         return check_run_id(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from e
+
+
+def agent_env_arg(value: str) -> tuple[str, str]:
+    try:
+        return parse_agent_env(value)
     except ValueError as e:
         raise argparse.ArgumentTypeError(str(e)) from e
 
@@ -198,7 +205,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     # Reject an unknown or broken agent, an unknown model and a missing provider key before the
     # proxy starts or anything is built.
     # A sidecar agent image is built on the task-independent runtime image, so every task shares it.
-    agent = Agent(args.agent, task_name=task.name if args.mode == "sandbox" else "sidecar", platform=task.platform)
+    agent = Agent(
+        args.agent,
+        task_name=task.name if args.mode == "sandbox" else "sidecar",
+        platform=task.platform,
+        env=dict(getattr(args, "agent_env", None) or []),
+    )
     if args.model is not None and not reference_run:
         require_defined(args.model)
         if args.agent not in KEYLESS_AGENTS and proxy is None:
@@ -463,6 +475,16 @@ def build_parser(commands: Sequence[Command] = ()) -> tuple[argparse.ArgumentPar
     )
     run_parser.add_argument("--timeout", type=int, default=3600, metavar="SECONDS", help="How long the agent may run")
     run_parser.add_argument(
+        "--agent-env",
+        action="append",
+        type=agent_env_arg,
+        default=[],
+        metavar="NAME=VALUE",
+        help="Give the agent an environment variable (repeatable), for a setting that the agent reads, such as "
+        "PI_MAX_CALLS of the pi agent. It cannot replace a variable that the run sets: SSE_*, TIMEOUT, HOME, PATH, "
+        "USER and LOGNAME. The run's summary records it in config.agent_env",
+    )
+    run_parser.add_argument(
         "--difficulty",
         type=int,
         choices=range(5),
@@ -595,8 +617,9 @@ def build_parser(commands: Sequence[Command] = ()) -> tuple[argparse.ArgumentPar
     doctor_parser.add_argument(
         "--verify-keys",
         action="store_true",
-        help="Also send each provider key in .env to its provider's model-list endpoint, which is not billed, "
-        "to see whether the provider accepts it; needs internet access",
+        help="Also send each provider key in .env to an endpoint of its provider that is not billed (the model "
+        "list, or the key's information at OpenRouter), to see whether the provider accepts it; needs internet "
+        "access",
     )
 
     extensions: dict[str, Command] = {}

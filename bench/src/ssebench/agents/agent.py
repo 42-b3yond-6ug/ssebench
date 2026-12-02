@@ -1,5 +1,7 @@
 import difflib
+import re
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from typing import ClassVar, final, override
 
@@ -59,6 +61,25 @@ def get_agent_path(name: str) -> Path:
     return agents_dir / name
 
 
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# Variables the run or the entrypoint sets for the agent, which --agent-env must not replace.
+RUN_ENV = frozenset({"TIMEOUT", "HOME", "PATH", "USER", "LOGNAME"})
+
+
+def parse_agent_env(value: str) -> tuple[str, str]:
+    """`NAME=VALUE`, as `ssebench run --agent-env` takes it.
+
+    Raises:
+        ValueError: Not `NAME=VALUE`, or a NAME that the run sets itself.
+    """
+    name, sep, setting = value.partition("=")
+    if not sep or not ENV_NAME.fullmatch(name):
+        raise ValueError(f"{value!r} is not NAME=VALUE with a variable name")
+    if name.startswith("SSE_") or name in RUN_ENV:
+        raise ValueError(f"{name} is set by the run and cannot be given to the agent")
+    return name, setting
+
+
 def load_agent_config(config_path: Path) -> AgentConfig:
     """Read and validate an `agent.yaml`.
 
@@ -90,9 +111,16 @@ class Agent(DockerLayerMixin):
     """An agent's image, built on the image of the layer below it.
 
     `platform` (`linux/<arch>`) must be the platform of that image; None builds for the Docker host's own.
+    `env` holds the agent's own settings, from `ssebench run --agent-env`, added to the run's environment.
     """
 
-    def __init__(self, name: str, task_name: str | None = None, platform: str | None = None):
+    def __init__(
+        self,
+        name: str,
+        task_name: str | None = None,
+        platform: str | None = None,
+        env: Mapping[str, str] | None = None,
+    ):
         agent_path = get_agent_path(name)
         agent_config = load_agent_config(agent_path / "agent.yaml")
 
@@ -101,6 +129,7 @@ class Agent(DockerLayerMixin):
         self.agent_config = agent_config
         self.task_name = task_name or "any"
         self.platform = platform
+        self.env = dict(env or {})
 
     @override
     def describe(self) -> str:
