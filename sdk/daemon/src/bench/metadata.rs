@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::bail;
 
 use serde::{Deserialize, Serialize};
+use serde_yaml::Value;
 
 /// What a run asks the agent to do with the task's vulnerability, read once
 /// from `SSE_TASK_KIND` at startup; a task lists the kinds it supports.
@@ -217,9 +218,8 @@ impl Metadata {
             bail!("kinds: detect needs detect.reference");
         }
         for poc in &self.files.poc {
-            let poc = poc.to_string_lossy();
-            if poc != poc.trim() {
-                bail!("files.poc: {poc:?} has leading or trailing whitespace");
+            if let Some(error) = plain_path_error(poc) {
+                bail!("files.poc: {:?} {error}", poc.display().to_string());
             }
         }
         for (name, path) in self.task_kind_paths() {
@@ -287,25 +287,76 @@ impl Metadata {
     }
 }
 
+/// Why a path is not a plain relative path: non-empty segments of letters,
+/// digits and `. _ @ + -`. `PLAIN_PATH` in
+/// bench/src/ssebench/tasks/metadata.py is the same set.
+fn plain_path_error(path: &Path) -> Option<&'static str> {
+    const NOT_PLAIN: &str = "must be a relative path of letters, digits and . _ @ + -";
+    let Some(path) = path.to_str() else {
+        return Some(NOT_PLAIN);
+    };
+    if path.is_empty() {
+        return Some("must not be empty");
+    }
+    let plain = path.split('/').all(|segment| {
+        !segment.is_empty()
+            && segment
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._@+-".contains(&b))
+    });
+    (!plain).then_some(NOT_PLAIN)
+}
+
 /// Why a task-kind path is not in the one form both config readers accept.
 ///
-/// The path is used as written: relative, without surrounding whitespace, and
-/// without empty, `.` or `..` segments, so the CLI and the daemon compare and
-/// open the same spelling. `canonical_path_error` in
-/// bench/src/ssebench/tasks/metadata.py applies the same rule.
+/// The path is used as written: a plain path without `.` or `..` segments,
+/// so the CLI and the daemon compare and open the same spelling.
+/// `canonical_path_error` in bench/src/ssebench/tasks/metadata.py applies the
+/// same rule.
 fn canonical_path_error(path: &Path) -> Option<&'static str> {
-    let path = path.to_string_lossy();
-    if path != path.trim() {
-        Some("has leading or trailing whitespace")
-    } else if path.is_empty() {
-        Some("must not be empty")
-    } else if path.starts_with('/') {
-        Some("must be relative to the task directory")
-    } else if path.split('/').any(|s| matches!(s, "" | "." | "..")) {
-        Some("must not have empty, . or .. segments")
-    } else {
-        None
+    plain_path_error(path).or_else(|| {
+        path.to_str()
+            .is_some_and(|p| p.split('/').any(|s| matches!(s, "." | "..")))
+            .then_some("must not have . or .. segments")
+    })
+}
+
+/// The task-kind paths and the `files.poc` entries of a config, as YAML,
+/// must be plain strings, not numbers, booleans or tagged values.
+pub fn check_plain_strings(yaml_content: &str) -> anyhow::Result<()> {
+    // serde_yaml drops the core `!!binary` tag, in any spelling, before a
+    // value reaches us, so the text is refused instead; `UNREADABLE_YAML` in
+    // bench/src/ssebench/tasks/metadata.py refuses the same.
+    if yaml_content.contains("!!binary")
+        || yaml_content.contains("!<")
+        || yaml_content.lines().any(|line| line.starts_with("%TAG"))
+    {
+        bail!("a task config must not use the !!binary tag, verbatim tags or %TAG directives");
     }
+    let doc: Value = serde_yaml::from_str(yaml_content)?;
+    let at = |keys: &[&str]| keys.iter().try_fold(&doc, |value, key| value.get(*key));
+    let mut values: Vec<(String, &Value)> = Vec::new();
+    for keys in [
+        ["files", "upstream_test"],
+        ["repair", "interface"],
+        ["exploit", "poc"],
+        ["exploit", "workspace"],
+        ["exploit", "interface"],
+        ["detect", "reference"],
+    ] {
+        if let Some(value) = at(&keys) {
+            values.push((keys.join("."), value));
+        }
+    }
+    if let Some(Value::Sequence(pocs)) = at(&["files", "poc"]) {
+        values.extend(pocs.iter().map(|p| ("files.poc".to_string(), p)));
+    }
+    for (name, value) in values {
+        if !matches!(value, Value::String(_) | Value::Null) {
+            bail!("{name}: must be a plain string");
+        }
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -331,7 +382,7 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    use super::load_metadata;
+    use super::{check_plain_strings, load_metadata};
 
     const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/task-config");
 
@@ -345,8 +396,9 @@ mod tests {
         found
             .into_iter()
             .map(|path| {
-                let result = load_metadata(&fs::read_to_string(&path).unwrap())
-                    .map_err(anyhow::Error::from)
+                let content = fs::read_to_string(&path).unwrap();
+                let result = check_plain_strings(&content)
+                    .and_then(|()| load_metadata(&content).map_err(anyhow::Error::from))
                     .and_then(|m| m.check_task_kinds());
                 (path.display().to_string(), result)
             })

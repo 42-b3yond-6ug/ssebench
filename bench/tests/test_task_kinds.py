@@ -30,7 +30,7 @@ from ssebench.runner.runner import record_results
 from ssebench.tasks import LocalTask
 from ssebench.tasks.kinds import check_task_kind
 from ssebench.tasks.manifest import READ_CONTEXT, Manifest
-from ssebench.tasks.metadata import TaskMetadata, read_leniently
+from ssebench.tasks.metadata import TaskMetadata, parse_task_metadata, read_leniently
 
 TaskConfig = Callable[[str], dict[str, Any]]
 MakeTask = Callable[..., Path]
@@ -100,7 +100,7 @@ def test_an_exploit_task_defaults_to_the_first_poc(task_config: TaskConfig) -> N
                 "files": {"patch": "diffs/patch.diff", "poc": ["pocs/../poc.go"]},
                 "exploit": {"interface": "i.md", "workspace": "pocs"},
             },
-            "exploit.poc: pocs/../poc.go must not have empty, . or .. segments",
+            "exploit.poc: pocs/../poc.go must not have . or .. segments",
         ),
         ({"kinds": ["exploit"], "exploit": {"interface": "i.md", "timeout": 0}}, "greater than 0"),
         ({"kinds": ["detect"]}, "detect needs detect.reference"),
@@ -119,14 +119,14 @@ SHARED_FIXTURES = PILOT.parents[1] / "sdk" / "daemon" / "tests" / "fixtures" / "
 
 @pytest.mark.parametrize("path", sorted((SHARED_FIXTURES / "valid").glob("*.yaml")), ids=lambda p: p.stem)
 def test_both_readers_accept_the_valid_fixtures(path: Path) -> None:
-    _ = TaskMetadata.model_validate(yaml.safe_load(path.read_text()))
+    _ = parse_task_metadata(path.read_text())
 
 
 @pytest.mark.parametrize("path", sorted((SHARED_FIXTURES / "invalid").glob("*.yaml")), ids=lambda p: p.stem)
 def test_both_readers_reject_the_invalid_fixtures(path: Path) -> None:
     error = path.read_text().splitlines()[1].removeprefix("# error: ")
-    with pytest.raises(ValidationError) as info:
-        _ = TaskMetadata.model_validate(yaml.safe_load(path.read_text()))
+    with pytest.raises((ValidationError, yaml.YAMLError)) as info:
+        _ = parse_task_metadata(path.read_text())
     assert error in str(info.value)
 
 

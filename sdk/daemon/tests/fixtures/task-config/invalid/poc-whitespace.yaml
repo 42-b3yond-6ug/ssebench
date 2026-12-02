@@ -1,5 +1,5 @@
 # surrounding whitespace in exploit.poc
-# error: has leading or trailing whitespace
+# error: must be a relative path of letters, digits and . _ @ + -
 id: demo-1
 project: demo
 repository: https://example.org/demo

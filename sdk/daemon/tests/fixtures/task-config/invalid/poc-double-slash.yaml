@@ -1,5 +1,5 @@
-# files.poc spells the PoC pocs//poc.go, which is not exploit.poc
-# error: is not one of files.poc
+# an empty segment in files.poc: pocs//poc.go
+# error: must be a relative path of letters, digits and . _ @ + -
 id: demo-1
 project: demo
 repository: https://example.org/demo
