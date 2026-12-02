@@ -99,6 +99,7 @@ them. The models defined now:
 | `gpt-5.3-codex` | `openai/gpt-5.3-codex` | `OPENAI_API_KEY` | `models/openai-gpt.yaml` |
 | `gpt-5.1` | `openai/gpt-5.1` | `OPENAI_API_KEY` | `models/openai-gpt.yaml` |
 | `google/gemini-3.8-flash` | `openrouter/google/gemini-3.8-flash` | `OPENROUTER_API_KEY` | `models/openrouter.yaml` |
+| `glm-5.3-flash` | `openrouter/z-ai/glm-5.3-flash` | `OPENROUTER_API_KEY` | `models/openrouter.yaml` |
 | `grok-4.7` | `xai/grok-4.7` | `XAI_API_KEY` | `models/xai-grok.yaml` |
 
 <!-- end generated -->

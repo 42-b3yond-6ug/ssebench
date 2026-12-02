@@ -103,6 +103,7 @@ models/
 ├── anthropic-claude.yaml    # Anthropic models
 ├── google-gemini.yaml       # Google models
 ├── openai-gpt.yaml          # OpenAI models
+├── openrouter.yaml          # models reached through OpenRouter
 └── xai-grok.yaml            # xAI models
 ```
 
