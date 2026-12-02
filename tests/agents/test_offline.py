@@ -80,6 +80,10 @@ def called_test_patch(run: Path) -> bool:
     )
 
 
+def compacted(run: Path) -> bool:
+    return '"type":"compaction_start"' in (run / "archive" / "pi-events.jsonl").read_text()
+
+
 @dataclass(frozen=True)
 class Case:
     agent: str
@@ -128,6 +132,8 @@ CASES = [
             and last_dialog_entry(run).get("status") == "success"
             # The stub asks pi for test_patch once; the MCP server must answer.
             and called_test_patch(run)
+            # Without limits, pi compacts at the context the stub reports.
+            and compacted(run)
         ),
     ),
 ]
@@ -309,19 +315,30 @@ def test_agent_runs_offline(
     assert not failed, "failed DNS lookups:\n" + "\n".join(failed) + f"\n{report}"
 
 
+@dataclass(frozen=True)
+class Limited:
+    settings: dict[str, str]
+    calls: int
+    exit_code: int
+    reason: str | None
+    ran_test_patch: bool
+
+
 @pytest.mark.parametrize(
-    ("setting", "reason"),
+    "limited",
     [
         # The stub's first answer calls test_patch, which runs; the second call is never sent.
-        (("PI_MAX_CALLS", "1"), "Stopped at the limit of 1 model calls"),
+        Limited({"PI_MAX_CALLS": "1"}, 1, 3, "Stopped at the limit of 1 model calls", True),
         # The first answer already costs more, so its test_patch call does not run.
-        (("PI_MAX_COST_USD", "0.000001"), "Stopped at the cost limit of 0.000001 USD"),
+        Limited({"PI_MAX_COST_USD": "0.000001"}, 1, 3, "Stopped at the cost limit of 0.000001 USD", False),
+        # The first answer fills the context; with a limit, pi does not compact, which would be a call
+        # that the limits extension cannot see, and finishes in two calls.
+        Limited({"PI_MAX_CALLS": "3"}, 2, 0, None, True),
     ],
-    ids=["calls", "cost"],
+    ids=["calls", "cost", "no-compaction"],
 )
-def test_pi_stops_at_its_limits(
-    setting: tuple[str, str],
-    reason: str,
+def test_pi_keeps_its_limits(
+    limited: Limited,
     offline_network: OfflineNetwork,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -335,7 +352,7 @@ def test_pi_stops_at_its_limits(
     monkeypatch.setattr(stack, "run_network", lambda egress: offline_network.name)
     task = LocalTask(TASK, paths.default_dataset_dir())
     model = StubModel("glm-5.3-flash")
-    agent = Agent("pi", task_name=task.name, env=dict([setting]))
+    agent = Agent("pi", task_name=task.name, settings=limited.settings)
     runner = BenchmarkSandboxRunner(model, agent, task, AGENT_TIMEOUT, 2)  # pyright: ignore[reportArgumentType]
     runner.build()
 
@@ -345,19 +362,18 @@ def test_pi_stops_at_its_limits(
     run = run_dir(TASK, "pi", model.model_name, runner.run_id, tmp_path / "results")
     calls = [r for r in offline_network.model_requests() if r["method"] == "POST"]
     report = f"model calls: {calls}\nagent.log:\n{(run / 'agent.log').read_text()[-3000:]}"
-    assert len(calls) == 1, report
-    assert last_dialog_entry(run) | {"seq": 0, "ts": "", "duration_ms": 0} == {
-        "seq": 0,
-        "ts": "",
-        "type": "complete",
-        "status": "error",
-        "turns": 1,
-        "duration_ms": 0,
-        "total_tokens": {"in": 1, "out": 3},
-        "message": reason,
-    }, report
-    assert called_test_patch(run) == (setting[0] == "PI_MAX_CALLS"), report
+    assert len(calls) == limited.calls, report
+    assert not compacted(run), report
+    complete = last_dialog_entry(run)
+    assert complete["type"] == "complete", report
+    if limited.reason is None:
+        assert complete["status"] == "success", report
+    else:
+        assert (complete["status"], complete["message"]) == ("error", limited.reason), report
+    assert called_test_patch(run) == limited.ran_test_patch, report
     grade = json.loads((run / "result.json").read_text())
-    assert grade["runtime_result"]["agent_exit_code"] == 3, report
+    assert grade["runtime_result"]["agent_exit_code"] == limited.exit_code, report
     summary = json.loads((run / "summary.json").read_text())
-    assert summary["config"]["agent_env"] == dict([setting]), report
+    assert summary["config"]["agent_settings"] == {
+        k: int(v) if k == "PI_MAX_CALLS" else float(v) for k, v in limited.settings.items()
+    }, report

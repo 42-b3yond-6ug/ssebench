@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import math
+import re
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -45,7 +47,19 @@ GENERIC_PROFILE: dict[str, Any] = {
     "compat": {"thinkingFormat": "openai"},
 }
 
-SETTINGS = {"enableInstallTelemetry": False, "enableAnalytics": False}
+INTEGER = re.compile(r"[0-9]+")
+NUMBER = re.compile(r"([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?")
+MAX_SAFE_INTEGER = 2**53 - 1
+
+SETTINGS: dict[str, Any] = {"enableInstallTelemetry": False, "enableAnalytics": False}
+# With a call or cost limit, every model request must pass limits.ts, which sees
+# only the agent loop's requests. Compaction and cache warming call the model
+# outside it, and provider-level retries resend without it.
+LIMITED_SETTINGS: dict[str, Any] = {
+    "compaction": {"enabled": False},
+    "cacheWarming": "off",
+    "retry": {"provider": {"maxRetries": 0}},
+}
 
 # LiteLLM's price fields (USD per token) -> pi's (USD per million tokens).
 PRICE_FIELDS = {
@@ -89,14 +103,28 @@ def upstream_model(deployment: dict[str, Any] | None) -> str | None:
     return upstream if isinstance(upstream, str) else None
 
 
+def _price(info: dict[str, Any], field: str) -> float | None:
+    value = info.get(PRICE_FIELDS[field])
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) * 1e6 if math.isfinite(value) and value >= 0 else None
+
+
 def proxy_prices(deployment: dict[str, Any] | None) -> dict[str, float] | None:
-    """The prices the proxy charges for a deployment, in pi's units; None when unpriced."""
+    """The prices the proxy charges for a deployment, in pi's units; None when unpriced.
+
+    A missing cache rate is the input rate, as the proxy charges it; an explicit
+    zero stays zero.
+    """
     info = (deployment or {}).get("model_info") or {}
-    prices: dict[str, float] = {}
-    for field, litellm_field in PRICE_FIELDS.items():
-        value = info.get(litellm_field)
-        prices[field] = float(value) * 1e6 if isinstance(value, int | float) else 0.0
-    return prices if prices["input"] > 0 and prices["output"] > 0 else None
+    input_price, output_price = _price(info, "input"), _price(info, "output")
+    if not input_price or not output_price:
+        return None
+    prices = {"input": input_price, "output": output_price}
+    for field in ("cacheRead", "cacheWrite"):
+        price = _price(info, field)
+        prices[field] = input_price if price is None else price
+    return prices
 
 
 def catalog_entry(
@@ -178,40 +206,44 @@ def mcp_config(mcp_url: str, timeout: int) -> dict[str, Any]:
     }
 
 
-def limits(env: Mapping[str, str]) -> tuple[int, float]:
-    """The call and cost limits (PI_MAX_CALLS, PI_MAX_COST_USD); 0 is no limit.
+def limits(env: Mapping[str, str]) -> dict[str, str]:
+    """The call and cost limits that are set, in the canonical form limits.ts reads.
+
+    `ssebench run --agent-setting` checks them against agent.yaml; they are
+    checked again here, where a value JavaScript reads differently (`1_000` is
+    NaN there) would switch a limit off.
 
     Raises:
-        ValueError: A limit is not a non-negative number.
+        ValueError: A limit is not a positive number that JavaScript reads exactly.
     """
-    calls_text = env.get("PI_MAX_CALLS", "").strip() or "0"
-    cost_text = env.get("PI_MAX_COST_USD", "").strip() or "0"
-    try:
-        calls, cost = int(calls_text), float(cost_text)
-    except ValueError:
-        raise ValueError(
-            f"PI_MAX_CALLS={calls_text!r} and PI_MAX_COST_USD={cost_text!r} must be numbers"
-        ) from None
-    if calls < 0 or not cost >= 0:
-        raise ValueError("PI_MAX_CALLS and PI_MAX_COST_USD must not be negative")
-    return calls, cost
-
-
-def priced(models: dict[str, Any]) -> bool:
-    """Whether pi can count the cost of the model in a `models.json`."""
-    for provider in models["providers"].values():
-        for model in provider["models"]:
-            cost = model.get("cost") or {}
-            return bool(cost.get("input")) and bool(cost.get("output"))
-    return False
+    found: dict[str, str] = {}
+    calls = env.get("PI_MAX_CALLS")
+    if calls is not None:
+        if not INTEGER.fullmatch(calls) or not 0 < int(calls) <= MAX_SAFE_INTEGER:
+            raise ValueError(
+                f"PI_MAX_CALLS must be a whole number from 1, not {calls!r}"
+            )
+        found["PI_MAX_CALLS"] = str(int(calls))
+    cost = env.get("PI_MAX_COST_USD")
+    if cost is not None:
+        if not NUMBER.fullmatch(cost) or not 0 < float(cost) < math.inf:
+            raise ValueError(f"PI_MAX_COST_USD must be a positive number, not {cost!r}")
+        found["PI_MAX_COST_USD"] = repr(float(cost))
+    return found
 
 
 def write_config(
-    agent_dir: Path, model: str, base_url: str, api_key: str, mcp_url: str, timeout: int
+    agent_dir: Path,
+    model: str,
+    base_url: str,
+    api_key: str,
+    mcp_url: str,
+    timeout: int,
+    limited: bool,
 ) -> tuple[str, bool]:
     """Write pi's configuration into `agent_dir`.
 
-    Returns pi's provider for the model, and whether pi knows its prices.
+    Returns pi's provider for the model, and whether the proxy has its prices.
     """
     deployment = proxy_model(base_url, api_key, model)
     upstream = upstream_model(deployment)
@@ -220,13 +252,14 @@ def write_config(
         _log(f"model {model}: pi's catalog entry {found[0]}/{found[1]['id']}")
     else:
         _log(f"model {model} ({upstream or 'unknown upstream'}): not in pi's catalog")
-    provider, models = models_config(model, base_url, found, proxy_prices(deployment))
+    prices = proxy_prices(deployment)
+    provider, models = models_config(model, base_url, found, prices)
     agent_dir.mkdir(parents=True, exist_ok=True)
     files = {
         "models.json": models,
-        "settings.json": SETTINGS,
+        "settings.json": SETTINGS | (LIMITED_SETTINGS if limited else {}),
         "mcp.json": mcp_config(mcp_url, timeout),
     }
     for name, content in files.items():
         _ = (agent_dir / name).write_text(json.dumps(content, indent=2) + "\n")
-    return provider, priced(models)
+    return provider, prices is not None

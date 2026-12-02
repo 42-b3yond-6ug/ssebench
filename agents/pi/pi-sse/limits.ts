@@ -1,10 +1,16 @@
 // Stops pi at a number of model calls or a cost, in pi's own request path: a
 // call past the limit is never sent, and a response that reaches the cost limit
 // runs none of its tool calls. pi-sse loads it when PI_MAX_CALLS or
-// PI_MAX_COST_USD is set, and reads the entry it appends to report the stop.
+// PI_MAX_COST_USD is set, turns off compaction and cache warming, which call the
+// model outside these hooks, and reads the entry it appends to report the stop.
 
+// pi-sse passes them in canonical form; anything else must not switch a limit
+// off silently.
 const maxCalls = Number(process.env.PI_MAX_CALLS || 0);
 const maxCost = Number(process.env.PI_MAX_COST_USD || 0);
+if (!Number.isSafeInteger(maxCalls) || maxCalls < 0 || !Number.isFinite(maxCost) || maxCost < 0) {
+  throw new Error(`invalid limits PI_MAX_CALLS=${process.env.PI_MAX_CALLS} PI_MAX_COST_USD=${process.env.PI_MAX_COST_USD}`);
+}
 
 export default function (pi: any) {
   let calls = 0;

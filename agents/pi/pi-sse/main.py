@@ -36,6 +36,7 @@ from pi_dialog import PiDialog
 PI = PI_HOME / "bin/pi"
 MCP_URL = "http://localhost:3000/mcp"
 LIMITS_EXTENSION = Path(__file__).with_name("limits.ts")
+LIMIT_NAMES = ("PI_MAX_CALLS", "PI_MAX_COST_USD")
 EXIT_LIMIT = 3
 EXIT_TIMEOUT = 124
 # pi's events hold whole conversations (agent_end), far beyond asyncio's 64 KiB.
@@ -81,10 +82,10 @@ async def run_pi(
     model: str,
     archive: Path,
     seconds: float,
-    limited: bool,
+    limits: dict[str, str],
 ) -> int:
     body, tail = stdin_prompt(prompt)
-    extensions = ["--extension", str(LIMITS_EXTENSION)] if limited else []
+    extensions = ["--extension", str(LIMITS_EXTENSION)] if limits else []
     argv = [
         str(PI),
         "--mode",
@@ -113,6 +114,8 @@ async def run_pi(
         stdout=asyncio.subprocess.PIPE,
         limit=LINE_LIMIT,
         start_new_session=True,
+        # pi gets the limits in the canonical form limits.ts reads.
+        env={**{k: v for k, v in os.environ.items() if k not in LIMIT_NAMES}, **limits},
     )
     assert process.stdin is not None and process.stdout is not None
     process.stdin.write(body.encode())
@@ -175,7 +178,7 @@ async def main() -> int:
     timeout = int(os.environ.get("TIMEOUT", "3600"))
     archive = Path(os.environ.get("SSE_ARCHIVE", "/tmp/sse-archive"))
     try:
-        max_calls, max_cost = limits(os.environ)
+        run_limits = limits(os.environ)
     except ValueError as e:
         log(str(e))
         return 1
@@ -183,16 +186,17 @@ async def main() -> int:
     # pi's default configuration directory.
     agent_dir = Path.home() / ".pi" / "agent"
     provider, priced = write_config(
-        agent_dir, model, base_url, api_key, MCP_URL, timeout
+        agent_dir, model, base_url, api_key, MCP_URL, timeout, bool(run_limits)
     )
-    if max_cost and not priced:
+    if "PI_MAX_COST_USD" in run_limits and not priced:
         log(
             f"PI_MAX_COST_USD is set, but the proxy has no prices for {model}, "
             "so pi cannot count the cost; give the model prices in models/"
         )
         return 1
-    if max_calls or max_cost:
-        log(f"limits: {max_calls or 'no'} model calls, {max_cost or 'no'} USD")
+    if run_limits:
+        shown = ", ".join(f"{k}={v}" for k, v in run_limits.items())
+        log(f"limits: {shown}; compaction and cache warming are off")
 
     dialog = PiDialog(archive / "dialog.jsonl")
     dialog.write(
@@ -211,8 +215,9 @@ async def main() -> int:
     margin = min(30, timeout // 10)
     seconds = max(1.0, timeout - margin - (time.monotonic() - started))
     try:
-        limited = bool(max_calls or max_cost)
-        return await run_pi(dialog, prompt, provider, model, archive, seconds, limited)
+        return await run_pi(
+            dialog, prompt, provider, model, archive, seconds, run_limits
+        )
     except Exception as e:
         dialog.complete("error", str(e))
         raise

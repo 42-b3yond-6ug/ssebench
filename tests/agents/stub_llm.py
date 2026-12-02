@@ -7,7 +7,9 @@ JSON line, so a test can tell which agent called what.
 
 A Chat Completions request that offers the tool TOOL_CALL and holds no tool result yet
 is answered with a call to it, so an agent that names the MCP server's test_patch that
-way (pi) shows that it reaches the tool. GET /v1/model/info describes the deployments of
+way (pi) shows that it reaches the tool. That answer is long and reports a context that
+fills GLM 5.3 Flash's window, so pi compacts its session before the next call unless
+compaction is off. GET /v1/model/info describes the deployments of
 MODEL_INFO, as the proxy does for the models of models/*.yaml.
 
     python stub_llm.py [PORT]      # default 4000, the proxy's port
@@ -106,9 +108,13 @@ def wants_tool_call(request: dict[str, Any]) -> bool:
 
 def chat_completions(model: str, stream: bool, call: bool = False) -> tuple[str, bytes]:
     usage = {"prompt_tokens": 1, "completion_tokens": 3, "total_tokens": 4}
+    if call:
+        # Past pi's compaction threshold (window minus 16384 tokens), with more
+        # than the 20000 recent tokens compaction keeps.
+        usage = {"prompt_tokens": 1_040_000, "completion_tokens": 3, "total_tokens": 1_040_003}
     tool_call = {"id": "call_stub", "type": "function", "function": {"name": TOOL_CALL, "arguments": "{}"}}
     message: dict[str, Any] = (
-        {"role": "assistant", "content": None, "tool_calls": [tool_call]}
+        {"role": "assistant", "content": "Let me check. " * 10000, "tool_calls": [tool_call]}
         if call
         else {"role": "assistant", "content": ANSWER}
     )
