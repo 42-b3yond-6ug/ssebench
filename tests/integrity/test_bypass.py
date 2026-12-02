@@ -145,11 +145,11 @@ class Deployment:
 MEMORY = ["--memory", "4g", "--cpus", "8"]
 
 
-def staged_run_dir() -> tuple[Path, tuple[Mount, Mount], Callable[[], None]]:
+def staged_run_dir(image: str) -> tuple[Path, tuple[Mount, Mount], Callable[[], None]]:
     """A run directory named after the task with hints, staged and mounted as `ssebench run` does it.
 
     Returns the run directory, its results and archive mounts, and a function that removes it; the
-    container writes root-owned files there, so a container removes them.
+    container writes root-owned files there, so a container of `image`, which the run uses, removes them.
     """
     from ssebench.runner.layout import run_dir, staging_dir
     from ssebench.runner.runner import prepare_run_directory, run_mounts
@@ -170,7 +170,7 @@ def staged_run_dir() -> tuple[Path, tuple[Mount, Mount], Callable[[], None]]:
                 f"{root}:/x",
                 "--entrypoint",
                 "rm",
-                HINTS_IMAGE,
+                image,
                 "-rf",
                 "/x/results",
             ]
@@ -206,7 +206,7 @@ def start_sandbox(
         subprocess.run(["docker", "volume", "create", results], check=True, stdout=subprocess.DEVNULL)
         seed_judge(results, IMAGE, judge)
     if hint_level is not None:
-        run_dir, (results_mount, archive_mount), remove = staged_run_dir()
+        run_dir, (results_mount, archive_mount), remove = staged_run_dir(HINTS_IMAGE)
         storage = [
             "-v",
             f"{results_mount.source}:{results_mount.target}",
@@ -220,35 +220,39 @@ def start_sandbox(
             _run(["docker", "volume", "rm", results])
         remove()
 
-    subprocess.run(
-        [
-            "docker",
-            "run",
-            "-d",
-            "--rm",
-            *MEMORY,
-            "--name",
-            name,
-            "--network",
-            NETWORK,
-            *storage,
-            "-e",
-            "SSE_ARCHIVE=/tmp/sse-archive",
-            "-e",
-            f"SSE_DIFFICULTY={difficulty}",
-            "-e",
-            f"SSE_TASK_KIND={kind}",
-            *(["-v", f"{results}:/var/lib/ssebench/results"] if judge is not None else []),
-            *(["-e", f"SSE_HINT_LEVEL={hint_level}"] if hint_level is not None else []),
-            *(["-e", f"SSE_PLUGINS={PLUGINS}"] if PLUGINS is not None else []),
-            # Hold the agent phase open so we can probe as `model`.
-            IMAGE if hint_level is None else HINTS_IMAGE,
-            "sleep",
-            "1200",
-        ],
-        check=True,
-        stdout=subprocess.DEVNULL,
-    )
+    try:
+        _ = subprocess.run(
+            [
+                "docker",
+                "run",
+                "-d",
+                "--rm",
+                *MEMORY,
+                "--name",
+                name,
+                "--network",
+                NETWORK,
+                *storage,
+                "-e",
+                "SSE_ARCHIVE=/tmp/sse-archive",
+                "-e",
+                f"SSE_DIFFICULTY={difficulty}",
+                "-e",
+                f"SSE_TASK_KIND={kind}",
+                *(["-v", f"{results}:/var/lib/ssebench/results"] if judge is not None else []),
+                *(["-e", f"SSE_HINT_LEVEL={hint_level}"] if hint_level is not None else []),
+                *(["-e", f"SSE_PLUGINS={PLUGINS}"] if PLUGINS is not None else []),
+                # Hold the agent phase open so we can probe as `model`.
+                IMAGE if hint_level is None else HINTS_IMAGE,
+                "sleep",
+                "1200",
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+    except BaseException:
+        cleanup()
+        raise
     return Deployment(agent=name, daemon=name, daemon_socket="/tmp/sse.sock", cleanup=cleanup, run_dir=run_dir)
 
 
@@ -273,10 +277,12 @@ def start_sidecar(
     archive = f"integrity-{run_id}-archive"
     results = f"integrity-{run_id}-results"
     run_dir, remove = None, lambda: None
+    volumes = [archive, results]
     results_mount = Mount(source=results, target=RESULTS_PATH, kind="volume")
     archive_mount = Mount(source=archive, target=ARCHIVE_PATH, kind="volume")
     if hint_level is not None:
-        run_dir, (results_mount, archive_mount), remove = staged_run_dir()
+        volumes = []
+        run_dir, (results_mount, archive_mount), remove = staged_run_dir(SIDECAR_AGENT_IMAGE)
     task = TASK if hint_level is None else HINTS_TASK
     pair = SidecarPair(
         task_name=task,
@@ -306,12 +312,13 @@ def start_sidecar(
     def cleanup() -> None:
         stop_container(agent)
         backend.remove_pair(pair)
-        _run(["docker", "volume", "rm", archive, results])
+        if volumes:
+            _run(["docker", "volume", "rm", *volumes])
         remove()
 
     try:
-        subprocess.run(["docker", "volume", "create", archive], check=True, stdout=subprocess.DEVNULL)
-        subprocess.run(["docker", "volume", "create", results], check=True, stdout=subprocess.DEVNULL)
+        for volume in volumes:
+            subprocess.run(["docker", "volume", "create", volume], check=True, stdout=subprocess.DEVNULL)
         if judge is not None:
             # The agent container runs the evaluator, so its entrypoint is the one that takes the file.
             seed_judge(results, SIDECAR_AGENT_IMAGE, judge)
