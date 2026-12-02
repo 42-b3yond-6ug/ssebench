@@ -21,7 +21,9 @@ Text = Annotated[str, Field(pattern=r"\S")]
 class Hints(StrictModel):
     """`sse/hints.yaml`: what each of the hint levels 1 to 4 adds to the one below it."""
 
-    model_config = ConfigDict(title="SSEBench hints file", extra="forbid", populate_by_name=True)
+    model_config = ConfigDict(
+        title="SSEBench hints file", extra="forbid", populate_by_name=True, str_strip_whitespace=True
+    )
 
     class_: Text = Field(
         alias="class",
@@ -47,7 +49,12 @@ class Hints(StrictModel):
 
 
 class InterfaceItem(StrictModel):
-    """One declaration that the hidden tests use and the vulnerable tree lacks."""
+    """One declaration that the hidden tests use and the vulnerable tree lacks.
+
+    Its values are stripped, as the daemon strips them: a YAML block scalar ends with a newline.
+    """
+
+    model_config = ConfigDict(str_strip_whitespace=True)
 
     package: Text = Field(description="The package or file that declares it.")
     name: Text = Field(description="The identifier, `Ident` or `Type.Member`.")

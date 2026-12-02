@@ -20,7 +20,15 @@ from ssebench.runner import BenchmarkSandboxRunner
 from ssebench.runner.reference import REFERENCE_AGENT
 from ssebench.runner.result import PerTaskEvaluationResult
 from ssebench.tasks import LocalTask
-from ssebench.tasks.hints import Hints, InterfaceItem, check_hint_level, hint_levels, load_hints, load_interface
+from ssebench.tasks.hints import (
+    Hints,
+    Interface,
+    InterfaceItem,
+    check_hint_level,
+    hint_levels,
+    load_hints,
+    load_interface,
+)
 from ssebench.tasks.metadata import TaskMetadata
 
 TaskConfig = Callable[[str], dict[str, Any]]
@@ -381,3 +389,116 @@ def test_a_summary_without_a_hint_level_was_a_level_5_run() -> None:
     data["config"].pop("hint_level", None)
 
     assert PerTaskEvaluationResult.model_validate(data).config.hint_level == 5
+
+
+# The review's adversarial examples
+
+
+def test_a_package_in_quotes_or_backticks_is_named() -> None:
+    ref = Reference(language="go", patch="+++ b/middleware/csrf/csrf.go\n")
+    for text in ("A forgery check in the `csrf` package is skipped.", "The 'csrf' package skips it.", 'package "csrf"'):
+        hints = Hints.model_validate(HINTS | {"class": text})
+        assert "class: names middleware/csrf, which the reference patch touches" in hint_leaks(hints, ref), text
+
+
+@pytest.mark.parametrize(
+    ("header", "name"),
+    [
+        ("const sanitize = input => {", "sanitize"),
+        ("export const isAllowed: Guard = (req) => {", "isAllowed"),
+        ("const updateChatflow = async (", "updateChatflow"),
+        ("const createDocumentStore = async (req: Request, res: Response, next: NextFuncti", "createDocumentStore"),
+        ("export const initializeDBClientAndStore: any = () => {", "initializeDBClientAndStore"),
+        ("  async handleRequest(req: Request, res: Response, next: NextFunctio", "handleRequest"),
+        ("  private static resolvePath<T>(", "resolvePath"),
+        ("export async function executeWebhook(", "executeWebhook"),
+        ("module.exports.parse = function (input) {", "parse"),
+        ("  validate: async (value) => {", "validate"),
+    ],
+)
+def test_node_hunk_headers_name_their_function(header: str, name: str) -> None:
+    ref = Reference(language="typescript", patch=f"@@ -1,2 +1,2 @@ {header}\n")
+
+    assert ref.hunk_functions() == {name}
+
+
+@pytest.mark.parametrize(
+    "header",
+    ["export class AccountService {", "import { a } from './b'", "const MainRoutes = {", "if (x) {", "constructor() {"],
+)
+def test_node_hunk_headers_without_a_function_name_none(header: str) -> None:
+    assert Reference(language="typescript", patch=f"@@ -1,2 +1,2 @@ {header}\n").hunk_functions() == set()
+
+
+@pytest.mark.parametrize(
+    ("language", "signature"),
+    [
+        ("typescript", "handle(req: Request): void { this.count = 1 }"),
+        ("typescript", "export function limit(n: number): number { n }"),
+        ("rust", "pub(crate) fn limit(&self) -> usize { self.max }"),
+        ("rust", "unsafe fn limit(p: *const u8) -> usize { 0 }"),
+        ("go", "func (d *Decoder) MaxSize(size int) {}"),
+        ("c", "int limit(void) {}"),
+    ],
+)
+def test_a_signature_with_a_body_is_refused(language: str, signature: str) -> None:
+    item = InterfaceItem(package="p", name="x", signature=signature, meaning="Sets the limit.")
+
+    assert any("without a body" in e for e in interface_errors([item], Reference(language=language)))
+
+
+@pytest.mark.parametrize(
+    ("language", "signature"),
+    [
+        ("go", "func NewSet() map[string]struct{}"),
+        ("go", "type WriteFS interface { OpenWritable(name string) (WritableFile, error) }"),
+        ("typescript", "limit(): { max: number }"),
+        ("typescript", "load(): Promise<{ max: number }>"),
+        ("rust", "pub(crate) fn limit(&self) -> usize;"),
+    ],
+)
+def test_a_signature_without_a_body_is_accepted(language: str, signature: str) -> None:
+    item = InterfaceItem(package="p", name="x", signature=signature, meaning="Sets the limit.")
+
+    assert not any("without a body" in e for e in interface_errors([item], Reference(language=language)))
+
+
+@pytest.mark.parametrize(
+    "text", ["Run this:\n\n> ```go\n> Get(x, x)\n> ```", "Call it as ```Get(x, x)``` to see it.", "- ~~~\n  x\n  ~~~"]
+)
+def test_a_fence_anywhere_is_refused(text: str) -> None:
+    hints = Hints.model_validate(HINTS | {"issue": text})
+
+    assert "issue: contains a code fence" in hint_leaks(hints, Reference(language="go"))
+
+
+def test_block_scalars_are_trimmed_before_the_checks() -> None:
+    data = "- package: p\n  name: F\n  signature: |\n    func F()\n  meaning: |\n    Does F.\n"
+    items = Interface.model_validate(yaml.safe_load(data)).root
+    ref = Reference(language="go", patch="@@ -1,0 +1,1 @@\n+func F() {\n", tests="@@ -1,0 +1,1 @@\n+F()\n")
+
+    assert (items[0].signature, items[0].meaning) == ("func F()", "Does F.")
+    assert interface_errors(items, ref) == []
+    with pytest.raises(ValidationError):
+        _ = Interface.model_validate(yaml.safe_load("- {package: p, name: F, signature: func F(), meaning: '  '}"))
+
+
+def test_hunk_lines_that_start_like_file_headers_are_content() -> None:
+    # `--i;` removed and `++count_of_entries_in_the_table;` added are hunk lines, not file headers.
+    patch = (
+        "diff --git a/f.c b/f.c\n--- a/f.c\n+++ b/f.c\n@@ -1,2 +1,2 @@ int scan(void)\n"
+        "---index_of_the_entries_in_the_table;\n+++count_of_entries_in_the_table_seen;\n"
+    )
+    ref = Reference(language="c", patch=patch)
+
+    assert ref.added_lines() == {"++count_of_entries_in_the_table_seen;"}
+    assert ref.touched_paths()[0] == {"f.c"}
+    assert ref.patch_added() == "++count_of_entries_in_the_table_seen;"
+
+
+def test_a_long_rustsec_id_and_a_c_function_pointer() -> None:
+    hints = Hints.model_validate(HINTS | {"issue": "Known as RUSTSEC-2024-00123."})
+    assert "issue: contains the advisory ID RUSTSEC-2024-00123" in hint_leaks(hints, Reference(language="rust"))
+
+    ref = Reference(language="c", patch="@@ -1,2 +1,2 @@ static int (*handler_for(int code))(void)\n")
+    assert ref.hunk_functions() == {"handler_for"}
