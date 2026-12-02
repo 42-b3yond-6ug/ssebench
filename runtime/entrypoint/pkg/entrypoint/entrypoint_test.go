@@ -384,6 +384,53 @@ func TestRunAgentEndsTheAgentPhaseAfterTheAgentExits(t *testing.T) {
 	}
 }
 
+func TestOnlyTheAgentGetsItsSettings(t *testing.T) {
+	t.Setenv(agentSettingsEnv, `{"PI_MAX_CALLS": "3", "PI_MAX_COST_USD": "0.5"}`)
+	settings, err := takeAgentSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"PI_MAX_CALLS=3", "PI_MAX_COST_USD=0.5"}; !slices.Equal(settings, want) {
+		t.Errorf("settings = %q, want %q", settings, want)
+	}
+	if _, ok := os.LookupEnv(agentSettingsEnv); ok {
+		t.Errorf("%s is still in the entrypoint's environment", agentSettingsEnv)
+	}
+
+	dir := t.TempDir()
+	seen, graded := filepath.Join(dir, "agent-env"), filepath.Join(dir, "graded")
+	admin := newAdminServer(t)
+	rt, _ := testRuntime(t, admin, time.Minute, "env > "+seen)
+	rt.cfg.AgentSettings = settings
+	useEvaluator(t, "env > "+graded)
+
+	result, err := rt.RunAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt.Evaluate(result)
+
+	agent := readEnv(t, seen)
+	if agent["PI_MAX_CALLS"] != "3" || agent["PI_MAX_COST_USD"] != "0.5" {
+		t.Errorf("the agent got PI_MAX_CALLS=%q PI_MAX_COST_USD=%q", agent["PI_MAX_CALLS"], agent["PI_MAX_COST_USD"])
+	}
+	evaluator := readEnv(t, graded)
+	for _, name := range []string{"PI_MAX_CALLS", "PI_MAX_COST_USD", agentSettingsEnv} {
+		if value, ok := evaluator[name]; ok {
+			t.Errorf("the evaluator got %s=%q", name, value)
+		}
+	}
+}
+
+func TestInvalidAgentSettingsAreRefused(t *testing.T) {
+	for _, text := range []string{`not json`, `{"SSE_API_KEY": "x"}`, `{"A B": "x"}`, `{"N": 1}`} {
+		t.Setenv(agentSettingsEnv, text)
+		if _, err := takeAgentSettings(); err == nil {
+			t.Errorf("%s=%s was accepted", agentSettingsEnv, text)
+		}
+	}
+}
+
 func TestAnAgentThatExitsWith124TimedOut(t *testing.T) {
 	admin := newAdminServer(t)
 	rt, _ := testRuntime(t, admin, time.Minute, "exit 124")

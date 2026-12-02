@@ -453,7 +453,7 @@ func (rt *Runtime) startAgent() (*exec.Cmd, time.Time, error) {
 
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
-	cmd.Env = agentEnvironment(os.Environ())
+	cmd.Env = append(agentEnvironment(os.Environ()), rt.cfg.AgentSettings...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 
 	if err := cmd.Start(); err != nil {

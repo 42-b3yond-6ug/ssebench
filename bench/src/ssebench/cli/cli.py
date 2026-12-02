@@ -11,7 +11,7 @@ from typing import Literal
 from sse.verdict import DEFAULT_TASK_KIND, TASK_KINDS, TaskKind
 
 from ssebench import arch, doctor, paths, settings, stack
-from ssebench.agents import Agent, parse_agent_env
+from ssebench.agents import Agent, parse_setting_arg
 from ssebench.backends import Egress
 from ssebench.errors import UserError
 from ssebench.extensions import (
@@ -91,9 +91,9 @@ def run_id_arg(value: str) -> str:
         raise argparse.ArgumentTypeError(str(e)) from e
 
 
-def agent_env_arg(value: str) -> tuple[str, str]:
+def agent_setting_arg(value: str) -> tuple[str, str]:
     try:
-        return parse_agent_env(value)
+        return parse_setting_arg(value)
     except ValueError as e:
         raise argparse.ArgumentTypeError(str(e)) from e
 
@@ -209,7 +209,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         args.agent,
         task_name=task.name if args.mode == "sandbox" else "sidecar",
         platform=task.platform,
-        env=dict(getattr(args, "agent_env", None) or []),
+        settings=dict(getattr(args, "agent_setting", None) or []),
     )
     if args.model is not None and not reference_run:
         require_defined(args.model)
@@ -475,14 +475,14 @@ def build_parser(commands: Sequence[Command] = ()) -> tuple[argparse.ArgumentPar
     )
     run_parser.add_argument("--timeout", type=int, default=3600, metavar="SECONDS", help="How long the agent may run")
     run_parser.add_argument(
-        "--agent-env",
+        "--agent-setting",
         action="append",
-        type=agent_env_arg,
+        type=agent_setting_arg,
         default=[],
         metavar="NAME=VALUE",
-        help="Give the agent an environment variable (repeatable), for a setting that the agent reads, such as "
-        "PI_MAX_CALLS of the pi agent. It cannot replace a variable that the run sets: SSE_*, TIMEOUT, HOME, PATH, "
-        "USER and LOGNAME. The run's summary records it in config.agent_env",
+        help="Give the agent a value for a setting that its agent.yaml declares (repeatable), such as PI_MAX_CALLS "
+        "of the pi agent. The value must have the setting's type and bounds. Only the agent's own process gets it, as "
+        "an environment variable; the run's summary records it in config.agent_settings",
     )
     run_parser.add_argument(
         "--difficulty",

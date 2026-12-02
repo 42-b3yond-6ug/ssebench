@@ -188,7 +188,7 @@ comes from the CLI. For the dummy run (the task config shortened):
     "egress": "restricted",
     "reference_run": false,
     "plugins": [],
-    "agent_env": {}
+    "agent_settings": {}
   },
   "patch_result": { "status": "failed", "build_success": true, "pov_passed": 0, "pov_total": 1, "…": "…" },
   "runtime_result": { "agent_duration": 0, "agent_timeout": false, "evaluator_timeout": false },
@@ -212,7 +212,7 @@ comes from the CLI. For the dummy run (the task config shortened):
 | `config.egress` | The [egress policy](/deployment/integrity-and-egress), `restricted` or `open`. |
 | `config.plugins` | The [plugins](/concepts/plugins-and-hooks) enabled for the run, from `--plugin` or `plugins.yaml`; empty when none ran. |
 | `config.reference_run` | `true` when the `reference` agent applied the task's known fix; see [Reference runs](#reference-runs). |
-| `config.agent_env` | The agent's settings that `--agent-env` gave it, such as `{"PI_MAX_CALLS": "100"}`; empty when none. |
+| `config.agent_settings` | The [agent's settings](/guides/add-an-agent#settings) that `--agent-setting` gave it, such as `{"PI_MAX_CALLS": 100}`; empty when none. |
 | `patch_result`, `runtime_result` | As in `result.json`. |
 | `spend` | What the run's model calls cost, in US dollars, as the [LiteLLM proxy](/concepts/litellm-proxy#one-key-per-run) recorded it. |
 | `run_id` | The run's ID, the name of its directory. |

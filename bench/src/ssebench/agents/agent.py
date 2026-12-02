@@ -1,9 +1,11 @@
 import difflib
+import json
+import math
 import re
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
-from typing import ClassVar, final, override
+from typing import ClassVar, Literal, final, override
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -18,6 +20,61 @@ class AgentError(UserError):
     """The agent is unknown, or its `agent.yaml` is missing or invalid."""
 
 
+# Settings travel as environment variables of the agent process.
+SETTING_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# Names the run, the entrypoint or the shell give the agent, which a setting must not replace.
+RESERVED_NAMES = frozenset({"TIMEOUT", "HOME", "PATH", "USER", "LOGNAME", "SHELL"})
+INTEGER = re.compile(r"[0-9]+")
+NUMBER = re.compile(r"([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?")
+# JavaScript's Number.MAX_SAFE_INTEGER: agents written in JavaScript read integers as doubles.
+MAX_SAFE_INTEGER = 2**53 - 1
+
+SettingValue = int | float
+
+
+class AgentSetting(BaseModel):
+    """A setting the agent accepts from `ssebench run --agent-setting`."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    name: str = Field(description="The environment variable the agent reads it from.")
+    type: Literal["integer", "number"] = Field(description="`integer`, or `number` (a finite decimal).")
+    description: str = Field(default="", description="What the setting does.")
+    minimum: float | None = Field(default=None, description="The smallest value allowed.")
+    exclusive_minimum: float | None = Field(default=None, description="The value must be greater than this.")
+    maximum: float | None = Field(default=None, description="The largest value allowed.")
+
+    @field_validator("name")
+    @classmethod
+    def name_is_a_setting(cls, v: str) -> str:
+        if not SETTING_NAME.fullmatch(v) or v.startswith("SSE_") or v in RESERVED_NAMES:
+            raise ValueError(f"{v!r} is not a name a setting can have")
+        return v
+
+    def parse(self, text: str) -> SettingValue:
+        """The value of `text`, in its canonical type.
+
+        Raises:
+            ValueError: `text` is not a plain decimal of the setting's type within its bounds.
+        """
+        value: SettingValue
+        if self.type == "integer":
+            if not INTEGER.fullmatch(text) or int(text) > MAX_SAFE_INTEGER:
+                raise ValueError(f"{self.name} must be a whole number up to {MAX_SAFE_INTEGER}, not {text!r}")
+            value = int(text)
+        else:
+            if not NUMBER.fullmatch(text) or not math.isfinite(float(text)):
+                raise ValueError(f"{self.name} must be a finite decimal number, not {text!r}")
+            value = float(text)
+        if self.minimum is not None and value < self.minimum:
+            raise ValueError(f"{self.name} must be at least {self.minimum:g}, not {text}")
+        if self.exclusive_minimum is not None and value <= self.exclusive_minimum:
+            raise ValueError(f"{self.name} must be greater than {self.exclusive_minimum:g}, not {text}")
+        if self.maximum is not None and value > self.maximum:
+            raise ValueError(f"{self.name} must be at most {self.maximum:g}, not {text}")
+        return value
+
+
 class AgentConfig(BaseModel):
     """An agent's `agent.yaml`, next to its Dockerfile in `agents/<agent>/`."""
 
@@ -29,6 +86,11 @@ class AgentConfig(BaseModel):
     # A factory keeps the release version out of the JSON Schema, which documents this file.
     version: str = Field(
         default_factory=lambda: TAG, description="Tag of the agent image; the SSEBench version when it is not set."
+    )
+    settings: list[AgentSetting] = Field(
+        default_factory=list,
+        description="The settings the agent accepts from `ssebench run --agent-setting`, each with `name`, `type` "
+        "(`integer` or `number`), `description` and the bounds `minimum`, `exclusive_minimum` and `maximum`.",
     )
 
     # Validators
@@ -61,22 +123,15 @@ def get_agent_path(name: str) -> Path:
     return agents_dir / name
 
 
-ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-# Variables the run or the entrypoint sets for the agent, which --agent-env must not replace.
-RUN_ENV = frozenset({"TIMEOUT", "HOME", "PATH", "USER", "LOGNAME"})
-
-
-def parse_agent_env(value: str) -> tuple[str, str]:
-    """`NAME=VALUE`, as `ssebench run --agent-env` takes it.
+def parse_setting_arg(value: str) -> tuple[str, str]:
+    """`NAME=VALUE`, as `ssebench run --agent-setting` takes it.
 
     Raises:
-        ValueError: Not `NAME=VALUE`, or a NAME that the run sets itself.
+        ValueError: Not `NAME=VALUE`.
     """
     name, sep, setting = value.partition("=")
-    if not sep or not ENV_NAME.fullmatch(name):
-        raise ValueError(f"{value!r} is not NAME=VALUE with a variable name")
-    if name.startswith("SSE_") or name in RUN_ENV:
-        raise ValueError(f"{name} is set by the run and cannot be given to the agent")
+    if not sep or not name:
+        raise ValueError(f"{value!r} is not NAME=VALUE")
     return name, setting
 
 
@@ -111,7 +166,10 @@ class Agent(DockerLayerMixin):
     """An agent's image, built on the image of the layer below it.
 
     `platform` (`linux/<arch>`) must be the platform of that image; None builds for the Docker host's own.
-    `env` holds the agent's own settings, from `ssebench run --agent-env`, added to the run's environment.
+    `settings` are values for the settings that `agent.yaml` declares, from `ssebench run --agent-setting`.
+
+    Raises:
+        AgentError: The agent is unknown, its `agent.yaml` is invalid, or a setting is undeclared or out of bounds.
     """
 
     def __init__(
@@ -119,7 +177,7 @@ class Agent(DockerLayerMixin):
         name: str,
         task_name: str | None = None,
         platform: str | None = None,
-        env: Mapping[str, str] | None = None,
+        settings: Mapping[str, str] | None = None,
     ):
         agent_path = get_agent_path(name)
         agent_config = load_agent_config(agent_path / "agent.yaml")
@@ -129,7 +187,26 @@ class Agent(DockerLayerMixin):
         self.agent_config = agent_config
         self.task_name = task_name or "any"
         self.platform = platform
-        self.env = dict(env or {})
+        self.settings = self._parse_settings(settings or {})
+
+    def _parse_settings(self, given: Mapping[str, str]) -> dict[str, SettingValue]:
+        declared = {s.name: s for s in self.agent_config.settings}
+        values: dict[str, SettingValue] = {}
+        for name, text in given.items():
+            if name not in declared:
+                takes = ", ".join(declared) or "none"
+                raise AgentError(f"Agent {self.agent_name!r} has no setting {name!r}; its settings: {takes}")
+            try:
+                values[name] = declared[name].parse(text)
+            except ValueError as e:
+                raise AgentError(f"Agent {self.agent_name!r}: {e}") from None
+        return values
+
+    def settings_env(self) -> dict[str, str]:
+        """The run environment that carries the settings to the entrypoint, which gives them to the agent only."""
+        if not self.settings:
+            return {}
+        return {"SSE_AGENT_SETTINGS": json.dumps({name: str(value) for name, value in self.settings.items()})}
 
     @override
     def describe(self) -> str:

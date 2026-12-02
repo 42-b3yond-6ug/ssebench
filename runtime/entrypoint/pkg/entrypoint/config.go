@@ -1,8 +1,14 @@
 package entrypoint
 
 import (
+	"encoding/json"
+	"fmt"
+	"maps"
 	"os"
+	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -59,6 +65,11 @@ type Config struct {
 	// PluginsDir holds the installed plugins and plugins.yaml. A directory
 	// without plugins.yaml simply has no plugins.
 	PluginsDir string
+
+	// AgentSettings are the agent's settings ("NAME=VALUE"), from
+	// SSE_AGENT_SETTINGS. Only the agent's command gets them; see
+	// [takeAgentSettings].
+	AgentSettings []string
 
 	// AgentTimeout is how long the agent may run, from TIMEOUT (seconds).
 	AgentTimeout time.Duration
@@ -155,4 +166,37 @@ func (c *Config) applyEnvOverrides() {
 			}
 		}
 	}
+}
+
+// agentSettingsEnv carries the agent's settings, as a JSON object of names
+// and values, from `ssebench run --agent-setting`.
+const agentSettingsEnv = "SSE_AGENT_SETTINGS"
+
+var settingName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// takeAgentSettings reads the agent's settings from SSE_AGENT_SETTINGS and
+// removes the variable from the entrypoint's environment, so that no process
+// it starts inherits it: the settings reach the agent's command alone, never
+// the daemon, the MCP server, the plugins or the evaluator. It must run before
+// the entrypoint starts any process.
+func takeAgentSettings() ([]string, error) {
+	text, ok := os.LookupEnv(agentSettingsEnv)
+	if !ok {
+		return nil, nil
+	}
+	if err := os.Unsetenv(agentSettingsEnv); err != nil {
+		return nil, err
+	}
+	var values map[string]string
+	if err := json.Unmarshal([]byte(text), &values); err != nil {
+		return nil, fmt.Errorf("%s is not a JSON object of strings: %w", agentSettingsEnv, err)
+	}
+	settings := make([]string, 0, len(values))
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		if !settingName.MatchString(name) || strings.HasPrefix(name, "SSE_") {
+			return nil, fmt.Errorf("%s names %q, which is not a setting", agentSettingsEnv, name)
+		}
+		settings = append(settings, name+"="+values[name])
+	}
+	return settings, nil
 }

@@ -121,6 +121,7 @@ name: claude-code
 |---|---|---|---|
 | `name` | string | yes | Name of the agent, used in the names of its images. |
 | `version` | string |  | Tag of the agent image; the SSEBench version when it is not set. |
+| `settings` | list of object |  | The settings the agent accepts from `ssebench run `--agent`-setting`, each with `name`, `type` (`integer` or `number`), `description` and the bounds `minimum`, `exclusive_minimum` and `maximum`. |
 
 <!-- end generated -->
 

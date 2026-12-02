@@ -189,7 +189,7 @@ class RunConfig(BaseModel):
     plugins: list[str] = []  # plugins enabled for the run, in plugins.yaml order
     # The model that judged a detect run's finding; None in the other kinds.
     judge_model: str | None = None
-    agent_env: dict[str, str] = {}  # the agent's settings, from --agent-env
+    agent_settings: dict[str, int | float] = {}  # from --agent-setting, as the agent declares them
 
 
 class EvaluationResult(_OneGrade):
