@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import time
 
 from sse.verdict import TaskKind
@@ -58,7 +59,7 @@ def judge_model(kind: TaskKind, requested: str | None) -> str | None:
 
 
 def judge_budget(value: float) -> float:
-    if not value > 0:
+    if not (math.isfinite(value) and value > 0):
         raise UserError(f"--judge-budget must be more than 0 US dollars, not {value}")
     return value
 
@@ -98,7 +99,9 @@ class Judge:
         """
         deadline = time.monotonic() + seconds
         spend = self.key.get_spend()
-        while spend < judged_cost * (1 - 1e-6) and time.monotonic() < deadline:
+        # The evaluator rounds its total on output; a tolerance with a floor absorbs that.
+        settled = judged_cost - max(1e-5, judged_cost * 1e-6)
+        while spend < settled and time.monotonic() < deadline:
             time.sleep(1)
             spend = self.key.get_spend()
         return max(spend, judged_cost)

@@ -314,8 +314,9 @@ class BenchmarkRunner(ABC):
                 logger.error(f"{self.mode.capitalize()} run failed: {e}")
             else:
                 self._report_exit(status, evaluator_file)
-        # The entrypoint deletes it when it starts; a run that failed before then leaves the judge's key behind.
-        (results_path / JUDGE_SETTINGS_FILE).unlink(missing_ok=True)
+            finally:
+                # The entrypoint deletes it when it starts; a run that failed before then leaves the judge's key.
+                (results_path / JUDGE_SETTINGS_FILE).unlink(missing_ok=True)
         save_reference_patch(self.task, results_path)
 
         summary = record_results(
