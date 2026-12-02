@@ -21,6 +21,8 @@ const sidebar: DefaultTheme.SidebarItem[] = [
     items: [
       { text: 'Architecture', link: '/concepts/architecture' },
       { text: 'Tasks and datasets', link: '/concepts/tasks-and-datasets' },
+      { text: 'Task kinds', link: '/concepts/task-kinds' },
+      { text: 'Hint levels', link: '/concepts/hint-levels' },
       { text: 'Task prompt', link: '/concepts/prompt' },
       { text: 'Image layers', link: '/concepts/image-layers' },
       { text: 'Sandbox and sidecar', link: '/concepts/sandbox-and-sidecar' },
@@ -94,7 +96,8 @@ const sidebar: DefaultTheme.SidebarItem[] = [
       { text: 'Testing and CI', link: '/contributing/testing' },
       { text: 'Project structure', link: '/contributing/project-structure' },
       { text: 'Writing documentation', link: '/contributing/documentation' },
-      { text: 'Releasing and versioning', link: '/contributing/releasing' }
+      { text: 'Releasing and versioning', link: '/contributing/releasing' },
+      { text: 'Plan for 1.2', link: '/contributing/plan-1-2' }
     ]
   }
 ]

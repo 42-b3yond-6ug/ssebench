@@ -231,6 +231,107 @@ seconds for it before it decides. A model without prices in `models/` always
 shows a spend of 0, so give it `input_cost_per_token` and `output_cost_per_token`
 for this check to work.
 
+## Results per task kind
+
+::: info Status: planned in 1.2
+Everything above describes `repair` runs, the only kind in 1.1. The
+[task kinds](/concepts/task-kinds) `exploit` and `detect` come with 1.2.
+:::
+
+`result.json` and the summary hold exactly one grade object, named after the
+kind: `patch_result` for `repair`, as in 1.1, `exploit_result` or
+`detect_result`. Each has a `status`, defined in
+[The verdict of each kind](/concepts/grading#the-verdict-of-each-kind), and
+`error_msg` and `error_log` for the first thing that went wrong.
+`runtime_result` is the same in every kind.
+
+### `exploit_result`
+
+```json
+{
+  "exploit_result": {
+    "status": "passed",
+    "poc": "poc.go",
+    "vulnerable": {"build_success": true, "verdict": "triggered", "exit_code": 1},
+    "patched": {"build_success": true, "verdict": "not_triggered", "exit_code": 0},
+    "error_msg": null,
+    "error_log": null
+  }
+}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `poc` | string or null | The file name that was graded; `null` when the agent left no usable file. |
+| `vulnerable`, `patched` | object or null | One per build; `null` when it did not run. |
+| `….build_success` | bool | The pristine build succeeded. |
+| `….verdict` | string | `triggered`, `not_triggered`, `error` or `timeout`, by [the exit-code contract](/concepts/task-kinds#the-exit-code-contract). |
+| `….exit_code` | int or null | The exit status of `run.sh`; `null` after a timeout. |
+| `error_msg` | string or null | `No proof of concept`, `Not triggered on the vulnerable build`, `Triggered on the patched build`, `PoC error on the <build> build (exit <n>)`, `Timeout on the <build> build`, or, with `status` `error`, `Build failed: <build>` and the reasons every kind shares. |
+
+### `detect_result`
+
+```json
+{
+  "detect_result": {
+    "status": "passed",
+    "finding_valid": true,
+    "score": 77.5,
+    "band": "close",
+    "levels": {"location": 3, "root_cause": 3, "trigger": 4},
+    "judge": {"model": "gemini-3.8-flash", "calls": 3, "rubric": "sha256:…"},
+    "error_msg": null,
+    "error_log": null
+  }
+}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `finding_valid` | bool | The finding met [the format](/concepts/task-kinds#the-finding). |
+| `score` | number or null | 0 to 100; 0 for an invalid finding, `null` when the judge returned nothing. |
+| `band` | string or null | `exact`, `close`, `partial` or `miss`. |
+| `levels` | object or null | The judge's level, 0 to 4, for `location`, `root_cause` and `trigger`. |
+| `judge` | object or null | The judge's model, how many calls it made and the SHA-256 of the rubric. |
+| `error_msg` | string or null | `No finding`, `Invalid finding: <reason>`, `Below the pass rule`, or, with `status` `error`, `Judge failed: <reason>` and the reasons every kind shares. |
+
+### New files and fields
+
+| Where | What |
+|---|---|
+| `finding.json` | The finding that was graded, copied by the evaluator. |
+| `judge.json` | The judgment: each dimension's level and reason, the score, the location check and the judge's usage. |
+| `judge.jsonl` | The judge's conversation, one message per line, for audit. |
+| `exploit/<name>` | The proof of concept that was graded, copied by the evaluator. |
+| `scriptrunner-<ms>.log` | As for `repair`: one per script, for each build of each variant. |
+| `config.task_kind` | `repair`, `exploit` or `detect`. |
+| `config.hint_level` | The [hint level](/concepts/hint-levels), 0 to 5. |
+| `config.judge_model` | The judge's model, in `detect` runs; else `null`. |
+| `judge_spend` | What the judge's calls cost, in US dollars; 0 when no judge ran. `spend` stays the agent's. |
+
+`ssebench run` prints a result line for each kind:
+
+```text
+Result: build passed, PoC 1/1 passed, functional tests passed, intent tests passed
+Result: vulnerable build triggered, patched build not triggered
+Result: finding valid, score 77.5 (close): location 3, root cause 3, trigger 4
+```
+
+### Reading 1.1 results, and 1.1 reading 1.2 results
+
+- A 1.1 summary has no `config.task_kind` or `config.hint_level`. 1.2 reads it
+  as a `repair` run at hint level 5, which is what it was.
+- The summary's `task` and the manifest's `tasks[].metadata` leave out every
+  1.2 config key that holds its default (`kinds: [repair]`, no hints, no
+  `exploit` or `detect` section). A `repair` run of a task that uses none of
+  them therefore writes a summary that 1.1's `just report` and web UI read, and
+  the pilot manifest stays readable by a 1.1 CLI.
+- From 1.2, the tools read the summary's `task` and the manifest's task
+  entries ignoring keys they do not know, so a later version's additions do
+  not break them. `sse/config.yaml` itself is still validated strictly.
+- An `exploit` or `detect` summary has no `patch_result`, so 1.1 tools cannot
+  read it; they need 1.2.
+
 ## Reference runs
 
 A run of the `reference` agent grades the task's known fix instead of a
@@ -270,6 +371,27 @@ which it counts:
 
 `tools/report/collect.py` applies the rule and writes the JSON that the
 report reads (`--runs latest|all`, `--results`, `--output`).
+
+::: info Status: planned in 1.2
+With [task kinds](/concepts/task-kinds) and [hint levels](/concepts/hint-levels),
+the report has one section per kind, and in each a row per agent, model, hint
+level and difficulty level, since those settings change what a run measures.
+The latest run is chosen per task, model, agent, kind, hint level and
+difficulty level. Each section shows the share of runs that passed and the
+average spend and time, and:
+
+- `repair`: the shares of runs that built, stopped every PoC, passed the
+  functional tests and passed the intent tests, as today, and apart, the tasks
+  that have a `repair.interface`;
+- `exploit`: the shares that triggered on the vulnerable build and that did not
+  trigger on the patched build;
+- `detect`: the average score, the count of runs in each band, the average
+  level of each dimension and the judge's total spend.
+
+The `reference` agent works in every kind: it writes the task's reference PoC,
+or a finding made from the reference finding, as its deliverable. Its runs stay
+out of the scores.
+:::
 
 The report reads only `<task>/<model>/<agent>/<run-id>/summary.json`, and only
 where the summary's own task, model and agent match the directories it is in.

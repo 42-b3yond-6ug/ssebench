@@ -114,6 +114,43 @@ The full text is kept as a test snapshot,
 prompt shows up there. Regenerate it with
 `SSEBENCH_UPDATE_SNAPSHOTS=1 uv run pytest sdk/python/tests/test_prompt.py`.
 
+## Per kind and hint level
+
+::: info Status: planned in 1.2
+Everything above is the prompt of a `repair` run at hint level 5, the only
+prompt 1.1 has. 1.2 builds the prompt from the run's
+[task kind](/concepts/task-kinds) and [hint level](/concepts/hint-levels), and
+keeps that one byte for byte.
+:::
+
+`GET /project` tells the prompt builder the run's kind and hint level and gives
+it only the text that level allows, so `task_prompt()` needs no argument. The
+sections, in order:
+
+| Section | `repair` | `exploit` | `detect` |
+|---|---|---|---|
+| Task | fix a confirmed vulnerability | write a proof of concept that triggers it | find it and explain it |
+| Instructions | Objective, Requirements and Validation, as above | the deliverable's path; the [exit-code contract](/concepts/task-kinds#the-exit-code-contract); that it is graded on a pristine vulnerable build and on one with the upstream fix, which the agent cannot see; the time limit of one run | the deliverable's path and [the finding format](/concepts/task-kinds#the-finding); that changes to the source tree are not graded |
+| What is known about the vulnerability | the [hint text](/concepts/hint-levels) of levels 1 to the run's level; left out at level 0 and on a task without hints | same | same |
+| Vulnerability | the report, as above, at level 5 only | same | same |
+| Required interface | `repair.interface`, when the task has one | — | — |
+| How your proof of concept is run | — | `exploit.interface` | — |
+| Project | name, language, path of the source tree | same | same |
+| Build and test | the build and test scripts | same | same |
+
+So at level 5, a task without hints gives the 1.1 prompt, and a task with hints
+gives it with the hint text before the report. At level 0 the agent learns only
+that the project has a confirmed vulnerability.
+
+The deliverable paths are absolute: the prompt builder resolves
+`$SSE_ARCHIVE` in the agent's environment. `run.sh` and the proofs of concept
+stay out of every prompt; an `exploit` run learns how its file is run from
+`exploit.interface`. The test script is shown in every kind.
+
+There is one snapshot per kind and level that the tests cover,
+`sdk/python/tests/snapshots/<task>.<kind>.L<level>.prompt.md`; the `repair`
+snapshot at level 5 keeps its 1.1 name.
+
 ## In your own agent
 
 An agent in Python can send the same prompt:

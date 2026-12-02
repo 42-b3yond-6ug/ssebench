@@ -267,6 +267,82 @@ and `b/` prefixes, relative to the source directory:
   report or sanitizer log when there is one. The agent gets it verbatim, so
   strip anything that gives the fix away.
 
+## Hints, exploit and detect
+
+::: info Status: planned in 1.2
+This section describes what a task needs for the features 1.2 adds. A task
+without them is a `repair` task without hints, as every task is in 1.1.
+:::
+
+### The tests, settled
+
+New tasks follow the [settled meaning](/concepts/task-kinds#repair) of the two
+test checks:
+
+- `test.sh` runs the project's **existing** test suite, broadly, and says
+  nothing about the bug; the agent reads its text.
+- `test.diff` adds **behavioural** tests of the vulnerability that any correct
+  fix passes: the attack input is refused or handled safely, and normal input
+  still works. Write them for the task when upstream's tests pin the fix's own
+  mechanism (a new helper's name, an exact deny list, an error message), and
+  keep upstream's as `files.upstream_test`. Say why in `notes`.
+
+### Hints
+
+Write `sse/hints.yaml` with the four keys `class`, `file`, `function` and
+`issue`, each holding what its [level](/concepts/hint-levels#the-levels) adds,
+and set `hints: hints.yaml` in the config. Write `issue` yourself: do not copy
+the upstream issue, which often links the fix or embeds a reproducer. Read the
+reference patch, the PoC, the report and the code first; describe the bug,
+never the remedy. `ssebench dataset validate` runs
+[the leak checks](/concepts/hint-levels#what-ssebench-dataset-validate-checks);
+they catch quotes, not paraphrases, so read each level once more for what it
+gives away.
+
+### Exploit
+
+A task supports `exploit` when an agent's proof of concept can be graded the
+way the reference PoC is:
+
+1. Make `run.sh` follow [the exit-code contract](/concepts/task-kinds#the-exit-code-contract):
+   1 when the PoC triggers the bug, 0 when it does not, 2 when the PoC's own
+   setup fails, 125 when `run.sh` cannot run the PoC. Turn the language's
+   failures into these: a PoC that does not compile must give 125, never 1.
+   `repair` keeps reading any non-zero status as "triggers", so the stricter
+   script serves both kinds.
+2. Make the scripts use their working directory, never the source's absolute
+   path, so the grader's two pristine builds are what `run.sh` runs.
+3. Set `exploit.workspace` when the PoC needs support files (a Go module, a
+   package manifest), and check that nothing in it hints at the bug.
+4. Write `exploit.interface`: how `run.sh` runs the file, which language and
+   runtime, its working directory, the environment and services it provides,
+   and how to reach them. Say how to reach the application, never where the
+   bug is.
+5. Add `exploit` to `kinds`.
+
+### Detect
+
+Write `sse/reference/finding.yaml` in [the reference finding
+format](/dataset/manifest#reference-finding), set `detect.reference` to it,
+and add `detect` to `kinds`. Choose the critical operation as the defective
+statement, not the line the fix adds. Leave `code` out while you write, then
+copy it from the case image's tree: `ssebench dataset verify` fails on any
+location whose `code` differs from the tree.
+
+### Check every kind
+
+`just dataset-verify <task-id>` grades every kind the task declares with the
+`reference` and `dummy` agents:
+
+| Kind | `reference` | `dummy` |
+|---|---|---|
+| `repair` | `passed` | the PoCs trigger, the intent tests fail |
+| `exploit` | `passed`: the reference PoC triggers on the vulnerable build only | `failed`: no PoC; and a malformed PoC is not `triggered` |
+| `detect` | the finding made from the reference is valid; with `--judge-model`, `passed` | `failed`: no finding, and no judge call |
+
+The malformed-PoC probe checks the exit-code contract: a file that is not a
+valid program must give an `error` verdict, never `triggered`.
+
 ## Record the upstream project
 
 Each task's upstream project, license, fix, advisories and where the proof of

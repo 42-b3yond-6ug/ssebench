@@ -61,6 +61,19 @@ Everything under `/ssebench` is readable by root only, so the agent reads the
 report through its prompt and runs checks through `test_patch`; see the
 [integrity model](/concepts/integrity).
 
+::: info Status: planned in 1.2
+From 1.2 a run also has a [task kind](/concepts/task-kinds), which a task
+declares in its config (`kinds`): `repair`, the fix described on this page,
+`exploit`, a proof of concept, or `detect`, a written finding. A task may also
+have a hints file, `sse/hints.yaml`, and a reference finding,
+`sse/reference/finding.yaml`, both root-only. The run's
+[hint level](/concepts/hint-levels) decides how much of the description the
+agent gets: from nothing, through the hint levels, to the full report at the
+default level. The agent never gets the reference finding, and in `exploit`
+and `detect` runs it never gets the result of a reference PoC or the hidden
+tests.
+:::
+
 ## The checks a task defines
 
 The scripts and files in the config decide which checks exist for the task.

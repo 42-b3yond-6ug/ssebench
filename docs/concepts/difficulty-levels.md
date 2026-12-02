@@ -118,6 +118,41 @@ and HTTP :4263                       root only, never gated
 
 See the [integrity model](/concepts/integrity) for the two kinds of socket.
 
+## Per task kind
+
+::: info Status: planned in 1.2
+The [task kinds](/concepts/task-kinds) `exploit` and `detect` come with 1.2.
+Everything above describes `repair` runs, which 1.2 keeps as they are.
+:::
+
+The difficulty level means the same in every kind: how much the agent can
+check its own work. What it can check depends on the kind, and so do the MCP
+tools it gets:
+
+| Action | `repair` | `exploit` | `detect` |
+|---|---|---|---|
+| MCP tools | `test_patch` | `test_exploit` | `check_finding`, and `test_exploit` when the task also declares `exploit` |
+| `build` (the agent's tree) | 0 to 3 | 0 to 3 | 0 to 3 |
+| `function_test` (the agent's tree) | 0 to 2 | 0 to 2 | 0 to 2 |
+| `run_poc` (the reference PoCs) | 0 and 1 | never | never |
+| `intent_test` (the hidden tests) | 0 | never | never |
+| `run_exploit` (the agent's PoC on the pristine vulnerable build) | never | 0 to 2 | 0 to 2 |
+| `run_exploit` on the patched build | never | never | never |
+| `check_finding` (format only) | never | never | 0 to 4 |
+
+The reference PoCs and the hidden tests are withheld from `exploit` and
+`detect` runs at every level: running them on a tree the agent edits would
+tell it where the bug is, by editing until they stop failing. The patched
+build is never run for the agent, at any level and in any kind; only the
+grader runs it. `check_finding` reveals nothing about the reference, so every
+level allows it.
+
+The daemon enforces this table on its agent-facing listeners, by kind and
+level, as it does for `repair`: a withheld action returns 403.
+
+The difficulty level does not change the prompt. What the prompt says about
+the bug is the [hint level](/concepts/hint-levels), a separate setting.
+
 ## Valid values
 
 Use an integer from 0 to 4. `ssebench run` rejects any other `--difficulty`
