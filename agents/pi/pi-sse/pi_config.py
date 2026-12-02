@@ -45,7 +45,7 @@ GENERIC_PROFILE: dict[str, Any] = {
 }
 
 # The agent's settings, which the entrypoint writes from `--agent-setting`.
-AGENT_SETTINGS = Path.home() / ".ssebench" / "agent-settings.json"
+AGENT_SETTINGS = Path("/run/ssebench-agent/agent-settings.json")
 # JavaScript's Number.MAX_SAFE_INTEGER: limits.ts reads the limit as a double.
 MAX_SAFE_INTEGER = 2**53 - 1
 # limits.ts reads the call limit from here, in pi's configuration directory.

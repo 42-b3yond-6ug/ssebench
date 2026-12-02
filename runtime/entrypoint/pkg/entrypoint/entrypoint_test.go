@@ -401,15 +401,19 @@ func TestOnlyTheAgentGetsItsSettings(t *testing.T) {
 	if _, err := os.Stat(transport); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("%s is still there: %v", agentSettingsFile, err)
 	}
+	published := filepath.Join(t.TempDir(), "ssebench-agent")
+	if err := publishAgentSettings(published, settings); err != nil {
+		t.Fatal(err)
+	}
 
 	home := t.TempDir()
 	savedHome := agentHomeDir
 	agentHomeDir = func() string { return home }
 	t.Cleanup(func() { agentHomeDir = savedHome })
+	file := filepath.Join(published, agentSettingsFile)
 	seen, graded := filepath.Join(dir, "agent"), filepath.Join(dir, "graded")
 	admin := newAdminServer(t)
-	rt, _ := testRuntime(t, admin, time.Minute, "env > "+seen+"; cat $HOME/"+agentSettingsPath+" >> "+seen)
-	rt.cfg.AgentSettings = settings
+	rt, _ := testRuntime(t, admin, time.Minute, "env > "+seen+"; cat "+file+" >> "+seen)
 	useEvaluator(t, "env > "+graded)
 	// The command that stands for su, which runs as root.
 	var started *exec.Cmd
@@ -426,14 +430,15 @@ func TestOnlyTheAgentGetsItsSettings(t *testing.T) {
 	}
 	rt.Evaluate(result)
 
-	// The agent reads its settings from its file, which only it can read.
-	file := filepath.Join(home, agentSettingsPath)
-	info, err := os.Stat(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o400 {
-		t.Errorf("%s has mode %v, want 0400", file, info.Mode().Perm())
+	// The settings are in a directory only root can write, in a file anyone can read.
+	for path, want := range map[string]fs.FileMode{published: 0o755 | fs.ModeDir, file: 0o444} {
+		info, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode() != want {
+			t.Errorf("%s has mode %v, want %v", path, info.Mode(), want)
+		}
 	}
 	agent, err := os.ReadFile(seen)
 	if err != nil {
@@ -442,19 +447,21 @@ func TestOnlyTheAgentGetsItsSettings(t *testing.T) {
 	if !strings.HasSuffix(string(agent), `{"PI_MAX_CALLS":"3"}`) {
 		t.Errorf("the agent read %q", agent)
 	}
-	// No environment and no command line holds them.
-	if strings.Contains(strings.TrimSuffix(string(agent), `{"PI_MAX_CALLS":"3"}`), "PI_MAX_CALLS") {
-		t.Error("the agent's environment holds PI_MAX_CALLS")
+	// Nothing is written into the agent's home.
+	if _, err := os.Lstat(filepath.Join(home, ".ssebench")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the agent's home has .ssebench: %v", err)
 	}
+	// No environment and no command line holds them.
 	graderEnv, err := os.ReadFile(graded)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for what, text := range map[string]string{
-		"su's environment": strings.Join(started.Env, "\n"),
-		"su's arguments":   strings.Join(started.Args, " "),
-		"the entrypoint's": strings.Join(os.Environ(), "\n"),
-		"the evaluator's":  string(graderEnv),
+		"the agent's environment": strings.TrimSuffix(string(agent), `{"PI_MAX_CALLS":"3"}`),
+		"su's environment":        strings.Join(started.Env, "\n"),
+		"su's arguments":          strings.Join(started.Args, " "),
+		"the entrypoint's":        strings.Join(os.Environ(), "\n"),
+		"the evaluator's":         string(graderEnv),
 	} {
 		if strings.Contains(text, "PI_MAX_CALLS") {
 			t.Errorf("%s holds PI_MAX_CALLS", what)
@@ -462,49 +469,43 @@ func TestOnlyTheAgentGetsItsSettings(t *testing.T) {
 	}
 }
 
-func TestTheSettingsFileReplacesWhatTheImageLeftInTheWay(t *testing.T) {
-	home := t.TempDir()
-	target := filepath.Join(t.TempDir(), "root-file")
-	if err := os.WriteFile(target, []byte("root's"), 0o600); err != nil {
+func TestTheSettingsDirectoryIsMadeAfreshWithoutFollowingLinks(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "ssebench-agent")
+	target := t.TempDir()
+	keep := filepath.Join(target, agentSettingsFile)
+	if err := os.WriteFile(keep, []byte("not the agent's"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(home, filepath.Dir(agentSettingsPath))
-	if err := os.Mkdir(dir, 0o755); err != nil {
+	// What an image or an earlier run might leave: a link to elsewhere.
+	if err := os.Symlink(target, dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(target, filepath.Join(home, agentSettingsPath)); err != nil {
+	if err := publishAgentSettings(dir, map[string]string{"PI_MAX_CALLS": "3"}); err != nil {
 		t.Fatal(err)
 	}
-
-	if err := writeAgentSettings(home, map[string]string{"PI_MAX_CALLS": "3"}); err != nil {
-		t.Fatal(err)
-	}
-	if data, _ := os.ReadFile(target); string(data) != "root's" {
+	if data, _ := os.ReadFile(keep); string(data) != "not the agent's" {
 		t.Errorf("the link's target became %q", data)
 	}
-	info, err := os.Lstat(filepath.Join(home, agentSettingsPath))
-	if err != nil || !info.Mode().IsRegular() {
-		t.Errorf("the settings file is %v, %v; want a regular file", info, err)
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		t.Errorf("%s is %v, %v; want a directory", dir, info, err)
 	}
 
-	// A home whose .ssebench is a link gets a directory of its own.
-	other := t.TempDir()
-	if err := os.Symlink(t.TempDir(), filepath.Join(other, ".ssebench")); err != nil {
+	// A run without settings leaves no directory, and follows nothing to remove it.
+	if err := os.RemoveAll(dir); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeAgentSettings(other, map[string]string{"PI_MAX_CALLS": "3"}); err != nil {
+	if err := os.Symlink(target, dir); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Lstat(filepath.Join(other, ".ssebench")); err != nil || !info.IsDir() {
-		t.Errorf(".ssebench is %v, %v; want a directory", info, err)
-	}
-
-	// A run without settings leaves no file.
-	if err := writeAgentSettings(home, nil); err != nil {
+	if err := publishAgentSettings(dir, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Lstat(filepath.Join(home, agentSettingsPath)); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the settings file is still there: %v", err)
+	if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("%s is still there: %v", dir, err)
+	}
+	if data, _ := os.ReadFile(keep); string(data) != "not the agent's" {
+		t.Errorf("the link's target became %q", data)
 	}
 }
 

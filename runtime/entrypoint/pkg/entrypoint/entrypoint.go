@@ -115,7 +115,10 @@ func runMode(name string, agentCmd []string) int {
 		logger.Error("Invalid agent settings", "err", err)
 		return 1
 	}
-	cfg.AgentSettings = agentSettings
+	if err := publishAgentSettings(cfg.AgentSettingsDir, agentSettings); err != nil {
+		logger.Error("Failed to give the agent its settings", "err", err)
+		return 1
+	}
 	if cfg.ArchivePath == "" {
 		logger.Error("SSE_ARCHIVE environment variable is required")
 		return 1
