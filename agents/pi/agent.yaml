@@ -1,1 +1,12 @@
 name: pi
+settings:
+  - name: PI_MAX_CALLS
+    type: integer
+    minimum: 1
+    description: The most model calls pi makes; the call past it is never sent. No limit unless set.
+  - name: PI_MAX_COST_USD
+    type: number
+    exclusive_minimum: 0
+    description: >-
+      The most pi's model calls may cost, in US dollars at the proxy's prices;
+      the response that reaches it runs none of its tool calls. No limit unless set.

@@ -13,7 +13,6 @@ from pi_config import (
     catalog_entry,
     limits,
     models_config,
-    priced,
     proxy_prices,
 )
 from pi_dialog import PiDialog
@@ -239,13 +238,18 @@ DEPLOYMENT = {
         "input_cost_per_token": 1.5e-07,
         "output_cost_per_token": 5.0e-07,
         "cache_read_input_token_cost": 3.0e-08,
-        "cache_creation_input_token_cost": None,
+        "cache_creation_input_token_cost": 0,
     },
 }
 
 
+def with_info(**info: Any) -> dict[str, Any]:
+    return {**DEPLOYMENT, "model_info": info}
+
+
 def test_the_proxy_prices_replace_the_catalog_prices(tmp_path: Path) -> None:
     prices = proxy_prices(DEPLOYMENT)
+    # An explicit zero cache rate stays zero.
     assert prices == pytest.approx(
         {"input": 0.15, "output": 0.5, "cacheRead": 0.03, "cacheWrite": 0.0}
     )
@@ -254,19 +258,54 @@ def test_the_proxy_prices_replace_the_catalog_prices(tmp_path: Path) -> None:
         _, config = models_config(
             "glm-5.3-flash", "http://litellm:4000", chosen, prices
         )
-        assert priced(config)
         (provider,) = config["providers"].values()
         assert provider["models"][0]["cost"] == prices
 
-    # A model the proxy has no prices for: pi cannot count its cost.
-    unpriced = {**DEPLOYMENT, "model_info": {"input_cost_per_token": None}}
-    assert proxy_prices(unpriced) is None
-    assert not priced(models_config("local", "http://litellm:4000", None, None)[1])
+
+def test_missing_cache_rates_cost_the_input_rate() -> None:
+    prices = proxy_prices(
+        with_info(input_cost_per_token=1e-06, output_cost_per_token=2e-06)
+    )
+    assert prices == pytest.approx(
+        {"input": 1.0, "output": 2.0, "cacheRead": 1.0, "cacheWrite": 1.0}
+    )
 
 
-def test_limits_are_off_unless_set() -> None:
-    assert limits({}) == (0, 0.0)
-    assert limits({"PI_MAX_CALLS": "100", "PI_MAX_COST_USD": "1"}) == (100, 1.0)
-    for env in ({"PI_MAX_CALLS": "many"}, {"PI_MAX_COST_USD": "-1"}):
-        with pytest.raises(ValueError):
-            _ = limits(env)
+@pytest.mark.parametrize(
+    "info",
+    [
+        {},
+        {"input_cost_per_token": None, "output_cost_per_token": 5e-07},
+        {"input_cost_per_token": 1e-07, "output_cost_per_token": 0},
+        {"input_cost_per_token": float("inf"), "output_cost_per_token": 5e-07},
+        {"input_cost_per_token": True, "output_cost_per_token": 5e-07},
+    ],
+)
+def test_a_model_without_usable_proxy_prices_is_unpriced(info: dict[str, Any]) -> None:
+    assert proxy_prices(with_info(**info)) is None
+
+
+def test_limits_are_off_unless_set_and_canonical() -> None:
+    assert limits({}) == {}
+    assert limits({"PI_MAX_CALLS": "0100", "PI_MAX_COST_USD": "1"}) == {
+        "PI_MAX_CALLS": "100",
+        "PI_MAX_COST_USD": "1.0",
+    }
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"PI_MAX_CALLS": "1_000"},
+        {"PI_MAX_CALLS": "0"},
+        {"PI_MAX_CALLS": "-1"},
+        {"PI_MAX_CALLS": "9007199254740992"},
+        {"PI_MAX_COST_USD": "1e999"},
+        {"PI_MAX_COST_USD": "nan"},
+        {"PI_MAX_COST_USD": "0"},
+        {"PI_MAX_COST_USD": "1_0"},
+    ],
+)
+def test_a_limit_javascript_would_misread_is_refused(env: dict[str, str]) -> None:
+    with pytest.raises(ValueError):
+        _ = limits(env)
