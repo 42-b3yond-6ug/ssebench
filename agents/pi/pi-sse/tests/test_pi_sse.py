@@ -10,11 +10,11 @@ import pytest
 
 from pi_config import (
     GENERIC_PROFILE,
+    LIMITS_FILE,
     catalog_entry,
-    limits,
+    max_calls,
     models_config,
-    proxy_prices,
-    tiered_prices,
+    write_config,
 )
 from pi_dialog import PiDialog
 
@@ -115,7 +115,6 @@ def test_a_session_becomes_dialog_entries(tmp_path: Path) -> None:
     complete = written[-1]
     assert complete["turns"] == 2
     assert complete["total_tokens"] == {"in": 100, "out": 5}
-    assert dialog.cost == 0.25
 
 
 def test_only_the_last_response_decides_the_error(tmp_path: Path) -> None:
@@ -232,118 +231,49 @@ def test_a_cut_off_or_aborted_last_response_is_reported(tmp_path: Path) -> None:
     assert dialog.limit == "Stopped at the limit of 100 model calls"
 
 
-DEPLOYMENT = {
-    "model_name": "glm-5.3-flash",
-    "litellm_params": {"model": "openrouter/z-ai/glm-5.3-flash"},
-    "model_info": {
-        "input_cost_per_token": 1.5e-07,
-        "output_cost_per_token": 5.0e-07,
-        "cache_read_input_token_cost": 3.0e-08,
-        "cache_creation_input_token_cost": 0,
-    },
-}
+def settings(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "agent-settings.json"
+    _ = path.write_text(text)
+    return path
 
 
-def with_info(**info: Any) -> dict[str, Any]:
-    return {**DEPLOYMENT, "model_info": info}
-
-
-def test_the_proxy_prices_replace_the_catalog_prices(tmp_path: Path) -> None:
-    prices = proxy_prices(DEPLOYMENT)
-    # An explicit zero cache rate stays zero.
-    assert prices == pytest.approx(
-        {"input": 0.15, "output": 0.5, "cacheRead": 0.03, "cacheWrite": 0.0}
-    )
-    found = catalog_entry("openrouter/z-ai/glm-5.3-flash", catalog(tmp_path))
-    for chosen in (found, None):
-        _, config = models_config(
-            "glm-5.3-flash", "http://litellm:4000", chosen, prices
-        )
-        (provider,) = config["providers"].values()
-        assert provider["models"][0]["cost"] == prices
-
-
-def test_missing_cache_rates_cost_the_input_rate() -> None:
-    prices = proxy_prices(
-        with_info(input_cost_per_token=1e-06, output_cost_per_token=2e-06)
-    )
-    assert prices == pytest.approx(
-        {"input": 1.0, "output": 2.0, "cacheRead": 1.0, "cacheWrite": 1.0}
-    )
+def test_the_call_limit_is_read_from_the_agent_settings(tmp_path: Path) -> None:
+    assert max_calls(tmp_path / "missing.json") is None
+    assert max_calls(settings(tmp_path, "{}")) is None
+    assert max_calls(settings(tmp_path, '{"PI_MAX_CALLS": "100"}')) == 100
 
 
 @pytest.mark.parametrize(
-    "info",
+    "text",
     [
-        {},
-        {"input_cost_per_token": None, "output_cost_per_token": 5e-07},
-        {"input_cost_per_token": 1e-07, "output_cost_per_token": 0},
-        {"input_cost_per_token": float("inf"), "output_cost_per_token": 5e-07},
-        {"input_cost_per_token": True, "output_cost_per_token": 5e-07},
+        "not json",
+        '{"PI_MAX_CALLS": "0"}',
+        '{"PI_MAX_CALLS": "1_000"}',
+        '{"PI_MAX_CALLS": "-1"}',
+        '{"PI_MAX_CALLS": "9007199254740992"}',
+        '{"PI_MAX_CALLS": 100}',
     ],
 )
-def test_a_model_without_usable_proxy_prices_is_unpriced(info: dict[str, Any]) -> None:
-    assert proxy_prices(with_info(**info)) is None
-
-
-def test_limits_are_off_unless_set_and_canonical() -> None:
-    assert limits({}) == {}
-    assert limits({"PI_MAX_CALLS": "0100", "PI_MAX_COST_USD": "1"}) == {
-        "PI_MAX_CALLS": "100",
-        "PI_MAX_COST_USD": "1.0",
-    }
-
-
-@pytest.mark.parametrize(
-    "env",
-    [
-        {"PI_MAX_CALLS": "1_000"},
-        {"PI_MAX_CALLS": "0"},
-        {"PI_MAX_CALLS": "-1"},
-        {"PI_MAX_CALLS": "9007199254740992"},
-        {"PI_MAX_COST_USD": "1e999"},
-        {"PI_MAX_COST_USD": "nan"},
-        {"PI_MAX_COST_USD": "0"},
-        {"PI_MAX_COST_USD": "1_0"},
-    ],
-)
-def test_a_limit_javascript_would_misread_is_refused(env: dict[str, str]) -> None:
+def test_a_call_limit_limits_ts_would_misread_is_refused(
+    text: str, tmp_path: Path
+) -> None:
     with pytest.raises(ValueError):
-        _ = limits(env)
+        _ = max_calls(settings(tmp_path, text))
 
 
-def test_tiered_prices_are_found() -> None:
-    gemini = with_info(
-        input_cost_per_token=2e-06,
-        output_cost_per_token=1.2e-05,
-        input_cost_per_token_above_200k_tokens=4e-06,
-        output_cost_per_token_above_200k_tokens=1.8e-05,
-        input_cost_per_token_above_128k_tokens=None,
-        tiered_pricing=[],
-    )
-    assert tiered_prices(gemini) == [
-        "input_cost_per_token_above_200k_tokens",
-        "output_cost_per_token_above_200k_tokens",
-    ]
-    assert tiered_prices(DEPLOYMENT) == []
-
-
-def test_a_cost_limit_needs_flat_proxy_prices(
+def test_a_call_limit_reaches_limits_ts_and_turns_off_compaction(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import pi_config
 
-    def configure(info: dict[str, Any]) -> str | None:
-        monkeypatch.setattr(pi_config, "proxy_model", lambda *_: with_info(**info))
-        _, uncounted = pi_config.write_config(
-            tmp_path / "agent", "m", "http://litellm:4000", "k", "http://mcp", 60, True
-        )
-        return uncounted
+    monkeypatch.setattr(pi_config, "proxy_model", lambda *_: None)
+    agent = tmp_path / "agent"
+    _ = write_config(agent, "m", "http://litellm:4000", "k", "http://mcp", 60, 100)
+    assert json.loads((agent / LIMITS_FILE).read_text()) == {"maxCalls": 100}
+    pi_settings = json.loads((agent / "settings.json").read_text())
+    assert pi_settings["compaction"] == {"enabled": False}
+    assert pi_settings["cacheWarming"] == "off"
 
-    flat = {"input_cost_per_token": 1e-06, "output_cost_per_token": 2e-06}
-    assert configure(flat) is None
-    tiered = configure(flat | {"input_cost_per_token_above_200k_tokens": 2e-06})
-    assert tiered and "input_cost_per_token_above_200k_tokens" in tiered
-    assert configure({}) == "the proxy has no prices for it"
-    settings = json.loads((tmp_path / "agent" / "settings.json").read_text())
-    assert settings["compaction"] == {"enabled": False}
+    _ = write_config(agent, "m", "http://litellm:4000", "k", "http://mcp", 60, None)
+    assert not (agent / LIMITS_FILE).exists()
+    assert "compaction" not in json.loads((agent / "settings.json").read_text())

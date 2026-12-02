@@ -7,13 +7,13 @@ MCP server's `test_patch`. The wrapper records the session in the archive:
 - pi-events.jsonl, pi's event stream without its streaming deltas;
 - pi-sessions/, pi's own session file.
 
-It stops pi shortly before the time limit. PI_MAX_CALLS and PI_MAX_COST_USD,
-when set, also limit the model calls and their cost (at the proxy's prices);
-limits.ts enforces them inside pi. govuln-gym ran pi with 100 calls and 1 USD.
+It stops pi shortly before the time limit. The agent setting PI_MAX_CALLS, when
+the run sets it, also limits the model calls; limits.ts enforces it inside pi.
+govuln-gym ran pi with 100 calls.
 
 Exit status: 0 when pi finished, 1 when the model's last response was an error
-or cut off, or when the wrapper cannot start pi, EXIT_LIMIT at a call or cost
-limit, 124 at the time limit, otherwise pi's own.
+or cut off, or when the wrapper cannot start pi, EXIT_LIMIT at the call limit,
+124 at the time limit, otherwise pi's own.
 """
 
 from __future__ import annotations
@@ -30,13 +30,12 @@ from typing import BinaryIO
 from sse import project
 from sse.prompt import task_prompt
 
-from pi_config import PI_HOME, limits, write_config
+from pi_config import PI_HOME, max_calls, write_config
 from pi_dialog import PiDialog
 
 PI = PI_HOME / "bin/pi"
 MCP_URL = "http://localhost:3000/mcp"
 LIMITS_EXTENSION = Path(__file__).with_name("limits.ts")
-LIMIT_NAMES = ("PI_MAX_CALLS", "PI_MAX_COST_USD")
 EXIT_LIMIT = 3
 EXIT_TIMEOUT = 124
 # pi's events hold whole conversations (agent_end), far beyond asyncio's 64 KiB.
@@ -82,10 +81,10 @@ async def run_pi(
     model: str,
     archive: Path,
     seconds: float,
-    limits: dict[str, str],
+    limited: bool,
 ) -> int:
     body, tail = stdin_prompt(prompt)
-    extensions = ["--extension", str(LIMITS_EXTENSION)] if limits else []
+    extensions = ["--extension", str(LIMITS_EXTENSION)] if limited else []
     argv = [
         str(PI),
         "--mode",
@@ -114,8 +113,6 @@ async def run_pi(
         stdout=asyncio.subprocess.PIPE,
         limit=LINE_LIMIT,
         start_new_session=True,
-        # pi gets the limits in the canonical form limits.ts reads.
-        env={**{k: v for k, v in os.environ.items() if k not in LIMIT_NAMES}, **limits},
     )
     assert process.stdin is not None and process.stdout is not None
     process.stdin.write(body.encode())
@@ -178,25 +175,18 @@ async def main() -> int:
     timeout = int(os.environ.get("TIMEOUT", "3600"))
     archive = Path(os.environ.get("SSE_ARCHIVE", "/tmp/sse-archive"))
     try:
-        run_limits = limits(os.environ)
+        calls = max_calls()
     except ValueError as e:
         log(str(e))
         return 1
 
     # pi's default configuration directory.
     agent_dir = Path.home() / ".pi" / "agent"
-    provider, uncounted = write_config(
-        agent_dir, model, base_url, api_key, MCP_URL, timeout, bool(run_limits)
+    provider = write_config(
+        agent_dir, model, base_url, api_key, MCP_URL, timeout, calls
     )
-    if "PI_MAX_COST_USD" in run_limits and uncounted:
-        log(
-            f"PI_MAX_COST_USD is set, but pi cannot count the cost of {model}: "
-            f"{uncounted}. Run it without a cost limit; the proxy's budget still applies"
-        )
-        return 1
-    if run_limits:
-        shown = ", ".join(f"{k}={v}" for k, v in run_limits.items())
-        log(f"limits: {shown}; compaction and cache warming are off")
+    if calls:
+        log(f"limit: {calls} model calls; compaction and cache warming are off")
 
     dialog = PiDialog(archive / "dialog.jsonl")
     dialog.write(
@@ -216,7 +206,7 @@ async def main() -> int:
     seconds = max(1.0, timeout - margin - (time.monotonic() - started))
     try:
         return await run_pi(
-            dialog, prompt, provider, model, archive, seconds, run_limits
+            dialog, prompt, provider, model, archive, seconds, bool(calls)
         )
     except Exception as e:
         dialog.complete("error", str(e))
