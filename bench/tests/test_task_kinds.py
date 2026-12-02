@@ -124,8 +124,10 @@ def test_both_readers_accept_the_valid_fixtures(path: Path) -> None:
 
 @pytest.mark.parametrize("path", sorted((SHARED_FIXTURES / "invalid").glob("*.yaml")), ids=lambda p: p.stem)
 def test_both_readers_reject_the_invalid_fixtures(path: Path) -> None:
-    with pytest.raises(ValidationError):
+    error = path.read_text().splitlines()[1].removeprefix("# error: ")
+    with pytest.raises(ValidationError) as info:
         _ = TaskMetadata.model_validate(yaml.safe_load(path.read_text()))
+    assert error in str(info.value)
 
 
 def test_a_config_is_strict_but_a_summary_or_manifest_is_read_leniently(task_config: TaskConfig) -> None:

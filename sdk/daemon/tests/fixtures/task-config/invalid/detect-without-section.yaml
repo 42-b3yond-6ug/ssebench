@@ -1,4 +1,5 @@
 # detect needs detect.reference
+# error: detect needs detect.reference
 id: demo-1
 project: demo
 repository: https://example.org/demo

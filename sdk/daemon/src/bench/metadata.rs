@@ -216,16 +216,38 @@ impl Metadata {
         if self.kinds.contains(&TaskKind::Detect) && self.detect.is_none() {
             bail!("kinds: detect needs detect.reference");
         }
+        for (name, path) in self.task_kind_paths() {
+            let Some(path) = path else { continue };
+            if path.as_os_str().to_string_lossy().trim().is_empty() {
+                bail!("{name}: must not be empty");
+            }
+            if escapes(path) {
+                bail!("{name}: {} is outside the task directory", path.display());
+            }
+        }
         if let Some(exploit) = &self.exploit {
             if exploit.timeout == 0 {
                 bail!("exploit.timeout: must be greater than 0");
             }
             if let Some(first) = self.files.poc.first() {
                 let poc = exploit.poc.as_ref().unwrap_or(first);
-                if !self.files.poc.contains(poc) {
+                if !self.files.poc.iter().any(|p| lexical(p) == lexical(poc)) {
                     bail!("exploit.poc: {} is not one of files.poc", poc.display());
                 }
+                if escapes(poc) {
+                    bail!(
+                        "exploit.poc: {} is outside the task directory",
+                        poc.display()
+                    );
+                }
                 if let Some(workspace) = &exploit.workspace {
+                    // The agent gets a copy of the workspace, which must not be
+                    // the task directory with its answers.
+                    if lexical(workspace).is_empty() {
+                        bail!(
+                            "exploit.workspace: must be a directory below the task directory, not itself"
+                        );
+                    }
                     if !inside(poc, workspace) {
                         bail!(
                             "exploit.poc: {} is not inside exploit.workspace {}",
@@ -238,6 +260,32 @@ impl Metadata {
         }
         Ok(())
     }
+
+    fn task_kind_paths(&self) -> [(&'static str, Option<&PathBuf>); 6] {
+        [
+            ("files.upstream_test", self.files.upstream_test.as_ref()),
+            (
+                "repair.interface",
+                self.repair.as_ref().and_then(|r| r.interface.as_ref()),
+            ),
+            (
+                "exploit.poc",
+                self.exploit.as_ref().and_then(|e| e.poc.as_ref()),
+            ),
+            (
+                "exploit.workspace",
+                self.exploit.as_ref().and_then(|e| e.workspace.as_ref()),
+            ),
+            (
+                "exploit.interface",
+                self.exploit.as_ref().map(|e| &e.interface),
+            ),
+            (
+                "detect.reference",
+                self.detect.as_ref().map(|d| &d.reference),
+            ),
+        ]
+    }
 }
 
 /// Whether `path` is below `directory`, once `.` and `..` are resolved, as
@@ -247,6 +295,14 @@ fn inside(path: &Path, directory: &Path) -> bool {
     path.len() > directory.len() && path.starts_with(&directory)
 }
 
+/// Whether a path relative to the task directory leaves it.
+fn escapes(path: &Path) -> bool {
+    path.is_absolute() || lexical(path).first().is_some_and(|p| p == "..")
+}
+
+/// A config path with `.` and `..` resolved lexically, as both config readers
+/// compare paths; `normal_path` in bench/src/ssebench/tasks/metadata.py is the
+/// same rule.
 fn lexical(path: &Path) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
     for component in path.components() {
@@ -316,7 +372,19 @@ mod tests {
     #[test]
     fn invalid_task_configs_are_rejected() {
         for (path, result) in judged("invalid") {
-            assert!(result.is_err(), "{path} was accepted");
+            let content = fs::read_to_string(&path).unwrap();
+            let expected = content
+                .lines()
+                .nth(1)
+                .and_then(|l| l.strip_prefix("# error: "))
+                .unwrap_or_else(|| panic!("{path}: no `# error:` line"));
+            match result {
+                Ok(()) => panic!("{path} was accepted"),
+                Err(e) => assert!(
+                    format!("{e:#}").contains(expected),
+                    "{path}: {e:#} does not say {expected:?}"
+                ),
+            }
         }
     }
 }

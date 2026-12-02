@@ -1,4 +1,5 @@
 # a detect section on a repair-only task
+# error: the task does not list detect in kinds
 id: demo-1
 project: demo
 repository: https://example.org/demo

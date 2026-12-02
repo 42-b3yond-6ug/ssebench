@@ -1,0 +1,22 @@
+# the workspace resolves outside the task directory
+# error: exploit.workspace: pocs/../.. is outside the task directory
+id: demo-1
+project: demo
+repository: https://example.org/demo
+language: go
+source: /src/demo
+task_description:
+  bug_description: A crash.
+scripts:
+  build: scripts/build.sh
+  run: scripts/run.sh
+  test: scripts/test.sh
+files:
+  patch: diffs/patch.diff
+  poc:
+  - pocs/poc.go
+kinds:
+- exploit
+exploit:
+  interface: reports/poc_interface.md
+  workspace: pocs/../..

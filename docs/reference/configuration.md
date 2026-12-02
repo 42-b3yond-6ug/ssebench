@@ -197,7 +197,7 @@ Schema, which `ssebench dataset schema` exports.
 | `repair.interface` | string |  |  | API that the hidden tests need and the vulnerable tree lacks, as a YAML list. Shown in repair prompts at every hint level. |
 | `exploit` | object |  |  | Settings of exploit runs; required with exploit. |
 | `exploit.poc` | string |  |  | The reference PoC that the agent's file stands in for: its name and place. One of `files.poc`; default: the first. |
-| `exploit.workspace` | string |  |  | A directory that holds `exploit.poc` and the support files a PoC needs, such as a Go module. The agent gets a copy without the files in `files.poc`. |
+| `exploit.workspace` | string |  |  | A directory below the task directory, not the task directory itself, that holds `exploit.poc` and the support files a PoC needs, such as a Go module. The agent gets a copy without the files in `files.poc`. |
 | `exploit.interface` | string | yes |  | Markdown that tells the agent how `scripts.run` runs its file: the language, the command, the working directory and what it provides. Shown in exploit prompts at every hint level. |
 | `exploit.timeout` | integer |  | `300` | Seconds that one run of `scripts.run` may take. |
 | `detect` | object |  |  | Settings of detect runs; required with detect. |

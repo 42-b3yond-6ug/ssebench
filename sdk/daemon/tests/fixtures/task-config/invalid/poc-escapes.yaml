@@ -1,4 +1,5 @@
-# a workspace of . holds every PoC
+# the PoC resolves outside the task directory
+# error: is outside the task directory
 id: demo-1
 project: demo
 repository: https://example.org/demo
@@ -12,11 +13,9 @@ scripts:
   test: scripts/test.sh
 files:
   patch: diffs/patch.diff
-  future_test: diffs/test.diff
   poc:
-  - pocs/poc.go
+  - pocs/../../poc.go
 kinds:
 - exploit
 exploit:
   interface: reports/poc_interface.md
-  workspace: .

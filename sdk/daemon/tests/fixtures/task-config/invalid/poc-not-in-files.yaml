@@ -1,4 +1,5 @@
 # exploit.poc must be one of files.poc
+# error: is not one of files.poc
 id: demo-1
 project: demo
 repository: https://example.org/demo
