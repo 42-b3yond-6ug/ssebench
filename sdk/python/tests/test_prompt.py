@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from sse.metadata import Metadata, TaskDescription
+from sse.metadata import Metadata, TaskDescription, parse_metadata
 from sse.prompt import build_prompt
 
 PILOT = Path(__file__).resolve().parents[3] / "datasets" / "pilot"
@@ -173,3 +173,37 @@ def test_pilot_task_with_a_placeholder_and_a_markdown_report() -> None:
     assert "### Bug description" not in prompt
     assert "### Report 1 of 2\n\n```text\nsignal: killed\n```" in prompt
     assert "### Report 2 of 2\n\n````text\n### Summary\n" in prompt
+
+
+def test_a_repair_run_gets_the_snapshot_prompt() -> None:
+    snapshot = SNAPSHOTS / "gjson-196-bf4efcb.prompt.md"
+    task = pilot_metadata("gjson-196-bf4efcb")
+    task.kind = "repair"
+    assert build_prompt(task) + "\n" == snapshot.read_text()
+
+
+@pytest.mark.parametrize("kind", ["exploit", "detect"])
+def test_a_kind_without_a_prompt_is_refused(kind: str) -> None:
+    with pytest.raises(
+        NotImplementedError, match=f"task kind {kind} is not implemented"
+    ):
+        build_prompt(metadata(issue="Overflow.", kind=kind))
+
+
+def test_the_kind_comes_from_the_daemon_and_defaults_to_repair() -> None:
+    project = {
+        "id": "demo-1",
+        "project": "demo",
+        "language": "c",
+        "source": "/src/demo",
+        "task_description": {
+            "issue": "x",
+            "crash_report": None,
+            "bug_description": None,
+        },
+        "poc": [],
+        "build_script": None,
+        "test_script": None,
+    }
+    assert parse_metadata(project).kind == "repair"
+    assert parse_metadata(project | {"kind": "detect"}).kind == "detect"

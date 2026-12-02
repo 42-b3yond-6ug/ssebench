@@ -23,7 +23,15 @@ from pydantic import ValidationError
 from ssebench import paths, settings
 from ssebench.arch import Arch, platform_args
 from ssebench.pipe import REGISTRY
-from ssebench.tasks.manifest import IMAGES_LOCK, ImagesLock, Manifest, ManifestTask, files_digest, task_files
+from ssebench.tasks.manifest import (
+    IMAGES_LOCK,
+    READ_CONTEXT,
+    ImagesLock,
+    Manifest,
+    ManifestTask,
+    files_digest,
+    task_files,
+)
 from ssebench.tasks.metadata import TaskMetadata
 
 from .local import docker_build_case
@@ -198,7 +206,7 @@ def load_catalog(value: str | None = None) -> Catalog:
     location = manifest_location(catalog_location(value))
     text = read_text(location, "catalog")
     try:
-        manifest = Manifest.model_validate_json(text)
+        manifest = Manifest.model_validate_json(text, context=READ_CONTEXT)
     except ValidationError as e:
         raise CatalogError(f"{location} is not a valid dataset manifest: {e}") from e
     return Catalog(location, manifest)

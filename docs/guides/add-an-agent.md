@@ -388,6 +388,7 @@ for the complete list:
 | `SSE_API_KEY` | The run's LiteLLM key |
 | `SSE_MODEL_NAME` | The selected model, as named in `models/*.yaml` |
 | `SSE_DIFFICULTY` | The [difficulty level](/concepts/difficulty-levels), 0 to 4 |
+| `SSE_TASK_KIND` | The [task kind](/concepts/task-kinds), `repair` by default; `GET /project` reports it as `kind`, and `task_prompt()` builds the prompt for it |
 | `TIMEOUT` | The agent's time limit in seconds (`--timeout`, 3600 by default) |
 | `SSE_ARCHIVE` | The results directory, `/tmp/sse-archive` |
 | `SSE_DAEMON_SOCKET` | The daemon's socket, `/tmp/sse.sock`; the SDK reads it |

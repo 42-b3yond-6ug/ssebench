@@ -1,9 +1,11 @@
 """Combine the run summaries under results/ into the JSON list that main.typ reads.
 
 A run writes results/<task>/<model>/<agent>/<run-id>/summary.json (see ssebench.runner.layout), so
-one task, model and agent can have many runs. Which of them the report counts:
+one task, model and agent can have many runs, with different settings. Which of them the report counts:
 
-  --runs latest  (default) the latest run of each task, model and agent: the one that started last.
+  --runs latest  (default) the latest run of each task, model, agent, task kind, hint level and
+                 difficulty level: the one that started last. Those settings change what a run
+                 measures, so a run never stands in for one with other settings.
   --runs all     every run. Each counts as a sample of its own, so the shares in the summary are
                  shares of runs; a task that ran more than once has a row for each run.
 
@@ -23,6 +25,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import ValidationError
+from sse.verdict import RESULT_KEYS
 
 from ssebench.runner.layout import RESULTS_DIR, SUMMARY_FILE, run_dir
 from ssebench.runner.result import PerTaskEvaluationResult
@@ -34,6 +37,12 @@ NEVER = datetime.min.replace(tzinfo=UTC)
 """The start time of a run whose summary has none, so that it counts as older than every run that has one."""
 
 
+# A summary from before hint levels was a run at level 5, which shows the whole report.
+DEFAULT_HINT_LEVEL = 5
+
+Group = tuple[str, str, str, str, int, int]
+
+
 @dataclass(frozen=True)
 class Run:
     task: str
@@ -42,10 +51,14 @@ class Run:
     run_id: str
     started_at: datetime
     summary: dict[str, Any]
+    kind: str = "repair"
+    hint_level: int = DEFAULT_HINT_LEVEL
+    difficulty: int = 2
 
     @property
-    def group(self) -> tuple[str, str, str]:
-        return (self.task, self.model, self.agent)
+    def group(self) -> Group:
+        """The runs that stand for one another: one task, model and agent, with the same settings."""
+        return (self.task, self.model, self.agent, self.kind, self.hint_level, self.difficulty)
 
     @property
     def order(self) -> tuple[datetime, str]:
@@ -82,13 +95,20 @@ def load_run(path: Path, results: Path) -> Run | None:
     task, model, agent = summary.task.id, summary.config.model, summary.config.agent
     if directory != run_dir(task, agent, model, directory.name, results):
         return None
+    data = json.loads(text)
+    # A summary from before the field has no status; the report reads it, as derived when the summary was read.
+    data[RESULT_KEYS[summary.kind]]["status"] = summary.grade.status
+    hint_level = data["config"].get("hint_level")
     return Run(
         task,
         model,
         agent,
         directory.name,
         summary.started_at or NEVER,
-        json.loads(text),
+        data,
+        kind=summary.config.task_kind,
+        hint_level=hint_level if isinstance(hint_level, int) else DEFAULT_HINT_LEVEL,
+        difficulty=summary.config.difficulty,
     )
 
 
@@ -101,8 +121,8 @@ def load_runs(results: Path) -> list[Run]:
 
 
 def select(runs: Sequence[Run], which: Selection = "latest") -> list[Run]:
-    """The runs the report counts, in the order task, model, agent, then time."""
-    groups: dict[tuple[str, str, str], list[Run]] = defaultdict(list)
+    """The runs the report counts, in the order task, model, agent, settings, then time."""
+    groups: dict[Group, list[Run]] = defaultdict(list)
     for run in runs:
         groups[run.group].append(run)
     chosen: list[Run] = []
@@ -114,10 +134,10 @@ def select(runs: Sequence[Run], which: Selection = "latest") -> list[Run]:
 
 def report_input(runs: Sequence[Run]) -> list[dict[str, Any]]:
     """The summaries, each with its `run_id`, and its `trial` among the `trials` runs that are counted for its group."""
-    trials: dict[tuple[str, str, str], int] = defaultdict(int)
+    trials: dict[Group, int] = defaultdict(int)
     for run in runs:
         trials[run.group] += 1
-    seen: dict[tuple[str, str, str], int] = defaultdict(int)
+    seen: dict[Group, int] = defaultdict(int)
     records: list[dict[str, Any]] = []
     for run in runs:
         seen[run.group] += 1
@@ -130,7 +150,10 @@ def collect(results: Path, which: Selection = "latest") -> list[dict[str, Any]]:
     runs = load_runs(results)
     chosen = select(runs, which)
     if len(chosen) < len(runs):
-        logger.info(f"Read {len(runs)} runs and kept {len(chosen)}: the latest run of each task, model and agent")
+        logger.info(
+            f"Read {len(runs)} runs and kept {len(chosen)}: the latest run of each task, model, agent, task kind, "
+            "hint level and difficulty level"
+        )
     return report_input(chosen)
 
 
@@ -142,7 +165,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--runs",
         choices=("latest", "all"),
         default="latest",
-        help="Count the latest run of each task, model and agent, or every run (default: latest)",
+        help="Count the latest run of each task, model, agent, task kind, hint level and difficulty level, or "
+        "every run (default: latest)",
     )
     args = parser.parse_args(argv)
 

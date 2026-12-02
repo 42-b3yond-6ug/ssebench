@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::bench::BenchCore;
+use crate::bench::{BenchCore, TaskKind};
 use crate::isolation::TaskRunner;
 use crate::tools::ToolRouter;
 
@@ -87,6 +87,9 @@ pub struct AppState {
     pub tool_router: Arc<Mutex<ToolRouter>>,
     /// Difficulty gate applied to agent-facing `bencher` calls.
     pub difficulty: Difficulty,
+    /// The run's task kind: what `GET /project` reports, and a second gate on
+    /// agent-facing `bencher` calls.
+    pub kind: TaskKind,
     /// `false` while the agent is working, flipped to `true` (once) by the
     /// entrypoint over the admin socket after the agent exits. The reference
     /// patch is withheld from agent-facing listeners until then.
@@ -114,8 +117,15 @@ impl AppState {
             project,
             tool_router: Arc::new(Mutex::new(router)),
             difficulty,
+            kind: TaskKind::Repair,
             agent_phase_ended: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// The same state for a run of `kind`.
+    pub fn with_task_kind(mut self, kind: TaskKind) -> Self {
+        self.kind = kind;
+        self
     }
 
     /// Report whether the agent phase has ended.
@@ -135,6 +145,7 @@ impl Clone for AppState {
             project: Arc::clone(&self.project),
             tool_router: Arc::clone(&self.tool_router),
             difficulty: self.difficulty,
+            kind: self.kind,
             agent_phase_ended: Arc::clone(&self.agent_phase_ended),
         }
     }
@@ -225,6 +236,55 @@ mod difficulty_tests {
         // gate; the tool router is responsible for rejecting invalid ones.
         for level in [Difficulty::NoBuild, Difficulty::FullAssistance] {
             assert!(level.allows_bencher_action("bash"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod task_kind_tests {
+    use crate::bench::TaskKind;
+
+    const ACTIONS: [&str; 4] = ["build", "function_test", "run_poc", "intent_test"];
+
+    fn allowed(kind: TaskKind) -> Vec<&'static str> {
+        ACTIONS
+            .into_iter()
+            .filter(|a| kind.allows_bencher_action(a))
+            .collect()
+    }
+
+    #[test]
+    fn repair_withholds_nothing() {
+        assert_eq!(allowed(TaskKind::Repair), ACTIONS.to_vec());
+    }
+
+    #[test]
+    fn exploit_and_detect_withhold_the_reference_pocs_and_the_hidden_tests() {
+        for kind in [TaskKind::Exploit, TaskKind::Detect] {
+            assert_eq!(allowed(kind), vec!["build", "function_test"], "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn unset_kind_is_repair() {
+        assert_eq!(TaskKind::parse(None).unwrap(), TaskKind::Repair);
+    }
+
+    #[test]
+    fn every_kind_parses() {
+        for kind in TaskKind::ALL {
+            assert_eq!(TaskKind::parse(Some(kind.as_str())).unwrap(), kind);
+        }
+    }
+
+    #[test]
+    fn invalid_kinds_are_rejected() {
+        for value in ["", "Repair", "patch", "exploit,detect"] {
+            let err = TaskKind::parse(Some(value)).unwrap_err();
+            assert!(
+                err.to_string().contains("repair, exploit, detect"),
+                "{value:?}: {err}"
+            );
         }
     }
 }

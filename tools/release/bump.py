@@ -178,6 +178,28 @@ def python_fields() -> Iterator[Field]:
         )
 
 
+# A Python project that pins another workspace member, which releases in lockstep with it.
+PINS = [("bench/pyproject.toml", "ssebench-sdk")]
+
+
+def pin_fields() -> Iterator[Field]:
+    for rel, package in PINS:
+        path = ROOT / rel
+        pin = re.compile(rf'"{re.escape(package)}==([^"]*)"')
+
+        def read(path: Path = path, pin: re.Pattern[str] = pin) -> str | None:
+            m = pin.search(path.read_text())
+            return m[1] if m else None
+
+        def write(value: str, path: Path = path, pin: re.Pattern[str] = pin, package: str = package) -> None:
+            text, n = pin.subn(f'"{package}=={value}"', path.read_text(), count=1)
+            if n != 1:
+                raise SystemExit(f"{path.relative_to(ROOT)}: no {package}== pin")
+            path.write_text(text)
+
+        yield Field(path, f"{package} pin", read, write, pep440)
+
+
 def rust_fields() -> Iterator[Field]:
     path = ROOT / "Cargo.toml"
     workspace = _toml(path)["workspace"]
@@ -258,7 +280,7 @@ def chart_fields() -> Iterator[Field]:
 
 
 def fields() -> list[Field]:
-    return [*python_fields(), *rust_fields(), *js_fields(), *compose_fields(), *chart_fields()]
+    return [*python_fields(), *pin_fields(), *rust_fields(), *js_fields(), *compose_fields(), *chart_fields()]
 
 
 def drift(version: str) -> list[str]:

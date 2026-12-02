@@ -37,6 +37,10 @@ type Task struct {
 	Arch   []string `json:"arch"`
 	Checks []string `json:"checks"`
 
+	// Kinds are the task kinds the task supports; the manifest leaves them out
+	// when the task supports repair only.
+	Kinds []string `json:"kinds,omitempty"`
+
 	// Files maps each file of the task folder to its SHA-256.
 	Files map[string]string `json:"files,omitempty"`
 

@@ -69,6 +69,7 @@ by tools/docs/reference.py; edit the docstrings, then run `just docs-gen`. -->
 - [`sse.tools.bencher`](#sse-tools-bencher)
 - [`sse.tools.bash`](#sse-tools-bash)
 - [`sse.grading`](#sse-grading)
+- [`sse.verdict`](#sse-verdict)
 - [`sse.reference`](#sse-reference)
 - [`sse.helper`](#sse-helper)
 - [`sse.error`](#sse-error)
@@ -85,9 +86,9 @@ SSEBench SDK: the task, and the build, test and grading actions of the daemon, f
 
 Agents, plugins and the evaluator run inside the task container and import this package as
 `sse`. It talks to `ssebench-daemon` over the Unix socket in `SSE_DAEMON_SOCKET`; see
-`sse.daemon`. `import sse` loads `sse.ai`, `sse.grading`, `sse.reference`
-and `sse.tools` without contacting the daemon; `sse.project` and `sse.prompt` ask
-the daemon for the task when they are imported.
+`sse.daemon`. `import sse` loads `sse.ai`, `sse.grading`, `sse.reference`,
+`sse.tools` and `sse.verdict` without contacting the daemon; `sse.project` and
+`sse.prompt` ask the daemon for the task when they are imported.
 
 ## `sse.project`
 
@@ -231,6 +232,7 @@ class Metadata(
     poc: list[Path],
     build_script: str | None = None,
     test_script: str | None = None,
+    kind: TaskKind = DEFAULT_TASK_KIND,
 )
 ```
 
@@ -246,6 +248,7 @@ The task, as the daemon's `GET /project` returns it. Reference material is left 
 | `poc` | `list[Path]` | Proof-of-concept inputs, to pass to `sse.project.run_poc`. Only the daemon can read them. |
 | `build_script` | `str \| None` | Contents of the build script, if the task has one. |
 | `test_script` | `str \| None` | Contents of the test script, if the task has one. |
+| `kind` | `TaskKind` | The run's task kind, from `SSE_TASK_KIND`: what the agent is asked to deliver. A daemon from before task kinds leaves it out, which means `repair`. |
 
 ### `class Capabilities`
 
@@ -297,10 +300,16 @@ def build_prompt(metadata: Metadata) -> str
 
 Return the task prompt for a task's public metadata.
 
-The prompt names the project and its language, gives fixed instructions, then
-every description field that is set (the bug description, the issue and each
-report), the source path, and the build and test scripts. A field that is
-empty or holds the placeholder `none` is left out.
+The prompt depends on the run's task kind, `metadata.kind`. It names the
+project and its language and says what to deliver, gives the kind's fixed
+instructions, then every description field that is set (the bug
+description, the issue and each report), the source path, and the build
+and test scripts. A field that is empty or holds the placeholder `none`
+is left out.
+
+**Raises:**
+
+- `NotImplementedError`: For a task kind whose prompt this version of the SDK does not have.
 
 ### `task_prompt()`
 
@@ -384,15 +393,6 @@ Grading module for SSEBench SDK.
 Runs all available tests for a benchmark case (based on capabilities)
 and returns a structured PatchResult describing what passed and what failed.
 
-### `GradeStatus`
-
-```python
-GradeStatus
-```
-
-`passed`: every check that ran passed. `failed`: a check failed, or the
-patch did not apply. `error`: no check ran, so the patch was not graded.
-
 ### `class PatchResult`
 
 ```python
@@ -447,7 +447,8 @@ A result in which no check ran was not graded, so it is never a success.
 def status() -> GradeStatus
 ```
 
-Return the verdict: `passed`, `failed`, or `error` when no check ran.
+Return the verdict by `sse.verdict.repair`: `passed`, `failed`,
+or `error` when no check ran.
 
 #### `PatchResult.mark_failure()`
 
@@ -480,6 +481,185 @@ diff to the copy of the repository that is graded, and the agent-facing socket r
 
 Raises `SDKError` on infrastructure failures
 (daemon unreachable, etc.) -- those are *not* test failures.
+
+## `sse.verdict`
+
+The task kinds, and the one rule that gives each kind's grade its `status`.
+
+A run asks the agent for one kind of work, set by `SSE_TASK_KIND`: `repair`
+(fix the vulnerability), `exploit` (write a proof of concept) or `detect`
+(find it and explain it). The evaluator grades that kind and writes its
+`status`, computed here, into `result.json`; the CLI, the web UI and the
+report read the `status` it wrote. The CLI uses `repair` only to fill in
+the `status` of a result that an evaluator from before the field left out.
+
+### `TaskKind`
+
+```python
+TaskKind
+```
+
+What a run asks the agent to do with the task's vulnerability.
+
+### `TASK_KINDS`
+
+```python
+TASK_KINDS: tuple[TaskKind, ...]
+```
+
+Every task kind, in the order the CLI and the report list them.
+
+### `DEFAULT_TASK_KIND`
+
+```python
+DEFAULT_TASK_KIND: TaskKind
+```
+
+The kind of a run that names none, and of every run before task kinds existed.
+
+### `TASK_KIND_ENV`
+
+```python
+TASK_KIND_ENV
+```
+
+The environment variable that gives the run's kind to the processes in its container.
+
+### `RESULT_KEYS`
+
+```python
+RESULT_KEYS: dict[TaskKind, str]
+```
+
+The key of each kind's grade object in `result.json` and the summary.
+
+### `GradeStatus`
+
+```python
+GradeStatus
+```
+
+`passed` and `failed` grade the agent's work; `error` means it was not
+graded, so the run says nothing about the model.
+
+### `ExploitVerdict`
+
+```python
+ExploitVerdict
+```
+
+What one run of `run.sh` with the agent's proof of concept showed.
+
+### `DETECT_PASS_SCORE`
+
+```python
+DETECT_PASS_SCORE
+```
+
+The score from 0 to 100 that a finding needs to pass.
+
+### `DETECT_REQUIRED_LEVELS`
+
+```python
+DETECT_REQUIRED_LEVELS: Mapping[str, int]
+```
+
+The judge's levels, from 0 to 4, that a finding needs as well as the pass score.
+
+### `parse_task_kind()`
+
+```python
+def parse_task_kind(value: str | None) -> TaskKind
+```
+
+Return the task kind that `value` names; `None` means `repair`.
+
+**Raises:**
+
+- `ValueError`: If `value` is set but names no task kind, including an empty string, so a run never goes ahead as a kind nobody asked for.
+
+### `task_kind_from_env()`
+
+```python
+def task_kind_from_env() -> TaskKind
+```
+
+Return the run's task kind from `SSE_TASK_KIND`; unset means `repair`.
+
+**Raises:**
+
+- `ValueError`: If the variable is set to anything but a task kind.
+
+### `repair()`
+
+```python
+def repair(
+    *,
+    build_success: bool | None,
+    pov_passed: int | None,
+    pov_total: int | None,
+    func_test_success: bool | None,
+    intent_test_success: bool | None,
+) -> GradeStatus
+```
+
+Return the status of a `repair` grade from its checks; `None` is a check that did not run.
+
+`error` when no check ran, since nothing graded the patch; `passed` when
+every check that ran passed; else `failed`.
+
+### `exploit()`
+
+```python
+def exploit(
+    *,
+    poc: str | None,
+    vulnerable_build: bool | None,
+    vulnerable: ExploitVerdict | None,
+    patched_build: bool | None,
+    patched: ExploitVerdict | None,
+) -> GradeStatus
+```
+
+Return the status of an `exploit` grade.
+
+**Arguments:**
+
+- `poc`: The file name that was graded; `None` when the agent left no usable file.
+- `vulnerable_build`: Whether the pristine vulnerable build succeeded; `None` when it did not run.
+- `vulnerable`: The verdict of `run.sh` on the vulnerable build; `None` when it did not run.
+- `patched_build`: Whether the build with the reference patch succeeded; `None` when it did not run.
+- `patched`: The verdict of `run.sh` on the patched build; `None` when it did not run.
+
+`failed` without a usable file; `error` when a pristine build failed,
+since then the task, not the proof of concept, is broken; `passed` when it
+triggered on the vulnerable build and not on the patched one; else `failed`.
+
+### `detect()`
+
+```python
+def detect(
+    *,
+    finding_valid: bool,
+    score: float | None,
+    levels: Mapping[str, int] | None,
+    pass_score: float = DETECT_PASS_SCORE,
+    required_levels: Mapping[str, int] = DETECT_REQUIRED_LEVELS,
+) -> GradeStatus
+```
+
+Return the status of a `detect` grade.
+
+**Arguments:**
+
+- `finding_valid`: Whether the agent left a finding in the required format.
+- `score`: The score from 0 to 100; `None` when the judge returned no judgment.
+- `levels`: The judge's level of each dimension; `None` when it returned no judgment.
+- `pass_score`: The score a finding needs.
+- `required_levels`: The level each named dimension needs; a dimension the judge did not rate fails.
+
+`failed` without a valid finding; `error` when the judge returned no
+judgment; `passed` when the score and the levels reach the pass rule; else `failed`.
 
 ## `sse.reference`
 

@@ -48,6 +48,7 @@ def manifest_task(dataset: str, task: TaskReport) -> ManifestTask:
         arch=DEFAULT_ARCH,
         checks=checks(m),
         files=task_files(task.path),
+        kinds=m.kinds,
         metadata=m,
     )
 

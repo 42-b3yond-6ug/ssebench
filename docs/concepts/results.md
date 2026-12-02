@@ -183,6 +183,7 @@ comes from the CLI. For the dummy run (the task config shortened):
     "mode": "sandbox",
     "timeout": 3600,
     "difficulty": 2,
+    "task_kind": "repair",
     "tool_layer": "sandbox",
     "egress": "restricted",
     "reference_run": false,
@@ -205,6 +206,7 @@ comes from the CLI. For the dummy run (the task config shortened):
 | `config.mode` | `sandbox` or `sidecar`. |
 | `config.timeout` | The agent's time limit in seconds, `--timeout`. |
 | `config.difficulty` | The [difficulty level](/concepts/difficulty-levels), `--difficulty`. |
+| `config.task_kind` | The [task kind](/concepts/task-kinds), `--task-kind`: `repair`, `exploit` or `detect`. A summary from before task kinds has none and was a `repair` run. |
 | `config.tool_layer` | The [tool layer](/concepts/image-layers#tool), `--tool-layer`; `null` in sidecar mode. |
 | `config.egress` | The [egress policy](/deployment/integrity-and-egress), `restricted` or `open`. |
 | `config.plugins` | The [plugins](/concepts/plugins-and-hooks) enabled for the run, from `--plugin` or `plugins.yaml`; empty when none ran. |
@@ -234,8 +236,12 @@ for this check to work.
 ## Results per task kind
 
 ::: info Status: planned in 1.2
-Everything above describes `repair` runs, the only kind in 1.1. The
-[task kinds](/concepts/task-kinds) `exploit` and `detect` come with 1.2.
+Everything above describes `repair` runs. The envelope below, `config.task_kind`
+and the rules for reading 1.1 results are in place, and the tools read
+`exploit_result` and `detect_result`; the graders that write them, and the
+files and fields that only they produce (`finding.json`, `judge.json`,
+`judge.jsonl`, `exploit/<name>`, `config.hint_level`, `config.judge_model`,
+`judge_spend`), are still planned.
 :::
 
 `result.json` and the summary hold exactly one grade object, named after the
@@ -367,10 +373,13 @@ answer from the model, and lists them, since they say nothing about the model.
 A task, model and agent can have many runs, so the report needs a rule for
 which it counts:
 
-- **The latest run** is the default. For each task, model and agent, the run
-  with the latest `started_at` counts; a tie goes to the later run ID, and a
-  summary without `started_at` counts as older than any that has one. Earlier
-  trials are left out, and the command says how many.
+- **The latest run** is the default. For each task, model, agent,
+  [task kind](/concepts/task-kinds), [hint level](/concepts/hint-levels) and
+  [difficulty level](/concepts/difficulty-levels), the run with the latest
+  `started_at` counts, since those settings change what a run measures; a tie
+  goes to the later run ID, and a summary without `started_at` counts as older
+  than any that has one. Earlier trials are left out, and the command says how
+  many.
 - **Every run** with `just report default all`. Each run is a sample of its own,
   so the percentages are shares of runs, and a task that ran more than once has
   a row for each run, numbered `#1`, `#2`, ... from the earliest.
@@ -378,25 +387,27 @@ which it counts:
 `tools/report/collect.py` applies the rule and writes the JSON that the
 report reads (`--runs latest|all`, `--results`, `--output`).
 
-::: info Status: planned in 1.2
-With [task kinds](/concepts/task-kinds) and [hint levels](/concepts/hint-levels),
-the report has one section per kind, and in each a row per agent, model, hint
-level and difficulty level, since those settings change what a run measures.
-The latest run is chosen per task, model, agent, kind, hint level and
-difficulty level. Each section shows the share of runs that passed and the
-average spend and time, and:
+The report has one section per [task kind](/concepts/task-kinds) that has
+runs, and in each a row per model, agent, hint level and difficulty level,
+since those settings change what a run measures. A summary without
+`config.hint_level` counts as level 5. Each section shows the average spend
+and time and the share of runs that passed, and:
 
 - `repair`: the shares of runs that built, stopped every PoC, passed the
-  functional tests and passed the intent tests, as today, and apart, the tasks
-  that have a `repair.interface`;
+  functional tests and passed the intent tests;
 - `exploit`: the shares that triggered on the vulnerable build and that did not
   trigger on the patched build;
 - `detect`: the average score, the count of runs in each band, the average
   level of each dimension and the judge's total spend.
 
-The `reference` agent works in every kind: it writes the task's reference PoC,
-or a finding made from the reference finding, as its deliverable. Its runs stay
-out of the scores.
+The task tables that follow are grouped the same way, one per kind, model,
+agent, hint level and difficulty level.
+
+::: info Status: planned in 1.2
+The `repair` section will also show, apart, the tasks that have a
+`repair.interface`. The `reference` agent will work in every kind: it writes
+the task's reference PoC, or a finding made from the reference finding, as its
+deliverable. Its runs stay out of the scores.
 :::
 
 The report reads only `<task>/<model>/<agent>/<run-id>/summary.json`, and only

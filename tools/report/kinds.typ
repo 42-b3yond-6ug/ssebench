@@ -1,0 +1,38 @@
+// What a run was: its task kind and the settings that change what it measures.
+// A summary from before task kinds and hint levels was a repair run at hint
+// level 5.
+
+#let kinds = ("repair", "exploit", "detect")
+#let kind-titles = (repair: "Repair", exploit: "Exploit", detect: "Detect")
+#let result-keys = (
+  repair: "patch_result",
+  exploit: "exploit_result",
+  detect: "detect_result",
+)
+
+#let kind-of(r) = r.config.at("task_kind", default: "repair")
+#let hint-level-of(r) = r.config.at("hint_level", default: 5)
+#let difficulty-of(r) = r.config.at("difficulty", default: 2)
+
+// The grade object of the run's kind; a summary has exactly one.
+#let grade-of(r) = r.at(result-keys.at(kind-of(r)), default: (:))
+
+// The settings that a row of the report stands for.
+#let setting-of(r) = (
+  r.config.model,
+  r.config.agent,
+  hint-level-of(r),
+  difficulty-of(r),
+)
+
+#let fmt-percent(numerator, denominator) = {
+  if denominator == 0 { "0%" } else {
+    str(calc.round(decimal(numerator * 100 / denominator), digits: 1)) + "%"
+  }
+}
+
+#let fmt-mean(values, digits: 1) = {
+  if values.len() == 0 { "–" } else {
+    str(calc.round(decimal(values.sum() / values.len()), digits: digits))
+  }
+}

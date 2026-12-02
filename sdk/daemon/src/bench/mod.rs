@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, anyhow, bail};
 use serde::Serialize;
 
-pub use metadata::{Metadata, PublicMetadata, PublicTaskDescription, Scripts, load_metadata};
+pub use metadata::{
+    Metadata, PublicMetadata, PublicTaskDescription, Scripts, TaskKind, load_metadata,
+};
 
 /// Describes which operations are available for the current benchmark case.
 #[derive(Debug, Clone, Serialize)]
@@ -121,11 +123,18 @@ impl BenchCore {
     pub fn hidden_files(&self) -> Vec<PathBuf> {
         let files = &self.metadata.files;
         let mut hidden = vec![self.root.join("config.yaml")];
+        let reference_finding = self.metadata.detect.as_ref().map(|d| &d.reference);
         hidden.extend(
-            [&files.patch, &files.intent_test, &files.security_test]
-                .into_iter()
-                .flatten()
-                .map(|p| self.root.join(p)),
+            [
+                files.patch.as_ref(),
+                files.intent_test.as_ref(),
+                files.security_test.as_ref(),
+                files.upstream_test.as_ref(),
+                reference_finding,
+            ]
+            .into_iter()
+            .flatten()
+            .map(|p| self.root.join(p)),
         );
         hidden.extend(files.poc.iter().cloned());
         hidden
@@ -170,8 +179,9 @@ impl BenchCore {
         self.ground_truth_patch_file.as_deref()
     }
 
-    /// Build the public metadata view, including script and report file contents.
-    pub fn public_metadata(&self) -> PublicMetadata {
+    /// Build the public metadata view of a run of `kind`, including script and
+    /// report file contents.
+    pub fn public_metadata(&self, kind: TaskKind) -> PublicMetadata {
         let read_lossy =
             |p: &PathBuf| String::from_utf8_lossy(&fs::read(p).unwrap_or_default()).into_owned();
 
@@ -199,6 +209,7 @@ impl BenchCore {
             poc: self.metadata.files.poc.clone(),
             build_script,
             test_script,
+            kind,
         }
     }
 
@@ -236,5 +247,71 @@ fn resolve_script(project_path: &Path, script: &Option<PathBuf>) -> Result<Optio
             }
         }
         None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn task(extra: &str) -> (tempfile::TempDir, BenchCore) {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("src");
+        fs::create_dir_all(&source).unwrap();
+        fs::create_dir_all(dir.path().join("pocs")).unwrap();
+        fs::write(dir.path().join("pocs/poc.go"), "package main\n").unwrap();
+        let config = format!(
+            "id: t\nproject: p\nlanguage: go\nsource: {}\n\
+             task_description:\n  bug_description: b\nscripts: {{}}\n{extra}",
+            source.display()
+        );
+        fs::write(dir.path().join("config.yaml"), config).unwrap();
+        let bench = BenchCore::new(dir.path()).unwrap();
+        (dir, bench)
+    }
+
+    #[test]
+    fn a_config_without_kinds_is_a_repair_task() {
+        let (_dir, bench) = task("files: {}\n");
+        let m = bench.metadata();
+        assert_eq!(m.kinds, vec![TaskKind::Repair]);
+        assert!(m.repair.is_none() && m.exploit.is_none() && m.detect.is_none());
+    }
+
+    #[test]
+    fn reads_the_task_kind_keys_and_hides_their_reference_material() {
+        let (dir, bench) = task(
+            "files:\n  poc: [pocs/poc.go]\n  upstream_test: diffs/test.upstream.diff\n\
+             kinds: [repair, exploit, detect]\n\
+             repair:\n  interface: interface.yaml\n\
+             exploit:\n  poc: pocs/poc.go\n  workspace: pocs\n  interface: reports/poc_interface.md\n\
+             detect:\n  reference: reference/finding.yaml\n\
+             notes: maintainers only\n",
+        );
+        let m = bench.metadata();
+        assert_eq!(
+            m.kinds,
+            vec![TaskKind::Repair, TaskKind::Exploit, TaskKind::Detect]
+        );
+        let exploit = m.exploit.as_ref().unwrap();
+        assert_eq!(exploit.timeout, 300);
+        assert_eq!(exploit.interface, Path::new("reports/poc_interface.md"));
+        assert_eq!(m.notes.as_deref(), Some("maintainers only"));
+        let hidden = bench.hidden_files();
+        for file in ["diffs/test.upstream.diff", "reference/finding.yaml"] {
+            assert!(
+                hidden.contains(&dir.path().join(file)),
+                "{file} is not hidden"
+            );
+        }
+        assert!(!hidden.contains(&dir.path().join("reports/poc_interface.md")));
+    }
+
+    #[test]
+    fn the_public_view_names_the_run_kind() {
+        let (_dir, bench) = task("files: {}\n");
+        for kind in TaskKind::ALL {
+            assert_eq!(bench.public_metadata(kind).kind, kind);
+        }
     }
 }

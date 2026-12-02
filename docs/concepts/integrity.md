@@ -250,7 +250,9 @@ summary records the policy as `config.egress`. See
 ::: info Status: planned in 1.2
 [Task kinds](/concepts/task-kinds) and [hint levels](/concepts/hint-levels)
 come with 1.2. They add material to keep from the agent, and these protections
-for it.
+for it. Of the rows below, the daemon already refuses `run_poc` and
+`intent_test` in `exploit` and `detect` runs, and hides `files.upstream_test`
+and `detect.reference` from the runner like the other reference material.
 :::
 
 ### What stays hidden
@@ -359,6 +361,9 @@ container to try the known ways around the protections. At difficulty levels
 
 A separate test checks from the host that the reference patch is refused on
 port 4263 during the agent phase and served after `POST /admin/agent_exited`.
+Another starts `exploit` and `detect` runs at level 0, where the difficulty
+level withholds nothing, and checks that `run_poc` and `intent_test` still
+return 403 on both listeners and that `GET /project` reports the run's kind.
 The unit tests in `bench/tests/test_reference_run.py` build the container
 commands of every agent in `agents/`, in both modes, and check that only the
 `reference` agent gets the reference patch mount.
@@ -394,10 +399,9 @@ The pull requests that bring task kinds and hint levels add these checks to
   writes and `test_patch` runs as `sse-runner`.
 - **Reference finding.** `/ssebench/reference/` cannot be read by the agent or
   by `sse-runner`, and no agent-facing route returns it.
-- **Withheld actions per kind.** In `exploit` and `detect` runs, `run_poc` and
-  `intent_test` return 403 at every difficulty level; `run_exploit` returns
-  403 for the patched build at every level, and for any build at levels 3 and
-  4; in `repair` runs `run_exploit` returns 403.
+- **`run_exploit` per kind.** `run_exploit` returns 403 for the patched
+  build at every level, and for any build at levels 3 and 4; in `repair` runs
+  it returns 403.
 - **Exploit workspace.** The copy in `$SSE_ARCHIVE/exploit/` holds no
   reference PoC, and neither does the directory `test_exploit` stages: a PoC
   that lists and reads its directory finds only itself and the workspace's

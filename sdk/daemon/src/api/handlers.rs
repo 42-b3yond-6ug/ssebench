@@ -29,7 +29,7 @@ async fn version() -> web::Json<AppVersion> {
 /// GET /project - Returns project metadata.
 async fn project(state: web::Data<AppState>) -> HttpResponse {
     debug!("Received request: GET /project");
-    HttpResponse::Ok().json(state.project.public_metadata())
+    HttpResponse::Ok().json(state.project.public_metadata(state.kind))
 }
 
 /// GET /capabilities - Returns what operations are available for this case.
@@ -45,8 +45,9 @@ struct ToolQuery {
 
 /// POST /tool/{name} - Route request to the specified tool.
 ///
-/// On the agent-facing listeners the `bencher` actions are gated by the
-/// difficulty level: a level that withholds a check (e.g. the PoC at the
+/// On the agent-facing listeners the `bencher` actions are gated by the task
+/// kind (an `exploit` or `detect` run never gets `run_poc` or `intent_test`)
+/// and by the difficulty level: a level that withholds a check (e.g. the PoC at the
 /// default `NO_FUTURE_TEST`) makes the corresponding action return 403. The
 /// admin socket is privileged and never gated, so grading runs every check.
 ///
@@ -73,6 +74,15 @@ async fn tool(
     if !access.privileged && arg.get("grading").and_then(Value::as_bool) == Some(true) {
         return Ok(HttpResponse::Forbidden().json(json!({
             "error": "grading checks are only available on the admin socket"
+        })));
+    }
+    if !access.privileged && name == "bencher" && !state.kind.allows_bencher_action(&action) {
+        return Ok(HttpResponse::Forbidden().json(json!({
+            "error": format!(
+                "action '{}' is not available in {} runs",
+                action,
+                state.kind.as_str()
+            )
         })));
     }
     if !access.privileged && name == "bencher" && !state.difficulty.allows_bencher_action(&action) {

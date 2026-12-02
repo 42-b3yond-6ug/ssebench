@@ -2,9 +2,9 @@
 
 Agents, plugins and the evaluator run inside the task container and import this package as
 ``sse``. It talks to ``ssebench-daemon`` over the Unix socket in ``SSE_DAEMON_SOCKET``; see
-:mod:`sse.daemon`. ``import sse`` loads :mod:`sse.ai`, :mod:`sse.grading`, :mod:`sse.reference`
-and :mod:`sse.tools` without contacting the daemon; :mod:`sse.project` and :mod:`sse.prompt` ask
-the daemon for the task when they are imported.
+:mod:`sse.daemon`. ``import sse`` loads :mod:`sse.ai`, :mod:`sse.grading`, :mod:`sse.reference`,
+:mod:`sse.tools` and :mod:`sse.verdict` without contacting the daemon; :mod:`sse.project` and
+:mod:`sse.prompt` ask the daemon for the task when they are imported.
 """
 
 from importlib.metadata import version
@@ -13,6 +13,7 @@ from . import ai as ai
 from . import grading as grading
 from . import reference as reference
 from . import tools as tools
+from . import verdict as verdict
 from .error import SDKError as SDKError
 
 __version__ = version("ssebench.sdk")

@@ -9,13 +9,14 @@ import hashlib
 import json
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
+from sse.verdict import DEFAULT_TASK_KIND, TaskKind
 
 from ssebench.arch import Arch
 
-from .metadata import TASK_ID_PATTERN, TaskMetadata
+from .metadata import LENIENT, TASK_ID_PATTERN, StrictModel, TaskMetadata
 
 Check = Literal["build", "poc", "function_test", "intent_test"]
 
@@ -27,8 +28,12 @@ Commit = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
 IMAGES_LOCK = "images.lock.json"
 
 
-class _Model(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+# How a manifest is read: ignoring the keys that a later version added.
+READ_CONTEXT = {LENIENT: True}
+
+
+class _Model(StrictModel):
+    pass
 
 
 class DatasetInfo(_Model):
@@ -66,7 +71,19 @@ class ManifestTask(_Model):
         default=None,
         description="SHA-256 of every file in the task folder, by path relative to the folder, sorted by path.",
     )
-    metadata: TaskMetadata = Field(description="The task config, validated, with every key present.")
+    kinds: list[TaskKind] = Field(
+        default=[DEFAULT_TASK_KIND],
+        min_length=1,
+        description="The task kinds the task supports, from the task config. Left out when it is [repair].",
+    )
+    metadata: TaskMetadata = Field(
+        description="The task config, validated, with every key present but the task-kind keys that hold their "
+        "defaults."
+    )
+
+    @model_serializer(mode="wrap")
+    def _omit_new_defaults(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return self._without_defaults(handler(self), ("kinds",))
 
 
 class Manifest(_Model):

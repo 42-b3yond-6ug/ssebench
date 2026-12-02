@@ -121,8 +121,10 @@ See the [integrity model](/concepts/integrity) for the two kinds of socket.
 ## Per task kind
 
 ::: info Status: planned in 1.2
-The [task kinds](/concepts/task-kinds) `exploit` and `detect` come with 1.2.
-Everything above describes `repair` runs, which 1.2 keeps as they are.
+Everything above describes `repair` runs, which 1.2 keeps as they are. The
+daemon already refuses `run_poc` and `intent_test` in `exploit` and `detect`
+runs, and the MCP server offers `test_patch` in `repair` runs only;
+`run_exploit`, `test_exploit` and `check_finding` are still planned.
 :::
 
 The difficulty level means the same in every kind: how much the agent can

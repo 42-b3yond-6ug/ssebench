@@ -160,12 +160,12 @@ def test_base_image_must_match_the_language(tmp_path: Path, make_task: MakeTask,
 
 
 def test_unknown_and_missing_keys(tmp_path: Path, make_task: MakeTask) -> None:
-    _ = make_task(tmp_path, "demo-1", {"originality": "Self Craft", "repository": None, "notes": "x"})
+    _ = make_task(tmp_path, "demo-1", {"originality": "Self Craft", "repository": None, "comment": "x"})
 
     errors = errors_of(tmp_path)
 
     assert "sse/config.yaml: repository: Field required" in errors
-    assert "sse/config.yaml: notes: unknown key" in errors
+    assert "sse/config.yaml: comment: unknown key" in errors
     assert "sse/config.yaml: originality: Input should be 'public' or 'crafted'" in errors
 
 

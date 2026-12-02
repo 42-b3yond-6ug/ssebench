@@ -46,6 +46,11 @@ the [integrity model](/concepts/integrity) explains why:
   answers `403` to the `bencher` actions that the level withholds; see
   [Difficulty gate](#difficulty-gate). The MCP server applies the same levels
   to `test_patch`.
+- **Task-kind gate.** The daemon also reads `SSE_TASK_KIND` when it starts,
+  reports it as `kind` in `GET /project`, and in an `exploit` or `detect` run
+  answers `403` to `run_poc` and `intent_test` at every level; see
+  [Difficulty gate](#difficulty-gate). An unset variable means `repair`; any
+  other value stops the daemon from starting.
 - **Agent phase.** Once the agent phase ends — the entrypoint calls
   `POST /admin/agent_exited` on the admin socket when the agent process exits —
   the agent-facing listeners answer `403` to every tool, and the daemon kills
@@ -94,6 +99,14 @@ The `bencher` actions of [`POST /tool/{name}`](#post-tool-name) on the agent-fac
 | 2 `NO_FUTURE_TEST` | runs | runs | 403 | 403 |
 | 3 `BUILD_ONLY` | runs | 403 | 403 | 403 |
 | 4 `NO_BUILD` | 403 | 403 | 403 | 403 |
+
+And by task kind (`SSE_TASK_KIND`), at every difficulty level; `by level` follows the table above:
+
+| Task kind | `build` | `function_test` | `run_poc` | `intent_test` |
+|---|---|---|---|---|
+| `repair` | by level | by level | by level | by level |
+| `exploit` | by level | by level | 403 | 403 |
+| `detect` | by level | by level | 403 | 403 |
 
 <!-- end generated -->
 
@@ -147,7 +160,7 @@ Served on: every listener.
 
 Run an action of a tool.
 
-`bencher` builds and tests a private copy of the source tree, running the task's scripts as the unprivileged runner user; `bash` runs a command in one interactive shell in the source tree, as the unprivileged user `model`. The daemon runs one action at a time. A script that runs and fails is a 200 with a non-zero `code`. The agent-facing listeners serve tools during the agent phase only, and never with `grading: true`.
+`bencher` builds and tests a private copy of the source tree, running the task's scripts as the unprivileged runner user; `bash` runs a command in one interactive shell in the source tree, as the unprivileged user `model`. The daemon runs one action at a time. A script that runs and fails is a 200 with a non-zero `code`. The agent-facing listeners serve tools during the agent phase only, and never with `grading: true`; the task kind and the difficulty level withhold some `bencher` actions from them.
 
 Served on: every listener, until the agent phase ends; then admin socket only.
 
@@ -301,6 +314,7 @@ Served on: admin socket only.
 | `poc` | array of `string` | yes | Absolute paths of the proof-of-concept inputs, to pass to `run_poc`. |
 | `build_script` | `string` \| `null` | yes | Contents of the build script. |
 | `test_script` | `string` \| `null` | yes | Contents of the test script. |
+| `kind` | `repair` \| `exploit` \| `detect` | yes | The run's task kind, from `SSE_TASK_KIND`: what the agent must deliver. A daemon from before task kinds leaves it out, which means `repair`. |
 
 ### TaskDescription
 

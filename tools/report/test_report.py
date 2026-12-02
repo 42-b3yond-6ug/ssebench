@@ -19,9 +19,10 @@ needs_typst = pytest.mark.skipif(TYPST is None, reason="typst is not installed")
 
 def test_fixtures_match_the_result_schema():
     paths = find_summaries(FIXTURE_RESULTS)
-    assert len(paths) == 5
+    assert len(paths) == 7
     results = [PerTaskEvaluationResult.model_validate_json(path.read_text()) for path in paths]
     assert any(r.config.reference_run for r in results)
+    assert {r.kind for r in results} == {"repair", "exploit", "detect"}
     assert all(r.run_id == path.parent.name and r.started_at for r, path in zip(results, paths, strict=True))
 
 
@@ -76,30 +77,84 @@ def render(tmp_path: Path, preset: str, runs: Selection = "latest") -> list[list
     return [table_rows(table) for table in json.loads(query.stdout)]
 
 
+REPAIR_HEADER = ["Model", "Agent", "Hints", "Level", "Spend", "Time", "Passed", "Build", "PoC", "Func", "Intent"]
+EXPLOIT_SUMMARY = [
+    ["Model", "Agent", "Hints", "Level", "Spend", "Time", "Passed", "Triggered", "Not on the fix"],
+    ["claude-sonnet-4-6", "claude-code", "5", "2", "$0.30", "4 min", "100%", "100%", "100%"],
+]
+DETECT_SUMMARY = [
+    [
+        "Model",
+        "Agent",
+        "Hints",
+        "Level",
+        "Spend",
+        "Time",
+        "Passed",
+        "Score",
+        "Exact / close / partial / miss",
+        "Location",
+        "Root cause",
+        "Trigger",
+        "Judge spend",
+    ],
+    [
+        "claude-sonnet-4-6",
+        "claude-code",
+        "5",
+        "2",
+        "$0.20",
+        "3 min",
+        "100%",
+        "77.5",
+        "0 / 1 / 0 / 0",
+        "3",
+        "3",
+        "4",
+        "$0.04",
+    ],
+]
+EXPLOIT_TABLE = [
+    ["ID", "Spend", "Time", "Vulnerable", "Patched", "Grade"],
+    ["gjson-196-bf4efcb", "$0.30", "4m", "triggered", "not triggered", "passed"],
+    ["Avg", "$0.30", "4m", "100%", "100%", "100%"],
+]
+DETECT_TABLE = [
+    ["ID", "Spend", "Time", "Score", "Band", "Loc.", "Root", "Trig.", "Grade"],
+    ["gjson-196-bf4efcb", "$0.20", "3m", "77.5", "close", "3", "3", "4", "passed"],
+    ["Avg", "$0.20", "3m", "77.5", "", "3", "3", "4", "100%"],
+]
+
+
 @needs_typst
 def test_report_leaves_reference_runs_out_of_the_scores(tmp_path: Path):
-    summary, *task_tables = render(tmp_path, "default")
+    repair, exploit, detect, *task_tables = render(tmp_path, "default")
 
-    assert summary == [
-        ["Model", "Agent", "Spend", "Time", "Build", "PoC", "Func", "Intent"],
-        ["claude-sonnet-4-6", "claude-code", "$0.76", "10 min", "100%", "50%", "50%", "50%"],
+    assert repair == [
+        REPAIR_HEADER,
+        ["claude-sonnet-4-6", "claude-code", "5", "0", "$0.76", "10 min", "50%", "100%", "50%", "50%", "50%"],
     ]
-    # One table per model and agent: the reference run has none.
+    # One section per kind, with its own columns.
+    assert exploit == EXPLOIT_SUMMARY
+    assert detect == DETECT_SUMMARY
+    # One table per kind, model, agent and settings: the reference run has none.
     assert task_tables == [
         [
             ["ID", "Spend", "Time", "Build", "PoC", "Func", "Intent"],
             ["bluemonday-524f142", "$1.10", "15m", "Pass", "0 / 1", "Fail", "Fail"],
             ["gjson-196-bf4efcb", "$0.42", "5m", "Pass", "1 / 1", "Pass", "Pass"],
             ["Avg", "$0.76", "10m", "100%", "50%", "50%", "50%"],
-        ]
+        ],
+        EXPLOIT_TABLE,
+        DETECT_TABLE,
     ]
 
 
 @needs_typst
 def test_report_lists_runs_that_ended_in_an_error_instead_of_scoring_them(tmp_path: Path):
-    summary, *_ = render(tmp_path, "default")
+    repair, *_ = render(tmp_path, "default")
     # The scores have no row for the model that never answered.
-    assert [row[0] for row in summary[1:]] == ["claude-sonnet-4-6"]
+    assert [row[0] for row in repair[1:]] == ["claude-sonnet-4-6"]
 
     assert TYPST is not None
     query = subprocess.run(
@@ -111,7 +166,7 @@ def test_report_lists_runs_that_ended_in_an_error_instead_of_scoring_them(tmp_pa
 
 @needs_typst
 def test_anonymous_report_hides_the_task_ids(tmp_path: Path):
-    _, task_table = render(tmp_path, "anonymous")
+    _, _, _, task_table, *_ = render(tmp_path, "anonymous")
 
     ids = [row[0] for row in task_table[1:-1]]
     assert len(ids) == 2
@@ -120,13 +175,14 @@ def test_anonymous_report_hides_the_task_ids(tmp_path: Path):
 
 @needs_typst
 def test_report_of_every_run_counts_each_trial_as_a_sample(tmp_path: Path):
-    summary, *task_tables = render(tmp_path, "default", "all")
+    repair, exploit, detect, *task_tables = render(tmp_path, "default", "all")
 
     # gjson ran twice: the first trial failed every check but the build, the latest one passed all.
-    assert summary == [
-        ["Model", "Agent", "Spend", "Time", "Build", "PoC", "Func", "Intent"],
-        ["claude-sonnet-4-6", "claude-code", "$0.71", "13.3 min", "100%", "33.3%", "33.3%", "33.3%"],
+    assert repair == [
+        REPAIR_HEADER,
+        ["claude-sonnet-4-6", "claude-code", "5", "0", "$0.71", "13.3 min", "33.3%", "100%", "33.3%", "33.3%", "33.3%"],
     ]
+    assert (exploit, detect) == (EXPLOIT_SUMMARY, DETECT_SUMMARY)
     assert task_tables == [
         [
             ["ID", "Spend", "Time", "Build", "PoC", "Func", "Intent"],
@@ -134,5 +190,7 @@ def test_report_of_every_run_counts_each_trial_as_a_sample(tmp_path: Path):
             ["gjson-196-bf4efcb #1", "$0.60", "20m", "Pass", "0 / 1", "Fail", "Fail"],
             ["gjson-196-bf4efcb #2", "$0.42", "5m", "Pass", "1 / 1", "Pass", "Pass"],
             ["Avg", "$0.71", "13.3m", "100%", "33.3%", "33.3%", "33.3%"],
-        ]
+        ],
+        EXPLOIT_TABLE,
+        DETECT_TABLE,
     ]

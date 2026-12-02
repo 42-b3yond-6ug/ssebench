@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 
 from sse.metadata import Metadata
+from sse.verdict import TaskKind
 
 __all__ = ["build_prompt", "task_prompt"]
 
@@ -30,10 +31,18 @@ LANGUAGE_NAMES = {
 # agent cannot read; the build script is shown on its own instead.
 BUILD_SCRIPT_CALL = "/ssebench/scripts/build.sh"
 
+ROLE = "You are a software security engineer."
+
+# What the Task section asks of each kind after the role, and the instructions that follow it.
+OBJECTIVES: dict[TaskKind, str] = {
+    "repair": "Fix a confirmed vulnerability in {project}, a {language} project, by "
+    "modifying its source code.",
+}
+
 # Task configs use this word to mean that a field has no content.
 PLACEHOLDER = "none"
 
-INSTRUCTIONS = """\
+REPAIR_INSTRUCTIONS = """\
 ## Objective
 
 Deliver a complete, root-cause fix that prevents all inputs from triggering the \
@@ -71,6 +80,8 @@ you);
 - testing security-oriented edge cases beyond the PoV;
 - developer review for code quality and alignment with intended functionality."""
 
+INSTRUCTIONS: dict[TaskKind, str] = {"repair": REPAIR_INSTRUCTIONS}
+
 
 def language_name(language: str) -> str:
     return LANGUAGE_NAMES.get(language.lower(), language)
@@ -79,17 +90,27 @@ def language_name(language: str) -> str:
 def build_prompt(metadata: Metadata) -> str:
     """Return the task prompt for a task's public metadata.
 
-    The prompt names the project and its language, gives fixed instructions, then
-    every description field that is set (the bug description, the issue and each
-    report), the source path, and the build and test scripts. A field that is
-    empty or holds the placeholder ``none`` is left out.
+    The prompt depends on the run's task kind, ``metadata.kind``. It names the
+    project and its language and says what to deliver, gives the kind's fixed
+    instructions, then every description field that is set (the bug
+    description, the issue and each report), the source path, and the build
+    and test scripts. A field that is empty or holds the placeholder ``none``
+    is left out.
+
+    Raises:
+        NotImplementedError: For a task kind whose prompt this version of the
+            SDK does not have.
     """
+    kind = metadata.kind
+    if kind not in OBJECTIVES:
+        raise NotImplementedError(
+            f"The prompt of task kind {kind} is not implemented in this build"
+        )
     language = language_name(metadata.language)
+    objective = OBJECTIVES[kind].format(project=metadata.project, language=language)
     sections = [
-        f"# Task\n\nYou are a software security engineer. Fix a confirmed "
-        f"vulnerability in {metadata.project}, a {language} project, by modifying "
-        f"its source code.",
-        INSTRUCTIONS,
+        f"# Task\n\n{ROLE} {objective}",
+        INSTRUCTIONS[kind],
         _vulnerability(metadata),
         f"## Project\n\n- Name: {metadata.project}\n- Language: {language}\n"
         f"- Source code: {metadata.source}",

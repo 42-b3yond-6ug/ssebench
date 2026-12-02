@@ -9,7 +9,7 @@ use env_logger::Env;
 use log::info;
 
 use ssebench::api::{Access, AppState, Difficulty, configure_routes, record_baseline};
-use ssebench::bench::BenchCore;
+use ssebench::bench::{BenchCore, TaskKind};
 use ssebench::isolation::{Account, TaskFiles, TaskRunner, is_root, pristine_dir};
 use ssebench::shutdown;
 
@@ -102,6 +102,13 @@ async fn main() -> std::io::Result<()> {
             std::process::exit(2);
         }
     };
+    let kind = match TaskKind::from_env() {
+        Ok(kind) => kind,
+        Err(e) => {
+            log::error!("{e}");
+            std::process::exit(2);
+        }
+    };
     let state = if is_root() {
         let runner = task_runner(&bench, Path::new(&bench_path)).unwrap_or_else(|e| {
             log::error!("Cannot run task scripts unprivileged: {e:#}");
@@ -111,8 +118,10 @@ async fn main() -> std::io::Result<()> {
     } else {
         log::warn!("Not running as root: task scripts run as the daemon's own user");
         AppState::new(bench, difficulty)
-    };
+    }
+    .with_task_kind(kind);
     info!("Difficulty gate: {:?}", state.difficulty);
+    info!("Task kind: {}", state.kind.as_str());
 
     // Get HTTP port from environment or use default
     let http_port: u16 = env::var("SSE_HTTP_PORT")

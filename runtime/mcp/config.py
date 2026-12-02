@@ -4,6 +4,8 @@ import os
 from dataclasses import dataclass
 from enum import IntEnum
 
+from sse.verdict import DEFAULT_TASK_KIND, TASK_KIND_ENV, TaskKind, task_kind_from_env
+
 
 class DifficultyLevel(IntEnum):
     """Difficulty levels that control which tests are run during test_patch."""
@@ -48,6 +50,8 @@ TestToolConfig = TestConfig
 @dataclass
 class McpConfig:
     test_config: TestConfig
+    # Decides which tools the server offers: test_patch is the repair run's.
+    task_kind: TaskKind = DEFAULT_TASK_KIND
 
     # Backward compatibility property
     @property
@@ -58,15 +62,21 @@ class McpConfig:
 def load_mcp_config() -> McpConfig:
     """Load configuration from environment variables.
 
-    Returns:
-        McpConfig object with test configuration.
+    Raises:
+        ValueError: If SSE_DIFFICULTY or SSE_TASK_KIND is set to a value they do not take.
     """
+    kind = task_kind_from_env()
+    print(f"[{TASK_KIND_ENV}] {kind}")
+    return McpConfig(TestConfig.from_difficulty(_difficulty()), kind)
+
+
+def _difficulty() -> DifficultyLevel:
     env_key = "SSE_DIFFICULTY"
     raw_val = os.getenv(env_key)
 
     if raw_val is None:
         print(f"[{env_key}] not set. Defaulting to NO_FUTURE_TEST.")
-        return McpConfig(TestConfig.from_difficulty(DifficultyLevel.NO_FUTURE_TEST))
+        return DifficultyLevel.NO_FUTURE_TEST
 
     try:
         level = DifficultyLevel(int(raw_val))
@@ -74,4 +84,4 @@ def load_mcp_config() -> McpConfig:
         raise ValueError(f"{env_key} must be an integer from 0 to 4, got {raw_val!r}") from None
 
     print(f"[{env_key}] Found: {raw_val} -> {level.name}")
-    return McpConfig(TestConfig.from_difficulty(level))
+    return level

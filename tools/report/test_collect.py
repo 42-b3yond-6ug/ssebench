@@ -186,3 +186,15 @@ def test_main_fails_when_there_is_nothing_to_report(tmp_path: Path, caplog: pyte
     assert main(["--results", str(tmp_path), "--output", str(tmp_path / "out.json")]) == 1
     assert "No run summaries" in caplog.text
     assert not (tmp_path / "out.json").exists()
+
+
+def test_the_latest_run_is_chosen_per_task_kind_and_level(tmp_path: Path) -> None:
+    # A later run at another difficulty level, or of another kind, measures something else.
+    _ = write_run(tmp_path, "repair-level-2", 0)
+    harder = write_run(tmp_path, "repair-level-3", 10)
+    summary = json.loads((harder / "summary.json").read_text())
+    summary["config"]["difficulty"] = 3
+    _ = (harder / "summary.json").write_text(json.dumps(summary))
+    _ = write_run(tmp_path, "repair-level-2-again", 20)
+
+    assert sorted(ids(collect(tmp_path))) == ["repair-level-2-again", "repair-level-3"]

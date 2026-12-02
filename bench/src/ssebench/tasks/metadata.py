@@ -3,13 +3,26 @@
 `datasets/schema/task.schema.json` is exported from these models (`ssebench dataset schema`). Unknown
 keys are rejected: the daemon reads the same file with a model that ignores them, so a misspelt key
 would otherwise go unnoticed.
+
+A summary and a manifest carry the config too. They are read with `read_leniently`, which ignores keys
+a later version added, and written without the keys of task kinds that hold their defaults, so a
+`repair`-only task looks to an older version as it always did.
 """
 
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    ValidationInfo,
+    model_serializer,
+    model_validator,
+)
+from sse.verdict import DEFAULT_TASK_KIND, TaskKind
 
 # Case image names are `case/<dataset>/<id>` lowercased, so an ID must be a valid image path component.
 TASK_ID_PATTERN = r"^[A-Za-z0-9]+(?:(?:[._]|__|-+)[A-Za-z0-9]+)*$"
@@ -28,8 +41,30 @@ BASE_IMAGES: dict[str, str] = {
 """The base image that a case image of each language builds on, without the registry and the version."""
 
 
-class _Config(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+LENIENT = "lenient"
+"""Validation context key: when true, keys that the models do not know are dropped instead of rejected."""
+
+
+class StrictModel(BaseModel):
+    """A model that rejects unknown keys, unless it is validated with the context `{LENIENT: True}`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_unknown_keys(cls, data: Any, info: ValidationInfo) -> Any:
+        if isinstance(data, dict) and isinstance(info.context, dict) and info.context.get(LENIENT):
+            return {k: v for k, v in data.items() if k in cls.model_fields}  # pyright: ignore[reportUnknownVariableType]
+        return data
+
+    def _without_defaults(self, data: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
+        """`data` without those of `keys` whose field holds its default."""
+        fields = type(self).model_fields
+        return {k: v for k, v in data.items() if k not in keys or getattr(self, k) != fields[k].get_default()}
+
+
+class _Config(StrictModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
 
 
 class TaskDescription(_Config):
@@ -90,6 +125,55 @@ class Files(_Config):
         description="Tests of the intended behaviour, as a diff. Kept for reference: the intent test uses future_test.",
     )
     poc: list[ImagePath] | None = Field(default=None, description="Proof-of-concept inputs, each run with scripts.run.")
+    upstream_test: ImagePath | None = Field(
+        default=None,
+        description="Upstream's tests of the fix, as a diff, when the task's own future_test replaces them. Kept "
+        "for reference; nothing runs it.",
+    )
+
+    @model_serializer(mode="wrap")
+    def _omit_new_defaults(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return self._without_defaults(handler(self), ("upstream_test",))
+
+
+class RepairConfig(_Config):
+    """What a `repair` run needs beyond the checks."""
+
+    interface: ImagePath | None = Field(
+        default=None,
+        description="API that the hidden tests need and the vulnerable tree lacks, as a YAML list. Shown in repair "
+        "prompts at every hint level.",
+    )
+
+
+class ExploitConfig(_Config):
+    """What an `exploit` run needs: the reference PoC the agent's file stands in for, and how it is run."""
+
+    poc: ImagePath | None = Field(
+        default=None,
+        description="The reference PoC that the agent's file stands in for: its name and place. One of files.poc; "
+        "default: the first.",
+    )
+    workspace: ImagePath | None = Field(
+        default=None,
+        description="A directory that holds exploit.poc and the support files a PoC needs, such as a Go module. The "
+        "agent gets a copy without the files in files.poc.",
+    )
+    interface: ImagePath = Field(
+        description="Markdown that tells the agent how scripts.run runs its file: the language, the command, the "
+        "working directory and what it provides. Shown in exploit prompts at every hint level."
+    )
+    timeout: int = Field(default=300, gt=0, description="Seconds that one run of scripts.run may take.")
+
+
+class DetectConfig(_Config):
+    """What a `detect` run needs: the hidden ground truth that the judge compares a finding with."""
+
+    reference: ImagePath = Field(description="The reference finding, a YAML file. Never shown to the agent.")
+
+
+# The keys that task kinds added, left out of a summary or a manifest while they hold their defaults.
+TASK_KIND_KEYS = ("kinds", "repair", "exploit", "detect", "notes")
 
 
 class TaskMetadata(_Config):
@@ -123,6 +207,69 @@ class TaskMetadata(_Config):
         description="Origin of the proofs of concept: public when they come from the public report or advisory, "
         "possibly adapted; crafted when they were written for the task because the report has no reproducer.",
     )
+
+    kinds: list[TaskKind] = Field(
+        default=[DEFAULT_TASK_KIND],
+        min_length=1,
+        description="The task kinds the task supports: repair (fix the vulnerability), exploit (write a proof of "
+        "concept) and detect (find and explain it).",
+    )
+    repair: RepairConfig | None = Field(default=None, description="Settings of repair runs.")
+    exploit: ExploitConfig | None = Field(default=None, description="Settings of exploit runs; required with exploit.")
+    detect: DetectConfig | None = Field(default=None, description="Settings of detect runs; required with detect.")
+    notes: str | None = Field(
+        default=None, description="Free text for maintainers and reviewers. Never shown to the agent."
+    )
+
+    @model_validator(mode="after")
+    def kinds_have_what_they_need(self) -> Self:
+        if len(set(self.kinds)) != len(self.kinds):
+            raise ValueError("kinds: lists a kind more than once")
+        sections = {"repair": self.repair, "exploit": self.exploit, "detect": self.detect}
+        for kind, section in sections.items():
+            if section is not None and kind not in self.kinds:
+                raise ValueError(f"{kind}: the task does not list {kind} in kinds")
+        if "exploit" in self.kinds:
+            missing = [
+                name
+                for name, value in (
+                    ("scripts.build", self.scripts.build),
+                    ("scripts.run", self.scripts.run),
+                    ("files.poc", self.files.poc),
+                    ("files.patch", self.files.patch),
+                    ("exploit.interface", self.exploit),
+                )
+                if not value
+            ]
+            if missing:
+                raise ValueError(f"kinds: exploit needs {', '.join(missing)}")
+        if "detect" in self.kinds and self.detect is None:
+            raise ValueError("kinds: detect needs detect.reference")
+        if self.exploit is not None and self.files.poc:
+            poc = self.exploit.poc
+            if poc is not None and poc not in self.files.poc:
+                raise ValueError(f"exploit.poc: {poc} is not one of files.poc")
+            workspace = self.exploit.workspace
+            if workspace is not None and not self.exploit_poc().startswith(workspace.rstrip("/") + "/"):
+                raise ValueError(f"exploit.poc: {self.exploit_poc()} is not inside exploit.workspace {workspace}")
+        return self
+
+    def exploit_poc(self) -> str:
+        """The reference PoC that an exploit run's file stands in for: `exploit.poc`, else the first of `files.poc`."""
+        if self.exploit is not None and self.exploit.poc is not None:
+            return self.exploit.poc
+        if not self.files.poc:
+            raise ValueError(f"task {self.id} has no proof of concept")
+        return self.files.poc[0]
+
+    @model_serializer(mode="wrap")
+    def _omit_new_defaults(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return self._without_defaults(handler(self), TASK_KIND_KEYS)
+
+
+def read_leniently(value: Any) -> Any:
+    """Validate a task config from a summary or a manifest, ignoring the keys that this version does not know."""
+    return value if isinstance(value, TaskMetadata) else TaskMetadata.model_validate(value, context={LENIENT: True})
 
 
 def load_task_metadata(path: Path) -> TaskMetadata:

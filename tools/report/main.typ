@@ -1,3 +1,4 @@
+#import "kinds.typ": grade-of, kind-of, kind-titles, kinds, setting-of
 #import "summary.typ": summary-row, summary-table
 #import "task-table.typ": task-table
 
@@ -19,7 +20,7 @@
 #let all-results = json(case_result_json_file)
 #let model-runs = all-results.filter(r => not r.config.at("reference_run", default: false))
 #let reference-runs = all-results.len() - model-runs.len()
-#let is-error(r) = r.patch_result.at("status", default: none) == "error"
+#let is-error(r) = grade-of(r).at("status", default: none) == "error"
 #let error-runs = model-runs.filter(r => is-error(r))
 #let results = model-runs.filter(r => not is-error(r))
 
@@ -44,7 +45,6 @@
 #let models = results.map(r => r.config.model).dedup()
 #let agents = results.map(r => r.config.agent).dedup()
 #let tasks = results.map(r => r.task.id).dedup()
-#let models_agents = models.map(x => agents.map(y => (x, y))).sum(default: ())
 
 SSEBench is a comprehensive benchmark for evaluating the security capabilities
 of language models and agents.
@@ -65,7 +65,7 @@ over #tasks.len() testcases.
   since they say nothing about the model:
   #list(..error-runs.map(r => [
     #r.task.id, #r.config.model, #r.config.agent:
-    #r.patch_result.at("error_msg", default: none)
+    #grade-of(r).at("error_msg", default: none)
   ]))
 ]
 
@@ -79,34 +79,42 @@ over #tasks.len() testcases.
 
 == Summary
 
-#let rows = models_agents.map(p => {
-  let model = p.at(0)
-  let agent = p.at(1)
+Each task kind has a section, with a row for each model, agent, hint level
+and difficulty level, since those settings change what a run measures.
 
-  let subset = results.filter(r => (
-    r.config.model == model and r.config.agent == agent
+#let present-kinds = kinds.filter(k => results.any(r => kind-of(r) == k))
+// The settings of a kind's rows, in a stable order.
+#let settings(subset) = (
+  subset.map(setting-of).dedup().sorted(key: s => s.map(str).join("\u{0}"))
+)
+
+#for (i, kind) in present-kinds.enumerate() {
+  let subset = results.filter(r => kind-of(r) == kind)
+  let rows = settings(subset).map(s => summary-row(
+    kind,
+    s,
+    subset.filter(r => setting-of(r) == s),
   ))
-  summary-row(model: model, agent: agent, results: subset)
-})
-
-#summary-table(rows.filter(r => r != none))
+  [
+    === #kind-titles.at(kind)
+    #summary-table(kind, rows.filter(r => r != none), first: i == 0)
+  ]
+}
 
 
 #pagebreak()
 
 == Benchmark Results
 
-#for model in models {
-  for agent in agents {
-    let subset = results.filter(r => (
-      r.config.model == model and r.config.agent == agent
-    ))
-    if subset.len() > 0 {
-      [
-        === #model, #agent
-        #columns(if preset == "anonymous" { 2 } else { 1 })[
-          #task-table(results: subset, preset: preset)]
-      ]
-    }
+#for kind in present-kinds {
+  let subset = results.filter(r => kind-of(r) == kind)
+  for s in settings(subset) {
+    let (model, agent, hint-level, difficulty) = s
+    let runs = subset.filter(r => setting-of(r) == s)
+    [
+      === #kind-titles.at(kind): #model, #agent, hint level #hint-level, difficulty #difficulty
+      #columns(if preset == "anonymous" { 2 } else { 1 })[
+        #task-table(kind: kind, results: runs, preset: preset)]
+    ]
   }
 }

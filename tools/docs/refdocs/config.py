@@ -71,8 +71,10 @@ def rows(schema: dict[str, Any], root: dict[str, Any], prefix: str = "") -> list
                 prose(description),
             ]
         )
-        if "properties" in resolved:
-            found += rows(resolved, root, f"{key}.")
+        # An optional section is anyOf [object, null]: its keys are listed like those of a required one.
+        objects = [resolve(o, root) for o in resolved.get("anyOf", [resolved])]
+        for nested in (o for o in objects if "properties" in o):
+            found += rows(nested, root, f"{key}.")
     return found
 
 

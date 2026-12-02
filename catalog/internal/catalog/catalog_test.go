@@ -44,6 +44,21 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestParseKeepsTheTaskKinds(t *testing.T) {
+	content := strings.Replace(validManifest, `"checks": ["build", "poc"],`,
+		`"checks": ["build", "poc"], "kinds": ["repair", "exploit"],`, 1)
+	m, err := Parse([]byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(m.Tasks[0].Kinds, ","); got != "repair,exploit" {
+		t.Errorf("kinds %q, want repair,exploit", got)
+	}
+	if summary := m.Tasks[0].Summary(); len(summary.Kinds) != 2 {
+		t.Errorf("the summary of a task drops its kinds: %+v", summary)
+	}
+}
+
 func TestParseRejects(t *testing.T) {
 	for _, tc := range []struct{ name, old, new, want string }{
 		{"unknown field", `"version"`, `"extra": 1, "version"`, `unknown field "extra"`},

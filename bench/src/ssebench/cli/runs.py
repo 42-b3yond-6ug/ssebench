@@ -13,6 +13,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Final
 
+from sse.verdict import RESULT_KEYS
+
 from ssebench.backends import (
     AGENT_LABEL,
     MODEL_LABEL,
@@ -391,7 +393,8 @@ def past_run(summary_path: Path) -> dict[str, Any] | None:
         return None
     task = summary.get("task")
     config = summary.get("config")
-    patch_result = summary.get("patch_result")
+    # The grade object of the run's task kind; a summary has exactly one.
+    grade = next((summary[key] for key in RESULT_KEYS.values() if isinstance(summary.get(key), dict)), None)
     config = config if isinstance(config, dict) else {}
     directory = summary_path.parent
     run_id = _string(summary.get("run_id")) or directory.name
@@ -408,7 +411,7 @@ def past_run(summary_path: Path) -> dict[str, Any] | None:
         "agent": _string(config.get("agent")),
         "mode": _string(config.get("mode")),
         "reference_run": config.get("reference_run") is True,
-        "status": _string(patch_result.get("status")) if isinstance(patch_result, dict) else None,
+        "status": _string(grade.get("status")) if grade is not None else None,
         "started_at": _string(summary.get("started_at")),
         "dir": str(directory.resolve()),
     }

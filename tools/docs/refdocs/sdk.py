@@ -26,6 +26,7 @@ MODULES = [
     "sse.tools.bencher",
     "sse.tools.bash",
     "sse.grading",
+    "sse.verdict",
     "sse.reference",
     "sse.helper",
     "sse.error",

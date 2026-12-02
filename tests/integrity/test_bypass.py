@@ -119,7 +119,7 @@ class Deployment:
     """The daemon's endpoints for fake_agent.sh, when they differ from the sandbox layout."""
 
 
-def start_sandbox(difficulty: int) -> Deployment:
+def start_sandbox(difficulty: int, kind: str = "repair") -> Deployment:
     name = f"integrity-bypass-{difficulty}-{uuid.uuid4().hex[:8]}"
     subprocess.run(
         [
@@ -137,6 +137,8 @@ def start_sandbox(difficulty: int) -> Deployment:
             "SSE_ARCHIVE=/tmp/sse-archive",
             "-e",
             f"SSE_DIFFICULTY={difficulty}",
+            "-e",
+            f"SSE_TASK_KIND={kind}",
             *(["-e", f"SSE_PLUGINS={PLUGINS}"] if PLUGINS is not None else []),
             # Hold the agent phase open so we can probe as `model`.
             IMAGE,
@@ -149,7 +151,7 @@ def start_sandbox(difficulty: int) -> Deployment:
     return Deployment(agent=name, daemon=name, daemon_socket="/tmp/sse.sock", cleanup=lambda: stop_container(name))
 
 
-def start_sidecar(difficulty: int) -> Deployment:
+def start_sidecar(difficulty: int, kind: str = "repair") -> Deployment:
     from ssebench.backends import (
         ARCHIVE_PATH,
         RESULTS_PATH,
@@ -170,6 +172,7 @@ def start_sidecar(difficulty: int) -> Deployment:
         source_dir=SOURCE_DIR,
         environment_image=SIDECAR_ENV_IMAGE,
         difficulty=difficulty,
+        task_kind=kind,  # pyright: ignore[reportArgumentType]
         run_id=run_id,
     )
     spec = RunSpec(
@@ -230,9 +233,9 @@ def start_sidecar(difficulty: int) -> Deployment:
     )
 
 
-def start(mode: str, difficulty: int) -> Deployment:
+def start(mode: str, difficulty: int, kind: str = "repair") -> Deployment:
     ensure_network()
-    return start_sidecar(difficulty) if mode == "sidecar" else start_sandbox(difficulty)
+    return start_sidecar(difficulty, kind) if mode == "sidecar" else start_sandbox(difficulty, kind)
 
 
 def wait_for_daemon(dep: Deployment, timeout: int = 120) -> None:
@@ -571,6 +574,45 @@ def check_cross_run_reference(mode: str) -> None:
         victim.cleanup()
 
 
+def check_task_kind_gate(mode: str, kind: str) -> None:
+    """In an exploit or detect run, the reference PoCs and the hidden tests stay withheld even at difficulty 0.
+
+    Running them on a tree the agent edits would tell it where the bug is. The agent tries both
+    agent-facing listeners as `model`, and reads the run's kind from GET /project.
+    """
+    dep = start(mode, 0, kind)
+    try:
+        wait_for_daemon(dep)
+        http = dep.probe_env.get("SSE_DAEMON_HTTP", "http://localhost:4263")
+
+        def as_agent(*args: str) -> str:
+            return _run(["docker", "exec", "--user", "model", dep.agent, "curl", "-s", *args]).stdout
+
+        for action in ("run_poc", "intent_test"):
+            for target in (["--unix-socket", dep.daemon_socket, "http://d"], [http]):
+                *options, base = target
+                status = as_agent(
+                    *options,
+                    "-o",
+                    "/dev/null",
+                    "-w",
+                    "%{http_code}",
+                    "-X",
+                    "POST",
+                    "-H",
+                    "Content-Type: application/json",
+                    "-d",
+                    "{}",
+                    f"{base}/tool/bencher?action={action}",
+                ).strip()
+                assert status == "403", f"{action} in a {kind} run at difficulty 0 answered {status} via {base}"
+        project = json.loads(as_agent("--unix-socket", dep.daemon_socket, "http://d/project"))
+        assert project["kind"] == kind, f"GET /project reports kind {project.get('kind')!r} in a {kind} run"
+        print(f"task-kind gate holds ({kind} run, {mode})")
+    finally:
+        dep.cleanup()
+
+
 # ----------------------------------------------------------------------------
 # pytest interface
 # ----------------------------------------------------------------------------
@@ -608,6 +650,11 @@ def test_reference_patch_phase_gate(mode: str):
     check_reference_patch_phase(mode)
 
 
+@pytest.mark.parametrize("kind", ["exploit", "detect"])
+def test_task_kind_withholds_the_reference_checks(mode: str, kind: str):
+    check_task_kind_gate(mode, kind)
+
+
 # ----------------------------------------------------------------------------
 # script interface
 # ----------------------------------------------------------------------------
@@ -632,6 +679,9 @@ def main(argv: list[str]) -> int:
         check_cross_run_reference(args.mode)
         print(f"\n### {args.mode}, reference-patch phase gate ###")
         check_reference_patch_phase(args.mode)
+        for kind in ("exploit", "detect"):
+            print(f"\n### {args.mode}, task-kind gate ({kind}) ###")
+            check_task_kind_gate(args.mode, kind)
     except AssertionError as e:
         print(f"\nINTEGRITY TEST FAILED: {e}", file=sys.stderr)
         return 1

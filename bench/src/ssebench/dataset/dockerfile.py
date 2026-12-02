@@ -81,15 +81,15 @@ class Dockerfile:
             raise DockerfileError("no FROM instruction")
         return cls(base=stage.image, copies=tuple(stage.copies), registry_declared=REGISTRY_ARG in args)
 
-    def resolve(self, context: Path, image_path: str) -> Path | None:
-        """The file in the build context that ends up at `image_path` in the image, if any."""
+    def resolve(self, context: Path, image_path: str, directory: bool = False) -> Path | None:
+        """The file, or with `directory` the directory, in the build context that ends up at `image_path` in the image, if any."""
         for copy in reversed(self.copies):
             source = context / copy.source
             destination = copy.destination.rstrip("/") or "/"
             if source.is_dir():
                 if image_path == destination or image_path.startswith(destination.rstrip("/") + "/"):
                     candidate = source / posixpath.relpath(image_path, destination)
-                    if candidate.is_file():
+                    if candidate.is_dir() if directory else candidate.is_file():
                         return candidate
             elif source.is_file():
                 target = posixpath.join(destination, source.name) if copy.destination.endswith("/") else destination

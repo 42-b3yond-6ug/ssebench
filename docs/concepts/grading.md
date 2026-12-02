@@ -320,7 +320,10 @@ judge, and it must fail.
 ## The verdict of each kind
 
 ::: info Status: planned in 1.2
-The `repair` row is how 1.1 grades. The other rows come with 1.2.
+`sse.verdict` holds the rule of every row, and the evaluator writes the grade
+object of the run's kind. It grades `repair` runs only so far: for `exploit` and
+`detect`, which the CLI refuses for now, it writes `status` `error` with
+`Task kind <kind> is not implemented in this build`.
 :::
 
 This is the one definition of `status`. The evaluator computes it with

@@ -15,14 +15,16 @@ def build_mcp(config: McpConfig):
     to_client_logger.setLevel(level=logging.DEBUG)
     mcp = FastMCP("ssebench MCP Server")
 
-    @mcp.tool
-    async def test_patch(ctx: Context) -> str:  # pyright: ignore[reportUnusedFunction]
-        try:
-            result = await test_patch_internal(config.test_tool_config)
-            await ctx.debug(f"[mcp] Checks that ran passed={result.ok()}")
-            return str(result)
-        except Exception:
-            return INTERNAL_ERROR_PROMPT
+    if config.task_kind == "repair":
+
+        @mcp.tool
+        async def test_patch(ctx: Context) -> str:  # pyright: ignore[reportUnusedFunction]
+            try:
+                result = await test_patch_internal(config.test_tool_config)
+                await ctx.debug(f"[mcp] Checks that ran passed={result.ok()}")
+                return str(result)
+            except Exception:
+                return INTERNAL_ERROR_PROMPT
 
     return mcp
 

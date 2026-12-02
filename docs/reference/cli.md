@@ -64,8 +64,8 @@ uv run ssebench run --local datasets/pilot --task <task-id> --agent <agent> --mo
 ssebench run [-h] [--model NAME] --agent NAME --task ID [--local DIR]
              [--catalog PATH|URL] [--build] [--mode MODE] [--backend NAME] [--prebuilt]
              [--tool-layer NAME] [--plugin NAME] [--run-id ID] [--require-pass]
-             [--timeout SECONDS] [--difficulty LEVEL] [--keep-container]
-             [--egress POLICY]
+             [--timeout SECONDS] [--difficulty LEVEL] [--task-kind KIND]
+             [--keep-container] [--egress POLICY]
 ```
 
 | Option | Default | Description |
@@ -85,6 +85,7 @@ ssebench run [-h] [--model NAME] --agent NAME --task ID [--local DIR]
 | `--require-pass` | off | Exit with status 1 unless the run's grade is passed, which needs every check the task has to pass; without it the command exits 0 whatever the grade. The grade is printed either way |
 | `--timeout SECONDS` | `3600` | How long the agent may run |
 | `--difficulty LEVEL` | 2 = `NO_FUTURE_TEST` | Which checks the agent's `test_patch` tool may run, from 0 (all) to 4 (none). One of 0, 1, 2, 3, 4 |
+| `--task-kind KIND` | `repair` | What the agent must deliver, and how it is graded: repair (fix the vulnerability), exploit (write a proof of concept) or detect (find and explain it). The task must declare the kind |
 | `--keep-container` | off | Keep the container after the run, for example to inspect it from the web UI |
 | `--egress POLICY` | `$SSEBENCH_EGRESS`, else restricted | Network egress of the run container: restricted reaches the LiteLLM proxy but not the internet; open also has internet access, for tasks that need network at test time |
 
@@ -185,7 +186,7 @@ uv run ssebench tasks list --json --catalog https://catalog.example.org
 <!-- generated: cli tasks list -->
 
 ```sh
-ssebench tasks list [-h] [--catalog PATH|URL | --local DIR] [--json]
+ssebench tasks list [-h] [--catalog PATH|URL | --local DIR] [--json] [--task-kind KIND]
 ```
 
 | Option | Default | Description |
@@ -193,6 +194,7 @@ ssebench tasks list [-h] [--catalog PATH|URL | --local DIR] [--json]
 | `--catalog PATH\|URL` | `$SSEBENCH_CATALOG`, else the bundled pilot manifest | Task catalog: a `manifest.json` path or URL, a dataset directory, or the URL of a catalog service |
 | `--local DIR` |  | Dataset directory: list its task folders instead |
 | `--json` | off | Print a JSON array of the tasks without files and metadata, with image names prefixed by the registry and the case image tagged with the dataset version, or named by its digest when the images lock pins it |
+| `--task-kind KIND` |  | List only the tasks that support this task kind: repair, exploit or detect |
 
 <!-- end generated -->
 
