@@ -154,6 +154,7 @@ def node_tree(tmp_path: Path) -> Path:
         # NODE_PATH elsewhere: a sibling, a longer name, the path under another root
         "node_modules/.bin/other": 'export NODE_PATH="/opt/lib"\n',
         "node_modules/.bin/sibling": f'export NODE_PATH="{source}2/lib:{source}.bak"\n',
+        "node_modules/.bin/versioned": f'export NODE_PATH="{source}@1.0.0/lib:{source}-old:{source}_x/lib"\n',
         "node_modules/.bin/rooted": f'export NODE_PATH="/opt{source}"\n',
         # the source path without NODE_PATH
         "node_modules/.bin/named": f"# installed in {source}/\n",
