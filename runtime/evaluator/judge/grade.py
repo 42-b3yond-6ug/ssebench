@@ -3,8 +3,8 @@
 The evaluator runs this as root after the agent phase. It reads ``$SSE_ARCHIVE/finding.json``
 without following links, copies what it read into the root-only results directory, validates it,
 and, for a valid finding, runs the judge with the judge's own key. The key reaches only this
-process: the entrypoint writes ``SSE_JUDGE`` to ``/run/ssebench/judge.json`` (0600, root-only) and removes it
-from the environment before anything else starts, and names the file in ``SSE_JUDGE_FILE``.
+process: before anything else starts, the entrypoint moves ``judge-settings.json`` from the results
+directory to ``/run/ssebench/judge.json`` (0600, root-only) and names that file in ``SSE_JUDGE_FILE``.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ class DetectGrade:
 
 
 def load_judge_settings(path: Path | None = None) -> JudgeConfig | None:
-    """The judge's settings, as the CLI passed them in ``SSE_JUDGE``; None when the run has none.
+    """The judge's settings, as the CLI passed them; None when the run has none.
 
     The entrypoint names the file in ``SSE_JUDGE_FILE``, and sets it only in a run with a judge.
     """
@@ -61,7 +61,13 @@ def load_judge_settings(path: Path | None = None) -> JudgeConfig | None:
         api_key=str(data["key"]),
         base_url=str(data["base_url"]),
         budget=float(data.get("budget", 0.5)),
+        input_cost_per_token=_price(data.get("input_cost_per_token")),
+        output_cost_per_token=_price(data.get("output_cost_per_token")),
     )
+
+
+def _price(value: object) -> float | None:
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
 
 
 def _write(path: Path, content: bytes | str) -> None:

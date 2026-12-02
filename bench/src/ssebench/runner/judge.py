@@ -1,32 +1,34 @@
 """The judge of `detect` runs, as the CLI sets it up: its model, its own proxy key and its budget.
 
 The judge's key is created apart from the run's key, limited to the judge model and to the judge's
-budget, and passed as `SSE_JUDGE` only to the container that runs the evaluator, whose entrypoint
-moves it out of the environment before anything else starts. Its spend is recorded as
-`judge_spend`, apart from the agent's `spend`.
+budget. It reaches only the container that runs the evaluator, as a 0600 file in the run directory
+(`JUDGE_SETTINGS_FILE`) that its entrypoint reads and deletes before anything else starts; never as an
+environment variable, which `docker exec` sessions inherit. Its spend is recorded as `judge_spend`,
+apart from the agent's `spend`.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import time
 
 from sse.verdict import TaskKind
 
 from ssebench import settings
 from ssebench.backends import ProxyEndpoint
 from ssebench.errors import UserError
-from ssebench.models import Model, require_defined
+from ssebench.models import Model, model_prices, require_defined
 
 logger = logging.getLogger(__name__)
 
 JUDGE_MODEL_ENV = "SSEBENCH_JUDGE_MODEL"
 """The judge model of `detect` runs that do not pass `--judge-model`."""
-JUDGE_ENV = "SSE_JUDGE"
-"""The judge's model, key, budget and endpoint, as JSON, for the evaluator."""
 DEFAULT_JUDGE_BUDGET = 0.5
 """US dollars that one judgment may cost."""
 RECOMMENDED_JUDGE = "google/gemini-3.8-flash"
+JUDGE_SPEND_SETTLE_SECONDS = 30
+"""How long to wait for the proxy to book the judge's calls."""
 
 
 def judge_model(kind: TaskKind, requested: str | None) -> str | None:
@@ -47,6 +49,11 @@ def judge_model(kind: TaskKind, requested: str | None) -> str | None:
             f"we recommend {RECOMMENDED_JUDGE}, from another model family than the model under test"
         )
     require_defined(model)
+    if model_prices(model) is None:
+        raise UserError(
+            f"Judge model {model} has no input_cost_per_token and output_cost_per_token in models/, so its budget "
+            "could not be enforced"
+        )
     return model
 
 
@@ -62,21 +69,36 @@ class Judge:
     def __init__(self, model: str, budget: float, proxy: ProxyEndpoint | None = None):
         self.key = Model(model, proxy, budget=budget)
         self.budget = budget
+        self.prices = model_prices(model)
 
     @property
     def model_name(self) -> str:
         return self.key.model_name
 
-    def env(self) -> dict[str, str]:
-        """`SSE_JUDGE`, for the environment of the container that runs the evaluator, and no other."""
-        settings_json = {
-            "model": self.key.model_name,
-            "key": self.key.api_key,
-            "budget": self.budget,
-            "base_url": self.key.service_url,
-        }
-        return {JUDGE_ENV: json.dumps(settings_json)}
+    def settings(self) -> str:
+        """The judge's settings, as JSON, for the evaluator of the run and no other process."""
+        prices = self.prices or (None, None)
+        return json.dumps(
+            {
+                "model": self.key.model_name,
+                "key": self.key.api_key,
+                "budget": self.budget,
+                "base_url": self.key.service_url,
+                "input_cost_per_token": prices[0],
+                "output_cost_per_token": prices[1],
+            }
+        )
 
-    def spend(self, made_calls: bool) -> float:
-        """What the judge's key has cost; waits for the proxy to book calls that were made."""
-        return self.key.settled_spend() if made_calls else self.key.get_spend()
+    def spend(self, judged_cost: float, seconds: float = JUDGE_SPEND_SETTLE_SECONDS) -> float:
+        """What the judge's key has cost.
+
+        `judged_cost` is the cost of every call, as the evaluator counted it from the proxy's answers. The
+        proxy books spend in batches, so it is asked again until its total reaches that, and the larger of the
+        two is recorded: the last call is never left out because it was not booked yet.
+        """
+        deadline = time.monotonic() + seconds
+        spend = self.key.get_spend()
+        while spend < judged_cost * (1 - 1e-6) and time.monotonic() < deadline:
+            time.sleep(1)
+            spend = self.key.get_spend()
+        return max(spend, judged_cost)

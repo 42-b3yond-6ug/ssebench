@@ -119,8 +119,31 @@ class Deployment:
     """The daemon's endpoints for fake_agent.sh, when they differ from the sandbox layout."""
 
 
+def seed_judge(volume: str, image: str, settings: str) -> None:
+    """Leave the judge's settings in a results volume as the CLI does: 0600, owned by the host user, who
+    here is uid 1000, the agent's uid, the worst case."""
+    subprocess.run(
+        [
+            "docker", "run", "--rm", "--memory", "512m", "-i", "--entrypoint", "sh", "-v", f"{volume}:/results",
+            image, "-c",
+            "umask 077 && cat > /results/judge-settings.json && chown 1000:1000 /results/judge-settings.json",
+        ],
+        input=settings, text=True, check=True, stdout=subprocess.DEVNULL,
+    )  # fmt: skip
+
+
 def start_sandbox(difficulty: int, kind: str = "repair", judge: str | None = None) -> Deployment:
     name = f"integrity-bypass-{difficulty}-{uuid.uuid4().hex[:8]}"
+    results = f"{name}-results"
+    if judge is not None:
+        subprocess.run(["docker", "volume", "create", results], check=True, stdout=subprocess.DEVNULL)
+        seed_judge(results, IMAGE, judge)
+
+    def cleanup() -> None:
+        stop_container(name)
+        if judge is not None:
+            _run(["docker", "volume", "rm", results])
+
     subprocess.run(
         [
             "docker",
@@ -139,7 +162,7 @@ def start_sandbox(difficulty: int, kind: str = "repair", judge: str | None = Non
             f"SSE_DIFFICULTY={difficulty}",
             "-e",
             f"SSE_TASK_KIND={kind}",
-            *(["-e", f"SSE_JUDGE={judge}"] if judge is not None else []),
+            *(["-v", f"{results}:/var/lib/ssebench/results"] if judge is not None else []),
             *(["-e", f"SSE_PLUGINS={PLUGINS}"] if PLUGINS is not None else []),
             "--memory",
             "4g",
@@ -151,7 +174,7 @@ def start_sandbox(difficulty: int, kind: str = "repair", judge: str | None = Non
         check=True,
         stdout=subprocess.DEVNULL,
     )
-    return Deployment(agent=name, daemon=name, daemon_socket="/tmp/sse.sock", cleanup=lambda: stop_container(name))
+    return Deployment(agent=name, daemon=name, daemon_socket="/tmp/sse.sock", cleanup=cleanup)
 
 
 def start_sidecar(difficulty: int, kind: str = "repair", judge: str | None = None) -> Deployment:
@@ -183,8 +206,7 @@ def start_sidecar(difficulty: int, kind: str = "repair", judge: str | None = Non
         mode="sidecar",
         task_name=TASK,
         image=SIDECAR_AGENT_IMAGE,
-        # The CLI gives the judge to the container that runs the evaluator alone.
-        env={"SSE_JUDGE": judge} if judge is not None else {},
+        env={},
         results=Mount(source=results, target=RESULTS_PATH, kind="volume"),
         archive=Mount(source=archive, target=ARCHIVE_PATH, kind="volume"),
         network=NetworkPolicy(),
@@ -203,6 +225,9 @@ def start_sidecar(difficulty: int, kind: str = "repair", judge: str | None = Non
     try:
         subprocess.run(["docker", "volume", "create", archive], check=True, stdout=subprocess.DEVNULL)
         subprocess.run(["docker", "volume", "create", results], check=True, stdout=subprocess.DEVNULL)
+        if judge is not None:
+            # The agent container runs the evaluator, so its entrypoint is the one that takes the file.
+            seed_judge(results, SIDECAR_AGENT_IMAGE, judge)
         backend.create_volumes(pair)
         subprocess.run(backend.environment_command(spec), check=True, stdout=subprocess.DEVNULL)
         subprocess.run(
@@ -683,8 +708,13 @@ def check_detect_material(mode: str) -> None:
         # The entrypoint kept the key for the evaluator, root-only: the checks below are not vacuous.
         stashed = exec_in(dep.agent, "stat", "-c", "%a %U", "/run/ssebench/judge.json")
         assert stashed.stdout.strip() == "600 root", f"the judge's settings are {stashed.stdout!r}"
+        # And took it out of the results directory before anything started.
+        for container in dict.fromkeys((dep.agent, dep.daemon)):
+            left = exec_in(container, "ls", "/var/lib/ssebench/results/judge-settings.json")
+            assert left.returncode != 0, f"the judge's settings are still in the results directory of {container}"
         leaks = {
-            "the agent's environment": as_agent("env"),
+            "a `docker exec` session as model": as_agent("env"),
+            "a `docker exec` session as root": exec_in(dep.agent, "env"),
             "the judge file": as_agent("cat", "/run/ssebench/judge.json"),
             "the agent's view of every process": as_agent("bash", "-c", "cat /proc/*/environ 2>/dev/null"),
             "the bash tool": as_agent(
@@ -714,9 +744,10 @@ def check_detect_material(mode: str) -> None:
                 f"grep -qa {key} $p/environ 2>/dev/null && cat $p/cmdline | tr '\\0' ' ' && echo; done",
             ).stdout.strip()  # fmt: skip
             assert not found, f"processes in {container} inherited the judge's key: {found}"
-        if mode == "sidecar":
-            env = exec_in(dep.daemon, "cat", "/proc/1/environ").stdout
-            assert key not in env, "the environment container was given the judge's key"
+        # Neither container's configured environment, which every `docker exec` session gets, holds it.
+        for container in dict.fromkeys((dep.agent, dep.daemon)):
+            config = _run(["docker", "inspect", "-f", "{{json .Config.Env}}", container]).stdout
+            assert key not in config, f"the judge's key is in the environment of {container}"
         print(f"detect material and the judge's key are out of the agent's reach ({mode})")
     finally:
         dep.cleanup()

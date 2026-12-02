@@ -442,7 +442,8 @@ A tool image, and so each agent image built from it, must:
 | `/var/lib/ssebench-runner` | The task runner's scratch copies; `sse-runner` and root only |
 | `/reference/patch.diff` | The task's reference patch, bind-mounted read-only for the `reference` agent and no other; see [Reference runs](/reference/cli#reference-runs) |
 | `/reference/finding.json` | In a `detect` run, the finding made from the task's reference finding, bind-mounted read-only for the `reference` agent and no other |
-| `/run/ssebench/judge.json` | In a `detect` run, the judge's model, key and budget from `SSE_JUDGE`; root only, read by the evaluator and removed after grading |
+| `/var/lib/ssebench/results/judge-settings.json` | In a `detect` run, the judge's model, key, budget and prices, written 0600 by the CLI; the entrypoint reads and deletes it before it starts anything |
+| `/run/ssebench/judge.json` | In a `detect` run, where the entrypoint keeps the judge's settings; root only, read by the evaluator and removed after grading |
 
 In the sidecar agent image the MCP server is in `/mcp`. The project source
 and the daemon's sockets come from the environment container through shared
@@ -465,7 +466,6 @@ gets `SSE_ARCHIVE`, `SSE_RESULTS`, `SSE_DAEMON_SOCKET`, `SSE_DIFFICULTY`,
 | `SSE_RESULTS` | The root-only results directory, `/var/lib/ssebench/results` |
 | `SSE_DIFFICULTY` | The [difficulty level](/concepts/difficulty-levels), from 0 to 4 |
 | `SSE_TASK_KIND` | The [task kind](/concepts/task-kinds): `repair`, `exploit` or `detect` |
-| `SSE_JUDGE` | In a `detect` run, the judge's model, its own proxy key, its budget and the proxy's URL, as JSON; only in the container that runs the evaluator, and the entrypoint removes it before anything starts; see [The judge's key](/concepts/integrity#the-judge-s-key) |
 | `TIMEOUT` | The agent's time limit in seconds (`--timeout`); the evaluator uses the same limit |
 | `SSE_KEEP_ALIVE` | `1` keeps the container running after the run (`--keep-container`), otherwise `0` |
 | `SSE_DAEMON_SOCKET` | The daemon's agent-facing Unix socket: `/tmp/sse.sock`, or `/run/ssebench/sse.sock` in sidecar mode |
@@ -487,7 +487,6 @@ generated from the [environment variable registry](/reference/environment).
 | `SSE_RESULTS` | `/var/lib/ssebench/results` | entrypoint, daemon, evaluator, plugins | The run's results directory, root-only: the grade (`result.json`), the graded patch (`final.patch`), the commit log and the run's logs. Its parent is made `0700` root, so neither the agent nor the task runner can reach it. The CLI mounts the run directory here and its `archive/` subdirectory at `SSE_ARCHIVE`. Falls back to `SSE_ARCHIVE` when unset. |
 | `SSE_DIFFICULTY` | `2` | daemon, MCP server | The [difficulty level](/concepts/difficulty-levels), from 0 to 4. The MCP server decides from it which checks `test_patch` runs, and the daemon refuses the withheld `bencher` actions on its agent-facing listeners. |
 | `SSE_TASK_KIND` | `repair` | daemon, MCP server, evaluator | The [task kind](/concepts/task-kinds) (`--task-kind`): `repair`, `exploit` or `detect`. The daemon reports it in `GET /project`, which the prompt is built from, and refuses `run_poc` and `intent_test` on its agent-facing listeners in `exploit` and `detect` runs; the MCP server offers `test_patch` in `repair` runs only; the evaluator grades the kind. Any other value, an empty one included, stops the daemon and the MCP server from starting. |
-| `SSE_JUDGE` | unset | entrypoint | In a `detect` run, the judge's model, its own proxy key, its budget and the proxy's URL, as JSON; set only on the container that runs the evaluator. The entrypoint writes it to `/run/ssebench/judge.json`, mode 0600, and removes it from its environment before it starts anything, so neither the agent, the MCP server, the daemon, the plugins nor a task script inherits it. See [The judge's key](/concepts/integrity#the-judge-s-key). |
 | `TIMEOUT` | `14400` in the entrypoint, `1800` in the evaluator | entrypoint, evaluator, agents | How long the agent may run, in seconds (`--timeout`). The evaluator uses the same limit for grading. |
 | `SSE_KEEP_ALIVE` | `0` | entrypoint | `1` keeps the container running after grading (`--keep-container`), for the web UI. |
 | `SSE_PLUGINS` | the plugins `plugins.yaml` enables | entrypoint | Comma-separated plugins to run, set by `ssebench run --plugin`; when it is set, it replaces the `enabled` field of `plugins.yaml`, and an empty value runs none. See [Plugins and hooks](/concepts/plugins-and-hooks). |
@@ -512,7 +511,7 @@ generated from the [environment variable registry](/reference/environment).
 | `AGENT_DURATION` | `0` | evaluator | The agent's run time in seconds; the entrypoint sets it for the evaluator. |
 | `AGENT_EXIT_STATUS` | unset | evaluator | The agent's exit status, 124 when it hit its time limit; the entrypoint sets it for the evaluator, which records it as `agent_exit_code`. |
 | `SSE_METRIC_AGENT_TIMEOUT` | unset | evaluator | Set to `true` by the entrypoint for the evaluator when the agent hit its time limit. |
-| `SSE_JUDGE_FILE` | `/run/ssebench/judge.json` | evaluator | Where the entrypoint left the judge's settings from `SSE_JUDGE`; set for the evaluator alone, and only in a run that has a judge. The file is removed when grading ends. |
+| `SSE_JUDGE_FILE` | `/run/ssebench/judge.json` | evaluator | Where the entrypoint keeps the judge's settings of a `detect` run, which it read from `judge-settings.json` in the results directory; set for the evaluator alone, and only in a run that has a judge. The file is removed when grading ends. |
 | `CLAUDE` | unset | claude-code agent | Path of the Claude Code executable; the `claude-code` agent image sets it. |
 | `OPENCODE_CONFIG_CONTENT` | unset | OpenCode | OpenCode's configuration as JSON; `sse.ai` and the `opencode` agent set it for the OpenCode server they start. |
 

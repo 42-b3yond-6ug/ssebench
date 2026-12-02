@@ -227,6 +227,9 @@ class KubernetesBackend(Backend):
     def start(self, spec: RunSpec) -> RunHandle:
         if spec.sidecar is not None:
             raise BackendError(SIDECAR_UNSUPPORTED)
+        if spec.judge_settings is not None:
+            # The pod's results volume starts empty, so the judge's settings have no way in that avoids its env.
+            raise BackendError("The Kubernetes backend does not support detect runs yet")
         api = self.api
         name = manifests.object_name(spec.run_id)
         try:

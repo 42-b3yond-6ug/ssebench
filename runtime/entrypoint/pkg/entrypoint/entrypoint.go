@@ -119,7 +119,7 @@ func runMode(name string, agentCmd []string) int {
 	}
 
 	// Before any process starts, so none inherits the judge's key.
-	hasJudge, err := stashJudge(cfg.JudgePath)
+	hasJudge, err := stashJudge(cfg.ResultsPath, cfg.JudgePath)
 	if err != nil {
 		logger.Error("Failed to keep the judge's settings; the finding will not be judged", "err", err)
 	}

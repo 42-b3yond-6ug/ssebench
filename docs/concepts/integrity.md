@@ -282,13 +282,18 @@ not give the bug away.
 ### The judge's key
 
 A `detect` run has a second proxy key, for the judge. The CLI creates it for
-the judge model only, with its own budget, and passes it as `SSE_JUDGE` (the
-model, the key and the budget, as JSON) only to the container that runs the
-evaluator. The entrypoint writes it to `/run/ssebench/judge.json`, mode 0600 in
-the root-only `/run/ssebench`, and removes it from its own environment before
-it starts the daemon, the MCP server or the agent, so neither the agent nor a
-task script inherits it. Only the evaluator reads the file, after the agent
-phase. Even a leaked key could call only the judge model, within the judge's
+the judge model only, with its own budget, and gives it only to the container
+that runs the evaluator: never as an environment variable, since every
+`docker exec` session in a container, whatever its user, inherits the
+container's environment. The CLI writes the judge's model, key, budget and
+prices to `judge-settings.json` in the run directory, mode 0600, which the
+container has at its root-only results directory. Before the entrypoint starts
+the daemon, the MCP server or the agent, it reads that file, deletes it and
+keeps the settings in `/run/ssebench/judge.json`, mode 0600 in the root-only
+`/run/ssebench`; it tells the evaluator alone where the file is
+(`SSE_JUDGE_FILE`), and deletes it after grading. The CLI deletes a settings
+file that a failed run left behind. Only the evaluator reads the settings,
+after the agent phase. Even a leaked key could call only the judge model, within the judge's
 budget, and its spend shows up as `judge_spend`.
 
 ### Deliverables

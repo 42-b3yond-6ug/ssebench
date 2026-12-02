@@ -33,6 +33,7 @@ from ssebench.backends.base import (
     RunState,
     SidecarPair,
     describe_command,
+    write_judge_settings,
 )
 from ssebench.backends.images import prebuilt_images
 from ssebench.middleware import SidecarToolLayerAgentRuntime, SidecarToolLayerEnvironment, ToolLayerContext
@@ -72,6 +73,7 @@ class DockerBackend(Backend):
     name = "docker"
     builds_images = True
     supports_exec = True
+    supports_judge = True
 
     def __init__(self, network: str | None = None) -> None:
         self.network = network
@@ -216,6 +218,11 @@ class DockerBackend(Backend):
 
     @override
     def start(self, spec: RunSpec) -> RunHandle:
+        # The run directory is bind-mounted, so the file is in place when the container starts.
+        try:
+            write_judge_settings(spec, Path(spec.results.source))
+        except OSError as e:
+            raise BackendError(f"Cannot write the judge's settings: {e}") from e
         pair = spec.sidecar
         if pair is not None:
             try:
