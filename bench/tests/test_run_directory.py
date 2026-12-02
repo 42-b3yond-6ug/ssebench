@@ -13,9 +13,14 @@ from ssebench.backends import ARCHIVE_PATH, RESULTS_LABEL, RESULTS_PATH, DockerB
 from ssebench.errors import UserError
 from ssebench.models import NoModel
 from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner
-from ssebench.runner.layout import LATEST
+from ssebench.runner.layout import LATEST, staging_dir
 from ssebench.runner.result import RunConfig
-from ssebench.runner.runner import prepare_run_directory, record_results, save_reference_patch
+from ssebench.runner.runner import (
+    prepare_run_directory,
+    record_results,
+    save_reference_patch,
+    settle_run_directory,
+)
 from ssebench.tasks import LocalTask
 
 from .conftest import FakeDocker
@@ -67,6 +72,43 @@ def test_the_sandbox_container_gets_the_results_root_only_and_the_archive_apart(
     assert options(cmd, "-v") == [f"{run_dir}:{RESULTS_PATH}", f"{run_dir / 'archive'}:{ARCHIVE_PATH}"]
     assert f"{RESULTS_LABEL}={run_dir}" in options(cmd, "--label")
     assert not [arg for arg in cmd if "/sse_result" in arg]
+
+
+def test_the_container_mounts_a_staged_run_directory_that_names_no_task(task: LocalTask, tmp_path: Path) -> None:
+    # The container reads its mounts' host paths in /proc/self/mountinfo; below hint level 5 the task ID is secret.
+    runner = BenchmarkSandboxRunner(NoModel(), Agent("dummy", task_name=TASK), task, 60, 2)
+    runner.images = Images(agent="registry.test/image")
+    run_dir = tmp_path / "results" / TASK / "none" / "dummy" / "run-1"
+    staging = staging_dir(tmp_path / "results")
+
+    result = prepare_run_directory(run_dir, staging)
+    cmd = DockerBackend().run_command(runner.run_spec(run_dir, None))
+
+    assert run_dir.is_symlink() and run_dir.resolve() == staging.resolve() and result.read_text() == ""
+    assert options(cmd, "-v") == [
+        f"{staging.resolve()}:{RESULTS_PATH}",
+        f"{staging.resolve() / 'archive'}:{ARCHIVE_PATH}",
+    ]
+    assert TASK not in " ".join(options(cmd, "-v"))
+    assert f"{RESULTS_LABEL}={run_dir}" in options(cmd, "--label")
+
+    _ = (run_dir / "archive" / "dialog.jsonl").write_text("{}\n")
+    settle_run_directory(run_dir)
+
+    assert run_dir.is_dir() and not run_dir.is_symlink() and not staging.exists()
+    assert (run_dir / "archive" / "dialog.jsonl").read_text() == "{}\n"
+    settle_run_directory(run_dir)
+    assert run_dir.is_dir()
+
+
+def test_a_staged_run_never_reuses_a_run_directory(tmp_path: Path) -> None:
+    run_dir = tmp_path / "group" / "run"
+    run_dir.mkdir(parents=True)
+
+    with pytest.raises(UserError, match="already has results"):
+        _ = prepare_run_directory(run_dir, staging_dir(tmp_path))
+
+    assert not (tmp_path / ".staging").exists() or not list((tmp_path / ".staging").iterdir())
 
 
 def test_the_reference_patch_is_saved_from_the_task_folder(task: LocalTask, tmp_path: Path) -> None:
@@ -160,9 +202,14 @@ def test_both_sidecar_containers_mount_the_results(
     runs = docker.runs()
     assert len(runs) == 2
     run_dir = tmp_path / "results" / TASK / "none" / "dummy" / "r1"
+    # Both mount the same staged directory, which names no task and took the run directory's place after.
+    [staged] = {
+        m.removesuffix(f":{RESULTS_PATH}") for cmd in runs for m in options(cmd, "-v") if m.endswith(RESULTS_PATH)
+    }
+    assert TASK not in staged and Path(staged).parent == (tmp_path / "results" / ".staging").resolve()
     for cmd in runs:
-        assert f"{run_dir}:{RESULTS_PATH}" in options(cmd, "-v")
-        assert f"{run_dir / 'archive'}:{ARCHIVE_PATH}" in options(cmd, "-v")
+        assert f"{staged}/archive:{ARCHIVE_PATH}" in options(cmd, "-v")
+    assert run_dir.is_dir() and not run_dir.is_symlink() and not Path(staged).exists()
     assert (run_dir / "reference.patch").read_text() == "fix\n"
 
 

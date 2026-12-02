@@ -211,8 +211,12 @@ def test_a_sandbox_spec_describes_the_whole_run(task: LocalTask) -> None:
     [spec] = backend.specs
     results = run_dir().absolute()
     assert (spec.mode, spec.image, spec.sidecar) == ("sandbox", "built/agent", None)
-    assert spec.results.source == str(results) and spec.results.target == "/var/lib/ssebench/results"
-    assert spec.archive.source == str(results / "archive") and spec.archive.target == "/tmp/sse-archive"
+    # The mounts name the run's staging directory, not the run directory, whose path names the task.
+    staged = Path(spec.results.source)
+    assert staged.parent.name == ".staging" and TASK not in str(staged) and not staged.exists()
+    assert spec.results.target == "/var/lib/ssebench/results"
+    assert spec.archive.source == str(staged / "archive") and spec.archive.target == "/tmp/sse-archive"
+    assert results.is_dir() and not results.is_symlink()
     assert spec.network.egress == "open" and spec.keep and spec.timeout == 60
     assert spec.platform == task.platform
     assert spec.env["SSE_KEEP_ALIVE"] == "1" and spec.env["SSE_PLUGINS"] == "a" and spec.env["TIMEOUT"] == "60"

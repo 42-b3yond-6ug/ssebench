@@ -99,7 +99,11 @@ below level 5 nothing the agent can reach carries the real ID:
   the ID, such as the `task` field of `dialog.jsonl`, records the opaque one;
 - in sidecar mode, the task container is named `ssebench-env-<run id>`, at
   every level, without the task ID, since the agent container can resolve
-  that name on the shared network.
+  that name on the shared network;
+- the container mounts the run directory from `results/.staging/<random
+  hex>`, since it can read the host path of each mount in
+  `/proc/self/mountinfo`; the run directory, `results/<task>/…`, is a link
+  to it during the run, and takes its place when the run ends.
 
 The real ID stays where only the host and root read it: the run directory's
 path (`results/<task>/…`), `task.id` in `summary.json`, the containers'

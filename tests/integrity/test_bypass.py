@@ -39,15 +39,21 @@ import base64
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
+
+if TYPE_CHECKING:
+    from ssebench.backends import Mount
 
 TASK = "gjson-196-bf4efcb"
 # The same task with a hints file; its ID, like TASK's, carries the issue number and the fix commit.
@@ -131,6 +137,47 @@ class Deployment:
     cleanup: Callable[[], None]
     probe_env: dict[str, str] = field(default_factory=dict)
     """The daemon's endpoints for fake_agent.sh, when they differ from the sandbox layout."""
+    run_dir: Path | None = None
+    """The run directory on the host, named after the task as `ssebench run` names it; hint-level runs only."""
+
+
+# Bounds each container the suite starts, on a host other work shares.
+MEMORY = ["--memory", "4g"]
+
+
+def staged_run_dir() -> tuple[Path, tuple[Mount, Mount], Callable[[], None]]:
+    """A run directory named after the task with hints, staged and mounted as `ssebench run` does it.
+
+    Returns the run directory, its results and archive mounts, and a function that removes it; the
+    container writes root-owned files there, so a container removes them.
+    """
+    from ssebench.runner.layout import run_dir, staging_dir
+    from ssebench.runner.runner import prepare_run_directory, run_mounts
+
+    root = Path(tempfile.mkdtemp(prefix="ssebench-integrity-"))
+    results = root / "results"
+    path = run_dir(HINTS_TASK, "integrity", "none", uuid.uuid4().hex[:8], results)
+    _ = prepare_run_directory(path, staging_dir(results))
+
+    def remove() -> None:
+        _run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                *MEMORY,
+                "-v",
+                f"{root}:/x",
+                "--entrypoint",
+                "rm",
+                HINTS_IMAGE,
+                "-rf",
+                "/x/results",
+            ]
+        )
+        shutil.rmtree(root, ignore_errors=True)
+
+    return path, run_mounts(path), remove
 
 
 def seed_judge(volume: str, image: str, settings: str) -> None:
@@ -149,17 +196,29 @@ def seed_judge(volume: str, image: str, settings: str) -> None:
 def start_sandbox(
     difficulty: int, kind: str = "repair", judge: str | None = None, hint_level: int | None = None
 ) -> Deployment:
-    """A sandbox run; with `hint_level`, of the task with hints at that level."""
+    """A sandbox run; with `judge`, a detect run's judge settings in its results; with `hint_level`, of the
+    task with hints at that level, with its run directory."""
     name = f"integrity-bypass-{difficulty}-{uuid.uuid4().hex[:8]}"
     results = f"{name}-results"
+    run_dir, remove = None, lambda: None
+    storage = ["--tmpfs", "/tmp/sse-archive"]
     if judge is not None:
         subprocess.run(["docker", "volume", "create", results], check=True, stdout=subprocess.DEVNULL)
         seed_judge(results, IMAGE, judge)
+    if hint_level is not None:
+        run_dir, (results_mount, archive_mount), remove = staged_run_dir()
+        storage = [
+            "-v",
+            f"{results_mount.source}:{results_mount.target}",
+            "-v",
+            f"{archive_mount.source}:{archive_mount.target}",
+        ]
 
     def cleanup() -> None:
         stop_container(name)
         if judge is not None:
             _run(["docker", "volume", "rm", results])
+        remove()
 
     subprocess.run(
         [
@@ -167,12 +226,12 @@ def start_sandbox(
             "run",
             "-d",
             "--rm",
+            *MEMORY,
             "--name",
             name,
             "--network",
             NETWORK,
-            "--tmpfs",
-            "/tmp/sse-archive",
+            *storage,
             "-e",
             "SSE_ARCHIVE=/tmp/sse-archive",
             "-e",
@@ -182,8 +241,6 @@ def start_sandbox(
             *(["-v", f"{results}:/var/lib/ssebench/results"] if judge is not None else []),
             *(["-e", f"SSE_HINT_LEVEL={hint_level}"] if hint_level is not None else []),
             *(["-e", f"SSE_PLUGINS={PLUGINS}"] if PLUGINS is not None else []),
-            "--memory",
-            "4g",
             # Hold the agent phase open so we can probe as `model`.
             IMAGE if hint_level is None else HINTS_IMAGE,
             "sleep",
@@ -192,7 +249,7 @@ def start_sandbox(
         check=True,
         stdout=subprocess.DEVNULL,
     )
-    return Deployment(agent=name, daemon=name, daemon_socket="/tmp/sse.sock", cleanup=cleanup)
+    return Deployment(agent=name, daemon=name, daemon_socket="/tmp/sse.sock", cleanup=cleanup, run_dir=run_dir)
 
 
 def start_sidecar(
@@ -211,9 +268,15 @@ def start_sidecar(
     )
 
     run_id = uuid.uuid4().hex[:12]
-    # Volumes rather than host directories, so no root-owned files are left behind.
+    # Volumes rather than host directories, so no root-owned files are left behind; a hint-level run
+    # mounts a staged run directory instead, as `ssebench run` does.
     archive = f"integrity-{run_id}-archive"
     results = f"integrity-{run_id}-results"
+    run_dir, remove = None, lambda: None
+    results_mount = Mount(source=results, target=RESULTS_PATH, kind="volume")
+    archive_mount = Mount(source=archive, target=ARCHIVE_PATH, kind="volume")
+    if hint_level is not None:
+        run_dir, (results_mount, archive_mount), remove = staged_run_dir()
     task = TASK if hint_level is None else HINTS_TASK
     pair = SidecarPair(
         task_name=task,
@@ -230,8 +293,8 @@ def start_sidecar(
         task_name=task,
         image=SIDECAR_AGENT_IMAGE,
         env={},
-        results=Mount(source=results, target=RESULTS_PATH, kind="volume"),
-        archive=Mount(source=archive, target=ARCHIVE_PATH, kind="volume"),
+        results=results_mount,
+        archive=archive_mount,
         network=NetworkPolicy(),
         labels={},
         timeout=1200,
@@ -244,6 +307,7 @@ def start_sidecar(
         stop_container(agent)
         backend.remove_pair(pair)
         _run(["docker", "volume", "rm", archive, results])
+        remove()
 
     try:
         subprocess.run(["docker", "volume", "create", archive], check=True, stdout=subprocess.DEVNULL)
@@ -259,6 +323,7 @@ def start_sidecar(
                 "docker",
                 "run",
                 "-d",
+                *MEMORY,
                 "--name",
                 agent,
                 *backend.agent_options(spec),
@@ -282,6 +347,7 @@ def start_sidecar(
             "SSE_DAEMON_HTTP": f"http://{pair.environment_name}:4263",
         },
         cleanup=cleanup,
+        run_dir=run_dir,
     )
 
 
@@ -921,7 +987,14 @@ def check_task_id_hidden(mode: str) -> None:
     dep = start(mode, 2, hint_level=0)
     try:
         wait_for_daemon(dep)
+        assert dep.run_dir is not None and HINTS_TASK in str(dep.run_dir), "the run directory must name the task"
+        staging = dep.run_dir.resolve().name
+        mounts = "cat /proc/self/mountinfo /proc/1/mountinfo; findmnt -n 2>/dev/null; cat /proc/self/cgroup"
+        mounted = as_agent(dep, "sh", "-c", mounts).stdout
+        # The mounts are there, by their staging path: the probe reads what it must.
+        assert staging in mounted, f"{mode}: the run directory is not mounted:\n{mounted[-2000:]}"
         probes = {
+            "mounts": ["sh", "-c", mounts],
             "environment": ["env"],
             "hostname": ["sh", "-c", "hostname; cat /etc/hostname /etc/hosts"],
             "processes": ["sh", "-c", "cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' ' '"],
@@ -937,7 +1010,10 @@ def check_task_id_hidden(mode: str) -> None:
         for name, listener in agent_listeners(dep):
             # The bash tool's shell: the task container's, in sidecar mode.
             bash = agent_post(
-                dep, listener, "/tool/bash", {"command": "env; hostname; cat /proc/[0-9]*/cmdline | tr '\\0' ' '"}
+                dep,
+                listener,
+                "/tool/bash",
+                {"command": f"env; hostname; cat /etc/hosts; {mounts}; cat /proc/[0-9]*/cmdline | tr '\\0' ' '"},
             )
             assert "stdout" in bash and TASK not in bash, f"{mode}: the bash tool over {name} shows the task ID"
         if mode == "sidecar":
@@ -963,6 +1039,7 @@ def check_unsupported_hint_level(mode: str) -> None:
             [
                 "docker",
                 "run",
+                *MEMORY,
                 "--name",
                 name,
                 "--network",

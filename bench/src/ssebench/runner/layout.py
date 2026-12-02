@@ -20,6 +20,8 @@ logger = logging.getLogger(__name__)
 
 RESULTS_DIR = "results"
 """The results directory, relative to the working directory of `ssebench run`."""
+STAGING_DIR = ".staging"
+"""Where a run's directory lives while its container runs, under the results directory; see `staging_dir`."""
 SUMMARY_FILE = "summary.json"
 LATEST = "latest"
 """The link that names the newest run directory of a task, model and agent."""
@@ -42,6 +44,16 @@ def group_dir(task: str, agent: str, model: str, root: Path = Path(RESULTS_DIR))
 def run_dir(task: str, agent: str, model: str, run_id: str, root: Path = Path(RESULTS_DIR)) -> Path:
     """The directory of one run."""
     return group_dir(task, agent, model, root) / run_id
+
+
+def staging_dir(root: Path = Path(RESULTS_DIR)) -> Path:
+    """A new directory for a run to write to while its container runs, named by random hex digits only.
+
+    The container sees the host path of every bind mount in /proc/self/mountinfo, and the run directory's path
+    names the task, which below hint level 5 the agent must not learn. So the container mounts this directory,
+    and the run directory points at it until the run ends and it takes its place.
+    """
+    return root / STAGING_DIR / secrets.token_hex(8)
 
 
 def summary_path(task: str, agent: str, model: str, run_id: str, root: Path = Path(RESULTS_DIR)) -> Path:
