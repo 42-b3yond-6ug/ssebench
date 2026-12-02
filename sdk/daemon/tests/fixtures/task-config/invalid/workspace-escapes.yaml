@@ -1,5 +1,5 @@
 # a .. segment in the workspace
-# error: must not have empty, . or .. segments
+# error: must not have . or .. segments
 id: demo-1
 project: demo
 repository: https://example.org/demo

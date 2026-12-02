@@ -7,7 +7,8 @@ use anyhow::{Result, anyhow, bail};
 use serde::Serialize;
 
 pub use metadata::{
-    Metadata, PublicMetadata, PublicTaskDescription, Scripts, TaskKind, load_metadata,
+    Metadata, PublicMetadata, PublicTaskDescription, Scripts, TaskKind, check_plain_strings,
+    load_metadata,
 };
 
 /// Describes which operations are available for the current benchmark case.
@@ -229,6 +230,7 @@ impl BenchCore {
 /// Load metadata from a file path.
 fn load_metadata_from_file(metadata_file: &Path) -> Result<Metadata> {
     let contents = fs::read_to_string(metadata_file)?;
+    check_plain_strings(&contents).map_err(|e| anyhow!("invalid config: {e}"))?;
     let metadata = load_metadata(&contents).map_err(|e| anyhow!("invalid config: {}", e))?;
     metadata
         .check_task_kinds()

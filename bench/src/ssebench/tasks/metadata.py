@@ -9,6 +9,8 @@ a later version added, and written without the keys of task kinds that hold thei
 `repair`-only task looks to an older version as it always did.
 """
 
+import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 
@@ -31,39 +33,48 @@ TASK_ID_PATTERN = r"^[A-Za-z0-9]+(?:(?:[._]|__|-+)[A-Za-z0-9]+)*$"
 ImagePath = Annotated[str, Field(min_length=1, pattern=r"^[^/]")]
 
 
-def canonical_path_error(path: str) -> str | None:
-    """Why a task-kind path is not in the one form both config readers accept, or None when it is.
+# The characters a task-kind path or a files.poc entry may use, in non-empty segments; the daemon's
+# `plain_path_error` in sdk/daemon/src/bench/metadata.rs checks the same set.
+PLAIN_PATH = re.compile(r"[A-Za-z0-9._@+-]+(/[A-Za-z0-9._@+-]+)*")
 
-    The path is used as written: relative, without surrounding whitespace, and without empty, `.` or `..`
-    segments, so the CLI and the daemon compare and open the same spelling. `check_task_kinds` in
-    sdk/daemon/src/bench/metadata.rs applies the same rule.
-    """
-    if path != path.strip():
-        return "has leading or trailing whitespace"
+
+def plain_path_error(path: str) -> str | None:
+    """Why a path is not a plain relative path in the allowed characters, or None when it is."""
     if not path:
         return "must not be empty"
-    if path.startswith("/"):
-        return "must be relative to the task directory"
-    if any(segment in ("", ".", "..") for segment in path.split("/")):
-        return "must not have empty, . or .. segments"
+    if not PLAIN_PATH.fullmatch(path):
+        return "must be a relative path of letters, digits and . _ @ + -"
     return None
 
 
-def _canonical(value: Any) -> Any:
-    # Runs before the model strips whitespace, which would hide it from the daemon's reader.
-    if isinstance(value, str) and (error := canonical_path_error(value)):
-        raise ValueError(error)
-    return value
+def canonical_path_error(path: str) -> str | None:
+    """Why a task-kind path is not in the one form both config readers accept, or None when it is.
+
+    The path is used as written: a plain path (`plain_path_error`) without `.` or `..` segments, so the CLI
+    and the daemon compare and open the same spelling. `check_task_kinds` in sdk/daemon/src/bench/metadata.rs
+    applies the same rule.
+    """
+    if error := plain_path_error(path):
+        return error
+    if any(segment in (".", "..") for segment in path.split("/")):
+        return "must not have . or .. segments"
+    return None
 
 
-def _unpadded(value: Any) -> Any:
-    if isinstance(value, str) and value != value.strip():
-        raise ValueError("has leading or trailing whitespace")
-    return value
+def _checked(rule: Callable[[str], str | None]) -> Callable[[Any], Any]:
+    # Runs before pydantic coerces or strips the value, which would hide from it what the daemon's reader sees.
+    def check(value: Any) -> Any:
+        if not isinstance(value, str):
+            raise ValueError("must be a plain string")
+        if error := rule(value):
+            raise ValueError(error)
+        return value
+
+    return check
 
 
-TaskKindPath = Annotated[ImagePath, BeforeValidator(_canonical)]
-PocPath = Annotated[ImagePath, BeforeValidator(_unpadded)]
+TaskKindPath = Annotated[ImagePath, BeforeValidator(_checked(canonical_path_error))]
+PocPath = Annotated[ImagePath, BeforeValidator(_checked(plain_path_error))]
 Text = Annotated[str, Field(pattern=r"\S")]
 
 Language = Literal["c", "go", "rust", "typescript", "javascript"]
@@ -310,13 +321,30 @@ def read_leniently(value: Any) -> Any:
     return value if isinstance(value, TaskMetadata) else TaskMetadata.model_validate(value, context={LENIENT: True})
 
 
+# YAML that gives a scalar another value than the text it shows. serde_yaml, the daemon's reader, drops the
+# core !!binary tag and keeps the encoded text, while PyYAML decodes it; `check_plain_strings` in
+# sdk/daemon/src/bench/metadata.rs refuses the same text.
+UNREADABLE_YAML = re.compile(r"!!binary|!<|^%TAG", re.MULTILINE)
+
+
+def parse_task_metadata(text: str) -> TaskMetadata:
+    """Validate the text of a task config.
+
+    Raises:
+        yaml.YAMLError: If it is not YAML, or uses the !!binary tag, a verbatim tag or a %TAG directive.
+        pydantic.ValidationError: If it does not match the schema.
+    """
+    if UNREADABLE_YAML.search(text):
+        raise yaml.YAMLError("a task config must not use the !!binary tag, verbatim tags or %TAG directives")
+    return TaskMetadata.model_validate(yaml.safe_load(text))
+
+
 def load_task_metadata(path: Path) -> TaskMetadata:
     """Read and validate a task config.
 
     Raises:
         OSError: If the file cannot be read.
-        yaml.YAMLError: If it is not YAML.
+        yaml.YAMLError: If it is not YAML, or uses YAML that the daemon would read otherwise.
         pydantic.ValidationError: If it does not match the schema.
     """
-    with path.open() as f:
-        return TaskMetadata.model_validate(yaml.safe_load(f))
+    return parse_task_metadata(path.read_text())
