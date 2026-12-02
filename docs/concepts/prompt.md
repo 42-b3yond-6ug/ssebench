@@ -138,6 +138,11 @@ sections, in order:
 | Project | name, language, path of the source tree | same | same |
 | Build and test | the build and test scripts | same | same |
 
+The prompt has never contained the task ID. Below level 5, `GET /project`
+returns an opaque per-run ID instead of it, so an agent that reads the ID, to
+record it in `dialog.jsonl` say, gets that one; see
+[The task ID](/concepts/hint-levels#the-task-id).
+
 So at level 5, a task without hints gives the 1.1 prompt, and a task with hints
 gives it with the hint text before the report. At level 0 the agent learns only
 that the project has a confirmed vulnerability.

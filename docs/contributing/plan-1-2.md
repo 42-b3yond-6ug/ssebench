@@ -53,7 +53,7 @@ its bypass tests to `tests/integrity/`.
 |---|---|---|
 | S1 Node support | `base-generic-node`; languages `typescript` and `javascript` in the config, the prompt, the image pipeline, `third_party.py` and CI; npm, pnpm and yarn caches in `share-build-caches.sh`; the `codex` agent's Node install on a Node base | — |
 | S2 Task-kind core | `kinds`, `repair`, `exploit` and `detect` config sections and their validation; `files.upstream_test`, `notes`; `--task-kind` and `SSE_TASK_KIND` in the CLI, the backends, the daemon and the MCP server; `config.task_kind`; the result envelope with one grade object per kind; `sse.verdict` as the one status rule, used by the evaluator and, through a new dependency of `ssebench` on `ssebench-sdk`, by the CLI; lenient readers and default-omitting writers for the summary and the manifest; the prompt split into per-kind sections with `repair` unchanged; per-kind sections in `just report` | — |
-| S3 Hint levels | `hints.yaml`, its validation and leak checks; `repair.interface` and its checks; `--hint-level` and `SSE_HINT_LEVEL`; the daemon's filtering of `GET /project`; the hint and interface sections of the prompt; `tasks[].hint_levels`; `config.hint_level` | S2 |
+| S3 Hint levels | `hints.yaml`, its validation and leak checks; `repair.interface` and its checks; `--hint-level` and `SSE_HINT_LEVEL`; the daemon's filtering of `GET /project`, including the opaque task ID below level 5; the sidecar task container's name without the task ID; the web UI's task ID from the label, not the dialog; the hint and interface sections of the prompt; `tasks[].hint_levels`; `config.hint_level` | S2 |
 | S4 Detect and the judge | the finding contract and `check_finding`; the reference finding format, its validation, and the `code` check in `dataset verify`; the judge in `runtime/evaluator/judge/` with its rubric, prompts and calibration set; the admin routes the judge reads through (`/admin/source/{file,grep,list}`, `/admin/reference/finding`); `--judge-model`, `--judge-budget`, the judge's proxy key, `SSE_JUDGE` and `judge_spend`; the `detect` prompt; `reference` and `dummy` for `detect` | S2 |
 | S5 Exploit | the daemon's `run_exploit` action (vulnerable build on agent-facing listeners, patched build on the admin socket only) and its workspace staging; `GET /admin/exploit/workspace` and the copy into `$SSE_ARCHIVE/exploit/`; `test_exploit`; the strict exit-code verdicts; `exploit.timeout`; the `exploit` prompt; `reference` and `dummy` for `exploit`, and the malformed-PoC probe in `dataset verify` | S2 |
 | S6 WebUI | kind and hint level in the launch wizard and on past runs; a result card per kind, reading `status` only; the judge's levels and reasons | S4, S5 |
@@ -79,49 +79,45 @@ additions land together with the runtime, the SDK, the agents and the docs:
 | `GET /project` fields: `kind`, `hint_level`, `hints`, `interface`, `exploit` (`poc`, `interface`, `timeout`) | S2, S3, S5 |
 | `/reference/finding.json` and `/reference/poc/<name>`, for the `reference` agent only | S4, S5 |
 
-## Open questions
+## Decisions
 
-Each has a recommendation, which the pages above already follow; a different
-answer changes the page it names.
+The maintainers settled these choices when they reviewed the spec, and the
+pages above follow them.
 
-1. **Levels of a task without hints.** Recommended: 0 and 5, since level 0
-   needs no material and gives a whole-dataset baseline before hints exist.
-   The alternative is level 5 only. ([Hint levels](/concepts/hint-levels#tasks-without-hints))
-2. **Default hint level.** Recommended: 5, today's prompt, so `repair` results
-   stay comparable with 1.1. A benchmark headline at level 4 or lower would
-   then be an explicit choice in each report. ([Hint levels](/concepts/hint-levels))
-3. **The task ID reaches the agent.** `GET /project` returns the task ID, and
-   IDs such as `gjson-196-bf4efcb` carry the issue number and the fix commit's
-   short hash, which undercuts levels below 5. Recommended: below level 5,
-   `GET /project` returns an opaque per-run ID, and the web UI keeps reading the
-   real one from the container's labels. Not yet written into the pages.
-4. **Default judge model.** Recommended: none in the code; `--judge-model` or
-   `SSEBENCH_JUDGE_MODEL` is required for `detect`, `models/` gets a judge
-   entry, and the docs recommend the model the prototype calibrated
-   (`gemini-3.8-flash`, temperature 0, seed 0). The judge should come from a
-   different family than the model under test.
-5. **`run.sh` in the `exploit` prompt.** Recommended: not shown; the task's
-   `exploit.interface` describes how the file is run. Showing it would save
-   writing that text, but some scripts reveal the harness or the binary under
-   test.
-6. **Strict exit codes for the Go dataset.** Recommended: the conversion
-   rewrites each `run.sh` to build the PoC first (125 when it does not compile)
-   and map a panic or a non-zero exit to 1, rather than the grader matching
-   compile errors per language as the prototype did.
-7. **Keys of the Node dataset that SSEBench lacks** (`run_exit_codes`,
-   `test_note`, `patch_note`, `fidelity`, `rule_deviation`, `needs_server`,
-   `server_env`, advisory and entry IDs). Recommended: prose goes to `notes`,
-   advisory IDs to `third_party.json`, `run_exit_codes` becomes the `exploit`
-   contract, and the server's environment goes into `exploit.interface`. Its
-   scripts also use absolute paths (`cd /src/flowise/...`), which the
-   conversion must change to the working directory.
-8. **One hint ladder for every kind.** Recommended: yes, as the prototype
-   found; per-kind text would triple the writing and make levels incomparable
-   across kinds.
-9. **The report's latest-run rule** now also keys on difficulty level, which
-   changes how a 1.1 `repair` report counts runs at mixed difficulty levels.
-   Recommended: yes; mixing them was never meaningful.
-10. **Re-judging a saved run** (`ssebench judge <run-dir>`) is not in 1.2.
-    Recommended: later; `finding.json` and `judge.json` keep what it needs.
-11. **Hints for `pilot`.** Not in 1.2; `pilot` stays a `repair` dataset
-    without hints unless someone writes them.
+1. **Levels of a task without hints: 0 and 5.** Level 0 needs no material and
+   gives a whole-dataset baseline before hints exist.
+   ([Hint levels](/concepts/hint-levels#tasks-without-hints))
+2. **Default hint level: 5**, today's prompt, so `repair` results stay
+   comparable with 1.1. A report at a lower level is an explicit choice.
+   ([Hint levels](/concepts/hint-levels))
+3. **Below level 5 the agent gets an opaque task ID.** `GET /project` returns
+   `task-` and 12 random hex digits, made by the daemon for the run, and the
+   sidecar task container's name leaves the task ID out. The run directory,
+   `summary.json`, the container labels and the web UI keep the real ID.
+   ([The task ID](/concepts/hint-levels#the-task-id))
+4. **No default judge model.** `--judge-model` or `SSEBENCH_JUDGE_MODEL` is
+   required for `detect`; the docs recommend `google/gemini-3.8-flash`, run at
+   temperature 0 and seed 0, from a different family than the model under
+   test. ([Grading a finding](/concepts/grading#grading-a-finding))
+5. **`run.sh` is not shown in the `exploit` prompt.** The task's
+   `exploit.interface` describes how the file is run. It is not secret either:
+   a task's `run.sh` must not give the bug away.
+   ([Task kinds](/concepts/task-kinds#the-deliverable))
+6. **The Go dataset's `run.sh` scripts are rewritten to the strict exit
+   codes**: build the PoC first (125 when it does not compile), and map a panic
+   or a non-zero exit to 1. The grader matches no compile errors per language.
+7. **The Node dataset's extra keys are mapped, not added.** Prose
+   (`test_note`, `patch_note`, `fidelity`, `rule_deviation`) goes to `notes`;
+   advisory IDs go to `third_party.json`; `run_exit_codes` becomes the
+   `exploit` contract; `needs_server` and `server_env` go into
+   `exploit.interface`. Its scripts change from absolute paths
+   (`cd /src/flowise/...`) to the working directory.
+8. **One hint ladder for every kind.** Per-kind text would triple the writing
+   and make levels incomparable across kinds.
+9. **The report's latest-run rule also keys on the difficulty level**, which
+   changes how a 1.1 `repair` report counts runs at mixed levels; mixing them
+   was never meaningful. ([Reports](/concepts/results#reports))
+10. **No re-judging command in 1.2.** `ssebench judge <run-dir>` can come
+    later; `finding.json` and `judge.json` keep what it needs.
+11. **`pilot` gets no hints in 1.2.** It stays a `repair` dataset without
+    hints unless someone writes them.

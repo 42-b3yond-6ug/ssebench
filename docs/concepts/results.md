@@ -309,6 +309,12 @@ kind: `patch_result` for `repair`, as in 1.1, `exploit_result` or
 | `config.judge_model` | The judge's model, in `detect` runs; else `null`. |
 | `judge_spend` | What the judge's calls cost, in US dollars; 0 when no judge ran. `spend` stays the agent's. |
 
+Below hint level 5 the agent sees an opaque task ID, so `dialog.jsonl` records
+that one in its `task` field. The real ID stays in the run directory's path,
+in `task.id` in the summary and in the containers' `ssebench.task-id` label,
+and the web UI shows it from there; see
+[The task ID](/concepts/hint-levels#the-task-id).
+
 `ssebench run` prints a result line for each kind:
 
 ```text
