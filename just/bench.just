@@ -42,8 +42,14 @@ run-all *args:
         case "$arg" in --task-kind=*) kind=${arg#*=} ;; esac
         previous=$arg
     done
+    uv run python -c 'import sys; from ssebench.tasks.kinds import GRADED_KINDS
+    sys.exit(None if sys.argv[1] in GRADED_KINDS else f"task kind {sys.argv[1]} is not implemented in this build")' "$kind" || exit 1
     listed=$(uv run ssebench tasks list --local datasets/pilot --task-kind "$kind") || exit 1
     tasks=($(tail -n +2 <<<"$listed" | awk '{print $1}'))
+    if [ ${#tasks[@]} -eq 0 ]; then
+        echo "No pilot task supports task kind $kind" >&2
+        exit 1
+    fi
     all=(datasets/pilot/*/)
     skipped=$((${#all[@]} - ${#tasks[@]}))
     if [ "$skipped" -gt 0 ]; then

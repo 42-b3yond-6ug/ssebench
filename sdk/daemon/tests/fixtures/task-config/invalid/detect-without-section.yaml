@@ -1,0 +1,19 @@
+# detect needs detect.reference
+id: demo-1
+project: demo
+repository: https://example.org/demo
+language: go
+source: /src/demo
+task_description:
+  bug_description: A crash.
+scripts:
+  build: scripts/build.sh
+  run: scripts/run.sh
+  test: scripts/test.sh
+files:
+  patch: diffs/patch.diff
+  future_test: diffs/test.diff
+  poc:
+  - pocs/poc.go
+kinds:
+- detect

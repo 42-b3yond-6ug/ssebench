@@ -1,0 +1,30 @@
+# every kind with its material
+id: demo-1
+project: demo
+repository: https://example.org/demo
+language: go
+source: /src/demo
+task_description:
+  bug_description: A crash.
+scripts:
+  build: scripts/build.sh
+  run: scripts/run.sh
+  test: scripts/test.sh
+files:
+  patch: diffs/patch.diff
+  future_test: diffs/test.diff
+  poc:
+  - pocs/poc.go
+  upstream_test: diffs/test.upstream.diff
+kinds:
+- repair
+- exploit
+- detect
+exploit:
+  poc: pocs/poc.go
+  workspace: pocs
+  interface: reports/poc_interface.md
+  timeout: 120
+detect:
+  reference: reference/finding.yaml
+notes: For reviewers.

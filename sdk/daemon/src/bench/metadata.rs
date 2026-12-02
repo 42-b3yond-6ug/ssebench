@@ -1,4 +1,6 @@
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
+
+use anyhow::bail;
 
 use serde::{Deserialize, Serialize};
 
@@ -173,6 +175,92 @@ pub struct Metadata {
     pub notes: Option<String>,
 }
 
+impl Metadata {
+    /// The checks of the task-kind keys that `TaskMetadata` in the CLI makes,
+    /// so the daemon never runs a config that `ssebench dataset validate`
+    /// rejects. Both readers are tested against
+    /// `tests/fixtures/task-config/`.
+    pub fn check_task_kinds(&self) -> anyhow::Result<()> {
+        if self.kinds.is_empty() {
+            bail!("kinds: lists no kind");
+        }
+        if (1..self.kinds.len()).any(|i| self.kinds[..i].contains(&self.kinds[i])) {
+            bail!("kinds: lists a kind more than once");
+        }
+        let sections = [
+            (TaskKind::Repair, self.repair.is_some()),
+            (TaskKind::Exploit, self.exploit.is_some()),
+            (TaskKind::Detect, self.detect.is_some()),
+        ];
+        for (kind, present) in sections {
+            if present && !self.kinds.contains(&kind) {
+                bail!("{0}: the task does not list {0} in kinds", kind.as_str());
+            }
+        }
+        if self.kinds.contains(&TaskKind::Exploit) {
+            let missing: Vec<&str> = [
+                ("scripts.build", self.scripts.build.is_some()),
+                ("scripts.run", self.scripts.run.is_some()),
+                ("files.poc", !self.files.poc.is_empty()),
+                ("files.patch", self.files.patch.is_some()),
+                ("exploit.interface", self.exploit.is_some()),
+            ]
+            .into_iter()
+            .filter(|(_, present)| !present)
+            .map(|(name, _)| name)
+            .collect();
+            if !missing.is_empty() {
+                bail!("kinds: exploit needs {}", missing.join(", "));
+            }
+        }
+        if self.kinds.contains(&TaskKind::Detect) && self.detect.is_none() {
+            bail!("kinds: detect needs detect.reference");
+        }
+        if let Some(exploit) = &self.exploit {
+            if exploit.timeout == 0 {
+                bail!("exploit.timeout: must be greater than 0");
+            }
+            if let Some(first) = self.files.poc.first() {
+                let poc = exploit.poc.as_ref().unwrap_or(first);
+                if !self.files.poc.contains(poc) {
+                    bail!("exploit.poc: {} is not one of files.poc", poc.display());
+                }
+                if let Some(workspace) = &exploit.workspace {
+                    if !inside(poc, workspace) {
+                        bail!(
+                            "exploit.poc: {} is not inside exploit.workspace {}",
+                            poc.display(),
+                            workspace.display()
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Whether `path` is below `directory`, once `.` and `..` are resolved, as
+/// both are read relative to the task directory.
+fn inside(path: &Path, directory: &Path) -> bool {
+    let (path, directory) = (lexical(path), lexical(directory));
+    path.len() > directory.len() && path.starts_with(&directory)
+}
+
+fn lexical(path: &Path) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir if parts.last().is_some_and(|p| p != "..") => {
+                parts.pop();
+            }
+            other => parts.push(other.as_os_str().to_string_lossy().into_owned()),
+        }
+    }
+    parts
+}
+
 #[derive(Serialize)]
 pub struct PublicMetadata {
     pub id: String,
@@ -189,4 +277,46 @@ pub struct PublicMetadata {
 
 pub fn load_metadata(yaml_content: &str) -> Result<Metadata, serde_yaml::Error> {
     serde_yaml::from_str(yaml_content)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use super::load_metadata;
+
+    const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/task-config");
+
+    fn judged(group: &str) -> Vec<(String, anyhow::Result<()>)> {
+        let mut found: Vec<_> = fs::read_dir(Path::new(FIXTURES).join(group))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        found.sort();
+        assert!(!found.is_empty(), "no fixtures in {group}");
+        found
+            .into_iter()
+            .map(|path| {
+                let result = load_metadata(&fs::read_to_string(&path).unwrap())
+                    .map_err(anyhow::Error::from)
+                    .and_then(|m| m.check_task_kinds());
+                (path.display().to_string(), result)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn valid_task_configs_load() {
+        for (path, result) in judged("valid") {
+            assert!(result.is_ok(), "{path}: {:?}", result.err());
+        }
+    }
+
+    #[test]
+    fn invalid_task_configs_are_rejected() {
+        for (path, result) in judged("invalid") {
+            assert!(result.is_err(), "{path} was accepted");
+        }
+    }
 }

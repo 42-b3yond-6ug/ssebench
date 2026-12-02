@@ -229,7 +229,11 @@ impl BenchCore {
 /// Load metadata from a file path.
 fn load_metadata_from_file(metadata_file: &Path) -> Result<Metadata> {
     let contents = fs::read_to_string(metadata_file)?;
-    load_metadata(&contents).map_err(|e| anyhow!("invalid config: {}", e))
+    let metadata = load_metadata(&contents).map_err(|e| anyhow!("invalid config: {}", e))?;
+    metadata
+        .check_task_kinds()
+        .map_err(|e| anyhow!("invalid config: {e}"))?;
+    Ok(metadata)
 }
 
 /// Resolve an optional script path relative to the project directory.
@@ -260,9 +264,13 @@ mod tests {
         fs::create_dir_all(&source).unwrap();
         fs::create_dir_all(dir.path().join("pocs")).unwrap();
         fs::write(dir.path().join("pocs/poc.go"), "package main\n").unwrap();
+        fs::create_dir_all(dir.path().join("scripts")).unwrap();
+        for script in ["build.sh", "run.sh"] {
+            fs::write(dir.path().join("scripts").join(script), "#!/bin/sh\n").unwrap();
+        }
         let config = format!(
             "id: t\nproject: p\nlanguage: go\nsource: {}\n\
-             task_description:\n  bug_description: b\nscripts: {{}}\n{extra}",
+             task_description:\n  bug_description: b\n{extra}",
             source.display()
         );
         fs::write(dir.path().join("config.yaml"), config).unwrap();
@@ -272,7 +280,7 @@ mod tests {
 
     #[test]
     fn a_config_without_kinds_is_a_repair_task() {
-        let (_dir, bench) = task("files: {}\n");
+        let (_dir, bench) = task("scripts: {}\nfiles: {}\n");
         let m = bench.metadata();
         assert_eq!(m.kinds, vec![TaskKind::Repair]);
         assert!(m.repair.is_none() && m.exploit.is_none() && m.detect.is_none());
@@ -281,7 +289,8 @@ mod tests {
     #[test]
     fn reads_the_task_kind_keys_and_hides_their_reference_material() {
         let (dir, bench) = task(
-            "files:\n  poc: [pocs/poc.go]\n  upstream_test: diffs/test.upstream.diff\n\
+            "scripts:\n  build: scripts/build.sh\n  run: scripts/run.sh\n\
+             files:\n  patch: diffs/patch.diff\n  poc: [pocs/poc.go]\n  upstream_test: diffs/test.upstream.diff\n\
              kinds: [repair, exploit, detect]\n\
              repair:\n  interface: interface.yaml\n\
              exploit:\n  poc: pocs/poc.go\n  workspace: pocs\n  interface: reports/poc_interface.md\n\
@@ -309,7 +318,7 @@ mod tests {
 
     #[test]
     fn the_public_view_names_the_run_kind() {
-        let (_dir, bench) = task("files: {}\n");
+        let (_dir, bench) = task("scripts: {}\nfiles: {}\n");
         for kind in TaskKind::ALL {
             assert_eq!(bench.public_metadata(kind).kind, kind);
         }

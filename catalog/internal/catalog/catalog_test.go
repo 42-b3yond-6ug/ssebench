@@ -59,9 +59,21 @@ func TestParseKeepsTheTaskKinds(t *testing.T) {
 	}
 }
 
+func TestParseIgnoresAndKeepsUnknownFields(t *testing.T) {
+	content := strings.Replace(validManifest, `"checks": ["build", "poc"],`,
+		`"checks": ["build", "poc"], "hint_levels": [0, 1, 2, 3, 4, 5],`, 1)
+	content = strings.Replace(content, `"version"`, `"later": 1, "version"`, 1)
+	m, err := Parse([]byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(m.Raw()) != content {
+		t.Errorf("Raw is not the manifest as parsed:\n%s", m.Raw())
+	}
+}
+
 func TestParseRejects(t *testing.T) {
 	for _, tc := range []struct{ name, old, new, want string }{
-		{"unknown field", `"version"`, `"extra": 1, "version"`, `unknown field "extra"`},
 		{"no version", `"demo-v1"`, `""`, "dataset and version are required"},
 		{"no id", `"id": "Task-A",`, ``, "task at index 0 has no id"},
 		{"no image", `"image": "case/demo/task-a",`, ``, `task "Task-A" has no image or base`},

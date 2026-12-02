@@ -9,6 +9,7 @@ a later version added, and written without the keys of task kinds that hold thei
 `repair`-only task looks to an older version as it always did.
 """
 
+import posixpath
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 
@@ -250,7 +251,7 @@ class TaskMetadata(_Config):
             if poc is not None and poc not in self.files.poc:
                 raise ValueError(f"exploit.poc: {poc} is not one of files.poc")
             workspace = self.exploit.workspace
-            if workspace is not None and not self.exploit_poc().startswith(workspace.rstrip("/") + "/"):
+            if workspace is not None and not _inside(self.exploit_poc(), workspace):
                 raise ValueError(f"exploit.poc: {self.exploit_poc()} is not inside exploit.workspace {workspace}")
         return self
 
@@ -265,6 +266,12 @@ class TaskMetadata(_Config):
     @model_serializer(mode="wrap")
     def _omit_new_defaults(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         return self._without_defaults(handler(self), TASK_KIND_KEYS)
+
+
+def _inside(path: str, directory: str) -> bool:
+    """Whether `path` is below `directory`, both relative to /ssebench, once `..` and `.` are resolved."""
+    path, directory = posixpath.normpath(path), posixpath.normpath(directory)
+    return directory == "." or path.startswith(directory + "/")
 
 
 def read_leniently(value: Any) -> Any:

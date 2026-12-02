@@ -64,6 +64,11 @@ S3, S4 and S5 can go in parallel once S2 has landed: each fills its own rows of
 the [prompt table](/concepts/prompt#per-kind-and-hint-level) and its own result
 object. S1 is independent of all of them.
 
+S2 also landed the config keys `repair.interface` and `exploit.timeout` (default
+300), so that both config readers agree on the schema before S3 and S5 start;
+those pieces consume the keys rather than add them. Until S3 shows
+`repair.interface` in the prompt, `ssebench dataset validate` refuses it.
+
 ### What the container contract gains
 
 The [container contract](/guides/extension-points) is stable, so these

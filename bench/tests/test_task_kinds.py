@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from ssebench import stack
@@ -93,6 +94,14 @@ def test_an_exploit_task_defaults_to_the_first_poc(task_config: TaskConfig) -> N
             {"kinds": ["exploit"], "exploit": {"interface": "i.md", "workspace": "harness"}},
             "pocs/poc.bin is not inside exploit.workspace harness",
         ),
+        (
+            {
+                "kinds": ["exploit"],
+                "files": {"patch": "diffs/patch.diff", "poc": ["pocs/../poc.go"]},
+                "exploit": {"interface": "i.md", "workspace": "pocs"},
+            },
+            "pocs/../poc.go is not inside exploit.workspace pocs",
+        ),
         ({"kinds": ["exploit"], "exploit": {"interface": "i.md", "timeout": 0}}, "greater than 0"),
         ({"kinds": ["detect"]}, "detect needs detect.reference"),
         ({"kinds": ["detect"], "detect": {}}, "reference"),
@@ -102,6 +111,21 @@ def test_an_exploit_task_defaults_to_the_first_poc(task_config: TaskConfig) -> N
 def test_kinds_need_their_material(task_config: TaskConfig, changes: dict[str, Any], message: str) -> None:
     with pytest.raises(ValidationError, match=message):
         _ = TaskMetadata.model_validate(config(task_config, **changes))
+
+
+# The daemon's reader is tested against the same files, in sdk/daemon/src/bench/metadata.rs.
+SHARED_FIXTURES = PILOT.parents[1] / "sdk" / "daemon" / "tests" / "fixtures" / "task-config"
+
+
+@pytest.mark.parametrize("path", sorted((SHARED_FIXTURES / "valid").glob("*.yaml")), ids=lambda p: p.stem)
+def test_both_readers_accept_the_valid_fixtures(path: Path) -> None:
+    _ = TaskMetadata.model_validate(yaml.safe_load(path.read_text()))
+
+
+@pytest.mark.parametrize("path", sorted((SHARED_FIXTURES / "invalid").glob("*.yaml")), ids=lambda p: p.stem)
+def test_both_readers_reject_the_invalid_fixtures(path: Path) -> None:
+    with pytest.raises(ValidationError):
+        _ = TaskMetadata.model_validate(yaml.safe_load(path.read_text()))
 
 
 def test_a_config_is_strict_but_a_summary_or_manifest_is_read_leniently(task_config: TaskConfig) -> None:
@@ -147,6 +171,21 @@ def test_a_workspace_directory_in_the_image_is_valid(tmp_path: Path, make_task: 
     report = validate_dataset(tmp_path)
 
     assert report.ok, report.format_errors()
+
+
+def test_a_workspace_must_be_a_directory_in_the_image(tmp_path: Path, make_task: MakeTask) -> None:
+    files = {"patch": "diffs/patch.diff", "poc": ["pocs/poc.bin"]}
+    exploit = {"interface": "reports/crash.txt", "workspace": "pocs"}
+    task = make_task(tmp_path, "demo-1", {"kinds": ["exploit"], "files": files, "exploit": exploit})
+    # A file copied to the workspace's path is not a workspace.
+    dockerfile = task / "Dockerfile"
+    _ = dockerfile.write_text(
+        dockerfile.read_text().replace("COPY sse/pocs /ssebench/pocs", "COPY sse/build.sh /ssebench/pocs")
+    )
+
+    errors = validate_dataset(tmp_path).format_errors()
+
+    assert "exploit.workspace: the Dockerfile puts no directory of the task folder at /ssebench/pocs" in errors
 
 
 def test_a_repair_task_needs_a_check(tmp_path: Path, make_task: MakeTask) -> None:
@@ -273,14 +312,37 @@ def test_run_refuses_the_kind_before_it_builds_or_starts_anything(
     assert message in caplog.text
 
 
-def test_the_runner_passes_the_kind_to_the_container_and_the_summary(tmp_path: Path, make_task: MakeTask) -> None:
+def runner_for(tmp_path: Path, make_task: MakeTask, kind: str, config: dict[str, Any] | None) -> BenchmarkSandboxRunner:
     from ssebench.agents import Agent
-    from ssebench.backends import Images
     from ssebench.models import NoModel
 
-    _ = make_task(tmp_path / "pilot", "demo-1", {"kinds": ["repair", "exploit"], **EXPLOIT})
+    _ = make_task(tmp_path / "pilot", "demo-1", config)
     task = LocalTask("demo-1", tmp_path / "pilot")
-    runner = BenchmarkSandboxRunner(NoModel(), Agent("dummy", task_name="demo-1"), task, 60, 2, task_kind="exploit")
+    return BenchmarkSandboxRunner(NoModel(), Agent("dummy", task_name="demo-1"), task, 60, 2, task_kind=kind)  # pyright: ignore[reportArgumentType]
+
+
+@pytest.mark.parametrize(
+    ("config", "message"),
+    [
+        (None, "does not support task kind exploit"),
+        ({"kinds": ["repair", "exploit"], **EXPLOIT}, "task kind exploit is not implemented in this build"),
+    ],
+)
+def test_a_runner_refuses_the_kind_without_the_cli(
+    tmp_path: Path, make_task: MakeTask, config: dict[str, Any] | None, message: str
+) -> None:
+    with pytest.raises(UserError, match=message):
+        _ = runner_for(tmp_path, make_task, "exploit", config)
+
+
+def test_the_runner_passes_the_kind_to_the_container_and_the_summary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, make_task: MakeTask
+) -> None:
+    from ssebench.backends import Images
+
+    # A build that grades exploit runs, as one will once their grader lands.
+    monkeypatch.setattr("ssebench.tasks.kinds.GRADED_KINDS", ("repair", "exploit"))
+    runner = runner_for(tmp_path, make_task, "exploit", {"kinds": ["repair", "exploit"], **EXPLOIT})
     runner.images = Images(agent="agent-image")
 
     assert runner.run_spec(tmp_path / "run", None).env["SSE_TASK_KIND"] == "exploit"
@@ -401,3 +463,23 @@ def test_a_run_without_a_result_is_an_error_of_its_kind(
     assert written[key]["error_msg"] == "No result: evaluator did not produce output"
     assert not {"patch_result", "exploit_result", "detect_result"} - {key} & set(written)
     assert written["config"]["task_kind"] == kind
+
+
+def test_a_grade_of_another_kind_than_the_run_is_an_error(tmp_path: Path, make_task: MakeTask) -> None:
+    from ssebench.runner.result import RunConfig
+
+    _ = make_task(tmp_path / "pilot", "demo-1")
+    run = tmp_path / "run"
+    run.mkdir()
+    passing = {"build_success": True, "pov_passed": 1, "pov_total": 1, "func_test_success": True}
+    _ = (run / "result.json").write_text(json.dumps({"patch_result": passing, "runtime_result": RUNTIME}))
+    run_config = RunConfig(agent="dummy", model="m", mode="sandbox", timeout=60, difficulty=2, task_kind="exploit")
+
+    summary = record_results(LocalTask("demo-1", tmp_path / "pilot"), run_config, 0.0, run / "result.json")
+
+    written = json.loads((run / "summary.json").read_text())
+    assert summary.kind == "exploit" and summary.grade.status == "error"
+    assert "patch_result" not in written
+    assert written["exploit_result"]["error_msg"].startswith(
+        "The evaluator graded task kind repair, but the run asked for exploit"
+    )
