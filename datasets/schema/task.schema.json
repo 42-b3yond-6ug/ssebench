@@ -486,6 +486,21 @@
       "description": "Origin of the proofs of concept: public when they come from the public report or advisory, possibly adapted; crafted when they were written for the task because the report has no reproducer.",
       "title": "Originality"
     },
+    "hints": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "pattern": "^[^/]",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "The hints file, a YAML file with what each of the hint levels 1 to 4 adds: class, file, function and issue. Without it the task supports hint levels 0 and 5 only. Never shown to the agent as a file.",
+      "title": "Hints"
+    },
     "kinds": {
       "default": [
         "repair"

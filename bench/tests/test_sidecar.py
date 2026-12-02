@@ -99,14 +99,15 @@ def test_the_environment_container_alone_keeps_the_task_alive_and_carries_the_la
     assert "SSE_KEEP_ALIVE=0" in pairs(environment, "-e") and "SSE_KEEP_ALIVE=0" not in pairs(agent, "-e")
     assert "ssebench.webui=true" in pairs(environment, "--label")
     assert "ssebench.webui=true" not in pairs(agent, "--label")
-    assert pairs(environment, "--name") == ["ssebench-env-demo-1-abc123"] and not pairs(agent, "--name")
+    assert pairs(environment, "--name") == ["ssebench-env-abc123"] and not pairs(agent, "--name")
 
 
 def test_each_run_has_its_own_names() -> None:
     first = SidecarPair(task_name="Demo-1", source_dir="/s", environment_image="e", difficulty=2, run_id="one")
     second = SidecarPair(task_name="Demo-1", source_dir="/s", environment_image="e", difficulty=2, run_id="two")
 
-    assert first.environment_name == "ssebench-env-demo-1-one"
+    # The agent container resolves this name, so it leaves the task ID out.
+    assert first.environment_name == "ssebench-env-one"
     assert {*first.volumes}.isdisjoint({*second.volumes})
     assert len(SidecarPair(task_name="t", source_dir="/s", environment_image="e", difficulty=2).run_id) == 12
 

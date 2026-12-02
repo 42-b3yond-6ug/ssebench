@@ -1,0 +1,29 @@
+class: >-
+  This code has an allocation of resources without limits (CWE-770): a single crafted request can make
+  the library allocate an attacker-chosen amount of memory, exhausting it and crashing the application
+  (denial of service).
+file: >-
+  The vulnerable code is in the root package github.com/gorilla/schema, in decoder.go (with the key parsing
+  in cache.go).
+function: >-
+  Look at (*Decoder).Decode and its helper decode, together with the path parsing in (*cache).parsePath.
+  For a field that is a slice of structs, a key of the form Field.N.Sub names element N; the number N
+  is parsed from the key and decode then allocates a slice of length N+1 to hold it. Nothing limits N,
+  so the allocation size is chosen by whoever supplies the input.
+issue: |-
+  Issue report: memory exhaustion when decoding form data into slices of structs.
+
+  Applications use the decoder to turn untrusted query or form values into a
+  struct. When the struct has a field whose type is a slice of structs,
+  elements are addressed with keys of the form field name, dot, index, dot,
+  sub-field. The decoder grows the slice to hold the highest index it is
+  given, filling the gap with zero values.
+
+  How it is triggered: decode into a struct with a field Arr of type slice
+  of a struct with an int field Val, from a single key Arr.10000000000.Val
+  with the value 1 (as a query string, for example). An index around one
+  billion is already enough to exhaust memory on a typical server.
+
+  Expected: an index that large is refused with an error. Actual: Decode
+  tries to allocate ten billion zero-valued elements, and the process runs
+  out of memory and dies; one small request is enough.

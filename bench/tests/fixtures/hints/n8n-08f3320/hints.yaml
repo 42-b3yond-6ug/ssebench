@@ -1,0 +1,23 @@
+class: >-
+  This code has a code injection weakness (CWE-94): a user who is allowed to write the application's templated
+  expressions can escape the expression sandbox and run arbitrary code with the privileges of the server
+  process.
+file: >-
+  The vulnerable code is in the n8n-workflow package (packages/workflow), in src/expression-evaluator-proxy.ts,
+  which configures the expression evaluator. The sandbox's checks on the compiled expression are in src/expression-sandboxing.ts
+  and src/utils.ts.
+function: >-
+  Look at how evaluateExpression's Tournament evaluator is built in expression-evaluator-proxy.ts, and
+  at the expression path Expression.getParameterValue -> resolveSimpleParameterValue -> renderExpression.
+  The evaluator has no `before` AST hooks; only PrototypeSanitizer and DollarSignValidator run, and they
+  look at property names, not at function expressions. A regular function defined and called inside an
+  expression therefore runs with `this` bound to the Node.js global object, so `this.process` is the real
+  process object rather than the reduced copy that resolveSimpleParameterValue puts into the expression
+  data. PrototypeSanitizer's list of denied names (isSafeObjectProperty in utils.ts) does not cover the
+  process object's ways of loading modules.
+issue: |-
+  An authenticated user who can create or edit a workflow can run operating-system commands on the n8n host. Any node parameter can hold an expression, and expressions are evaluated when the workflow runs (or when the editor previews them).
+
+  To reproduce, give a node parameter the value ={{ (function () { return this.process.getBuiltinModule('child_process').execSync('id').toString(); })() }} and resolve it the way node execution does, through the workflow's expression resolver for node parameters. Writing process.mainModule directly in an expression yields nothing, because the expression's own `process` is a reduced copy, but inside the immediately called regular function `this` is the global object and the call reaches the real one. The same works through this.process.mainModule.require('child_process').
+
+  Expected: an expression can only use the data and helpers the sandbox provides, and any attempt to reach the Node.js process or its module loaders fails with an expression error. Actual: the expression returns the output of `id`, and the command has run as the n8n process.

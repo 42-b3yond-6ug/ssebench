@@ -274,9 +274,24 @@
           "title": "Kinds",
           "type": "array"
         },
+        "hint_levels": {
+          "default": [
+            0,
+            5
+          ],
+          "description": "The hint levels the task supports: 0 to 5 with a hints file, else 0 and 5. Left out when it is [0, 5].",
+          "items": {
+            "maximum": 5,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "minItems": 1,
+          "title": "Hint Levels",
+          "type": "array"
+        },
         "metadata": {
           "$ref": "#/$defs/TaskMetadata",
-          "description": "The task config, validated, with every key present but the task-kind keys that hold their defaults."
+          "description": "The task config, validated, with every key present but the task-kind and hint keys that hold their defaults."
         }
       },
       "required": [
@@ -603,6 +618,21 @@
           "default": null,
           "description": "Origin of the proofs of concept: public when they come from the public report or advisory, possibly adapted; crafted when they were written for the task because the report has no reproducer.",
           "title": "Originality"
+        },
+        "hints": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "pattern": "^[^/]",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The hints file, a YAML file with what each of the hint levels 1 to 4 adds: class, file, function and issue. Without it the task supports hint levels 0 and 5 only. Never shown to the agent as a file.",
+          "title": "Hints"
         },
         "kinds": {
           "default": [

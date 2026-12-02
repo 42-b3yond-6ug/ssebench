@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from pydantic import ConfigDict, Field, SerializerFunctionWrapHandler, model_serializer
+from sse.metadata import LEVELS_WITHOUT_HINTS
 from sse.verdict import DEFAULT_TASK_KIND, TaskKind
 
 from ssebench.arch import Arch
@@ -76,14 +77,20 @@ class ManifestTask(_Model):
         min_length=1,
         description="The task kinds the task supports, from the task config. Left out when it is [repair].",
     )
+    hint_levels: list[Annotated[int, Field(ge=0, le=5)]] = Field(
+        default=list(LEVELS_WITHOUT_HINTS),
+        min_length=1,
+        description="The hint levels the task supports: 0 to 5 with a hints file, else 0 and 5. Left out when it is "
+        "[0, 5].",
+    )
     metadata: TaskMetadata = Field(
-        description="The task config, validated, with every key present but the task-kind keys that hold their "
-        "defaults."
+        description="The task config, validated, with every key present but the task-kind and hint keys that hold "
+        "their defaults."
     )
 
     @model_serializer(mode="wrap")
     def _omit_new_defaults(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        return self._without_defaults(handler(self), ("kinds",))
+        return self._without_defaults(handler(self), ("kinds", "hint_levels"))
 
 
 class Manifest(_Model):

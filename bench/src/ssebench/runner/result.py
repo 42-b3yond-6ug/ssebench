@@ -3,6 +3,7 @@ from typing import Annotated, Any, Literal, Self
 
 from pydantic import BaseModel, BeforeValidator, Field, SerializerFunctionWrapHandler, model_serializer, model_validator
 from sse import verdict
+from sse.metadata import DEFAULT_HINT_LEVEL
 from sse.verdict import DEFAULT_TASK_KIND, RESULT_KEYS, ExploitVerdict, GradeStatus, TaskKind
 
 from ssebench.runner.plugin_report import PluginOutcome
@@ -182,6 +183,8 @@ class RunConfig(BaseModel):
     difficulty: int = Field(ge=0, le=4)
     # What the agent was asked to deliver; a summary from before task kinds has none and was a repair run.
     task_kind: TaskKind = DEFAULT_TASK_KIND
+    # What the prompt revealed about the bug; a summary from before hint levels has none and showed the report.
+    hint_level: int = Field(default=DEFAULT_HINT_LEVEL, ge=0, le=5)
     tool_layer: str | None = None  # set in sandbox mode; sidecar mode has fixed layers
     egress: Literal["restricted", "open"] = "restricted"
     # The reference agent applied the task's known fix: the grade measures the task, not a model.

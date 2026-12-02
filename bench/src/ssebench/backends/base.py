@@ -19,6 +19,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, ClassVar, Final, Literal
 from uuid import uuid4
 
+from sse.metadata import DEFAULT_HINT_LEVEL, HINT_LEVEL_ENV
 from sse.verdict import DEFAULT_TASK_KIND, TASK_KIND_ENV, TaskKind
 
 from ssebench.errors import UserError
@@ -169,13 +170,16 @@ class SidecarPair:
     environment_image: str
     difficulty: int
     task_kind: TaskKind = DEFAULT_TASK_KIND
+    hint_level: int = DEFAULT_HINT_LEVEL
     keep_alive: bool = False
     run_id: str = field(default_factory=lambda: uuid4().hex[:12])
     """Identifies this pair's containers and volumes, which carry it as the `ssebench.run` label."""
 
     @property
     def environment_name(self) -> str:
-        return f"ssebench-env-{self.task_name.lower()}-{self.run_id}"
+        # The agent container resolves this name on the shared network, so it must not carry the task ID,
+        # which can name the bug (an issue number, the fix commit).
+        return f"ssebench-env-{self.run_id}"
 
     @property
     def source_volume(self) -> str:
@@ -198,6 +202,7 @@ class SidecarPair:
             # The daemon enforces the difficulty gate; the agent container's MCP server mirrors it.
             "SSE_DIFFICULTY": str(self.difficulty),
             TASK_KIND_ENV: self.task_kind,
+            HINT_LEVEL_ENV: str(self.hint_level),
             "SSE_RESULTS": RESULTS_PATH,
         }
 

@@ -219,8 +219,9 @@ class DetectConfig(_Config):
     reference: TaskKindPath = Field(description="The reference finding, a YAML file. Never shown to the agent.")
 
 
-# The keys that task kinds added, left out of a summary or a manifest while they hold their defaults.
-TASK_KIND_KEYS = ("kinds", "repair", "exploit", "detect", "notes")
+# The keys that task kinds and hint levels added, left out of a summary or a manifest while they hold their
+# defaults.
+TASK_KIND_KEYS = ("kinds", "hints", "repair", "exploit", "detect", "notes")
 
 
 class TaskMetadata(_Config):
@@ -255,6 +256,12 @@ class TaskMetadata(_Config):
         "possibly adapted; crafted when they were written for the task because the report has no reproducer.",
     )
 
+    hints: ImagePath | None = Field(
+        default=None,
+        description="The hints file, a YAML file with what each of the hint levels 1 to 4 adds: class, file, "
+        "function and issue. Without it the task supports hint levels 0 and 5 only. Never shown to the agent as a "
+        "file.",
+    )
     kinds: list[TaskKind] = Field(
         default=[DEFAULT_TASK_KIND],
         min_length=1,

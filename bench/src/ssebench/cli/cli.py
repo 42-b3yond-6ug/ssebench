@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
+from sse.metadata import DEFAULT_HINT_LEVEL, HINT_LEVELS
 from sse.verdict import DEFAULT_TASK_KIND, TASK_KINDS, TaskKind
 
 from ssebench import arch, doctor, paths, settings, stack
@@ -41,6 +42,7 @@ from ssebench.runner.lifecycle import RUN_ID_LABEL, RunGuard, check_run_id
 from ssebench.runner.reference import REFERENCE_AGENT, is_reference_run, reference_patch_path
 from ssebench.runner.result import describe_grade
 from ssebench.tasks import CatalogError, CatalogTask, LocalTask, Task, load_catalog
+from ssebench.tasks.hints import check_hint_level
 from ssebench.tasks.kinds import check_task_kind
 from ssebench.version import VERSION
 
@@ -75,6 +77,7 @@ class RunArgs(argparse.Namespace):
         self.task_kind: TaskKind
         self.judge_model: str | None
         self.judge_budget: float
+        self.hint_level: int
         self.keep_container: bool
         self.egress: Egress | None
         self.plugin: list[str]
@@ -183,8 +186,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         logger.error(e)
         return 1
     task_kind: TaskKind = getattr(args, "task_kind", DEFAULT_TASK_KIND)
+    hint_level: int = getattr(args, "hint_level", DEFAULT_HINT_LEVEL)
     try:
         check_task_kind(task.get_task_metadata(), task_kind)
+        check_hint_level(task.get_task_metadata(), hint_level)
     except UserError as e:
         logger.error(e)
         return 1
@@ -266,6 +271,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 prebuilt=prebuilt,
                 task_kind=task_kind,
                 judge=judge,
+                hint_level=hint_level,
             )
         case "sidecar":
             runner = BenchmarkSidecarRunner(
@@ -281,6 +287,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 prebuilt=prebuilt,
                 task_kind=task_kind,
                 judge=judge,
+                hint_level=hint_level,
             )
         case _:
             logger.error(f"Unknown mode: {args.mode}")
@@ -526,6 +533,16 @@ def build_parser(commands: Sequence[Command] = ()) -> tuple[argparse.ArgumentPar
         default=DEFAULT_JUDGE_BUDGET,
         metavar="USD",
         help=f"What the judge of a detect run may spend, in US dollars (default: {DEFAULT_JUDGE_BUDGET:.2f})",
+    )
+    run_parser.add_argument(
+        "--hint-level",
+        type=int,
+        choices=HINT_LEVELS,
+        default=DEFAULT_HINT_LEVEL,
+        metavar="LEVEL",
+        help="What the prompt reveals about the vulnerability, from 0 (nothing) through 1 to 4 (the levels of the "
+        "task's hints file) to 5 (the task's report). A task without a hints file supports 0 and 5 only "
+        f"(default: {DEFAULT_HINT_LEVEL})",
     )
     run_parser.add_argument(
         "--keep-container",
