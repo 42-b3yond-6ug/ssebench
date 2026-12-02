@@ -49,12 +49,15 @@ export interface TaskDescription {
 
 /** Project metadata from SDK /project endpoint */
 export interface ProjectInfo {
+  /** Below hint level 5, an opaque per-run ID: show the container's task ID instead. */
   id: string
   project: string
   language: string
   source: string
-  task_description: TaskDescription
+  /** Null below hint level 5. */
+  task_description: TaskDescription | null
   poc: string[]
+  hint_level?: number
 }
 
 /** Changed file from SDK /files endpoint */

@@ -14,6 +14,7 @@ import { useState, useEffect, useRef, useMemo, useCallback } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { useSDKDataContext } from "../../context/useSDKDataContext"
+import { useContainers } from "../../context/useContainers"
 import { EvaluationResultCard } from "./EvaluationResultCard"
 import type {
   DialogEntry,
@@ -31,6 +32,9 @@ import type {
 
 /** Session initialization entry */
 function InitMessage({ entry }: { entry: InitEntry }) {
+  // The agent records the ID it was given, which is opaque below hint level 5.
+  const { activeContainer } = useContainers()
+  const taskId = activeContainer?.taskId || entry.data.task
   return (
     <div className="bg-bg-1 border-border-subtle rounded-lg border p-3">
       <div className="text-fg-4 mb-2 flex items-center gap-2 text-xs">
@@ -61,7 +65,7 @@ function InitMessage({ entry }: { entry: InitEntry }) {
         </div>
         <div className="col-span-2 truncate">
           <span className="text-fg-4">Task:</span>{" "}
-          <span className="font-mono">{entry.data.task}</span>
+          <span className="font-mono">{taskId}</span>
         </div>
       </div>
     </div>
