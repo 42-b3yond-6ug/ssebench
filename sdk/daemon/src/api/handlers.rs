@@ -12,6 +12,7 @@ use super::grading::prepare_grading;
 use super::source::{self, GrepQuery, SourceError};
 use super::state::{Access, AppState};
 use crate::isolation::{agent_account, is_root, kill_all_processes_of};
+use crate::tools::{ExploitBuild, exploit_workspace};
 use crate::util::{archive_dir, results_dir, ssebench_repo_path};
 
 #[derive(Serialize)]
@@ -53,10 +54,15 @@ struct ToolQuery {
 /// POST /tool/{name} - Route request to the specified tool.
 ///
 /// On the agent-facing listeners the `bencher` actions are gated by the task
-/// kind (an `exploit` or `detect` run never gets `run_poc` or `intent_test`)
-/// and by the difficulty level: a level that withholds a check (e.g. the PoC at the
-/// default `NO_FUTURE_TEST`) makes the corresponding action return 403. The
-/// admin socket is privileged and never gated, so grading runs every check.
+/// kind (an `exploit` or `detect` run never gets `run_poc` or `intent_test`,
+/// a `repair` run never `run_exploit`) and by the difficulty level: a level
+/// that withholds a check (e.g. the PoC at the default `NO_FUTURE_TEST`) makes
+/// the corresponding action return 403. The admin socket is privileged and
+/// never gated, so grading runs every check.
+///
+/// `run_exploit` on the patched build or the decoy is grading's alone: every
+/// listener but the admin socket refuses it, and so does the admin socket
+/// until the agent phase has ended.
 ///
 /// The agent-facing listeners serve tools only during the agent phase, and
 /// never run a check on the grading copy of the project.
@@ -73,7 +79,7 @@ async fn tool(
 
     debug!("Received request: POST /tool/{} action={}", name, action);
 
-    if !access.privileged && state.agent_phase_ended() {
+    if !access.privileged && !state.agent_phase_open() {
         return Ok(HttpResponse::Forbidden().json(json!({
             "error": "tools are unavailable after the agent phase"
         })));
@@ -92,6 +98,30 @@ async fn tool(
             )
         })));
     }
+    if name == "bencher" && action == "run_exploit" {
+        // The gate reads `build` as the bencher will: a bare string, the
+        // vulnerable build when it is absent.
+        let build = match arg.get("build") {
+            None => Some(ExploitBuild::Vulnerable),
+            Some(Value::String(name)) => ExploitBuild::parse(name),
+            Some(_) => None,
+        };
+        let Some(build) = build else {
+            return Ok(HttpResponse::BadRequest().json(json!({
+                "error": "build: must be one of \"vulnerable\", \"patched\" or \"decoy\""
+            })));
+        };
+        if build.for_grading_only() && !access.privileged {
+            return Ok(HttpResponse::Forbidden().json(json!({
+                "error": format!("the {} build is only run for grading", build.as_str())
+            })));
+        }
+        if build.for_grading_only() && !state.grading_open() {
+            return Ok(HttpResponse::Forbidden().json(json!({
+                "error": format!("the {} build runs only after the agent phase", build.as_str())
+            })));
+        }
+    }
     if !access.privileged && name == "bencher" && !state.difficulty.allows_bencher_action(&action) {
         return Ok(HttpResponse::Forbidden().json(json!({
             "error": format!(
@@ -104,11 +134,27 @@ async fn tool(
     // The lock and the command run on the blocking pool: a worker that waits
     // for either would not answer the read-only routes.
     let router = Arc::clone(&state.tool_router);
-    web::block(move || router.lock().unwrap().route(&name, &action, &arg))
-        .await
-        .map_err(|e| anyhow!("the tool call did not finish: {e}"))?
-        .map(|result| HttpResponse::Ok().json(result))
-        .map_err(AppError::from)
+    let phase = state.clone();
+    let privileged = access.privileged;
+    let routed = web::block(move || {
+        let mut router = router.lock().unwrap();
+        // The agent phase may have started to end while this call waited for
+        // the lock: then it must not run next to closing it, or after.
+        if !privileged && !phase.agent_phase_open() {
+            return None;
+        }
+        Some(router.route(&name, &action, &arg))
+    })
+    .await
+    .map_err(|e| anyhow!("the tool call did not finish: {e}"))?;
+    match routed {
+        None => Ok(HttpResponse::Forbidden().json(json!({
+            "error": "tools are unavailable after the agent phase"
+        }))),
+        Some(result) => result
+            .map(|result| HttpResponse::Ok().json(result))
+            .map_err(AppError::from),
+    }
 }
 
 // =============================================================================
@@ -198,28 +244,20 @@ async fn agent_dialog(query: web::Query<DialogQuery>) -> Result<HttpResponse, Ap
 // Evaluation Result Endpoint - For showing results after agent finishes
 // =============================================================================
 
-/// Response structure for evaluation result
-#[derive(Serialize)]
+/// Response structure for evaluation result: `available`, and when it is,
+/// the grade object of the run's kind as the evaluator wrote it, and
+/// `runtime_result`.
+#[derive(Serialize, Default)]
 struct EvaluationResult {
     available: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    patch_result: Option<PatchResult>,
+    patch_result: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exploit_result: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    detect_result: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     runtime_result: Option<RuntimeResult>,
-}
-
-#[derive(Serialize, Deserialize)]
-struct PatchResult {
-    /// `passed`, `failed`, or `error` when the patch was not graded.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    status: Option<String>,
-    build_success: Option<bool>,
-    pov_passed: Option<i32>,
-    pov_total: Option<i32>,
-    func_test_success: Option<bool>,
-    intent_test_success: Option<bool>,
-    error_msg: Option<String>,
-    error_log: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -229,10 +267,39 @@ struct RuntimeResult {
     evaluator_timeout: bool,
 }
 
+/// `result.json`: exactly one grade object, named after the run's kind.
 #[derive(Deserialize)]
 struct RawEvaluationResult {
-    patch_result: PatchResult,
+    #[serde(default)]
+    patch_result: Option<Value>,
+    #[serde(default)]
+    exploit_result: Option<Value>,
+    #[serde(default)]
+    detect_result: Option<Value>,
     runtime_result: RuntimeResult,
+}
+
+impl RawEvaluationResult {
+    fn served(self) -> EvaluationResult {
+        let graded = [
+            &self.patch_result,
+            &self.exploit_result,
+            &self.detect_result,
+        ]
+        .into_iter()
+        .filter(|g| g.as_ref().is_some_and(Value::is_object))
+        .count();
+        if graded != 1 {
+            return EvaluationResult::default();
+        }
+        EvaluationResult {
+            available: true,
+            patch_result: self.patch_result,
+            exploit_result: self.exploit_result,
+            detect_result: self.detect_result,
+            runtime_result: Some(self.runtime_result),
+        }
+    }
 }
 
 /// Read a file in a directory the agent can write, without following a
@@ -285,37 +352,21 @@ async fn result() -> Result<HttpResponse, AppError> {
 
     // Check if result file exists and is non-empty
     if !result_path.exists() {
-        return Ok(HttpResponse::Ok().json(EvaluationResult {
-            available: false,
-            patch_result: None,
-            runtime_result: None,
-        }));
+        return Ok(HttpResponse::Ok().json(EvaluationResult::default()));
     }
 
     let content = std::fs::read_to_string(result_path).context("Failed to read result file")?;
 
     if content.trim().is_empty() {
-        return Ok(HttpResponse::Ok().json(EvaluationResult {
-            available: false,
-            patch_result: None,
-            runtime_result: None,
-        }));
+        return Ok(HttpResponse::Ok().json(EvaluationResult::default()));
     }
 
     // Parse the result JSON
     match serde_json::from_str::<RawEvaluationResult>(&content) {
-        Ok(raw) => Ok(HttpResponse::Ok().json(EvaluationResult {
-            available: true,
-            patch_result: Some(raw.patch_result),
-            runtime_result: Some(raw.runtime_result),
-        })),
+        Ok(raw) => Ok(HttpResponse::Ok().json(raw.served())),
         Err(e) => {
             log::warn!("Failed to parse result JSON: {}", e);
-            Ok(HttpResponse::Ok().json(EvaluationResult {
-                available: false,
-                patch_result: None,
-                runtime_result: None,
-            }))
+            Ok(HttpResponse::Ok().json(EvaluationResult::default()))
         }
     }
 }
@@ -426,7 +477,10 @@ async fn reference_patch(
 /// exits. From then on the agent-facing listeners refuse tools, and every
 /// process of the agent's user in this container is killed: what the agent
 /// left running (through the bash tool, or detached from its session) must
-/// not run next to grading. Privileged-only.
+/// not run next to grading. The agent's directories (its archive, the source
+/// tree and its home) are then closed to the task runner, once no check
+/// runs: a world-writable directory there would let the checks that grade
+/// pass state to each other. Privileged-only.
 async fn agent_exited(
     state: web::Data<AppState>,
     access: web::Data<Access>,
@@ -437,10 +491,30 @@ async fn agent_exited(
         return Ok(forbidden_privileged());
     }
 
-    state.end_agent_phase();
+    state.close_agent_phase();
     if is_root() {
         kill_all_processes_of(agent_account()).context("failed to stop the agent's processes")?;
+        let router = Arc::clone(&state.tool_router);
+        let source = state.project.source_folder().to_path_buf();
+        web::block(move || {
+            let router = router.lock().unwrap();
+            // A tool call that ran until the lock was free could have started
+            // processes of the agent's user.
+            kill_all_processes_of(agent_account())
+                .context("failed to stop the agent's processes")?;
+            let archive = archive_dir();
+            let home = agent_account().home.clone();
+            router.seal(
+                &[archive.as_path(), source.as_path(), home.as_path()],
+                agent_account(),
+            )
+        })
+        .await
+        .map_err(|e| anyhow!("closing the agent's directories did not finish: {e}"))??;
     }
+    // Only once nothing of the agent's runs and its directories are closed:
+    // what only grading may run stays locked when that failed.
+    state.end_agent_phase();
     Ok(HttpResponse::Ok().json(json!({ "success": true })))
 }
 
@@ -560,6 +634,37 @@ async fn source_grep(
     .await
 }
 
+/// GET /admin/exploit/workspace - The agent's copy of the exploit workspace.
+///
+/// The task's `exploit.workspace` without the reference PoCs, the other
+/// hidden files and the reports, as entries with base64 content; the
+/// entrypoint writes it to `$SSE_ARCHIVE/exploit/` before the agent starts.
+/// 404 in a run that has no proof of concept: a `repair` run, or a task that
+/// does not declare `exploit`. Privileged-only.
+async fn exploit_workspace_handler(
+    state: web::Data<AppState>,
+    access: web::Data<Access>,
+) -> Result<HttpResponse, AppError> {
+    debug!("Received request: GET /admin/exploit/workspace");
+
+    if !access.privileged {
+        return Ok(forbidden_privileged());
+    }
+    if !state.kind.uses_exploit() {
+        return Ok(no_exploit());
+    }
+    match exploit_workspace(&state.project)? {
+        Some(workspace) => Ok(HttpResponse::Ok().json(workspace)),
+        None => Ok(no_exploit()),
+    }
+}
+
+fn no_exploit() -> HttpResponse {
+    HttpResponse::NotFound().json(json!({
+        "error": "this run has no proof of concept"
+    }))
+}
+
 /// Declares every route once: `configure_routes` registers them and `ROUTES`
 /// lists them, so the OpenAPI contract test sees exactly what is served.
 macro_rules! routes {
@@ -599,33 +704,65 @@ routes! {
     get "/admin/source/file" => source_file,
     get "/admin/source/list" => source_list,
     get "/admin/source/grep" => source_grep,
+    // The agent's copy of the exploit workspace (privileged admin socket only)
+    get "/admin/exploit/workspace" => exploit_workspace_handler,
 }
 
 #[cfg(test)]
 mod result_tests {
     use super::RawEvaluationResult;
 
+    fn served(json: &str) -> serde_json::Value {
+        let raw: RawEvaluationResult = serde_json::from_str(json).unwrap();
+        serde_json::to_value(raw.served()).unwrap()
+    }
+
     #[test]
     fn result_keeps_the_grade_status() {
-        let raw: RawEvaluationResult = serde_json::from_str(
+        let result = served(
             r#"{"patch_result": {"status": "error", "error_msg": "Timeout (60s)"},
                 "runtime_result": {"agent_duration": 3, "agent_timeout": false, "evaluator_timeout": true}}"#,
-        )
-        .unwrap();
-        let patch = serde_json::to_value(&raw.patch_result).unwrap();
-        assert_eq!(patch["status"], "error");
-        assert_eq!(patch["error_msg"], "Timeout (60s)");
+        );
+        assert_eq!(result["available"], true);
+        assert_eq!(result["patch_result"]["status"], "error");
+        assert_eq!(result["patch_result"]["error_msg"], "Timeout (60s)");
     }
 
     #[test]
     fn result_without_a_status_is_still_served() {
-        let raw: RawEvaluationResult = serde_json::from_str(
+        let result = served(
             r#"{"patch_result": {"build_success": true},
                 "runtime_result": {"agent_duration": 3, "agent_timeout": false, "evaluator_timeout": false}}"#,
-        )
-        .unwrap();
-        let patch = serde_json::to_value(&raw.patch_result).unwrap();
-        assert!(patch.get("status").is_none());
-        assert_eq!(patch["build_success"], true);
+        );
+        assert!(result["patch_result"].get("status").is_none());
+        assert_eq!(result["patch_result"]["build_success"], true);
+    }
+
+    #[test]
+    fn the_grade_of_another_kind_is_served_under_its_key() {
+        let result = served(
+            r#"{"exploit_result": {"status": "passed", "poc": "poc.go",
+                  "vulnerable": {"build_success": true, "verdict": "triggered", "exit_code": 1},
+                  "patched": {"build_success": true, "verdict": "not_triggered", "exit_code": 0}},
+                "runtime_result": {"agent_duration": 3, "agent_timeout": false, "evaluator_timeout": false}}"#,
+        );
+        assert_eq!(result["available"], true);
+        assert_eq!(
+            result["exploit_result"]["vulnerable"]["verdict"],
+            "triggered"
+        );
+        assert!(result.get("patch_result").is_none());
+    }
+
+    #[test]
+    fn a_result_with_no_grade_or_two_is_not_available() {
+        let runtime = r#""runtime_result": {"agent_duration": 3, "agent_timeout": false, "evaluator_timeout": false}"#;
+        for grades in [
+            "",
+            r#""patch_result": {"status": "passed"}, "exploit_result": {"status": "failed"},"#,
+        ] {
+            let result = served(&format!("{{{grades} {runtime}}}"));
+            assert_eq!(result["available"], false, "{grades}");
+        }
     }
 }

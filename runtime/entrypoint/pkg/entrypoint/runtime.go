@@ -34,6 +34,12 @@ type Runtime struct {
 
 	// hasJudge is whether the CLI gave a judge, now kept in [Config.JudgePath].
 	hasJudge bool
+	// stageWorkspace runs [Runtime.StageExploitWorkspace] once.
+	stageWorkspace sync.Once
+
+	// phaseErr is why the agent phase could not be ended safely; grading is
+	// then skipped.
+	phaseErr error
 
 	// keptAlive is set once the run is graded and the container waits to be
 	// stopped, so a stop signal is the expected end of the run.
@@ -390,7 +396,10 @@ func (rt *Runtime) StartService(name string, argv []string, dir string, env []st
 }
 
 // RunAgent runs the agent command as the user "model" and waits for it to
-// exit, killing its process group at [Config.AgentTimeout]. Once the agent has
+// exit, killing its process group at [Config.AgentTimeout]. In a run that
+// can deliver a proof of concept, the agent first gets the task's exploit
+// workspace in $SSE_ARCHIVE/exploit/, if the mode has not staged it already
+// (see [Runtime.StageExploitWorkspace]). Once the agent has
 // exited, it ends the agent phase (see [Runtime.EndAgentPhase]). It returns
 // an error only if the agent could not be started, which includes having no
 // command to run when the mode sets [Config.AgentCommandOptional].
@@ -398,6 +407,7 @@ func (rt *Runtime) RunAgent() (AgentResult, error) {
 	if len(rt.agentCmd) == 0 {
 		return AgentResult{}, errNoAgentCommand
 	}
+	rt.StageExploitWorkspace()
 	rt.startAgentPhaseHooks()
 	cmd, start, err := rt.startAgent()
 	if err != nil {
@@ -515,12 +525,22 @@ func (rt *Runtime) waitAgent(cmd *exec.Cmd, startTime time.Time) AgentResult {
 // Only the first call has an effect. [Runtime.RunAgent] and
 // [Runtime.Evaluate] call it; a mode whose agent does not run through
 // RunAgent calls it once the agent is done.
+//
+// If the agent's processes cannot be stopped, or the daemon cannot end the
+// phase, what the agent left could still run next to grading, so
+// [Runtime.Evaluate] grades nothing and the run has no result.
 func (rt *Runtime) EndAgentPhase() {
 	rt.endPhase.Do(func() {
 		if err := stopUserProcesses(agentUser); err != nil {
 			logger.Error("Failed to stop the agent's processes", "err", err)
+			rt.phaseErr = fmt.Errorf("the agent's processes could not be stopped: %w", err)
 		}
-		rt.notifyAgentExited()
+		if err := rt.notifyAgentExited(); err != nil {
+			logger.Error("Failed to end the agent phase in the daemon", "err", err)
+			if rt.phaseErr == nil {
+				rt.phaseErr = fmt.Errorf("the daemon could not end the agent phase: %w", err)
+			}
+		}
 		rt.returnArchive()
 	})
 }
@@ -541,6 +561,11 @@ func (rt *Runtime) Evaluate(result AgentResult) {
 		rt.awaitHook(On, PhaseGrading)
 		rt.runHook(After, PhaseGrading)
 	}()
+
+	if rt.phaseErr != nil {
+		logger.Error("Not grading: the agent phase did not end safely", "err", rt.phaseErr)
+		return
+	}
 
 	logger.Info("Running evaluators...")
 

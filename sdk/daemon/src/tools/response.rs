@@ -37,6 +37,7 @@ impl From<crate::util::ScriptOutput> for ScriptResult {
 #[serde(untagged)]
 pub enum ToolResult {
     Script(ScriptResult),
+    Exploit(super::ExploitRun),
     Empty,
 }
 

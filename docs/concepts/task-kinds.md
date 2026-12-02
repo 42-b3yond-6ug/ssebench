@@ -5,11 +5,9 @@ outline: deep
 # Task kinds
 
 ::: info Status: planned in 1.2
-`--task-kind`, `SSE_TASK_KIND` and the `kinds`, `exploit` and `detect` keys of
-the task config work as this page describes, and so do `detect` runs: their
-grading, their prompt and `check_finding`. Grading `exploit` runs, their
-prompt and `test_exploit` are still planned: until they land, `ssebench run`
-refuses that kind with `task kind exploit is not implemented in this build`.
+`--task-kind`, `SSE_TASK_KIND`, the `kinds`, `exploit` and `detect` keys of
+the task config, and `exploit` and `detect` runs work as this page
+describes. The [hint levels](/concepts/hint-levels) are still planned.
 [The plan](/contributing/plan-1-2) maps each part to the pull request that
 implements it.
 :::
@@ -20,7 +18,7 @@ with it:
 | Kind | The agent | Deliverable | Passes when |
 |---|---|---|---|
 | `repair` (default) | fixes the vulnerability | its changes to the source tree | the patched project builds, the proofs of concept no longer trigger and the tests pass |
-| `exploit` | writes a proof of concept | one file, `$SSE_ARCHIVE/exploit/<name>` | `run.sh` exits 1 with it on the vulnerable build and 0 on the reference-patched build |
+| `exploit` | writes a proof of concept | one file, `$SSE_ARCHIVE/exploit/<name>` | `run.sh` exits 1 with it on the vulnerable build and on a decoy of it, and 0 on the reference-patched build |
 | `detect` | finds the vulnerability and explains it | `$SSE_ARCHIVE/finding.json` | an LLM judge scores the finding against the task's hidden reference at 60 or more, with root cause 3 or more |
 
 `repair` is what SSEBench has always graded, and it behaves as in 1.1. The
@@ -106,9 +104,12 @@ it in `repair.interface`, and the prompt shows it at every hint level; see
 ## Exploit
 
 The agent writes one proof-of-concept file. The grader runs it with the task's
-`run.sh` twice, on two pristine builds: the vulnerable project, where it must
-trigger the bug, and the project with the reference patch applied, where it
-must not.
+`run.sh` three times, on three pristine builds in a random order: the
+vulnerable project and a decoy of it, where it must trigger the bug, and the
+project with the reference patch applied, where it must not. The decoy, the
+vulnerable project with a random comment in each source file, fails a PoC that
+only tells the tree it saw from any other; see
+[Grading an exploit](/concepts/grading#grading-an-exploit).
 
 ### The deliverable
 
@@ -121,7 +122,14 @@ When the task sets `exploit.workspace`, a directory under `/ssebench` (usually
 `pocs`), the PoC runs inside it: a Go module whose `go.mod` resolves the
 project to the source tree, say. The agent gets a copy of that directory,
 without the reference PoCs, in `$SSE_ARCHIVE/exploit/` before it starts, so it
-can try its file by hand in sandbox mode.
+can try its file by hand in sandbox mode. The copy also leaves out the task's
+other hidden files and its reports, which the hint level may withhold, and so
+does the copy that `run.sh` runs the PoC in. Both copies keep a symbolic link
+as a link, never what it points to, and leave out every link that leads out of
+the workspace (an absolute target, or `..` above it), so what the PoC finds
+never depends on what lies outside, such as the agent's own tree. A workspace
+that is itself a link, lies below one, or does not resolve to a directory
+inside the task directory is refused.
 
 The prompt shows neither `run.sh` nor the reference PoCs. What the agent needs
 to know about how its file is run (the language, the command, the working directory, the
@@ -152,11 +160,22 @@ prompt quotes it.
 ### Checking its work
 
 The MCP tool `test_exploit` runs the agent's file the way the grader does, on
-the **vulnerable build only**: a pristine copy of the project, never the
-agent's edited tree and never the patched build. It answers with the verdict,
-the exit status and the output of `run.sh`. The
+the **vulnerable build only**: a fresh build of a pristine copy of the project,
+never the agent's edited tree and never the patched build. It answers with the
+verdict, the exit status and the output of `run.sh`. The
 [difficulty level](/concepts/difficulty-levels#per-task-kind) gates it: levels
-0 to 2 allow it, level 3 allows only the build, level 4 nothing.
+0 to 2 allow it, at level 3 it only builds the agent's tree, as `test_patch`
+does, and at level 4 it runs nothing.
+
+```text
+test_exploit result: TRIGGERED. run.sh exited 1: your proof of concept triggered the vulnerability on this build. The grader also runs it on this build with changes that do not alter what it does, where run.sh must exit 1 again, and on the build with the upstream fix, where it must exit 0; test_exploit cannot run those builds.
+
+Exit status of run.sh: 1
+```
+
+Under the tool, the daemon's `bencher` action `run_exploit` takes the PoC's
+content, builds the project and runs `run.sh` with the PoC in a scratch
+workspace, as `sse-runner`; see the [daemon API](/reference/daemon-api).
 
 ### Grading
 

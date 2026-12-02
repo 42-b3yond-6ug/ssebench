@@ -8,20 +8,29 @@ from pathlib import Path
 import pytest
 import yaml
 
-from sse.metadata import InterfaceItem, Metadata, TaskDescription, parse_metadata
+from sse.metadata import (
+    Exploit,
+    InterfaceItem,
+    Metadata,
+    TaskDescription,
+    parse_metadata,
+)
 from sse.prompt import build_prompt
 
 PILOT = Path(__file__).resolve().parents[3] / "datasets" / "pilot"
+EXPLOIT_EXAMPLE = (
+    Path(__file__).resolve().parents[3] / "tests" / "datasets" / "exploit-example"
+)
 SNAPSHOTS = Path(__file__).parent / "snapshots"
 
 
-def pilot_metadata(task_id: str) -> Metadata:
+def pilot_metadata(task_id: str, dataset: Path = PILOT) -> Metadata:
     """Return the daemon's public view of a pilot task, read from its folder.
 
     Report paths in the config are relative to the task's `sse/` folder; its
     Dockerfile copies the scripts from `sse/` to `/ssebench/scripts/`.
     """
-    folder = PILOT / task_id / "sse"
+    folder = dataset / task_id / "sse"
     config = yaml.safe_load((folder / "config.yaml").read_text())
     td = config["task_description"]
     scripts = config["scripts"]
@@ -182,14 +191,6 @@ def test_a_repair_run_gets_the_snapshot_prompt() -> None:
     assert build_prompt(task) + "\n" == snapshot.read_text()
 
 
-@pytest.mark.parametrize("kind", ["exploit"])
-def test_a_kind_without_a_prompt_is_refused(kind: str) -> None:
-    with pytest.raises(
-        NotImplementedError, match=f"task kind {kind} is not implemented"
-    ):
-        build_prompt(metadata(issue="Overflow.", kind=kind))
-
-
 def test_the_kind_comes_from_the_daemon_and_defaults_to_repair() -> None:
     project = {
         "id": "demo-1",
@@ -215,6 +216,35 @@ def test_a_detect_run_matches_its_snapshot(monkeypatch: pytest.MonkeyPatch) -> N
     task = pilot_metadata("gjson-196-bf4efcb")
     task.kind = "detect"
     prompt = build_prompt(task)
+    if os.environ.get("SSEBENCH_UPDATE_SNAPSHOTS") == "1":
+        _ = snapshot.write_text(prompt + "\n")
+    assert prompt + "\n" == snapshot.read_text()
+
+
+def exploit_metadata(**changes: object) -> Metadata:
+    """The daemon's public view of the exploit fixture task in an exploit run."""
+    m = pilot_metadata("gjson-196-exploit", EXPLOIT_EXAMPLE)
+    config = yaml.safe_load(
+        (EXPLOIT_EXAMPLE / "gjson-196-exploit" / "sse" / "config.yaml").read_text()
+    )
+    exploit = config["exploit"]
+    m.kind = "exploit"
+    m.exploit = Exploit(
+        poc=Path(exploit["poc"]).name,
+        interface=(
+            EXPLOIT_EXAMPLE / "gjson-196-exploit" / "sse" / exploit["interface"]
+        ).read_text(),
+        timeout=exploit["timeout"],
+    )
+    for key, value in changes.items():
+        setattr(m, key, value)
+    return m
+
+
+def test_exploit_task_matches_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SSE_ARCHIVE", raising=False)
+    snapshot = SNAPSHOTS / "gjson-196-exploit.exploit.L5.prompt.md"
+    prompt = build_prompt(exploit_metadata())
     if os.environ.get("SSEBENCH_UPDATE_SNAPSHOTS") == "1":
         _ = snapshot.write_text(prompt + "\n")
     assert prompt + "\n" == snapshot.read_text()
@@ -384,3 +414,49 @@ def test_the_daemon_view_below_level_5_parses() -> None:
     assert parse_metadata(project | {"hint_level": 5}).hint_level == 5
     del project["hint_level"], project["hints"], project["interface"]
     assert parse_metadata(project).hint_level == 5
+
+
+def test_the_exploit_prompt_gives_the_deliverable_under_the_archive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SSE_ARCHIVE", "/work/archive")
+    prompt = build_prompt(exploit_metadata())
+    assert "Save it as `/work/archive/exploit/poc.go`." in prompt
+    assert "at most 120 seconds" in prompt
+    assert (
+        "## How your proof of concept is run\n\nWrite one Go file, `package main`."
+        in prompt
+    )
+
+
+def test_the_exploit_prompt_shows_neither_the_run_script_nor_the_pocs() -> None:
+    folder = EXPLOIT_EXAMPLE / "gjson-196-exploit" / "sse"
+    prompt = build_prompt(exploit_metadata())
+    assert (folder / "run.sh").read_text().strip() not in prompt
+    assert "go build -mod=readonly -o poc.bin" not in prompt
+    assert (folder / "pocs" / "poc.go").read_text().strip() not in prompt
+
+
+def test_an_exploit_run_without_exploit_settings_is_refused() -> None:
+    with pytest.raises(ValueError, match="no exploit settings"):
+        _ = build_prompt(exploit_metadata(exploit=None))
+
+
+def test_the_daemon_reports_the_exploit_settings() -> None:
+    m = parse_metadata(
+        {
+            "id": "demo-1",
+            "project": "demo",
+            "language": "go",
+            "source": "/src/demo",
+            "task_description": {
+                "issue": None,
+                "crash_report": None,
+                "bug_description": "b",
+            },
+            "poc": ["/ssebench/pocs/poc.go"],
+            "kind": "exploit",
+            "exploit": {"poc": "poc.go", "interface": "Runs it.", "timeout": 300},
+        }
+    )
+    assert m.exploit == Exploit(poc="poc.go", interface="Runs it.", timeout=300)

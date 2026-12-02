@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 actix-web = "4"
 anyhow = "1"
+base64 = "0.22"
 is_executable = "1.0"
 libc = "0.2"
 serde = { version = "1.0.228", features = ["derive"] }

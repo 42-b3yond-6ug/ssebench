@@ -95,6 +95,7 @@ patch with [`sse.reference.get_reference_patch()`](/reference/python-sdk#sse-ref
 | [`GET /admin/source/file`](#get-admin-source-file) | admin socket only | A file of the pristine source tree. |
 | [`GET /admin/source/list`](#get-admin-source-list) | admin socket only | A directory of the pristine source tree. |
 | [`GET /admin/source/grep`](#get-admin-source-grep) | admin socket only | Search the pristine source tree. |
+| [`GET /admin/exploit/workspace`](#get-admin-exploit-workspace) | admin socket only | The agent's copy of the exploit workspace. |
 
 <!-- end generated -->
 
@@ -104,21 +105,21 @@ patch with [`sse.reference.get_reference_patch()`](/reference/python-sdk#sse-ref
 
 The `bencher` actions of [`POST /tool/{name}`](#post-tool-name) on the agent-facing listeners, by difficulty level:
 
-| Level | `build` | `function_test` | `run_poc` | `intent_test` |
-|---|---|---|---|---|
-| 0 `FULL_ASSISTANCE` | runs | runs | runs | runs |
-| 1 `NO_INTENT_TEST` | runs | runs | runs | 403 |
-| 2 `NO_FUTURE_TEST` | runs | runs | 403 | 403 |
-| 3 `BUILD_ONLY` | runs | 403 | 403 | 403 |
-| 4 `NO_BUILD` | 403 | 403 | 403 | 403 |
+| Level | `build` | `function_test` | `run_poc` | `intent_test` | `run_exploit` |
+|---|---|---|---|---|---|
+| 0 `FULL_ASSISTANCE` | runs | runs | runs | runs | runs |
+| 1 `NO_INTENT_TEST` | runs | runs | runs | 403 | runs |
+| 2 `NO_FUTURE_TEST` | runs | runs | 403 | 403 | runs |
+| 3 `BUILD_ONLY` | runs | 403 | 403 | 403 | 403 |
+| 4 `NO_BUILD` | 403 | 403 | 403 | 403 | 403 |
 
 And by task kind (`SSE_TASK_KIND`), at every difficulty level; `by level` follows the table above:
 
-| Task kind | `build` | `function_test` | `run_poc` | `intent_test` |
-|---|---|---|---|---|
-| `repair` | by level | by level | by level | by level |
-| `exploit` | by level | by level | 403 | 403 |
-| `detect` | by level | by level | 403 | 403 |
+| Task kind | `build` | `function_test` | `run_poc` | `intent_test` | `run_exploit` |
+|---|---|---|---|---|---|
+| `repair` | by level | by level | by level | by level | 403 |
+| `exploit` | by level | by level | 403 | 403 | by level |
+| `detect` | by level | by level | 403 | 403 | by level |
 
 <!-- end generated -->
 
@@ -172,23 +173,23 @@ Served on: every listener.
 
 Run an action of a tool.
 
-`bencher` builds and tests a private copy of the source tree, running the task's scripts as the unprivileged runner user; `bash` runs a command in one interactive shell in the source tree, as the unprivileged user `model`. The daemon runs one action at a time. A script that runs and fails is a 200 with a non-zero `code`. The agent-facing listeners serve tools during the agent phase only, and never with `grading: true`; the task kind and the difficulty level withhold some `bencher` actions from them.
+`bencher` builds and tests a private copy of the source tree, running the task's scripts as the unprivileged runner user; `bash` runs a command in one interactive shell in the source tree, as the unprivileged user `model`. The daemon runs one action at a time. A script that runs and fails is a 200 with a non-zero `code`. The agent-facing listeners serve tools during the agent phase only, and never with `grading: true`; the task kind and the difficulty level withhold some `bencher` actions from them. `run_exploit` runs a proof of concept sent as content with the task's run script on a pristine build: the vulnerable project, or for grading only the project with the reference patch applied or the decoy, which the agent-facing listeners always refuse and the admin socket refuses until the agent phase has ended.
 
 Served on: every listener, until the agent phase ends; then admin socket only.
 
 | Parameter | In | Type | Required | Description |
 |---|---|---|---|---|
 | `name` | path | `bencher` \| `bash` | yes | The tool. |
-| `action` | query | `string` | yes | The action: `build`, `run_poc`, `function_test` or `intent_test` for `bencher`. `bash` has one action and ignores the value; the SDK sends `execute`. |
+| `action` | query | `string` | yes | The action: `build`, `run_poc`, `function_test`, `intent_test` or `run_exploit` for `bencher`. `bash` has one action and ignores the value; the SDK sends `execute`. |
 
-Request body (`application/json`): [GradingArgument](#gradingargument) \| [PocArgument](#pocargument) \| [BashArgument](#bashargument). The action's argument, sent with `Content-Type: application/json`.
+Request body (`application/json`): [GradingArgument](#gradingargument) \| [PocArgument](#pocargument) \| [ExploitArgument](#exploitargument) \| [BashArgument](#bashargument). The action's argument, sent with `Content-Type: application/json`.
 
 | Status | Body | Description |
 |---|---|---|
-| `200` | [ScriptResult](#scriptresult) | The action ran; its script's exit code and output. |
-| `400` |  | The `action` parameter is missing, or the body is not JSON. |
-| `403` | [Error](#error) | On an agent-facing listener: a `bencher` action that the difficulty level withholds, an argument with `grading: true`, or any tool after the agent phase. |
-| `500` | [Error](#error) | An unknown tool or action, an invalid argument, a script the task does not have, or hidden tests that do not apply (`git apply failed`). |
+| `200` | [ScriptResult](#scriptresult) \| [ExploitRun](#exploitrun) | The action ran: its script's exit code and output, or for `run_exploit` the build and the verdict. |
+| `400` |  | The `action` parameter is missing, the body is not JSON, or the `build` of `run_exploit` is not one of its names as a string. |
+| `403` | [Error](#error) | On an agent-facing listener: a `bencher` action that the task kind or the difficulty level withholds, an argument with `grading: true`, `run_exploit` on the patched build or the decoy, or any tool after the agent phase. On the admin socket: `run_exploit` on those builds before the agent phase has ended. |
+| `500` | [Error](#error) | An unknown tool or action, an invalid argument, a script the task does not have, hidden tests that do not apply (`git apply failed`), or for `run_exploit` a task without `exploit` or a proof of concept that is empty or larger than 1 MiB. |
 
 ### `GET /diff`
 
@@ -279,7 +280,7 @@ Served on: admin socket only.
 
 End the agent phase.
 
-The entrypoint calls it once the agent process has exited. From then on the agent-facing listeners refuse tools, and every process of the agent's user in the daemon's container is killed. Calling it again has no other effect.
+The entrypoint calls it once the agent process has exited. From then on the agent-facing listeners refuse tools, and every process of the agent's user in the daemon's container is killed. Then, once no tool call runs, the agent's archive, the source tree and the agent's home are closed to the task runner, and what the agent left in the shared temporary directories and its IPC objects are removed; only after that does grading get the builds that only it may run. Calling it again does the same.
 
 Served on: admin socket only.
 
@@ -287,7 +288,7 @@ Served on: admin socket only.
 |---|---|---|
 | `200` | [Success](#success) | The agent phase has ended. |
 | `403` | [Error](#error) | The request came from an agent-facing listener. |
-| `500` | [Error](#error) | A process of the agent's user could not be killed. |
+| `500` | [Error](#error) | A process of the agent's user could not be killed, or the agent's directories could not be closed; the builds that only grading may run stay refused. |
 
 ### `GET /reference/patch`
 
@@ -377,6 +378,21 @@ Served on: admin socket only.
 | `403` | [Error](#error) | The request came from an agent-facing listener. |
 | `404` | [Error](#error) | Nothing is at the path. |
 
+### `GET /admin/exploit/workspace`
+
+The agent's copy of the exploit workspace.
+
+The task's `exploit.workspace` without the reference PoCs, the other hidden files and the reports, and the deliverable's file name. The entrypoint writes it to `$SSE_ARCHIVE/exploit/` before the agent starts.
+
+Served on: admin socket only.
+
+| Status | Body | Description |
+|---|---|---|
+| `200` | [ExploitWorkspace](#exploitworkspace) | The workspace; `files` is empty when the task has none. |
+| `403` | [Error](#error) | The request came from an agent-facing listener. |
+| `404` | [Error](#error) | The run has no proof of concept: a `repair` run, or a task that does not declare `exploit`. |
+| `500` | [Error](#error) | The workspace could not be read. |
+
 <!-- end generated -->
 
 ## Schemas
@@ -405,6 +421,7 @@ Served on: admin socket only.
 | `hint_level` | `integer` | yes | The run's hint level, from `SSE_HINT_LEVEL`. A daemon from before hint levels leaves it out, which means 5. |
 | `hints` | `string` \| `null` | yes | The hint text of levels 1 to the run's level, joined by blank lines; null at level 0 and for a task without a hints file. |
 | `interface` | array of [InterfaceItem](#interfaceitem) \| `null` | yes | `repair.interface`: API the hidden tests use that the vulnerable tree lacks. Null outside `repair` runs and for a task without one. |
+| `exploit` | [PublicExploit](#publicexploit) | no |  |
 
 ### InterfaceItem
 
@@ -414,6 +431,16 @@ Served on: admin socket only.
 | `name` | `string` | yes | The identifier, such as `Decoder.MaxSize`. |
 | `signature` | `string` | yes | Its declaration, one line without a body. |
 | `meaning` | `string` | yes | What it is for, in one line. |
+
+### PublicExploit
+
+How the agent's proof of concept is run. Present in `exploit` runs, and in `detect` runs of a task that declares `exploit`.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `poc` | `string` | yes | The deliverable's file name; the agent writes `$SSE_ARCHIVE/exploit/&lt;poc>`. |
+| `interface` | `string` | yes | The task's `exploit.interface`, which says how `run.sh` runs the file. |
+| `timeout` | `integer` | yes | Seconds that one run of `run.sh` may take (`exploit.timeout`). |
 
 ### TaskDescription
 
@@ -449,6 +476,44 @@ The argument of `run_poc`: exactly one of `poc` and `index`. It runs in the outp
 |---|---|---|---|
 | `poc` | `string` | no | Path of the proof of concept, one of `poc` in the metadata. |
 | `index` | `integer` | no | Position of the proof of concept in the task config's `files.poc`, from 0 to `poc_count` - 1 of `GET /capabilities`. |
+
+### ExploitArgument
+
+The argument of `run_exploit`.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `poc` | `string` | yes | The proof of concept's content, base64-encoded; at most 1 MiB once decoded. |
+| `build` | `vulnerable` \| `patched` \| `decoy` | no | The pristine build to run it on: a copy of `$SSE_REPO_PATH`; with `patched` the reference patch applied to it; with `decoy` a comment of a random value appended to each of its source files. `patched` and `decoy` need `grading: true`. Default: `vulnerable`. |
+| `grading` | `boolean` | no | Start a new runner session first, so nothing an earlier check left behind takes part. Default: `false`. |
+
+### ExploitRun
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `build` | `vulnerable` \| `patched` \| `decoy` | yes | The build the proof of concept ran on. |
+| `build_success` | `boolean` | yes | Whether the pristine build succeeded; the proof of concept runs only if it did. |
+| `verdict` | `triggered` \| `not_triggered` \| `error` \| `timeout` \| `None` | yes | By the exit status of `run.sh`: 1 `triggered`, 0 `not_triggered`, any other `error`, and `timeout` when it was killed at `exploit.timeout`; `null` when it did not run. |
+| `exit_code` | `integer` \| `null` | yes | The exit status of `run.sh`; `null` when it did not run or timed out. |
+| `stdout` | `string` | yes | Standard output of `run.sh`, or of the build when it failed. |
+| `stderr` | `string` | yes | Standard error of `run.sh`, or of the build when it failed. |
+
+### ExploitWorkspace
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `poc` | `string` | yes | The deliverable's file name. |
+| `files` | array of [WorkspaceEntry](#workspaceentry) | yes | The workspace's entries, each directory before what it holds. |
+
+### WorkspaceEntry
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `type` | `dir` \| `file` \| `link` | yes |  |
+| `path` | `string` | yes | Path relative to the workspace. |
+| `mode` | `integer` | no | Permission bits of a directory or file. |
+| `content` | `string` | no | A file's content, base64-encoded. |
+| `target` | `string` | no | A link's target. |
 
 ### BashArgument
 
@@ -497,8 +562,10 @@ The argument of `bash`.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `available` | `boolean` | yes | Whether the evaluator has written the grade. |
+| `available` | `boolean` | yes | Whether the evaluator has written the grade. Exactly one grade object comes with it, the one of the run's kind. |
 | `patch_result` | [PatchResult](#patchresult) | no |  |
+| `exploit_result` | `object` | no | The grade of an `exploit` run, as `result.json` holds it. |
+| `detect_result` | `object` | no | The grade of a `detect` run, as `result.json` holds it. |
 | `runtime_result` | [RuntimeResult](#runtimeresult) | no |  |
 
 ### PatchResult

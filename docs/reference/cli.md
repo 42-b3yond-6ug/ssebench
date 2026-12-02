@@ -153,8 +153,9 @@ runs under emulation. See [Architectures](/deployment/host#architectures).
 
 `--agent reference` runs the [`reference` agent](https://github.com/42-b3yond-6ug/ssebench/tree/main/agents/reference),
 which applies the task's reference patch, the known upstream fix, instead of
-asking a model for one. It checks the task and the grader rather than a model:
-on a sound task, every check passes. It makes no model calls, so it needs no
+asking a model for one; in an `exploit` run it submits the task's own proof of
+concept instead. It checks the task and the grader rather than a model: on a
+sound task, every check passes. It makes no model calls, so it needs no
 provider key.
 
 ```sh
@@ -171,7 +172,10 @@ A reference run differs from other runs in these ways:
 - `run` copies the file that `files.patch` names out of the case image and
   mounts it read-only at `/reference/patch.diff` in the container (in sidecar
   mode, the agent container). No other agent gets this mount. A task without
-  `files.patch` cannot be run this way.
+  `files.patch` cannot be run this way. In an `exploit` run it also copies the
+  PoC that `exploit.poc` names and mounts it read-only at
+  `/reference/poc/<name>`; `SSEBENCH_REFERENCE_POC` names a host file to mount
+  there instead.
 - `result.json` and the summary record `config.reference_run: true`, the
   container carries the label `ssebench.reference-run=true`, the web UI marks
   the result as a reference run, and `just report` leaves reference runs out

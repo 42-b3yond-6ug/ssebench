@@ -9,8 +9,12 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 
 use super::account::Account;
-use super::exec::{kill_all_processes_of, run_captured};
-use super::fs::{Owner, copy_file, copy_tree, remove_tree};
+use super::exec::{kill_all_processes_of, run_captured_within};
+use super::fs::{
+    Owner, chmod_dir, copy_file, copy_tree, remove_owned_by, remove_tree, strip_other_write,
+    write_new_file,
+};
+use super::state::remove_state_of;
 use super::task_files::TaskFiles;
 use crate::util::{ScriptOutput, log_script};
 
@@ -20,6 +24,17 @@ const PRISTINE: &str = "pristine";
 /// Where [`TaskFiles`] keeps the support directories for a scratch root.
 pub fn pristine_dir(root: &Path) -> PathBuf {
     root.join(PRISTINE)
+}
+
+/// A directory name that code in a check cannot predict, so the name of its
+/// home or workspace tells it nothing about which check it is.
+fn random_name(prefix: &str) -> String {
+    let mut bytes = [0u8; 16];
+    // SAFETY: the buffer is writable for its length.
+    let n = unsafe { libc::getrandom(bytes.as_mut_ptr().cast(), bytes.len(), 0) };
+    assert_eq!(n, bytes.len() as isize, "getrandom failed");
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{prefix}-{hex}")
 }
 
 /// Runs the task's scripts as the unprivileged runner account.
@@ -39,7 +54,6 @@ pub struct TaskRunner {
     root: PathBuf,
     task_files: Option<TaskFiles>,
     home: PathBuf,
-    next: u64,
 }
 
 /// A check's private directory; removed when dropped.
@@ -90,7 +104,6 @@ impl TaskRunner {
             root: root.to_path_buf(),
             task_files: Some(task_files),
             home: PathBuf::new(),
-            next: 0,
         };
         runner.new_session()?;
         Ok(runner)
@@ -105,7 +118,6 @@ impl TaskRunner {
             root: root.to_path_buf(),
             task_files: None,
             home: PathBuf::new(),
-            next: 0,
         };
         runner.new_session()?;
         Ok(runner)
@@ -123,17 +135,15 @@ impl TaskRunner {
         self.account.as_ref().map(|a| (a.uid, a.gid))
     }
 
-    fn id(&mut self) -> u64 {
-        self.next += 1;
-        self.next
-    }
-
-    /// Start over: kill the runner's processes, remove every workspace and
+    /// Start over: kill the runner's processes, remove what they left in the
+    /// shared temporary directories and their IPC objects, every workspace and
     /// the home directory, restore the support directories, and make a new
     /// home. Workspaces handed out before must not be used afterwards.
     pub fn new_session(&mut self) -> Result<()> {
         if let Some(account) = &self.account {
             kill_all_processes_of(account)?;
+            remove_state_of(account.uid, &[])
+                .context("failed to remove what the task runner left behind")?;
         }
         for entry in fs::read_dir(&self.root)? {
             let entry = entry?;
@@ -144,19 +154,51 @@ impl TaskRunner {
         if let Some(files) = &self.task_files {
             files.restore(self.owner())?;
         }
-        let id = self.id();
-        let home = self.root.join(format!("home-{id}"));
+        let home = self.root.join(random_name("home"));
         self.make_dir(&home)?;
         self.make_dir(&home.join("tmp"))?;
         self.home = home;
         Ok(())
     }
 
+    /// Close the agent's directories to the runner for good, once the agent
+    /// phase has ended and the processes of `agent` are gone: remove what the
+    /// runner owns in `dirs`, take write access for others away below them
+    /// and close each to everyone but its owner, so a check that grades can
+    /// neither read, find nor leave anything there; and remove what the agent
+    /// left in the shared temporary directories and its IPC objects, which
+    /// the runner could otherwise write to, but nothing in `dirs`, the
+    /// archive among them. Links are not followed.
+    pub fn seal(&self, dirs: &[&Path], agent: &Account) -> Result<()> {
+        let Some(account) = &self.account else {
+            return Ok(());
+        };
+        kill_all_processes_of(account)?;
+        remove_state_of(account.uid, dirs)
+            .and_then(|()| remove_state_of(agent.uid, dirs))
+            .context("failed to remove what the agent and the task runner left behind")?;
+        for dir in dirs {
+            remove_owned_by(dir, account.uid)
+                .and_then(|()| strip_other_write(dir))
+                .and_then(|()| chmod_dir(dir, 0o700))
+                .with_context(|| format!("failed to close {} to the task runner", dir.display()))?;
+        }
+        Ok(())
+    }
+
     /// A new, empty workspace owned by the runner.
     pub fn workspace(&mut self) -> Result<Workspace> {
-        let id = self.id();
-        let path = self.root.join(format!("work-{id}"));
+        let path = self.root.join(random_name("work"));
         self.make_dir(&path)?;
+        Ok(Workspace { path })
+    }
+
+    /// A new, empty directory that only root can enter, for preparing what a
+    /// workspace gets; removed when dropped.
+    pub fn private_dir(&mut self) -> Result<Workspace> {
+        let path = self.root.join(random_name("prep"));
+        fs::create_dir(&path).with_context(|| format!("failed to create {}", path.display()))?;
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
         Ok(Workspace { path })
     }
 
@@ -182,6 +224,13 @@ impl TaskRunner {
             .with_context(|| format!("failed to stage {}", source.display()))
     }
 
+    /// Write `content` to a new file in a workspace for one check.
+    pub fn stage_bytes(&self, content: &[u8], dst: &Path, mode: u32) -> Result<()> {
+        self.make_parents(dst)?;
+        write_new_file(dst, content, mode, self.owner())
+            .with_context(|| format!("failed to write {}", dst.display()))
+    }
+
     /// A command that runs as the runner, in its session.
     pub fn command(&self, program: impl AsRef<OsStr>) -> Command {
         let mut cmd = Command::new(program);
@@ -204,11 +253,21 @@ impl TaskRunner {
     /// Run a command from [`TaskRunner::command`], then kill every process of
     /// the runner, and log the result to the results directory.
     pub fn run(&self, cmd: Command) -> Result<ScriptOutput> {
+        self.run_within(cmd, None).map(|(output, _)| output)
+    }
+
+    /// [`TaskRunner::run`], with every process of the command killed once it
+    /// has run for `limit`. Also returns whether it was killed for that.
+    pub fn run_within(
+        &self,
+        cmd: Command,
+        limit: Option<std::time::Duration>,
+    ) -> Result<(ScriptOutput, bool)> {
         let description = format!("{cmd:?}");
-        let output = run_captured(cmd, self.account.as_ref())
+        let (output, timed_out) = run_captured_within(cmd, self.account.as_ref(), limit)
             .with_context(|| format!("failed to run {description}"))?;
         log_script(&description, &output);
-        Ok(output)
+        Ok((output, timed_out))
     }
 
     fn make_dir(&self, path: &Path) -> Result<()> {

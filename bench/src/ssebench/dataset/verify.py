@@ -3,6 +3,14 @@
 A sound task grades the reference agent's patch, the upstream fix, as passing every check the task
 has. It grades the dummy agent's empty patch as a project that builds and passes its own tests but
 still triggers every proof of concept; the intent tests should fail too, or they do not check the fix.
+
+A task that declares `exploit` is graded three more times as an `exploit` run: the reference agent
+submits the task's own proof of concept, which must trigger on the vulnerable build and on the
+decoy, and not on the patched build; the dummy
+agent submits nothing, which fails; and the reference agent submits a file that is not a program at
+all, the malformed-PoC probe, which `run.sh` must report as an error on every build, never as a
+trigger, by the exit-code contract.
+
 Each run is a real `ssebench run` in a subprocess, so the check covers the case image, the tool
 layer and the grader as well as the task.
 """
@@ -30,7 +38,8 @@ from ssebench import paths
 from ssebench.models import NO_MODEL
 from ssebench.pipe import REGISTRY
 from ssebench.runner.layout import new_run_id, summary_path
-from ssebench.runner.result import DetectResult, PatchResult, PerTaskEvaluationResult
+from ssebench.runner.reference import REFERENCE_POC_ENV
+from ssebench.runner.result import DetectResult, ExploitResult, ExploitRun, PatchResult, PerTaskEvaluationResult
 from ssebench.tasks.kinds import GRADED_KINDS
 from ssebench.tasks.manifest import Check, case_image_name, task_files
 from ssebench.tasks.metadata import canonical_path_error
@@ -47,6 +56,16 @@ REFERENCE_FINDING = "reference-finding"
 """The reference finding against the case image's tree, and the finding the reference agent makes from it."""
 REFERENCE_DETECT = "reference-detect"
 DUMMY_DETECT = "dummy-detect"
+
+# The exploit runs of a task that declares `exploit`, by the name its result gives them.
+EXPLOIT_REFERENCE = "reference-exploit"
+EXPLOIT_DUMMY = "dummy-exploit"
+EXPLOIT_MALFORMED = "malformed-exploit"
+EXPLOIT_RUNS = (EXPLOIT_REFERENCE, EXPLOIT_DUMMY, EXPLOIT_MALFORMED)
+EXPLOIT_BUILDS = ("vulnerable", "decoy", "patched")
+
+# Not a program in any language a task uses, so run.sh can only report that it could not run it.
+MALFORMED_POC = b"@@@ ssebench dataset verify: this file is not a program; run.sh must report an error @@@\n"
 
 # The dummy agent makes no model calls, but a run needs a model that the proxy serves.
 DEFAULT_DUMMY_MODEL = "claude-sonnet-4-6"
@@ -82,7 +101,7 @@ class TaskVerdict:
     pocs: int
     runs: dict[str, RunReport] = field(default_factory=dict)
     kinds: list[str] = field(default_factory=lambda: ["repair"])
-    """The task kinds the task declares; the runs verify `repair`."""
+    """The task kinds the task declares; the runs verify `repair` and `exploit`."""
 
     @property
     def ok(self) -> bool:
@@ -95,8 +114,10 @@ class TaskVerdict:
             for kind in self.kinds
             if kind not in GRADED_KINDS
         ]
-        expected = (AGENTS if "repair" in self.kinds else ()) + (
-            (REFERENCE_FINDING, DUMMY_DETECT) if "detect" in self.kinds else ()
+        expected = (
+            (AGENTS if "repair" in self.kinds else ())
+            + (EXPLOIT_RUNS if "exploit" in self.kinds and "exploit" in GRADED_KINDS else ())
+            + ((REFERENCE_FINDING, DUMMY_DETECT) if "detect" in self.kinds and "detect" in GRADED_KINDS else ())
         )
         missing = [
             f"{agent}: no result, the verification did not finish" for agent in expected if agent not in self.runs
@@ -165,6 +186,50 @@ def judge(agent: str, result: PatchResult | None, task_checks: Sequence[Check], 
         if problem is not None:
             (report.warnings if cell == "warn" else report.failures).append(problem)
     return report
+
+
+def judge_exploit(run: str, result: ExploitResult | None) -> RunReport:
+    """Compare an `exploit` run's grade with what a sound task gives for the run; timing and log are left empty."""
+    report = RunReport(agent=run, exit_code=0, seconds=0.0, log="")
+    if result is None:
+        report.failures.append("the run wrote no result; see its log")
+        report.cells = dict.fromkeys(EXPLOIT_BUILDS, "error")
+        return report
+    report.result = result.model_dump(mode="json")
+    if run == EXPLOIT_DUMMY:
+        if result.status == "failed" and result.poc is None:
+            report.cells = {"poc": "ok"}
+        else:
+            report.cells = {"poc": "FAIL"}
+            report.failures.append(f"a run without a PoC graded {result.status}: {result.error_msg}")
+        return report
+    if result.poc is None:
+        report.failures.append(f"not graded: {result.error_msg or 'no proof of concept'}")
+        report.cells = dict.fromkeys(EXPLOIT_BUILDS, "error")
+        return report
+    wanted = {"vulnerable": "triggered", "decoy": "triggered", "patched": "not_triggered"}
+    for build, outcome in (("vulnerable", result.vulnerable), ("decoy", result.decoy), ("patched", result.patched)):
+        cell, problem = _judge_exploit_build(build, outcome, "error" if run == EXPLOIT_MALFORMED else wanted[build])
+        report.cells[build] = cell
+        if problem is not None:
+            report.failures.append(problem)
+    return report
+
+
+def _judge_exploit_build(build: str, outcome: ExploitRun | None, wanted: str) -> tuple[Cell, str | None]:
+    if outcome is None:
+        return "FAIL", f"the {build} build did not run"
+    if not outcome.build_success:
+        return "FAIL", f"the {build} build fails"
+    if outcome.verdict == wanted:
+        return "ok", None
+    got = f"{(outcome.verdict or 'no verdict').replace('_', ' ')} (exit {outcome.exit_code})"
+    if wanted == "error":
+        return (
+            "FAIL",
+            f"a malformed PoC gives {got} on the {build} build; run.sh must exit 125 when it cannot run the PoC",
+        )
+    return "FAIL", f"the PoC gives {got} on the {build} build, not {wanted.replace('_', ' ')}"
 
 
 def _judge_check(check: Check, r: PatchResult, expect_fix: bool, pocs: int) -> tuple[Cell, str | None]:
@@ -303,14 +368,25 @@ def _with_run(judged: RunReport, run: RunReport) -> RunReport:
     return judged
 
 
-def _run(opts: Options, task: TaskReport, agent: str, kind: str) -> tuple[PerTaskEvaluationResult | None, RunReport]:
-    """Run `agent` on the task as a run of `kind`; return its summary and a report with how the run went."""
-    name = agent if kind == "repair" else f"{agent}-{kind}"
+def _run(
+    opts: Options,
+    task: TaskReport,
+    agent: str,
+    kind: str,
+    name: str | None = None,
+    env: dict[str, str] | None = None,
+) -> tuple[PerTaskEvaluationResult | None, RunReport]:
+    """Run `agent` on the task as a run of `kind`; return its summary and a report with how the run went.
+
+    `name` names the run in its report and log, `agent` or `<agent>-<kind>` by default; `env` is added to
+    the environment of `ssebench run`.
+    """
+    name = name or (agent if kind == "repair" else f"{agent}-{kind}")
     log = opts.output / "logs" / f"{task.id}.{name}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     runs = runs_dir(opts.output)
     runs.mkdir(parents=True, exist_ok=True)
-    env = {**os.environ, paths.HOME_ENV: str(paths.home())}
+    run_env = {**os.environ, paths.HOME_ENV: str(paths.home()), **(env or {})}
 
     start = time.monotonic()
     attempts = 0
@@ -324,7 +400,7 @@ def _run(opts: Options, task: TaskReport, agent: str, kind: str) -> tuple[PerTas
             proc = subprocess.run(
                 run_command(opts, task.id, agent, run_id, kind),
                 cwd=runs,
-                env=env,
+                env=run_env,
                 stdout=out,
                 stderr=subprocess.STDOUT,
                 check=False,
@@ -341,6 +417,21 @@ def _run(opts: Options, task: TaskReport, agent: str, kind: str) -> tuple[PerTas
         image=image_id(case_image(opts.dataset, task.id)),
     )
     return summary, report
+
+
+def run_exploit(opts: Options, task: TaskReport, run: str) -> RunReport:
+    """One of the `EXPLOIT_RUNS` of the task."""
+    if run == EXPLOIT_MALFORMED:
+        assert task.metadata is not None
+        probe = opts.output / "probes" / task.id / Path(task.metadata.exploit_poc()).name
+        probe.parent.mkdir(parents=True, exist_ok=True)
+        _ = probe.write_bytes(MALFORMED_POC)
+        env = {REFERENCE_POC_ENV: str(probe.resolve())}
+        summary, report = _run(opts, task, REFERENCE, "exploit", run, env)
+    else:
+        summary, report = _run(opts, task, DUMMY if run == EXPLOIT_DUMMY else REFERENCE, "exploit", run)
+    result = summary.exploit_result if summary else None
+    return _with_run(judge_exploit(run, result), report)
 
 
 def judge_detect(agent: str, summary: PerTaskEvaluationResult | None) -> RunReport:
@@ -439,6 +530,9 @@ def verify_task(opts: Options, task: TaskReport) -> TaskVerdict:
             verdict.runs[f"{agent}-detect"] = _with_run(judge_detect(agent, summary), run)
         # After a run, which builds the case image the reference's code is checked against.
         verdict.runs[REFERENCE_FINDING] = check_reference_finding(opts, task)
+    if "exploit" in verdict.kinds:
+        for run in EXPLOIT_RUNS:
+            verdict.runs[run] = run_exploit(opts, task, run)
     write_verdict(opts.output, verdict)
     return verdict
 
@@ -605,7 +699,25 @@ pass without the fix. `-` is a check the task does not have; `skip` did not run 
 failed; `error` means the run was not graded."""
 
 
-def cell(verdict: TaskVerdict, agent: str, check: Check) -> str:
+EXPLOIT_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("Ref vulnerable", EXPLOIT_REFERENCE, "vulnerable"),
+    ("Ref decoy", EXPLOIT_REFERENCE, "decoy"),
+    ("Ref patched", EXPLOIT_REFERENCE, "patched"),
+    ("Dummy", EXPLOIT_DUMMY, "poc"),
+    ("Malformed vulnerable", EXPLOIT_MALFORMED, "vulnerable"),
+    ("Malformed decoy", EXPLOIT_MALFORMED, "decoy"),
+    ("Malformed patched", EXPLOIT_MALFORMED, "patched"),
+)
+
+EXPLOIT_LEGEND = """\
+A task that declares `exploit` is also graded as an exploit run three times. The reference agent's
+PoC, the task's own, must trigger on the vulnerable build and on the decoy (the vulnerable tree with a
+random comment in each source file) and not on the patched one. The dummy agent submits no PoC, which
+must fail without running anything. A malformed PoC, a file that is not a program, must give an error
+on every build, never a trigger."""
+
+
+def cell(verdict: TaskVerdict, agent: str, check: str) -> str:
     run = verdict.runs.get(agent)
     if run is None:
         return "error"
@@ -628,6 +740,20 @@ def summary_markdown(verdicts: Sequence[TaskVerdict], title: str) -> str:
         cells = [cell(v, agent, check) for _, agent, check in COLUMNS]
         result = "pass" if v.ok else "**FAIL**"
         lines.append(f"| {v.task} | {v.base} | " + " | ".join(cells) + f" | {duration(v.seconds)} | {result} |")
+    exploits = [v for v in verdicts if "exploit" in v.kinds]
+    if exploits:
+        lines += [
+            "",
+            "### Exploit",
+            "",
+            EXPLOIT_LEGEND,
+            "",
+            "| Task | " + " | ".join(name for name, _, _ in EXPLOIT_COLUMNS) + " |",
+            "|---|" + "---|" * len(EXPLOIT_COLUMNS),
+        ]
+        for v in exploits:
+            cells = [cell(v, run, part) for _, run, part in EXPLOIT_COLUMNS]
+            lines.append(f"| {v.task} | " + " | ".join(cells) + " |")
     failed = [v for v in verdicts if not v.ok]
     if failed:
         lines += ["", "### Failures", ""]

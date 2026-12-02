@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::bench::{BenchCore, HintLevel, ProjectView, TaskKind};
@@ -47,6 +47,7 @@ impl Difficulty {
             "function_test" => self <= Difficulty::NoFutureTest,
             "run_poc" => self <= Difficulty::NoIntentTest,
             "intent_test" => self <= Difficulty::FullAssistance,
+            "run_exploit" => self <= Difficulty::NoFutureTest,
             // Unknown actions are left to the tool router to reject.
             _ => true,
         }
@@ -96,11 +97,21 @@ pub struct AppState {
     /// What agent-facing callers get as the task ID below hint level 5,
     /// made once per daemon so it stays the same for the whole run.
     pub opaque_id: Arc<str>,
-    /// `false` while the agent is working, flipped to `true` (once) by the
-    /// entrypoint over the admin socket after the agent exits. The reference
-    /// patch is withheld from agent-facing listeners until then.
-    pub agent_phase_ended: Arc<AtomicBool>,
+    /// Where the run is: [`RUNNING`] while the agent works, [`CLOSING`] from
+    /// the entrypoint's `POST /admin/agent_exited` until the agent's processes
+    /// are gone and its directories closed to the task runner, then
+    /// [`ENDED`]. It only moves forward.
+    pub agent_phase: Arc<AtomicU8>,
 }
+
+/// The agent works; the agent-facing listeners serve tools.
+pub const RUNNING: u8 = 0;
+/// The agent phase is ending: the agent-facing listeners refuse tools, and
+/// nothing only grading may run is open yet.
+pub const CLOSING: u8 = 1;
+/// The agent phase has ended: what only grading may run is open, on the
+/// admin socket.
+pub const ENDED: u8 = 2;
 
 impl AppState {
     /// A state whose checks run as the daemon's own user, in a temporary
@@ -126,7 +137,7 @@ impl AppState {
             kind: TaskKind::Repair,
             hint_level: HintLevel::REPORT,
             opaque_id: opaque_task_id().into(),
-            agent_phase_ended: Arc::new(AtomicBool::new(false)),
+            agent_phase: Arc::new(AtomicU8::new(RUNNING)),
         }
     }
 
@@ -154,14 +165,27 @@ impl AppState {
         }
     }
 
-    /// Report whether the agent phase has ended.
-    pub fn agent_phase_ended(&self) -> bool {
-        self.agent_phase_ended.load(Ordering::SeqCst)
+    /// Whether the agent still works, so the agent-facing listeners serve
+    /// tools.
+    pub fn agent_phase_open(&self) -> bool {
+        self.agent_phase.load(Ordering::SeqCst) == RUNNING
+    }
+
+    /// Whether the agent phase has ended for good, so grading may run what
+    /// only it may run.
+    pub fn grading_open(&self) -> bool {
+        self.agent_phase.load(Ordering::SeqCst) == ENDED
+    }
+
+    /// Start ending the agent phase: tools close to the agent-facing
+    /// listeners. Idempotent, and never goes back from [`ENDED`].
+    pub fn close_agent_phase(&self) {
+        self.agent_phase.fetch_max(CLOSING, Ordering::SeqCst);
     }
 
     /// Mark the agent phase as ended. Idempotent.
     pub fn end_agent_phase(&self) {
-        self.agent_phase_ended.store(true, Ordering::SeqCst);
+        self.agent_phase.store(ENDED, Ordering::SeqCst);
     }
 }
 
@@ -174,7 +198,7 @@ impl Clone for AppState {
             kind: self.kind,
             hint_level: self.hint_level,
             opaque_id: Arc::clone(&self.opaque_id),
-            agent_phase_ended: Arc::clone(&self.agent_phase_ended),
+            agent_phase: Arc::clone(&self.agent_phase),
         }
     }
 }
@@ -197,7 +221,13 @@ mod difficulty_tests {
     use super::Difficulty;
 
     // Actions the agent-facing `bencher` tool can request.
-    const ACTIONS: [&str; 4] = ["build", "function_test", "run_poc", "intent_test"];
+    const ACTIONS: [&str; 5] = [
+        "build",
+        "function_test",
+        "run_poc",
+        "intent_test",
+        "run_exploit",
+    ];
 
     fn allowed(level: Difficulty) -> Vec<&'static str> {
         ACTIONS
@@ -210,7 +240,13 @@ mod difficulty_tests {
     fn full_assistance_allows_everything() {
         assert_eq!(
             allowed(Difficulty::FullAssistance),
-            vec!["build", "function_test", "run_poc", "intent_test"],
+            vec![
+                "build",
+                "function_test",
+                "run_poc",
+                "intent_test",
+                "run_exploit"
+            ],
         );
     }
 
@@ -218,7 +254,7 @@ mod difficulty_tests {
     fn no_intent_test_hides_intent() {
         assert_eq!(
             allowed(Difficulty::NoIntentTest),
-            vec!["build", "function_test", "run_poc"],
+            vec!["build", "function_test", "run_poc", "run_exploit"],
         );
     }
 
@@ -226,7 +262,7 @@ mod difficulty_tests {
     fn default_no_future_test_hides_poc_and_intent() {
         assert_eq!(
             allowed(Difficulty::NoFutureTest),
-            vec!["build", "function_test"],
+            vec!["build", "function_test", "run_exploit"],
         );
     }
 
@@ -327,7 +363,13 @@ mod hint_level_tests {
 mod task_kind_tests {
     use crate::bench::TaskKind;
 
-    const ACTIONS: [&str; 4] = ["build", "function_test", "run_poc", "intent_test"];
+    const ACTIONS: [&str; 5] = [
+        "build",
+        "function_test",
+        "run_poc",
+        "intent_test",
+        "run_exploit",
+    ];
 
     fn allowed(kind: TaskKind) -> Vec<&'static str> {
         ACTIONS
@@ -337,14 +379,21 @@ mod task_kind_tests {
     }
 
     #[test]
-    fn repair_withholds_nothing() {
-        assert_eq!(allowed(TaskKind::Repair), ACTIONS.to_vec());
+    fn repair_has_no_proof_of_concept_of_its_own() {
+        assert_eq!(
+            allowed(TaskKind::Repair),
+            vec!["build", "function_test", "run_poc", "intent_test"]
+        );
     }
 
     #[test]
     fn exploit_and_detect_withhold_the_reference_pocs_and_the_hidden_tests() {
         for kind in [TaskKind::Exploit, TaskKind::Detect] {
-            assert_eq!(allowed(kind), vec!["build", "function_test"], "{kind:?}");
+            assert_eq!(
+                allowed(kind),
+                vec!["build", "function_test", "run_exploit"],
+                "{kind:?}"
+            );
         }
     }
 

@@ -41,6 +41,24 @@ pub fn copy_file(src: &Path, dst: &Path, mode: u32, owner: Option<Owner>) -> io:
     finish(dst, mode, owner)
 }
 
+/// Create the file `dst`, which must not exist, with `content`, `mode` and
+/// `owner`.
+pub fn write_new_file(
+    dst: &Path,
+    content: &[u8],
+    mode: u32,
+    owner: Option<Owner>,
+) -> io::Result<()> {
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .mode(0o600)
+        .open(dst)?;
+    io::Write::write_all(&mut output, content)?;
+    finish(dst, mode, owner)
+}
+
 /// Remove a tree if it exists.
 pub fn remove_tree(path: &Path) -> io::Result<()> {
     match fs::remove_dir_all(path) {
@@ -201,12 +219,272 @@ fn readlinkat(dirfd: RawFd, name: &CStr) -> io::Result<OsString> {
     Ok(OsString::from_vec(buf))
 }
 
-/// The names in a directory. Listing it through /proc/self/fd reads the
+/// Open the directory `root` to walk it, following no link. `None` when there
+/// is nothing to walk: a root that is missing, or that is a link, such as
+/// `/var/lock` on Ubuntu, which points at a directory walked on its own.
+fn open_root(root: &Path) -> io::Result<Option<OwnedFd>> {
+    match open_dir(libc::AT_FDCWD, &cstring(root.as_os_str())?) {
+        Ok(fd) => Ok(Some(fd)),
+        Err(e)
+            if e.kind() == io::ErrorKind::NotFound
+                || matches!(e.raw_os_error(), Some(libc::ENOTDIR | libc::ELOOP)) =>
+        {
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Remove every entry below `root` that the user `uid` owns, with what it
+/// holds, and search the directories of other owners for more. No link is
+/// followed, and no other file system is entered, so a link to elsewhere or
+/// a directory mounted below `root` is never touched.
+pub fn remove_owned_by(root: &Path, uid: u32) -> io::Result<()> {
+    remove_owned_by_except(root, uid, &[])
+}
+
+/// [`remove_owned_by`], leaving the paths `keep` and what is in them alone.
+pub fn remove_owned_by_except(root: &Path, uid: u32, keep: &[&Path]) -> io::Result<()> {
+    let Some(dir) = open_root(root)? else {
+        return Ok(());
+    };
+    let dev = fstat(dir.as_raw_fd())?.st_dev;
+    let keep: Vec<(libc::dev_t, libc::ino_t)> = keep
+        .iter()
+        .filter_map(|p| fs::symlink_metadata(p).ok())
+        .map(|m| {
+            use std::os::unix::fs::MetadataExt;
+            (m.dev() as libc::dev_t, m.ino() as libc::ino_t)
+        })
+        .collect();
+    prune_owned(&dir, uid, dev, &keep)
+}
+
+fn prune_owned(
+    dir: &OwnedFd,
+    uid: u32,
+    dev: libc::dev_t,
+    keep: &[(libc::dev_t, libc::ino_t)],
+) -> io::Result<()> {
+    for name in list(dir)? {
+        let cname = cstring(&name)?;
+        let st = match fstatat(dir.as_raw_fd(), &cname) {
+            Ok(st) => st,
+            Err(e) if vanished(&e) => continue,
+            Err(e) => return Err(e),
+        };
+        if st.st_dev != dev || keep.contains(&(st.st_dev, st.st_ino)) {
+            continue;
+        }
+        let is_dir = st.st_mode & libc::S_IFMT == libc::S_IFDIR;
+        if st.st_uid == uid {
+            remove_at(dir, &cname, is_dir, Some(uid), dev)?;
+        } else if is_dir {
+            match open_dir(dir.as_raw_fd(), &cname) {
+                Ok(sub) if fstat(sub.as_raw_fd())?.st_dev == dev => {
+                    prune_owned(&sub, uid, dev, keep)?
+                }
+                Ok(_) => {}
+                Err(e) if vanished(&e) => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Remove `name` in `dir`, and everything below it when it is a directory.
+/// With `owner`, a directory is removed only if it still belongs to that
+/// user once opened. Entries that vanish meanwhile are skipped.
+fn remove_at(
+    dir: &OwnedFd,
+    name: &CStr,
+    is_dir: bool,
+    owner: Option<u32>,
+    dev: libc::dev_t,
+) -> io::Result<()> {
+    if is_dir {
+        let sub = match open_dir(dir.as_raw_fd(), name) {
+            Ok(sub) => sub,
+            Err(e) if vanished(&e) => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        let st = fstat(sub.as_raw_fd())?;
+        if st.st_dev != dev || owner.is_some_and(|uid| st.st_uid != uid) {
+            return Ok(());
+        }
+        for child in list(&sub)? {
+            let cchild = cstring(&child)?;
+            let st = match fstatat(sub.as_raw_fd(), &cchild) {
+                Ok(st) => st,
+                Err(e) if vanished(&e) => continue,
+                Err(e) => return Err(e),
+            };
+            let child_is_dir = st.st_mode & libc::S_IFMT == libc::S_IFDIR;
+            remove_at(&sub, &cchild, child_is_dir, None, dev)?;
+        }
+    }
+    let flags = if is_dir { libc::AT_REMOVEDIR } else { 0 };
+    // SAFETY: name is a valid NUL-terminated string.
+    if unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), flags) } < 0 {
+        let e = io::Error::last_os_error();
+        if !vanished(&e) && e.raw_os_error() != Some(libc::ENOTEMPTY) {
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+/// Take write access for others away from `root` and everything below it,
+/// following no link and staying on its file system: a world-writable entry
+/// the agent left would let the task runner keep state between the checks
+/// that grade. Each entry is opened without following a link, and changed
+/// through that descriptor, so a link swapped in meanwhile is never changed.
+pub fn strip_other_write(root: &Path) -> io::Result<()> {
+    let Some(dir) = open_root(root)? else {
+        return Ok(());
+    };
+    let st = fstat(dir.as_raw_fd())?;
+    fchmod_without(&dir, st.st_mode, 0o002)?;
+    strip_below(&dir, st.st_dev)
+}
+
+/// Set the permission bits of the directory `root`, following no link.
+pub fn chmod_dir(root: &Path, mode: u32) -> io::Result<()> {
+    let Some(dir) = open_root(root)? else {
+        return Ok(());
+    };
+    // SAFETY: fchmod has no memory-safety preconditions.
+    if unsafe { libc::fchmod(dir.as_raw_fd(), mode as libc::mode_t) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Clear the bits `bits` of an open file's mode `mode`, if any is set.
+fn fchmod_without(fd: &OwnedFd, mode: libc::mode_t, bits: libc::mode_t) -> io::Result<()> {
+    if mode & bits == 0 {
+        return Ok(());
+    }
+    // SAFETY: fchmod has no memory-safety preconditions.
+    if unsafe { libc::fchmod(fd.as_raw_fd(), mode & 0o7777 & !bits) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn strip_below(dir: &OwnedFd, dev: libc::dev_t) -> io::Result<()> {
+    for name in list(dir)? {
+        let cname = cstring(&name)?;
+        let st = match fstatat(dir.as_raw_fd(), &cname) {
+            Ok(st) => st,
+            Err(e) if vanished(&e) => continue,
+            Err(e) => return Err(e),
+        };
+        if st.st_dev != dev {
+            continue;
+        }
+        match st.st_mode & libc::S_IFMT {
+            libc::S_IFDIR => {
+                let sub = match open_dir(dir.as_raw_fd(), &cname) {
+                    Ok(sub) => sub,
+                    Err(e) if vanished(&e) => continue,
+                    Err(e) => return Err(e),
+                };
+                let st = fstat(sub.as_raw_fd())?;
+                if st.st_dev != dev {
+                    continue;
+                }
+                fchmod_without(&sub, st.st_mode, 0o002)?;
+                strip_below(&sub, dev)?;
+            }
+            libc::S_IFREG | libc::S_IFIFO if st.st_mode & 0o002 != 0 => {
+                let flags = libc::O_RDONLY
+                    | libc::O_NOFOLLOW
+                    | libc::O_NONBLOCK
+                    | libc::O_CLOEXEC
+                    | libc::O_NOCTTY;
+                // SAFETY: cname is NUL-terminated.
+                let fd =
+                    match check(unsafe { libc::openat(dir.as_raw_fd(), cname.as_ptr(), flags) }) {
+                        Ok(fd) => fd,
+                        Err(e) if vanished(&e) => continue,
+                        Err(e) => return Err(e),
+                    };
+                let st = fstat(fd.as_raw_fd())?;
+                fchmod_without(&fd, st.st_mode, 0o002)?;
+            }
+            // A socket cannot be opened to change it, and nobody listens on
+            // it once the agent's processes are gone.
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Give every entry below `root`, and `root`, the access and modification
+/// time `seconds`, following no link: when a check's files were written
+/// says nothing about which of them a build changed.
+pub fn set_times(root: &Path, seconds: i64) -> io::Result<()> {
+    let Some(dir) = open_root(root)? else {
+        return Ok(());
+    };
+    let times = [libc::timespec {
+        tv_sec: seconds as libc::time_t,
+        tv_nsec: 0,
+    }; 2];
+    set_times_below(&dir, &times)?;
+    // SAFETY: times holds two valid timespecs; a null path means the fd.
+    if unsafe { libc::futimens(dir.as_raw_fd(), times.as_ptr()) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn set_times_below(dir: &OwnedFd, times: &[libc::timespec; 2]) -> io::Result<()> {
+    for name in list(dir)? {
+        let cname = cstring(&name)?;
+        let st = match fstatat(dir.as_raw_fd(), &cname) {
+            Ok(st) => st,
+            Err(e) if vanished(&e) => continue,
+            Err(e) => return Err(e),
+        };
+        if st.st_mode & libc::S_IFMT == libc::S_IFDIR {
+            match open_dir(dir.as_raw_fd(), &cname) {
+                Ok(sub) => set_times_below(&sub, times)?,
+                Err(e) if vanished(&e) => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        // SAFETY: cname is NUL-terminated and times holds two timespecs.
+        let rc = unsafe {
+            libc::utimensat(
+                dir.as_raw_fd(),
+                cname.as_ptr(),
+                times.as_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
+            )
+        };
+        if rc < 0 {
+            let e = io::Error::last_os_error();
+            if !vanished(&e) {
+                return Err(e);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The names in a directory, sorted. Listing it through /proc/self/fd reads the
 /// directory the descriptor holds, even if its path has been swapped since.
 fn list(dir: &OwnedFd) -> io::Result<Vec<OsString>> {
-    fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))?
+    let mut names = fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))?
         .map(|entry| entry.map(|e| e.file_name()))
-        .collect()
+        .collect::<io::Result<Vec<_>>>()?;
+    // Sorted, so two copies of trees that differ in a few files create the
+    // others in the same order, whatever order the directory lists them in.
+    names.sort();
+    Ok(names)
 }
 
 #[cfg(test)]
@@ -216,6 +494,113 @@ mod tests {
 
     fn mode(path: &Path) -> u32 {
         fs::symlink_metadata(path).unwrap().mode() & 0o7777
+    }
+
+    #[test]
+    fn removes_what_a_user_owns_and_nothing_else() {
+        let tmp = tempfile::tempdir().unwrap();
+        let me = fs::metadata(tmp.path()).unwrap().uid();
+        let root = tmp.path().join("tmp");
+        fs::create_dir_all(root.join("shared/mine")).unwrap();
+        fs::write(root.join("shared/mine/marker"), "seen").unwrap();
+        fs::write(root.join("marker"), "seen").unwrap();
+        let outside = tmp.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("kept"), "kept").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+        // Only the owner's entries go; as an unprivileged test every entry is
+        // ours, so another uid keeps everything.
+        remove_owned_by(&root, me.wrapping_add(1)).unwrap();
+        assert!(root.join("shared/mine/marker").exists());
+        // The root itself is ours: what is in it goes, and the link is
+        // removed, not followed.
+        remove_owned_by(&root, me).unwrap();
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+        assert!(outside.join("kept").exists());
+        remove_owned_by(&tmp.path().join("missing"), me).unwrap();
+    }
+
+    #[test]
+    fn a_root_that_is_a_link_is_left_alone() {
+        // As /var/lock is a link to /run/lock on Ubuntu.
+        let tmp = tempfile::tempdir().unwrap();
+        let me = fs::metadata(tmp.path()).unwrap().uid();
+        let real = tmp.path().join("real");
+        fs::create_dir(&real).unwrap();
+        fs::write(real.join("kept"), "x").unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o777)).unwrap();
+        let link = tmp.path().join("lock");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        remove_owned_by(&link, me).unwrap();
+        strip_other_write(&link).unwrap();
+        chmod_dir(&link, 0o700).unwrap();
+        set_times(&link, 0).unwrap();
+        assert!(real.join("kept").exists());
+        assert_eq!(mode(&real), 0o777, "the link's target is not changed");
+    }
+
+    #[test]
+    fn what_is_kept_is_not_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let me = fs::metadata(tmp.path()).unwrap().uid();
+        let root = tmp.path().join("tmp");
+        fs::create_dir_all(root.join("sse-archive/exploit")).unwrap();
+        fs::write(root.join("sse-archive/exploit/poc.go"), "mine").unwrap();
+        fs::write(root.join("marker"), "x").unwrap();
+        remove_owned_by_except(&root, me, &[&root.join("sse-archive")]).unwrap();
+        assert!(root.join("sse-archive/exploit/poc.go").exists());
+        assert!(!root.join("marker").exists());
+    }
+
+    #[test]
+    fn sets_one_time_on_every_entry_without_following_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("tree");
+        fs::create_dir_all(root.join("a")).unwrap();
+        fs::write(root.join("a/f"), "x").unwrap();
+        let outside = tmp.path().join("outside");
+        fs::write(&outside, "x").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+        let before = fs::metadata(&outside).unwrap().mtime();
+        set_times(&root, 946_684_800).unwrap();
+        for p in [&root, &root.join("a"), &root.join("a/f")] {
+            assert_eq!(
+                fs::metadata(p).unwrap().mtime(),
+                946_684_800,
+                "{}",
+                p.display()
+            );
+        }
+        assert_eq!(
+            fs::symlink_metadata(root.join("link")).unwrap().mtime(),
+            946_684_800
+        );
+        assert_eq!(
+            fs::metadata(&outside).unwrap().mtime(),
+            before,
+            "a link is not followed"
+        );
+    }
+
+    #[test]
+    fn strips_write_for_others_without_following_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("tree");
+        fs::create_dir_all(root.join("open")).unwrap();
+        fs::write(root.join("open/file"), "x").unwrap();
+        let outside = tmp.path().join("outside");
+        fs::write(&outside, "x").unwrap();
+        for (path, m) in [(&root, 0o777), (&root.join("open"), 0o777)] {
+            fs::set_permissions(path, fs::Permissions::from_mode(m)).unwrap();
+        }
+        fs::set_permissions(root.join("open/file"), fs::Permissions::from_mode(0o666)).unwrap();
+        fs::set_permissions(&outside, fs::Permissions::from_mode(0o666)).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+        strip_other_write(&root).unwrap();
+        assert_eq!(mode(&root), 0o775);
+        assert_eq!(mode(&root.join("open")), 0o775);
+        assert_eq!(mode(&root.join("open/file")), 0o664);
+        assert_eq!(mode(&outside), 0o666, "a link is not followed");
     }
 
     #[test]

@@ -11,10 +11,18 @@ mod account;
 mod exec;
 mod fs;
 mod runner;
+mod state;
 mod task_files;
 
 pub use account::{Account, agent_account, effective_uid, is_root, parse_passwd};
-pub use exec::{TrackedGroup, kill_all_processes_of, kill_live_groups, processes_of, run_captured};
-pub use fs::{copy_file, copy_tree, remove_tree};
+pub use exec::{
+    TrackedGroup, kill_all_processes_of, kill_live_groups, processes_of, run_captured,
+    run_captured_within,
+};
+pub use fs::{
+    chmod_dir, copy_file, copy_tree, remove_owned_by, remove_owned_by_except, remove_tree,
+    set_times, strip_other_write, write_new_file,
+};
 pub use runner::{TaskRunner, Workspace, pristine_dir};
+pub use state::{SHARED_DIRS, remove_ipc_of, remove_state_of};
 pub use task_files::TaskFiles;

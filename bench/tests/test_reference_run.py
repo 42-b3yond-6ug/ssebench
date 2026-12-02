@@ -14,6 +14,8 @@ from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner
 from ssebench.runner.reference import (
     REFERENCE_AGENT,
     REFERENCE_PATCH_PATH,
+    REFERENCE_POC_DIR,
+    REFERENCE_POC_ENV,
     REFERENCE_RUN_LABEL,
     reference_artifacts,
     reference_run_labels,
@@ -209,3 +211,69 @@ def test_reference_run_needs_a_reference_patch(
     monkeypatch.setattr(BenchmarkSandboxRunner, "build", lambda self: pytest.fail("nothing may be built"))
 
     assert cli.cmd_run(run_args(local=str(dataset))) == 1
+
+
+@pytest.fixture
+def exploit_task(tmp_path: Path, make_task: Callable[..., Path]) -> LocalTask:
+    dataset = tmp_path / "exploit"
+    _ = make_task(dataset, TASK, {"kinds": ["repair", "exploit"], "exploit": {"interface": "reports/crash.txt"}})
+    return LocalTask(TASK, dataset)
+
+
+def exploit_runner(task: LocalTask, make_runner: Callable[..., object]) -> BenchmarkSandboxRunner:
+    kind = "exploit"
+    if make_runner is sandbox_runner:
+        runner = BenchmarkSandboxRunner(
+            NoModel(), Agent(REFERENCE_AGENT, task_name=task.name), task, 60, 2, run_id="r1", task_kind=kind
+        )
+        runner.images = Images(agent="registry.test/agent-image")
+        return runner
+    runner = BenchmarkSidecarRunner(
+        NoModel(), Agent(REFERENCE_AGENT, task_name=task.name), task, 60, 2, run_id="r1", task_kind=kind
+    )
+    runner.images = Images(agent="registry.test/agent-image", environment="registry.test/environment-image")
+    return runner  # pyright: ignore[reportReturnType]
+
+
+@pytest.mark.parametrize("make_runner", [sandbox_runner, sidecar_runner])
+def test_an_exploit_reference_run_also_mounts_the_tasks_poc(
+    make_runner: Callable[..., object], exploit_task: LocalTask, docker: FakeDocker
+) -> None:
+    poc = exploit_task.get_task_metadata().exploit_poc()
+    exploit_runner(exploit_task, make_runner).run()
+
+    copies = [cmd[-2] for cmd in docker.commands if cmd[:2] == ["docker", "cp"]]
+    assert copies == ["container-id:/ssebench/diffs/patch.diff", f"container-id:/ssebench/{poc}"]
+    [agent_run] = [cmd for cmd in docker.runs() if "registry.test/agent-image" in cmd]
+    [mount] = [m for m in mounts(agent_run) if REFERENCE_POC_DIR in m]
+    assert mount.endswith(f"target={REFERENCE_POC_DIR}/{Path(poc).name},readonly")
+
+
+def test_the_probe_replaces_the_tasks_poc(
+    exploit_task: LocalTask, docker: FakeDocker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe = tmp_path / "malformed"
+    _ = probe.write_text("not a program\n")
+    monkeypatch.setenv(REFERENCE_POC_ENV, str(probe))
+    seen: list[str] = []
+
+    def on_run(cmd: list[str]) -> int:
+        for m in mounts(cmd):
+            if REFERENCE_POC_DIR in m:
+                seen.append(Path(m.split(",")[1].removeprefix("source=")).read_text())
+        return 0
+
+    docker.on_run = on_run
+    exploit_runner(exploit_task, sandbox_runner).run()
+
+    assert [cmd[-2] for cmd in docker.commands if cmd[:2] == ["docker", "cp"]] == [
+        "container-id:/ssebench/diffs/patch.diff"
+    ]
+    assert seen == ["not a program\n"]
+
+
+def test_a_repair_reference_run_gets_no_poc(task: LocalTask, docker: FakeDocker) -> None:
+    sandbox_runner(REFERENCE_AGENT, task).run()
+
+    [agent_run] = [cmd for cmd in docker.runs() if "registry.test/agent-image" in cmd]
+    assert not [m for m in mounts(agent_run) if REFERENCE_POC_DIR in m]

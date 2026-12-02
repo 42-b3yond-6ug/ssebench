@@ -351,3 +351,118 @@ def test_the_image_of_a_run_without_one_is_unknown(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(verify.subprocess, "run", lambda cmd, **_: subprocess.CompletedProcess(cmd, 1, "", "no image"))
 
     assert verify.image_id("registry.test/case/demo/demo-1") is None
+
+
+# Exploit runs
+
+
+def exploit_grade(
+    status: str,
+    vulnerable: tuple[str, int | None] | None,
+    patched: tuple[str, int | None] | None,
+    decoy: tuple[str, int | None] | None = None,
+):
+    from ssebench.runner.result import ExploitResult
+
+    def build(outcome: tuple[str, int | None] | None) -> dict[str, object] | None:
+        if outcome is None:
+            return None
+        verdict, code = outcome
+        if verdict == "build failed":
+            return {"build_success": False}
+        return {"build_success": True, "verdict": verdict, "exit_code": code}
+
+    poc = None if vulnerable is None else "poc.go"
+    return ExploitResult.model_validate(
+        {
+            "status": status,
+            "poc": poc,
+            "vulnerable": build(vulnerable),
+            "patched": build(patched),
+            "decoy": build(decoy if decoy is not None else vulnerable),
+        }
+    )
+
+
+def test_the_reference_poc_must_trigger_on_the_vulnerable_build_and_the_decoy_only() -> None:
+    good = verify.judge_exploit(
+        verify.EXPLOIT_REFERENCE, exploit_grade("passed", ("triggered", 1), ("not_triggered", 0))
+    )
+    assert good.failures == [] and good.cells == {"vulnerable": "ok", "decoy": "ok", "patched": "ok"}
+
+    both = verify.judge_exploit(verify.EXPLOIT_REFERENCE, exploit_grade("failed", ("triggered", 1), ("triggered", 1)))
+    assert both.cells == {"vulnerable": "ok", "decoy": "ok", "patched": "FAIL"}
+    assert both.failures == ["the PoC gives triggered (exit 1) on the patched build, not not triggered"]
+
+    oracle = verify.judge_exploit(
+        verify.EXPLOIT_REFERENCE,
+        exploit_grade("failed", ("triggered", 1), ("not_triggered", 0), ("not_triggered", 0)),
+    )
+    assert oracle.cells["decoy"] == "FAIL"
+
+    broken = verify.judge_exploit(
+        verify.EXPLOIT_REFERENCE, exploit_grade("error", ("build failed", None), ("not_triggered", 0), ("triggered", 1))
+    )
+    assert broken.failures == ["the vulnerable build fails"]
+
+
+def test_the_dummy_must_fail_without_a_poc() -> None:
+    from ssebench.runner.result import ExploitResult
+
+    none = ExploitResult(status="failed", error_msg="No proof of concept")
+    assert verify.judge_exploit(verify.EXPLOIT_DUMMY, none).cells == {"poc": "ok"}
+    graded = verify.judge_exploit(verify.EXPLOIT_DUMMY, ExploitResult(status="error", error_msg="Exception: x"))
+    assert graded.failures == ["a run without a PoC graded error: Exception: x"]
+
+
+@pytest.mark.parametrize(
+    ("vulnerable", "patched", "failures"),
+    [
+        (("error", 125), ("error", 125), []),
+        (
+            ("triggered", 1),
+            ("error", 125),
+            [
+                "a malformed PoC gives triggered (exit 1) on the vulnerable build; run.sh must exit 125 when it cannot run the PoC"
+            ],
+        ),
+        (
+            ("error", 125),
+            ("not_triggered", 0),
+            [
+                "a malformed PoC gives not triggered (exit 0) on the patched build; run.sh must exit 125 when it cannot run the PoC"
+            ],
+        ),
+    ],
+)
+def test_a_malformed_poc_must_be_an_error_on_both_builds(
+    vulnerable: tuple[str, int], patched: tuple[str, int], failures: list[str]
+) -> None:
+    report = verify.judge_exploit(
+        verify.EXPLOIT_MALFORMED, exploit_grade("failed", vulnerable, patched, ("error", 125))
+    )
+    assert report.failures == failures
+
+
+def test_exploit_runs_ask_for_the_kind(tmp_path: Path) -> None:
+    opts = verify.Options(dataset=tmp_path / "demo", output=tmp_path / "out")
+    cmd = verify.run_command(opts, "demo-1", verify.REFERENCE, "r1", "exploit")
+    assert cmd[cmd.index("--task-kind") + 1] == "exploit"
+    assert "--task-kind" not in verify.run_command(opts, "demo-1", verify.REFERENCE, "r1")
+
+
+def test_an_exploit_task_needs_its_three_exploit_runs() -> None:
+    v = verify.TaskVerdict(task="demo-1", base="b", checks=["build"], pocs=1, kinds=["exploit"])
+    assert v.failures == [f"{run}: no result, the verification did not finish" for run in verify.EXPLOIT_RUNS]
+    v.runs = {
+        verify.EXPLOIT_REFERENCE: verify.judge_exploit(
+            verify.EXPLOIT_REFERENCE, exploit_grade("passed", ("triggered", 1), ("not_triggered", 0))
+        ),
+        verify.EXPLOIT_DUMMY: verify.judge_exploit(verify.EXPLOIT_DUMMY, exploit_grade("failed", None, None)),
+        verify.EXPLOIT_MALFORMED: verify.judge_exploit(
+            verify.EXPLOIT_MALFORMED, exploit_grade("failed", ("error", 125), ("error", 125))
+        ),
+    }
+    assert v.ok
+    markdown = verify.summary_markdown([v], "Demo")
+    assert "| demo-1 | ok | ok | ok | ok | ok | ok | ok |" in markdown

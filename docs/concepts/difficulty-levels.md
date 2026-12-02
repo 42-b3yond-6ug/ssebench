@@ -122,10 +122,9 @@ See the [integrity model](/concepts/integrity) for the two kinds of socket.
 
 ::: info Status: planned in 1.2
 Everything above describes `repair` runs, which 1.2 keeps as they are. The
-daemon already refuses `run_poc` and `intent_test` in `exploit` and `detect`
-runs, the MCP server offers `test_patch` in `repair` runs only, and
-`check_finding` in `detect` runs at every level; `run_exploit` and
-`test_exploit` are still planned.
+daemon refuses `run_poc` and `intent_test` in `exploit` and `detect` runs, the
+MCP server offers `test_patch` in `repair` runs, `test_exploit` in `exploit`
+runs and `check_finding` in `detect` runs, as the table below says.
 :::
 
 The difficulty level means the same in every kind: how much the agent can

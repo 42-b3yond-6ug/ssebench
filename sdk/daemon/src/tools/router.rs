@@ -37,6 +37,15 @@ impl ToolRouter {
         self.bencher.start_grading()
     }
 
+    /// Close the agent's directories to the task runner; see [`Bencher::seal`].
+    pub fn seal(
+        &self,
+        dirs: &[&std::path::Path],
+        agent: &crate::isolation::Account,
+    ) -> anyhow::Result<()> {
+        self.bencher.seal(dirs, agent)
+    }
+
     /// Route a request to the appropriate tool and return the encoded result.
     pub fn route(&mut self, name: &str, action: &str, arg: &Value) -> ToolResponse {
         println!("Tool call name={} action={} arg={:?}", name, action, arg);

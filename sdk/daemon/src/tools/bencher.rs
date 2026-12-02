@@ -9,6 +9,13 @@ use crate::bench::BenchCore;
 use crate::isolation::{TaskRunner, Workspace, remove_tree};
 use crate::util::{create_timestamped_log, ssebench_repo_path};
 
+mod exploit;
+
+pub use exploit::{
+    ExploitBuild, ExploitRun, ExploitVerdict, ExploitWorkspace, MAX_POC_BYTES, WorkspaceEntry,
+    exploit_workspace,
+};
+
 use super::Tool;
 use super::response::{ScriptResult, ToolResult};
 use super::{ToolRequest, ToolResponse, parse_and_run};
@@ -25,6 +32,9 @@ pub struct Bencher {
     bench: Arc<BenchCore>,
     runner: TaskRunner,
     latest_build: Option<Workspace>,
+    /// The project as the image built it, `$SSE_REPO_PATH`: what grading
+    /// builds, and every build of an agent's proof of concept.
+    pristine: PathBuf,
 }
 
 impl std::fmt::Debug for Bencher {
@@ -107,6 +117,12 @@ impl Tool for Bencher {
                     .map_err(|e| anyhow!("{}", e))
             }),
 
+            "run_exploit" => parse_and_run::<exploit::ExploitArgument, _>(&request, |arg| {
+                self.run_exploit_action(arg)
+                    .map(ToolResult::Exploit)
+                    .map_err(|e| anyhow!("{}", e))
+            }),
+
             _ => bail!("invalid action: {}", request.action),
         }
     }
@@ -118,7 +134,14 @@ impl Bencher {
             bench,
             runner,
             latest_build: None,
+            pristine: ssebench_repo_path(),
         }
+    }
+
+    /// The same bencher with the project as the image built it at `path`.
+    pub fn with_pristine_source(mut self, path: impl Into<PathBuf>) -> Self {
+        self.pristine = path.into();
+        self
     }
 
     /// Start grading with a new runner session: nothing a check left behind
@@ -129,11 +152,16 @@ impl Bencher {
         self.runner.new_session()
     }
 
+    /// See [`TaskRunner::seal`].
+    pub fn seal(&self, dirs: &[&Path], agent: &crate::isolation::Account) -> Result<()> {
+        self.runner.seal(dirs, agent)
+    }
+
     /// Return the source folder to use: `$SSE_REPO_PATH` when grading, otherwise
     /// the project's configured source folder.
     fn effective_source(&self, grading: bool) -> PathBuf {
         if grading {
-            ssebench_repo_path()
+            self.pristine.clone()
         } else {
             self.bench.source_folder().to_path_buf()
         }

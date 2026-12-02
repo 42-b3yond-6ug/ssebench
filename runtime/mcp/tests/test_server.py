@@ -4,7 +4,7 @@ import asyncio
 import importlib.util
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 import sse
@@ -21,14 +21,19 @@ def load(monkeypatch: pytest.MonkeyPatch, name: str) -> ModuleType:
     return module
 
 
-def server_tools(monkeypatch: pytest.MonkeyPatch, kind: str) -> list[str]:
+EXPLOIT = SimpleNamespace(poc="poc.go", interface="Runs it.", timeout=60)
+
+
+def server_tools(monkeypatch: pytest.MonkeyPatch, kind: str, exploit: object = EXPLOIT) -> list[str]:
     # sse.project asks the daemon for the task when it is imported; the evaluator module imports it.
     stub = ModuleType("sse.project")
+    stub.metadata = SimpleNamespace(exploit=exploit)  # pyright: ignore[reportAttributeAccessIssue]
     monkeypatch.setitem(sys.modules, "sse.project", stub)
     monkeypatch.setattr(sse, "project", stub, raising=False)
     config = load(monkeypatch, "config")
     _ = load(monkeypatch, "patch_report")
     _ = load(monkeypatch, "evaluator")
+    _ = load(monkeypatch, "exploit_report")
     server = load(monkeypatch, "server")
     mcp_config = config.McpConfig(config.TestConfig.from_difficulty(config.DifficultyLevel(2)), kind)
     return [tool.name for tool in asyncio.run(server.build_mcp(mcp_config).list_tools())]
@@ -39,7 +44,11 @@ def test_a_repair_run_gets_test_patch(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_a_detect_run_gets_check_finding_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert server_tools(monkeypatch, "detect") == ["check_finding"]
+    assert server_tools(monkeypatch, "detect", exploit=None) == ["check_finding"]
+
+
+def test_a_detect_run_of_a_task_with_exploit_also_gets_test_exploit(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert server_tools(monkeypatch, "detect") == ["check_finding", "test_exploit"]
 
 
 def test_check_finding_validates_the_archive(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -63,3 +72,16 @@ def test_check_finding_validates_the_archive(monkeypatch: pytest.MonkeyPatch, tm
 @pytest.mark.parametrize("kind", ["exploit", "detect"])
 def test_other_kinds_do_not_get_test_patch(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
     assert "test_patch" not in server_tools(monkeypatch, kind)
+
+
+def test_an_exploit_run_gets_test_exploit(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert server_tools(monkeypatch, "exploit") == ["test_exploit"]
+
+
+def test_a_detect_run_gets_test_exploit_when_the_task_declares_exploit(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert "test_exploit" in server_tools(monkeypatch, "detect")
+    assert "test_exploit" not in server_tools(monkeypatch, "detect", exploit=None)
+
+
+def test_a_repair_run_never_gets_test_exploit(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert "test_exploit" not in server_tools(monkeypatch, "repair")

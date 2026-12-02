@@ -7,8 +7,9 @@ use anyhow::{Result, anyhow, bail};
 use serde::Serialize;
 
 pub use metadata::{
-    HintLevel, Hints, InterfaceItem, Metadata, PublicMetadata, PublicTaskDescription, Scripts,
-    TaskKind, check_plain_strings, load_hints, load_interface, load_metadata,
+    HintLevel, Hints, InterfaceItem, Metadata, PublicExploit, PublicMetadata,
+    PublicTaskDescription, Scripts, TaskKind, check_plain_strings, load_hints, load_interface,
+    load_metadata,
 };
 
 /// Describes which operations are available for the current benchmark case.
@@ -210,6 +211,11 @@ impl BenchCore {
         Ok(())
     }
 
+    /// The report files, which `GET /project` shows the agent.
+    pub fn report_files(&self) -> &[PathBuf] {
+        self.crash_report_files.as_deref().unwrap_or_default()
+    }
+
     /// The configured PoC that `poc` names, as an absolute path or relative
     /// to the task directory. Anything else is refused, so a caller cannot
     /// make the run script read some other file.
@@ -221,6 +227,22 @@ impl BenchCore {
             .iter()
             .find(|p| **p == wanted)
             .map(PathBuf::as_path)
+    }
+
+    /// The exploit settings with absolute paths, when the task declares
+    /// `exploit`.
+    pub fn exploit(&self) -> Option<ExploitTarget> {
+        let config = self.metadata.exploit.as_ref()?;
+        let poc = match &config.poc {
+            Some(poc) => self.root.join(poc),
+            None => self.metadata.files.poc.first()?.clone(),
+        };
+        Some(ExploitTarget {
+            poc,
+            workspace: config.workspace.as_ref().map(|w| self.root.join(w)),
+            interface: self.root.join(&config.interface),
+            timeout: std::time::Duration::from_secs(config.timeout),
+        })
     }
 
     /// Get reference to metadata
@@ -287,6 +309,15 @@ impl BenchCore {
             }
         });
 
+        let exploit = self
+            .exploit()
+            .filter(|_| view.kind.uses_exploit())
+            .map(|target| PublicExploit {
+                poc: target.poc_name(),
+                interface: read_lossy(&target.interface),
+                timeout: target.timeout.as_secs(),
+            });
+
         PublicMetadata {
             id: if full {
                 self.metadata.id.clone()
@@ -312,6 +343,7 @@ impl BenchCore {
             } else {
                 None
             },
+            exploit,
         }
     }
 
@@ -325,6 +357,30 @@ impl BenchCore {
             has_function_test: has_test_script,
             has_intent_test: has_test_script && self.intent_test_file.is_some(),
         }
+    }
+}
+
+/// Where the agent's proof of concept goes and how it is run, from the
+/// task's `exploit` section.
+#[derive(Debug, Clone)]
+pub struct ExploitTarget {
+    /// The reference PoC that the agent's file stands in for.
+    pub poc: PathBuf,
+    /// The directory of support files that the PoC runs in, if any.
+    pub workspace: Option<PathBuf>,
+    /// The Markdown that tells the agent how its file is run.
+    pub interface: PathBuf,
+    /// How long one run of the run script may take.
+    pub timeout: std::time::Duration,
+}
+
+impl ExploitTarget {
+    /// The deliverable's file name: the reference PoC's.
+    pub fn poc_name(&self) -> String {
+        self.poc
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
     }
 }
 

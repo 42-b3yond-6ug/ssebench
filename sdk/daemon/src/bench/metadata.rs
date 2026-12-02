@@ -51,12 +51,20 @@ impl TaskKind {
     /// Whether an agent-facing caller may invoke this `bencher` action in a
     /// run of this kind, at any difficulty level. The reference PoCs and the
     /// hidden tests would tell an `exploit` or `detect` run where the bug is:
-    /// it could edit its tree until they stop failing.
+    /// it could edit its tree until they stop failing. Only those two kinds
+    /// have a proof of concept of the agent's own to run.
     pub fn allows_bencher_action(self, action: &str) -> bool {
         match self {
-            TaskKind::Repair => true,
+            TaskKind::Repair => action != "run_exploit",
             TaskKind::Exploit | TaskKind::Detect => !matches!(action, "run_poc" | "intent_test"),
         }
+    }
+
+    /// Whether a run of this kind uses the agent's proof of concept, given
+    /// that the task declares `exploit`: an `exploit` run delivers one, and a
+    /// `detect` run may write one to confirm its finding.
+    pub fn uses_exploit(self) -> bool {
+        matches!(self, TaskKind::Exploit | TaskKind::Detect)
     }
 }
 
@@ -518,6 +526,20 @@ pub struct PublicMetadata {
     pub hints: Option<String>,
     /// `repair.interface`, in `repair` runs of a task that has one.
     pub interface: Option<Vec<InterfaceItem>>,
+    /// How the agent's proof of concept is run, in a run that can use one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exploit: Option<PublicExploit>,
+}
+
+/// What an agent needs to know about the proof of concept it delivers.
+#[derive(Clone, Debug, Serialize)]
+pub struct PublicExploit {
+    /// The file name of the deliverable, `$SSE_ARCHIVE/exploit/<poc>`.
+    pub poc: String,
+    /// The text of `exploit.interface`: how `run.sh` runs the file.
+    pub interface: String,
+    /// Seconds one run of `run.sh` may take.
+    pub timeout: u64,
 }
 
 pub fn load_metadata(yaml_content: &str) -> Result<Metadata, serde_yaml::Error> {

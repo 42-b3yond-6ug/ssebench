@@ -241,9 +241,10 @@ for this check to work.
 Everything above describes `repair` runs. The envelope below, `config.task_kind`
 and the rules for reading 1.1 results are in place, and the tools read
 `exploit_result` and `detect_result`, and `config.hint_level` is recorded. The
-`detect` grader and what it writes (`detect_result`, `finding.json`,
+`exploit` grader and what it writes (`exploit_result`, `exploit/<name>`) and
+the `detect` grader and what it writes (`detect_result`, `finding.json`,
 `judge.json`, `judge.jsonl`, `config.judge_model` and `judge_spend`) are in
-place; the `exploit` grader and `exploit/<name>` are still planned.
+place.
 :::
 
 `result.json` and the summary hold exactly one grade object, named after the
@@ -262,6 +263,7 @@ kind: `patch_result` for `repair`, as in 1.1, `exploit_result` or
     "poc": "poc.go",
     "vulnerable": {"build_success": true, "verdict": "triggered", "exit_code": 1},
     "patched": {"build_success": true, "verdict": "not_triggered", "exit_code": 0},
+    "decoy": {"build_success": true, "verdict": "triggered", "exit_code": 1},
     "error_msg": null,
     "error_log": null
   }
@@ -271,11 +273,11 @@ kind: `patch_result` for `repair`, as in 1.1, `exploit_result` or
 | Field | Type | Meaning |
 |---|---|---|
 | `poc` | string or null | The file name that was graded; `null` when the agent left no usable file. |
-| `vulnerable`, `patched` | object or null | One per build; `null` when it did not run. |
+| `vulnerable`, `patched`, `decoy` | object or null | One per build; `null` when it did not run. The decoy is the vulnerable project with a random comment in each source file; see [Grading an exploit](/concepts/grading#grading-an-exploit). |
 | `….build_success` | bool | The pristine build succeeded. |
 | `….verdict` | string | `triggered`, `not_triggered`, `error` or `timeout`, by [the exit-code contract](/concepts/task-kinds#the-exit-code-contract). |
 | `….exit_code` | int or null | The exit status of `run.sh`; `null` after a timeout. |
-| `error_msg` | string or null | `No proof of concept`, `Not triggered on the vulnerable build`, `Triggered on the patched build`, `PoC error on the <build> build (exit <n>)`, `Timeout on the <build> build`, or, with `status` `error`, `Build failed: <build>` and the reasons every kind shares. |
+| `error_msg` | string or null | `No proof of concept`, `Not triggered on the vulnerable build`, `Not triggered on the decoy build`, `Triggered on the patched build`, `PoC error on the <build> build (exit <n>)`, `Timeout on the <build> build`, or, with `status` `error`, `Build failed: <build>` and the reasons every kind shares. |
 
 ### `detect_result`
 
@@ -327,7 +329,7 @@ and the web UI shows it from there; see
 
 ```text
 Result: build passed, PoC 1/1 passed, functional tests passed, intent tests passed
-Result: vulnerable build triggered, patched build not triggered
+Result: vulnerable build triggered, patched build not triggered, decoy build triggered
 Result: finding valid, score 77.5 (close): location 3, root cause 3, trigger 4
 ```
 

@@ -2,7 +2,8 @@
 
 The `reference` agent applies the task's reference patch, the known upstream
 fix, to the project source and exits. The evaluator then grades that fix like
-any agent's patch. A reference run makes no model calls and needs no provider
+any agent's patch. In an `exploit` run it submits the task's own proof of
+concept instead. A reference run makes no model calls and needs no provider
 key:
 
 ```sh
@@ -25,6 +26,21 @@ files the patch adds are part of the graded diff. Everything else follows the
 integrity rules of every run: the agent runs as `model`, `/ssebench` is out of
 its reach, and the daemon withholds `GET /reference/patch` until the agent
 phase ends.
+
+## Exploit runs
+
+```sh
+uv run ssebench run --local tests/datasets/exploit-example --task gjson-196-exploit \
+  --agent reference --task-kind exploit
+```
+
+`ssebench run` also copies the PoC that `exploit.poc` names out of the case
+image and mounts it read-only at `/reference/poc/<name>`, for this agent only.
+The agent copies it to `$SSE_ARCHIVE/exploit/<name>`, the deliverable, and
+leaves the source tree alone. On a sound task the PoC triggers on the
+vulnerable build and not on the patched one. `ssebench dataset verify` sets
+`SSEBENCH_REFERENCE_POC` to a malformed file for one more run, to check that
+the task's `run.sh` reports it as an error.
 
 ## In a detect run
 
