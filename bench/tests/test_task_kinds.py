@@ -100,7 +100,7 @@ def test_an_exploit_task_defaults_to_the_first_poc(task_config: TaskConfig) -> N
                 "files": {"patch": "diffs/patch.diff", "poc": ["pocs/../poc.go"]},
                 "exploit": {"interface": "i.md", "workspace": "pocs"},
             },
-            "pocs/../poc.go is not inside exploit.workspace pocs",
+            "exploit.poc: pocs/../poc.go must not have empty, . or .. segments",
         ),
         ({"kinds": ["exploit"], "exploit": {"interface": "i.md", "timeout": 0}}, "greater than 0"),
         ({"kinds": ["detect"]}, "detect needs detect.reference"),

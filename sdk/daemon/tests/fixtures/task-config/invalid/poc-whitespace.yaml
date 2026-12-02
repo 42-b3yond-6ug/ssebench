@@ -1,4 +1,5 @@
-# pocs/./poc.go is files.poc's pocs/poc.go once . is resolved
+# surrounding whitespace in exploit.poc
+# error: has leading or trailing whitespace
 id: demo-1
 project: demo
 repository: https://example.org/demo
@@ -19,5 +20,4 @@ kinds:
 - exploit
 exploit:
   interface: reports/poc_interface.md
-  poc: pocs/./poc.go
-  workspace: pocs
+  poc: ' pocs/poc.go '

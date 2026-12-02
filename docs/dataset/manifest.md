@@ -234,10 +234,12 @@ notes: >-
 | `notes` | | Free text for maintainers and reviewers. Never shown to the agent. |
 
 Every path is relative to `/ssebench`, like the other keys, and must be a file
-or directory the Dockerfile copies. Paths are compared after `.` and `..` are
-resolved, so `pocs/./poc.go` is `pocs/poc.go`, and none may leave `/ssebench`;
-the CLI and the daemon apply the same rule. `ssebench dataset validate` also
-checks:
+or directory the Dockerfile copies. The keys in this section, and the
+`files.poc` entry that an `exploit` run stands in for, are used exactly as
+written, so they must be relative, without surrounding whitespace, and without
+empty, `.` or `..` segments: `pocs/poc.go`, not `pocs/./poc.go`. No `files.poc`
+entry may have surrounding whitespace. The CLI and the daemon apply the same
+rule. `ssebench dataset validate` also checks:
 
 - that every kind in `kinds` has what [it needs](/concepts/task-kinds#declaring-kinds-in-a-task),
   and that a `repair`, `exploit` or `detect` section is there only for a kind
