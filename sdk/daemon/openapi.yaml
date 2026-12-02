@@ -69,7 +69,10 @@ paths:
       description: >-
         The task config, with the contents of the report files and of the build
         and test scripts instead of their paths. The reference patch and the
-        hidden tests are left out.
+        hidden tests are left out. On the agent-facing listeners the run's hint
+        level (`SSE_HINT_LEVEL`) decides the rest: below level 5, `id` is an
+        opaque per-run ID, `task_description` is null and `poc` is empty. The
+        admin socket always gets the real ID, the report and the PoC paths.
       operationId: project
       x-access: any
       responses:
@@ -569,11 +572,26 @@ components:
           description: The daemon's version, which is the SSEBench version.
     Metadata:
       type: object
-      required: [id, project, language, source, task_description, poc, build_script, test_script, kind]
+      required:
+        - id
+        - project
+        - language
+        - source
+        - task_description
+        - poc
+        - build_script
+        - test_script
+        - kind
+        - hint_level
+        - hints
+        - interface
       properties:
         id:
           type: string
-          description: Task ID.
+          description: >-
+            Task ID; below hint level 5, on the agent-facing listeners, an
+            opaque ID, `task-` and 12 hex digits, that the daemon makes for the
+            run.
         project:
           type: string
           description: Name of the upstream project.
@@ -584,12 +602,18 @@ components:
           type: string
           description: Absolute path of the source tree that the agent edits.
         task_description:
-          $ref: "#/components/schemas/TaskDescription"
+          oneOf:
+            - $ref: "#/components/schemas/TaskDescription"
+            - type: "null"
+          description: The task's report; null below hint level 5 on the agent-facing listeners.
         poc:
           type: array
           items:
             type: string
-          description: Absolute paths of the proof-of-concept inputs, to pass to `run_poc`.
+          description: >-
+            Absolute paths of the proof-of-concept inputs, to pass to `run_poc`;
+            empty below hint level 5 on the agent-facing listeners, where
+            `run_poc` takes an index instead.
         build_script:
           type: [string, "null"]
           description: Contents of the build script.
@@ -603,6 +627,41 @@ components:
             The run's task kind, from `SSE_TASK_KIND`: what the agent must
             deliver. A daemon from before task kinds leaves it out, which means
             `repair`.
+        hint_level:
+          type: integer
+          minimum: 0
+          maximum: 5
+          description: >-
+            The run's hint level, from `SSE_HINT_LEVEL`. A daemon from before
+            hint levels leaves it out, which means 5.
+        hints:
+          type: [string, "null"]
+          description: >-
+            The hint text of levels 1 to the run's level, joined by blank lines;
+            null at level 0 and for a task without a hints file.
+        interface:
+          type: [array, "null"]
+          items:
+            $ref: "#/components/schemas/InterfaceItem"
+          description: >-
+            `repair.interface`: API the hidden tests use that the vulnerable
+            tree lacks. Null outside `repair` runs and for a task without one.
+    InterfaceItem:
+      type: object
+      required: [package, name, signature, meaning]
+      properties:
+        package:
+          type: string
+          description: The package or file that declares it.
+        name:
+          type: string
+          description: The identifier, such as `Decoder.MaxSize`.
+        signature:
+          type: string
+          description: Its declaration, one line without a body.
+        meaning:
+          type: string
+          description: What it is for, in one line.
     TaskDescription:
       type: object
       required: [issue, crash_report, bug_description]
@@ -649,12 +708,19 @@ components:
             the source tree that the agent edits.
     PocArgument:
       type: object
-      description: The argument of `run_poc`. It runs in the output of the last `build`.
-      required: [poc]
+      description: >-
+        The argument of `run_poc`: exactly one of `poc` and `index`. It runs in
+        the output of the last `build`.
       properties:
         poc:
           type: string
           description: Path of the proof of concept, one of `poc` in the metadata.
+        index:
+          type: integer
+          minimum: 0
+          description: >-
+            Position of the proof of concept in the task config's `files.poc`,
+            from 0 to `poc_count` - 1 of `GET /capabilities`.
     BashArgument:
       type: object
       description: The argument of `bash`.

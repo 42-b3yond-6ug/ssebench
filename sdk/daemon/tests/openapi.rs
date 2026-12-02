@@ -12,7 +12,7 @@ use actix_web::{App, web};
 use serde_json::Value as Json;
 use serde_yaml::Value as Yaml;
 use ssebench::api::{Access, AppState, Difficulty, ROUTES, configure_routes};
-use ssebench::bench::{BenchCore, TaskKind};
+use ssebench::bench::{BenchCore, HintLevel, TaskKind};
 use tempfile::TempDir;
 
 const SPEC: &str = include_str!("../openapi.yaml");
@@ -173,6 +173,15 @@ fn listeners(state: &AppState) -> (Listener, Listener) {
 }
 
 fn resolve<'a>(spec: &'a Yaml, schema: &'a Yaml) -> &'a Yaml {
+    // A nullable object is `oneOf` its schema and null; its fields are the schema's.
+    if let Some(alternatives) = schema.get("oneOf").and_then(Yaml::as_sequence) {
+        if let Some(object) = alternatives
+            .iter()
+            .find(|a| a.get("type") != Some(&Yaml::from("null")))
+        {
+            return resolve(spec, object);
+        }
+    }
     match schema.get("$ref").and_then(Yaml::as_str) {
         Some(reference) => {
             let name = reference
@@ -541,4 +550,91 @@ async fn the_reference_finding_is_served_on_the_admin_socket_only() {
     let (_, admin) = listeners(&app_state(&core, Difficulty::FullAssistance));
     let (status, _) = admin.call("get", "/admin/reference/finding").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// A task with a hints file, a report and a PoC.
+fn hinted_bench() -> (TempDir, BenchCore) {
+    let dir = TempDir::new().unwrap();
+    let source = dir.path().join("src");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join(".git"), "not a gitdir\n").unwrap();
+    fs::write(dir.path().join("report.txt"), "the report\n").unwrap();
+    fs::write(dir.path().join("poc.bin"), "poc\n").unwrap();
+    fs::write(
+        dir.path().join("hints.yaml"),
+        "class: c\nfile: f\nfunction: fn\nissue: i\n",
+    )
+    .unwrap();
+    let config = format!(
+        "id: hinted-task-196\nproject: contract\nlanguage: c\nsource: {}\n\
+         task_description:\n  crash_report: [report.txt]\nscripts: {{}}\n\
+         files:\n  poc: [poc.bin]\nhints: hints.yaml\n",
+        source.display()
+    );
+    fs::write(dir.path().join("config.yaml"), config).unwrap();
+    let core = BenchCore::new(dir.path()).unwrap();
+    (dir, core)
+}
+
+#[actix_web::test]
+async fn the_project_follows_the_hint_level_on_the_agent_facing_listeners() {
+    let spec = spec();
+    let op = operations(&spec)
+        .into_iter()
+        .find(|op| op.method == "get" && op.path == "/project")
+        .unwrap();
+    let (_dir, core) = hinted_bench();
+    for level in 0..=5u8 {
+        let hint_level = HintLevel::parse(Some(&level.to_string())).unwrap();
+        let state = app_state(&core, Difficulty::NoFutureTest)
+            .with_hint_level(hint_level)
+            .unwrap();
+        let (agent, admin) = listeners(&state);
+        let (status, body) = agent.call("get", "/project").await;
+        assert_eq!(status, StatusCode::OK);
+        let mut problems = Vec::new();
+        check_shape(
+            &spec,
+            response_schema(&op, status).unwrap(),
+            &body,
+            "project",
+            &mut problems,
+        );
+        assert!(problems.is_empty(), "level {level}: {problems:?}");
+        assert_eq!(body["hint_level"], level);
+        let shown = body.to_string();
+        if level < 5 {
+            assert!(body["task_description"].is_null(), "level {level}");
+            assert_eq!(body["poc"], serde_json::json!([]), "level {level}");
+            assert!(!shown.contains("hinted-task-196"), "level {level}: {shown}");
+            assert!(!shown.contains("the report"), "level {level}: {shown}");
+            assert!(body["id"].as_str().unwrap().starts_with("task-"));
+        } else {
+            assert_eq!(body["id"], "hinted-task-196");
+        }
+        let levels = ["c", "f", "fn", "i"];
+        let expected = (level > 0).then(|| levels[..usize::from(level.min(4))].join("\n\n"));
+        assert_eq!(
+            body["hints"].as_str().map(String::from),
+            expected,
+            "level {level}"
+        );
+
+        // The opaque ID stays the same for the run; the grader still gets the real one.
+        assert_eq!(agent.call("get", "/project").await.1["id"], body["id"]);
+        let (_, full) = admin.call("get", "/project").await;
+        assert_eq!(full["id"], "hinted-task-196");
+        assert_eq!(full["poc"].as_array().unwrap().len(), 1);
+        assert!(full["task_description"]["crash_report"].is_array());
+    }
+}
+
+#[test]
+fn a_task_without_hints_refuses_levels_1_to_4() {
+    let (_dir, core) = bench();
+    for level in 0..=5u8 {
+        let hint_level = HintLevel::parse(Some(&level.to_string())).unwrap();
+        let state = app_state(&core, Difficulty::NoFutureTest).with_hint_level(hint_level);
+        assert_eq!(state.is_ok(), level == 0 || level == 5, "level {level}");
+    }
 }

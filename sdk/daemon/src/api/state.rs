@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::bench::{BenchCore, TaskKind};
+use crate::bench::{BenchCore, HintLevel, ProjectView, TaskKind};
 use crate::isolation::TaskRunner;
 use crate::tools::ToolRouter;
 
@@ -90,6 +90,12 @@ pub struct AppState {
     /// The run's task kind: what `GET /project` reports, and a second gate on
     /// agent-facing `bencher` calls.
     pub kind: TaskKind,
+    /// The run's hint level: how much of the vulnerability `GET /project`
+    /// tells an agent-facing caller.
+    pub hint_level: HintLevel,
+    /// What agent-facing callers get as the task ID below hint level 5,
+    /// made once per daemon so it stays the same for the whole run.
+    pub opaque_id: Arc<str>,
     /// `false` while the agent is working, flipped to `true` (once) by the
     /// entrypoint over the admin socket after the agent exits. The reference
     /// patch is withheld from agent-facing listeners until then.
@@ -118,6 +124,8 @@ impl AppState {
             tool_router: Arc::new(Mutex::new(router)),
             difficulty,
             kind: TaskKind::Repair,
+            hint_level: HintLevel::REPORT,
+            opaque_id: opaque_task_id().into(),
             agent_phase_ended: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -126,6 +134,24 @@ impl AppState {
     pub fn with_task_kind(mut self, kind: TaskKind) -> Self {
         self.kind = kind;
         self
+    }
+
+    /// The same state for a run at hint level `level`, which the task must
+    /// support.
+    pub fn with_hint_level(mut self, level: HintLevel) -> anyhow::Result<Self> {
+        self.project.check_hint_level(level)?;
+        self.hint_level = level;
+        Ok(self)
+    }
+
+    /// What `GET /project` shows a caller with or without privileged access.
+    pub fn project_view(&self, privileged: bool) -> ProjectView<'_> {
+        ProjectView {
+            kind: self.kind,
+            hint_level: self.hint_level,
+            opaque_id: &self.opaque_id,
+            privileged,
+        }
     }
 
     /// Report whether the agent phase has ended.
@@ -146,9 +172,24 @@ impl Clone for AppState {
             tool_router: Arc::clone(&self.tool_router),
             difficulty: self.difficulty,
             kind: self.kind,
+            hint_level: self.hint_level,
+            opaque_id: Arc::clone(&self.opaque_id),
             agent_phase_ended: Arc::clone(&self.agent_phase_ended),
         }
     }
+}
+
+/// `task-` and 12 random hex digits, unrelated to the task and the run, so
+/// below hint level 5 an agent cannot look the task's ID up or recall it.
+fn opaque_task_id() -> String {
+    use std::io::Read;
+
+    let mut bytes = [0u8; 6];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut bytes))
+        .expect("cannot read /dev/urandom");
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    format!("task-{hex}")
 }
 
 #[cfg(test)]
@@ -236,6 +277,48 @@ mod difficulty_tests {
         // gate; the tool router is responsible for rejecting invalid ones.
         for level in [Difficulty::NoBuild, Difficulty::FullAssistance] {
             assert!(level.allows_bencher_action("bash"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod hint_level_tests {
+    use super::opaque_task_id;
+    use crate::bench::HintLevel;
+
+    #[test]
+    fn unset_level_is_the_report() {
+        assert_eq!(HintLevel::parse(None).unwrap(), HintLevel::REPORT);
+    }
+
+    #[test]
+    fn levels_zero_to_five_parse() {
+        for level in 0..=5u8 {
+            let parsed = HintLevel::parse(Some(&format!(" {level} "))).unwrap();
+            assert_eq!(parsed.get(), level);
+        }
+    }
+
+    #[test]
+    fn invalid_levels_are_rejected() {
+        for value in ["", "6", "-1", "256", "five", "5.0", "L3"] {
+            let err = HintLevel::parse(Some(value)).unwrap_err();
+            assert!(err.to_string().contains("0 to 5"), "{value:?}: {err}");
+        }
+    }
+
+    #[test]
+    fn opaque_ids_are_random_and_well_formed() {
+        let (a, b) = (opaque_task_id(), opaque_task_id());
+        assert_ne!(a, b);
+        for id in [a, b] {
+            let hex = id.strip_prefix("task-").unwrap();
+            assert_eq!(hex.len(), 12, "{id}");
+            assert!(
+                hex.chars()
+                    .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+                "{id}"
+            );
         }
     }
 }
