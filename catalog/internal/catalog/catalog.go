@@ -20,6 +20,15 @@ type Manifest struct {
 	Version       string `json:"version"`
 	GeneratedFrom string `json:"generated_from,omitempty"`
 	Tasks         []Task `json:"tasks"`
+
+	// raw is the manifest as it was parsed, keys this version does not know
+	// included, so that /manifest.json serves it whole.
+	raw []byte
+}
+
+// Raw returns the manifest as it was parsed, or nil for one built in memory.
+func (m Manifest) Raw() []byte {
+	return m.raw
 }
 
 // Task is one manifest entry.
@@ -71,8 +80,8 @@ func (t Task) Resolve(registry, tag, digest string) Task {
 	return t
 }
 
-// Load reads a manifest file. Unknown fields are errors, so that a manifest
-// from a newer generator is not served with parts of it silently dropped.
+// Load reads a manifest file. Fields this version does not know, which a
+// newer generator adds, are ignored here and kept in Raw.
 func Load(path string) (Manifest, error) {
 	content, err := os.ReadFile(path)
 	if err != nil {
@@ -87,12 +96,11 @@ func Load(path string) (Manifest, error) {
 
 // Parse decodes a manifest and checks the fields the server relies on.
 func Parse(content []byte) (Manifest, error) {
-	dec := json.NewDecoder(bytes.NewReader(content))
-	dec.DisallowUnknownFields()
 	var m Manifest
-	if err := dec.Decode(&m); err != nil {
+	if err := json.Unmarshal(content, &m); err != nil {
 		return Manifest{}, err
 	}
+	m.raw = bytes.Clone(content)
 
 	var errs []error
 	if m.Dataset == "" || m.Version == "" {

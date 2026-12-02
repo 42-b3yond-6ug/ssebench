@@ -52,6 +52,7 @@ from ssebench.runner.result import (
     not_graded,
 )
 from ssebench.tasks import Task
+from ssebench.tasks.kinds import check_task_kind
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +139,18 @@ def record_results(
     content = evaluator_file.read_text().strip()
     if content:
         container_result = EvaluationResult.model_validate_json(content)
+        if container_result.kind != run_config.task_kind:
+            reason = (
+                f"The evaluator graded task kind {container_result.kind}, but the run asked for "
+                f"{run_config.task_kind}; the grade is not recorded"
+            )
+            logger.error(reason)
+            container_result = EvaluationResult.model_validate(
+                {
+                    RESULT_KEYS[run_config.task_kind]: not_graded(run_config.task_kind, reason),
+                    "runtime_result": container_result.runtime_result,
+                }
+            )
     else:
         logger.error("Evaluator produced no output; recording framework failure.")
         grade = not_graded(run_config.task_kind, "No result: evaluator did not produce output")
@@ -204,6 +217,8 @@ class BenchmarkRunner(ABC):
         self.run_id = run_id or new_run_id()
         self.backend = backend or get_backend(DEFAULT_BACKEND)
         self.prebuilt = prebuilt
+        # The runners are public API, so they refuse a kind themselves rather than trust the CLI to.
+        check_task_kind(task.get_task_metadata(), task_kind)
         self.task_kind: TaskKind = task_kind
         self.images: Images | None = None
 

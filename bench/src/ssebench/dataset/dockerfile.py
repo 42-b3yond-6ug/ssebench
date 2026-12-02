@@ -91,7 +91,7 @@ class Dockerfile:
                     candidate = source / posixpath.relpath(image_path, destination)
                     if candidate.is_dir() if directory else candidate.is_file():
                         return candidate
-            elif source.is_file():
+            elif source.is_file() and not directory:
                 target = posixpath.join(destination, source.name) if copy.destination.endswith("/") else destination
                 if image_path == target:
                     return source

@@ -25,7 +25,7 @@ type server struct {
 //	GET /tasks                 all tasks without files and metadata, sorted by id
 //	GET /tasks/{id}            one task
 //	GET /tasks/{id}/metadata   the task's config.yaml as JSON
-//	GET /manifest.json         the manifest as loaded, with image names relative to the registry and without a tag
+//	GET /manifest.json         the manifest as loaded, byte for byte, with image names relative to the registry and without a tag
 func New(m catalog.Manifest, registry string, lock *catalog.Lock) http.Handler {
 	s := &server{
 		manifest:  m,
@@ -87,6 +87,11 @@ func (s *server) metadata(w http.ResponseWriter, req *http.Request) {
 }
 
 func (s *server) raw(w http.ResponseWriter, _ *http.Request) {
+	if raw := s.manifest.Raw(); raw != nil {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(raw)
+		return
+	}
 	writeJSON(w, s.manifest)
 }
 

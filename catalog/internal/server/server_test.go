@@ -146,6 +146,19 @@ func TestManifest(t *testing.T) {
 	}
 }
 
+func TestManifestIsServedAsLoaded(t *testing.T) {
+	content := []byte(`{"dataset": "demo", "version": "demo-v1", "later": true, "tasks": [` +
+		`{"id": "zeta", "base": "b", "image": "case/demo/zeta", "hint_levels": [0, 5], "metadata": {"id": "zeta"}}]}`)
+	m, err := catalog.Parse(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := get(t, New(m, registry, nil), http.MethodGet, "/manifest.json")
+	if rec.Body.String() != string(content) {
+		t.Errorf("/manifest.json dropped what this version does not know:\n%s", rec.Body.String())
+	}
+}
+
 func TestErrors(t *testing.T) {
 	h := New(manifest, registry, nil)
 	for _, tc := range []struct {
