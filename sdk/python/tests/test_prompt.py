@@ -77,6 +77,15 @@ def test_names_the_project_and_its_language() -> None:
     assert "- Name: demo\n- Language: Rust\n- Source code: /src/demo" in prompt
 
 
+@pytest.mark.parametrize(
+    ("language", "name"), [("typescript", "TypeScript"), ("javascript", "JavaScript")]
+)
+def test_names_the_node_languages(language: str, name: str) -> None:
+    prompt = build_prompt(metadata(issue="Pollution.", language=language))
+    assert f"vulnerability in demo, a {name} project" in prompt
+    assert f"- Language: {name}\n" in prompt
+
+
 def test_unknown_language_is_shown_as_given() -> None:
     assert "- Language: zig" in build_prompt(metadata(issue="x", language="zig"))
 

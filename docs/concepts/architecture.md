@@ -41,6 +41,9 @@ The toolchain for the task's language, shared by every task in that language:
 - `generic-c`: compilers, LLVM and the usual C build tools;
 - `generic-go`: the Go toolchain;
 - `generic-rust`: the Rust toolchain;
+- `generic-node`: the C toolchain and `install-node`, with which a TypeScript
+  or JavaScript task installs the Node.js and package-manager versions its
+  project pins;
 
 plus git and common build utilities. The base images are defined in
 `images/base-images/`.

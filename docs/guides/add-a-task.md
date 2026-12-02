@@ -20,7 +20,8 @@ A task needs:
   fixed or disclosed upstream; report that privately, as
   [SECURITY.md](https://github.com/42-b3yond-6ug/ssebench/blob/main/SECURITY.md)
   describes;
-- a **language** that has a base image: C, Go or Rust (`images/base-images/`);
+- a **language** that has a base image: C, Go, Rust, or TypeScript and
+  JavaScript, which share one (`images/base-images/`);
 - a **reproducer** that triggers the bug on the vulnerable commit, from the
   report, or one you write;
 - **project tests** that pass on the vulnerable commit, without the network;
@@ -137,6 +138,65 @@ RUN chmod +x /ssebench/scripts/*.sh
 - **Make the scripts executable** with `chmod +x`. The daemon runs them
   directly.
 
+### Node tasks
+
+A TypeScript or JavaScript task sets `language: typescript` or `javascript`,
+and both build on `base-generic-node`. That base image has no Node.js: the
+Dockerfile installs the versions that the project pins at the vulnerable
+commit, from `engines`, `.nvmrc` or `.node-version`, and `packageManager` in
+`package.json`. The example is `defu-3942bfb` in `tests/datasets/node-example/`,
+a fixture that is not part of `pilot`:
+
+```dockerfile
+ARG SSEBENCH_REGISTRY=ghcr.io/42-b3yond-6ug/ssebench
+FROM ${SSEBENCH_REGISTRY}/base-generic-node:1.1.0
+
+# package.json pins packageManager pnpm@10.33.0; vitest 4 needs Node 20.19 or
+# newer, and Node 22 is the LTS line of the commit's time.
+RUN install-node 22.23.5 pnpm@10.33.0
+
+WORKDIR /src/defu
+
+RUN git clone https://github.com/unjs/defu.git /src/defu && \
+    cd /src/defu && \
+    git checkout d3ef16dabe861713192ba8679c5db8e0ac143f9b && \
+    git config --global user.name "tmp" && \
+    git config --global user.email "tmp@example.com" && \
+    rm -rf .git && git init && git add --all && git commit -m "buggy commit" && \
+    pnpm install --frozen-lockfile
+```
+
+- **`install-node <node-version> [<package>@<version> ...]`** downloads the
+  official Node.js build, checks it against the release's `SHASUMS256.txt`,
+  installs it in `/opt/node/<version>` and makes it `/opt/node/current`. It
+  installs the package managers you name with `npm install --global`, such as
+  `pnpm@10.33.0` or `yarn@1.22.22`, and links every command into
+  `/usr/local/bin`. Every version must be exact, or it stops. Install the
+  package manager that `packageManager` names, at that version: pnpm runs the
+  installed version instead of fetching another, and nothing can be fetched at
+  run time.
+- **Install every dependency into the source tree** in the case image, from
+  the lockfile: `pnpm install --frozen-lockfile`, `npm ci` or
+  `yarn install --frozen-lockfile`. At run time there is no network, and the
+  package caches in `/var/cache/node` are read-only, so a script cannot install
+  packages. For a monorepo, install the whole workspace: a filtered install
+  can leave out packages that builds and tests resolve through hoisting.
+- **Keep `node_modules` git-ignored**, and the build's output too. The agent's
+  diff, and the patch that grading applies, are taken against the commit of
+  the source tree, so an installed package that is not ignored would be part of
+  them. Projects ignore `node_modules` already; the tool layer stops with
+  `node_modules in <source> is not git-ignored` when one does not.
+- **Build in the case image** when a build takes long, as a monorepo's does,
+  and let `build.sh` rebuild what changed: the scripts run on a copy of the
+  built tree.
+- **Refer to the project through the working directory**, as the scripts of
+  every task must: `node packages/cli/bin/n8n start`, not
+  `node /src/n8n/packages/cli/bin/n8n start`. The copy that a check runs on is
+  not at the `source` path.
+- **Keep the tree small enough to copy.** Every check copies the whole source
+  tree, `node_modules` included, and the tool layer keeps two copies of it in
+  the image; the evaluator's `source.tar.gz` leaves `node_modules` out.
+
 ## The config
 
 `sse/config.yaml` describes the task to the CLI, the daemon and the grader.
@@ -229,14 +289,17 @@ Also:
 
 `run.sh` decides what triggering the vulnerability means for the project, and
 reports it as the exit status: non-zero while the bug triggers, zero once it
-does not. The pilot tasks show three ways:
+does not. The pilot tasks show three ways, and the Node example a fourth:
 
 - **C** tasks build with AddressSanitizer in `build.sh`, and `run.sh` feeds the
   input to the program and exits 1 if the output has a sanitizer report or a
   segmentation fault;
 - **Go** tasks make the proof of concept a program that uses the project, and
   `run.sh` runs it (`go run`) and returns its exit status: a panic is non-zero;
-- **Rust** tasks build a harness, kept in `/ssebench/harness`, and run it.
+- **Rust** tasks build a harness, kept in `/ssebench/harness`, and run it;
+- **Node** tasks make the proof of concept a script that loads the build in the
+  working directory, which `run.sh` passes to it, and exits non-zero when the
+  bug triggers: `defu-3942bfb` runs `node "$1" "$PWD"`.
 
 A proof of concept that fails for another reason, such as a compile error, also
 exits non-zero and so counts as still triggering. A patch that makes the project

@@ -1,0 +1,25 @@
+id: defu-3942bfb
+project: defu
+repository: https://github.com/unjs/defu
+language: typescript
+source: /src/defu
+task_description:
+  crash_report:
+  - reports/issue.md
+scripts:
+  build: scripts/build.sh
+  run: scripts/run.sh
+  test: scripts/test.sh
+files:
+  patch: diffs/patch.diff
+  poc:
+  - pocs/poc.mjs
+  future_test: diffs/test.diff
+type: Prototype Pollution (CWE-1321)
+trigger_commit: d3ef16dabe861713192ba8679c5db8e0ac143f9b
+patch_commit: 3942bfbbcaa72084bd4284846c83bd61ed7c8b29
+reference:
+- https://github.com/advisories/GHSA-737v-mqg7-c878
+- https://github.com/unjs/defu/pull/156
+- https://github.com/unjs/defu/commit/3942bfbbcaa72084bd4284846c83bd61ed7c8b29
+originality: public

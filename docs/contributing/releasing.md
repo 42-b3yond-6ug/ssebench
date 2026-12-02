@@ -305,7 +305,7 @@ the repository `42-b3yond-6ug/ssebench`.
 
 8. **Container packages.** The first push to `main` after step 2 that changes an
    image, or the first release tag, publishes
-   `base-generic-c`, `base-generic-go`, `base-generic-rust`, `runtime`,
+   `base-generic-c`, `base-generic-go`, `base-generic-rust`, `base-generic-node`, `runtime`,
    `litellm`, `catalog` and `webui` to `ghcr.io/42-b3yond-6ug/ssebench/` as
    private packages. The first release adds one more, the Helm chart, as
    `ssebench/charts/ssebench`. GitHub has no API for this: for each package, open its
@@ -443,7 +443,7 @@ and `VERSION` for all), as
 
 | Image | Contents |
 |---|---|
-| `base-generic-c`, `base-generic-go`, `base-generic-rust` | the base images that task Dockerfiles build on |
+| `base-generic-c`, `base-generic-go`, `base-generic-rust`, `base-generic-node` | the base images that task Dockerfiles build on |
 | `runtime` | the static `ssebench-daemon` and the container entrypoint |
 | `litellm` | the LiteLLM proxy with the models in `models/` |
 | `catalog` | the task catalog service with the pilot manifest |

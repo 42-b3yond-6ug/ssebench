@@ -1,0 +1,62 @@
+#!/bin/sh
+# install-node <node-version> [<package>@<version> ...]
+#
+# Install an official Node.js release under /opt/node/<version>, make it
+# /opt/node/current, and install the given package managers into it with npm,
+# such as pnpm@10.33.0 or yarn@1.22.22; their commands are linked into
+# /usr/local/bin. Run it as root in a case image's Dockerfile, with the
+# versions the project declares (engines, .nvmrc, packageManager): every
+# version must be exact, so the case image builds the same way each time.
+set -eu
+
+die() {
+	echo "install-node: $*" >&2
+	exit 2
+}
+
+[ $# -ge 1 ] || die "usage: install-node <node-version> [<package>@<version> ...]"
+version=${1#v}
+shift
+echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' ||
+	die "the Node version must be exact, such as 22.16.0, not '$version'"
+for package in "$@"; do
+	echo "$package" | grep -Eq '^(@[a-z0-9._-]+/)?[a-z0-9._-]+@[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$' ||
+		die "a package needs an exact version, such as pnpm@10.33.0, not '$package'"
+done
+
+case "$(uname -m)" in
+x86_64) arch=x64 ;;
+aarch64) arch=arm64 ;;
+*) die "no Node.js build for $(uname -m)" ;;
+esac
+
+prefix=/opt/node/$version
+if [ ! -x "$prefix/bin/node" ]; then
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"' EXIT
+	url=${NODE_DIST_URL:-https://nodejs.org/dist}/v$version
+	file=node-v$version-linux-$arch.tar.xz
+	curl -fsSL --retry 3 -o "$tmp/$file" "$url/$file"
+	curl -fsSL --retry 3 -o "$tmp/SHASUMS256.txt" "$url/SHASUMS256.txt"
+	grep "  $file\$" "$tmp/SHASUMS256.txt" >"$tmp/sum" || die "$file is not in SHASUMS256.txt"
+	(cd "$tmp" && sha256sum -c sum)
+	mkdir -p "$prefix"
+	tar -xJf "$tmp/$file" -C "$prefix" --strip-components=1 --no-same-owner
+fi
+ln -sfn "$version" /opt/node/current
+
+if [ $# -gt 0 ]; then
+	npm install --global "$@"
+fi
+
+# The image's PATH names /opt/node/current/bin, but the agent starts through
+# `su`, which resets PATH to the system directories.
+for command in /opt/node/current/bin/*; do
+	ln -sfn "/opt/node/current/bin/${command##*/}" "/usr/local/bin/${command##*/}"
+done
+
+echo "node $(node --version), npm $(npm --version)"
+for package in "$@"; do
+	name=${package%@*}
+	echo "$name $(npm ls --global --depth=0 --parseable --long "$name" | sed -n 's/.*:.*@//p' | head -n 1)"
+done

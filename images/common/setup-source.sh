@@ -48,3 +48,13 @@ su model -c "
     git add -A
     git commit -m 'buggy commit'
 "
+
+# Installed packages must stay out of the commit: the agent's diff and the
+# patch that grading applies are taken against it, and a check copies the
+# whole tree. A Node project's .gitignore lists node_modules, unless the case
+# image's Dockerfile installed into a tree whose .gitignore does not.
+if [ -f "${SOURCE_DIR}/package.json" ] &&
+	su model -c "git -C '${SOURCE_DIR}' ls-files" | grep -Eq '(^|/)node_modules/'; then
+	echo "setup-source.sh: node_modules in ${SOURCE_DIR} is not git-ignored; add it to .gitignore in the case image" >&2
+	exit 1
+fi

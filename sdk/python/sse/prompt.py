@@ -23,6 +23,7 @@ LANGUAGE_NAMES = {
     "javascript": "JavaScript",
     "python": "Python",
     "rust": "Rust",
+    "typescript": "TypeScript",
 }
 
 # The test script calls the build script by its path in /ssebench, which the

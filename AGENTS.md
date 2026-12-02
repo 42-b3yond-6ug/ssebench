@@ -11,7 +11,8 @@ inside Docker and grades the patch the agent leaves behind.
 
 Each run uses an image built from four layers:
 
-1. **base**: toolchain for the language (`images/base-images/generic-{c,go,rust}`);
+1. **base**: toolchain for the language (`images/base-images/generic-{c,go,rust,node}`;
+   `generic-node` serves TypeScript and JavaScript tasks);
 2. **case**: the project at the vulnerable commit plus build dependencies, from
    the task's `Dockerfile`;
 3. **tool**: the SSEBench runtime (entrypoint, daemon, SDK, MCP server,
@@ -64,7 +65,7 @@ tools/dataset/         third_party.py: generates datasets/pilot/THIRD_PARTY.md f
 tools/docs/            reference.py: regenerates the generated parts of docs/reference/, or checks them with --check
 tools/release/         bump.py: sets the version everywhere, or checks for drift with --check
 tools/report/          Typst report from results/
-tests/                 end-to-end smoke run (e2e/), integrity bypass suite (integrity/), offline test of every agent (agents/)
+tests/                 end-to-end smoke run (e2e/), integrity bypass suite (integrity/), offline test of every agent (agents/), fixture datasets (datasets/)
 docs/                  VitePress documentation site
 deploy/compose/        Docker Compose stack (LiteLLM proxy and Postgres); demo.yaml adds the catalog and the web UI for `just demo`
 deploy/helm/           Helm chart (planned)

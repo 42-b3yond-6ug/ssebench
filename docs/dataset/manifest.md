@@ -61,9 +61,13 @@ The rules for a task folder:
 ## Base images
 
 The base images hold the toolchain of each language and are defined in
-`images/base-images/`: `generic-c`, `generic-go` and `generic-rust`. Their
-inputs are pinned: the upstream images by digest, and the ccache release that
-`generic-c` downloads by checksum.
+`images/base-images/`: `generic-c`, `generic-go`, `generic-rust`, and
+`generic-node` for TypeScript and JavaScript. Their inputs are pinned: the
+upstream images by digest, and the ccache release that `generic-c` downloads by
+checksum. `generic-node` holds no Node.js: a task's Dockerfile installs the
+version its project pins with `install-node` (see
+[Node tasks](/guides/add-a-task#node-tasks)). `ssebench dataset validate`
+checks that a task builds on the base image of its `language`.
 
 A task builds on the base images of one SSEBench release, named by the
 release's version tag; every `pilot` task uses `1.0.0`. The manifest records
@@ -141,7 +145,7 @@ originality: public
 | `id` | yes | Task ID, equal to the folder name. |
 | `project` | yes | Name of the upstream project. |
 | `repository` | yes | URL of the upstream repository, `https://…`. |
-| `language` | yes | Language of the project, lowercase: `c`, `go` or `rust`. |
+| `language` | yes | Language of the project, lowercase: `c`, `go`, `rust`, `typescript` or `javascript`. |
 | `source` | yes | Absolute path of the project's source tree in the case image. The agent edits it, and the scripts build and test it. |
 | `task_description` | yes | What the agent is told; at least one of the keys below. The [task prompt](/concepts/prompt) includes every one that is set. |
 | `task_description.issue` | | Issue text. |

@@ -20,7 +20,7 @@ MANIFESTS     := $(wildcard $(ROOT)/datasets/*/manifest.json)
 DATASET_TAGS  := $(if $(MANIFESTS),$(shell sed -n 's/.*"base": "base-[^":@]*:\([^"@]*\)".*/\1/p' $(MANIFESTS) | sort -u))
 BUILD_TAGS    := $(sort $(TAGS) $(DATASET_TAGS))
 
-BASE_IMAGES := generic-c generic-rust generic-go
+BASE_IMAGES := generic-c generic-rust generic-go generic-node
 
 .PHONY: all $(BASE_IMAGES) build push clean help
 
