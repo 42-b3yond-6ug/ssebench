@@ -233,7 +233,8 @@ def _interface(items: list[InterfaceItem] | None) -> str | None:
     if not items:
         return None
     lines = "\n".join(
-        f"- `{i.package}`: `{i.signature}` ({i.name}). {i.meaning}" for i in items
+        f"- `{i.package.strip()}`: `{i.signature.strip()}` ({i.name.strip()}). {i.meaning.strip()}"
+        for i in items
     )
     return f"{INTERFACE_INTRO}\n\n{lines}"
 

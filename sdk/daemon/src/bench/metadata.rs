@@ -158,11 +158,26 @@ pub struct InterfaceItem {
     pub meaning: String,
 }
 
-/// Parse and check a `repair.interface` file: a non-empty list of items.
+/// Parse and check a `repair.interface` file: a non-empty list of items,
+/// each value trimmed, since a YAML block scalar ends with a newline, and none
+/// of them blank.
 pub fn load_interface(yaml_content: &str) -> anyhow::Result<Vec<InterfaceItem>> {
-    let items: Vec<InterfaceItem> = serde_yaml::from_str(yaml_content)?;
+    let mut items: Vec<InterfaceItem> = serde_yaml::from_str(yaml_content)?;
     if items.is_empty() {
         bail!("lists no declaration");
+    }
+    for (i, item) in items.iter_mut().enumerate() {
+        for (key, value) in [
+            ("package", &mut item.package),
+            ("name", &mut item.name),
+            ("signature", &mut item.signature),
+            ("meaning", &mut item.meaning),
+        ] {
+            *value = value.trim().to_string();
+            if value.is_empty() {
+                bail!("[{i}].{key}: must not be empty");
+            }
+        }
     }
     Ok(items)
 }
@@ -497,6 +512,25 @@ pub struct PublicMetadata {
 
 pub fn load_metadata(yaml_content: &str) -> Result<Metadata, serde_yaml::Error> {
     serde_yaml::from_str(yaml_content)
+}
+
+#[cfg(test)]
+mod interface_tests {
+    use super::load_interface;
+
+    #[test]
+    fn values_are_trimmed_and_none_may_be_blank() {
+        let items = load_interface(
+            "- package: p\n  name: F\n  signature: |\n    func F()\n  meaning: >\n    Does F.\n",
+        )
+        .unwrap();
+        assert_eq!(items[0].signature, "func F()");
+        assert_eq!(items[0].meaning, "Does F.");
+        let err = load_interface("- {package: p, name: F, signature: func F(), meaning: '  '}\n")
+            .unwrap_err();
+        assert!(err.to_string().contains("[0].meaning"), "{err}");
+        assert!(load_interface("[]\n").is_err());
+    }
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ I17, I19 and I20) and extended with the per-level rules of docs/concepts/hint-le
 """
 
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -20,11 +20,12 @@ MIN_COMMIT_PREFIX = 7
 
 _URL = re.compile(r"https?://|www\.", re.I)
 _ADVISORY = re.compile(
-    r"\b(?:CVE-\d{4}-\d{4,}|GHSA(?:-[0-9a-z]{4}){3}|GO-\d{4}-\d{3,}|RUSTSEC-\d{4}-\d{4}|PYSEC-\d{4}-\d+"
+    r"\b(?:CVE-\d{4}-\d{4,}|GHSA(?:-[0-9a-z]{4}){3}|GO-\d{4}-\d{3,}|RUSTSEC-\d{4}-\d{4,}|PYSEC-\d{4}-\d+"
     r"|OSV-\d{4}-\d+|GMS-\d{4}-\d+|SNYK-[A-Z0-9-]+-\d+)\b",
     re.I,
 )
-_FENCE = re.compile(r"^\s*(?:```|~~~)", re.M)
+# Anywhere in the text: inside a block quote or a list, or inline, it is still code.
+_FENCE = re.compile(r"```|~~~")
 # What a meaning must not say: it states what an identifier is for, never why the change is made.
 _BUG_WORDS = re.compile(
     r"vulnerab|exploit|attack|malicious|security|secure|bypass|inject|xss|\bdos\b|denial"
@@ -32,8 +33,22 @@ _BUG_WORDS = re.compile(
     re.I,
 )
 _NAME = re.compile(r"[\w$]+(?:\.[\w$]+)?")
-# A function's signature ends before its body; a type's may hold braces (`interface { io.Closer }`).
-_FUNCTION_BODY = re.compile(r"^\s*(?:export\s+|pub\s+|async\s+)*(?:func|function|fn)\b.*\{(?!\s*\})")
+# A brace after a closing parenthesis opens a body, `{}` included, unless what lies between makes it a
+# type: `struct{}` or `interface{ M() }` in Go, a type annotation (`): {`, `Promise<{`) in TypeScript.
+_AFTER_PARAMETERS = re.compile(r"\)([^{}()]*)\{")
+_TYPE_BRACE_WORDS = {"struct", "interface"}
+
+
+def _has_body(signature: str) -> bool:
+    for match in _AFTER_PARAMETERS.finditer(signature):
+        between = match.group(1).rstrip()
+        if between.endswith((":", "<", ",", "|", "&", "=")):
+            continue
+        words = re.findall(r"[\w$]+", between)
+        if words and words[-1] in _TYPE_BRACE_WORDS:
+            continue
+        return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -44,6 +59,8 @@ class _Language:
     """PoC lines too generic to prove a leak."""
     functions: tuple[re.Pattern[str], ...]
     """Patterns whose first group is the function a hunk header names, tried in order."""
+    keywords: frozenset[str]
+    """Words a pattern can take for a name that never are one."""
     body: re.Pattern[str]
     """Statements that betray a body in an interface signature."""
 
@@ -51,33 +68,47 @@ class _Language:
 _GO = _Language(
     poc_boilerplate=re.compile(r"^(package |import |\"|//|/\*|\*|\)|\}|func main\(\))"),
     functions=(re.compile(r"\bfunc\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)"),),
+    keywords=frozenset(),
     body=re.compile(r":=|\breturn\b|\bif\b|\bfor\b|\bswitch\b|\bgo\b|\bdefer\b"),
 )
 _NODE = _Language(
     poc_boilerplate=re.compile(
         r"^(import |export |\"|'|`|//|/\*|\*|\)|\}|\]|#!|['\"]use strict|const \w+ = require\()"
     ),
+    # A hunk header is one line, cut at about 80 characters, so a pattern needs no more than the name and
+    # what makes it a function: `(` or `=>` may be all that is left of the parameters.
     functions=(
-        re.compile(r"\bfunction\s*\*?\s*([A-Za-z_$][\w$]*)"),
+        re.compile(r"\bfunction\b\s*\*?\s*([A-Za-z_$][\w$]*)"),
         re.compile(
-            r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*(?::[^=]*)?=>)"
+            r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\b\s*)?"
+            r"(?:function\b|\(|<|[A-Za-z_$][\w$]*\s*=>)"
         ),
         re.compile(
-            r"^\s*(?:(?:public|private|protected|static|async|get|set|override|readonly)\s+)*"
-            r"([A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\([^)]*\)\s*(?::[^{]*)?\{"
+            r"^\s*(?:[\w$]+\.)*([A-Za-z_$][\w$]*)\s*[:=]\s*(?:async\b\s*)?"
+            r"(?:function\b|\(|<|[A-Za-z_$][\w$]*\s*=>)"
         ),
+        re.compile(
+            r"^\s*(?:(?:public|private|protected|static|async|get|set|override|readonly|export|default)\s+)*"
+            r"\*?\s*([A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\s*\("
+        ),
+    ),
+    keywords=frozenset(
+        {"if", "for", "while", "switch", "catch", "return", "function", "typeof", "new", "await", "super"}
+        | {"import", "require", "constructor", "const", "let", "var", "class", "export", "default", "async"}
     ),
     body=re.compile(r"\breturn\b|\bif\s*\(|\bfor\s*\(|\bwhile\s*\(|\bswitch\s*\(|=>\s*\{|;\s*\S"),
 )
 _RUST = _Language(
     poc_boilerplate=re.compile(r"^(use |extern |mod |#\[|//|/\*|\*|\)|\}|fn main\(\))"),
     functions=(re.compile(r"\bfn\s+([A-Za-z_]\w*)"),),
+    keywords=frozenset(),
     body=re.compile(r"\breturn\b|\bif\b|\bfor\b|\bwhile\b|\bmatch\b|\blet\b|;\s*\S"),
 )
-_C_KEYWORDS = {"if", "for", "while", "switch", "return", "sizeof", "defined", "typeof", "__attribute__"}
 _C = _Language(
     poc_boilerplate=re.compile(r"^(#include|#define|#if|#endif|//|/\*|\*|\)|\}|int main\()"),
-    functions=(re.compile(r"\b([A-Za-z_]\w*)\s*\("),),
+    # A name before `(*` is a return type of a function pointer, as in `int (*handler(int))(void)`.
+    functions=(re.compile(r"\b([A-Za-z_]\w*)\s*\((?!\s*\*)"),),
+    keywords=frozenset({"if", "for", "while", "switch", "return", "sizeof", "defined", "typeof", "__attribute__"}),
     body=re.compile(r"\breturn\b|\bif\s*\(|\bfor\s*\(|\bwhile\s*\(|\bswitch\s*\(|;\s*\S"),
 )
 _LANGUAGES = {"go": _GO, "rust": _RUST, "c": _C, "typescript": _NODE, "javascript": _NODE}
@@ -85,6 +116,33 @@ _LANGUAGES = {"go": _GO, "rust": _RUST, "c": _C, "typescript": _NODE, "javascrip
 
 def _norm(text: str) -> str:
     return " ".join(text.split())
+
+
+_HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@ ?(.*)$")
+
+
+def _diff_lines(diff: str) -> Iterator[tuple[str, str]]:
+    """A unified diff's lines as (kind, text): `@@` for a hunk header's context, `+`, `-` or ` ` for a line
+    of a hunk, `file` for a line between hunks, such as `--- a/f`. A hunk line keeps its text whatever it
+    starts with (`---i;` is the removed line `--i;`): the hunk header's counts say where the hunk ends.
+    """
+    old = new = 0
+    for raw in diff.splitlines():
+        if hunk := _HUNK.match(raw):
+            old, new = int(hunk.group(1) or 1), int(hunk.group(2) or 1)
+            yield "@@", hunk.group(3)
+        elif raw.startswith("diff "):
+            old = new = 0
+            yield "file", raw
+        elif old > 0 or new > 0:
+            if raw.startswith("\\"):
+                continue
+            kind = raw[:1] if raw[:1] in ("+", "-") else " "
+            old -= kind != "+"
+            new -= kind != "-"
+            yield kind, raw[1:]
+        else:
+            yield "file", raw
 
 
 @dataclass(frozen=True)
@@ -105,13 +163,11 @@ class Reference:
         """Distinctive lines the patch adds, whitespace collapsed; a line it only moves does not count."""
         added: set[str] = set()
         removed: set[str] = set()
-        for raw in self.patch.splitlines():
-            if raw.startswith(("+++", "---")):
-                continue
-            if raw.startswith("+"):
-                added.add(_norm(raw[1:]))
-            elif raw.startswith("-"):
-                removed.add(_norm(raw[1:]))
+        for kind, text in _diff_lines(self.patch):
+            if kind == "+":
+                added.add(_norm(text))
+            elif kind == "-":
+                removed.add(_norm(text))
         return {line for line in added - removed if len(line) >= MIN_LEAK_LINE}
 
     def poc_lines(self) -> set[str]:
@@ -127,8 +183,8 @@ class Reference:
     def touched_paths(self) -> tuple[set[str], set[str]]:
         """The files the patch touches, and the directories that hold them, relative to the source tree."""
         files: set[str] = set()
-        for raw in self.patch.splitlines():
-            match = re.match(r"^(?:\+\+\+|---) (?:[ab]/)?(\S+)", raw)
+        for kind, text in _diff_lines(self.patch):
+            match = re.match(r"^(?:\+\+\+|---) (?:[ab]/)?(\S+)", text) if kind == "file" else None
             if match and match.group(1) != "/dev/null":
                 files.add(match.group(1))
         directories = {str(p) for f in files for p in PurePosixPath(f).parents if str(p) != "."}
@@ -137,12 +193,12 @@ class Reference:
     def hunk_functions(self) -> set[str]:
         """The functions the patch's hunk headers name."""
         found: set[str] = set()
-        for raw in self.patch.splitlines():
-            match = re.match(r"^@@ [^@]* @@ ?(.*)$", raw)
-            if not match:
+        profile = self.profile
+        for kind, context in _diff_lines(self.patch):
+            if kind != "@@":
                 continue
-            for pattern in self.profile.functions:
-                names = [n for n in pattern.findall(match.group(1)) if n not in _C_KEYWORDS]
+            for pattern in profile.functions:
+                names = [n for n in pattern.findall(context) if n not in profile.keywords]
                 if names:
                     found.add(names[0])
                     break
@@ -150,14 +206,10 @@ class Reference:
 
     def test_side(self) -> str:
         """The new side of the hidden tests: their added and context lines."""
-        return "\n".join(
-            line[1:] for line in self.tests.splitlines() if line[:1] in ("+", " ") and not line.startswith("+++")
-        )
+        return "\n".join(text for kind, text in _diff_lines(self.tests) if kind in ("+", " "))
 
     def patch_added(self) -> str:
-        return "\n".join(
-            line[1:] for line in self.patch.splitlines() if line.startswith("+") and not line.startswith("+++")
-        )
+        return "\n".join(text for kind, text in _diff_lines(self.patch) if kind == "+")
 
 
 def _word(name: str) -> re.Pattern[str]:
@@ -172,10 +224,11 @@ _DIRECTORY_NOUNS = r"(?:package|module|directory|folder|crate|namespace)"
 
 def _directory(path: str) -> re.Pattern[str]:
     name = re.escape(PurePosixPath(path).name)
+    quote = r"[`'\"]?"
     return re.compile(
         rf"(?<![\w$]){name}/|/{name}(?![\w$])"
-        rf"|(?<![\w$/]){name}\s+{_DIRECTORY_NOUNS}\b"
-        rf"|\b{_DIRECTORY_NOUNS}\s+{name}(?![\w$])"
+        rf"|(?<![\w$/]){quote}{name}{quote}\s+{_DIRECTORY_NOUNS}\b"
+        rf"|\b{_DIRECTORY_NOUNS}\s+{quote}{name}(?![\w$])"
     )
 
 
@@ -236,11 +289,11 @@ def interface_errors(items: list[InterfaceItem], ref: Reference) -> list[str]:
         last = item.name.split(".")[-1]
         if not _NAME.fullmatch(item.name):
             errors.append(f"{where}: name {item.name!r} must be Ident or Type.Member")
-        if "\n" in item.signature.strip() or body.search(item.signature) or _FUNCTION_BODY.search(item.signature):
+        if "\n" in item.signature or body.search(item.signature) or _has_body(item.signature):
             errors.append(f"{where}: signature must be one declaration line without a body")
         elif not re.search(rf"(?<![\w$]){re.escape(last)}(?![\w$])", item.signature):
             errors.append(f"{where}: signature does not declare {last!r}")
-        if "\n" in item.meaning.strip() or len(item.meaning) > MAX_MEANING:
+        if "\n" in item.meaning or len(item.meaning) > MAX_MEANING:
             errors.append(f"{where}: meaning must be one line of at most {MAX_MEANING} characters")
         if bug := _BUG_WORDS.search(item.meaning):
             errors.append(f"{where}: meaning describes the bug or the fix ({bug.group(0)!r})")

@@ -159,7 +159,7 @@ At every level, and in the contract text below, the text must not contain:
   case);
 - an advisory ID (`CVE-`, `GHSA-`, `GO-`, `RUSTSEC-`, `PYSEC-`, `OSV-`,
   `GMS-`, `SNYK-`);
-- a code fence;
+- a code fence, ```` ``` ```` or `~~~` anywhere, in a quote or inline too;
 - a line that the reference patch adds, or a line of a reference PoC, of 24
   characters or more once whitespace is collapsed. A PoC's boilerplate
   (imports, comments, closing brackets) does not count. The
@@ -170,11 +170,16 @@ And per level:
 
 - `class` must not name a file that the reference patch touches, by its path
   or its name, or a directory that holds one, written as a path
-  (`middleware/csrf`, `csrf/`) or as a package (`the csrf package`); a
-  directory's name alone, such as `server`, is often an ordinary word;
+  (`middleware/csrf`, `csrf/`) or as a package (`the csrf package`, also in
+  quotes or backticks); a directory's name alone, such as `server`, is often
+  an ordinary word;
 - `class` and `file` must not name a function from the patch's hunk headers,
   as a whole word, so `decode` is named in `(*Decoder).decode` but not in
-  `decoder.go`.
+  `decoder.go`. A hunk header is one line, cut short, so the function is read
+  from what is left of it: `func` and methods in Go, `fn` in Rust, the name
+  before `(` in C, and in TypeScript and JavaScript a `function`, a variable or
+  property assigned a function or an arrow (`const f = async (`,
+  `const f: T = x =>`), or a method (`async handle(`).
 
 The checks were tuned on the 118 audited cases of govuln-gym, where they flag
 one: a `class` that says a URL should not *match* a route, in a task whose
@@ -205,7 +210,9 @@ the same leak checks as the hints. `repair.interface` is a YAML list:
 `ssebench dataset validate` also checks that each `name` is `Ident` or
 `Type.Member` and appears in the hidden tests, or in the `signature` of an item
 that does (a parameter or result type), and that a line the reference patch
-adds declares it; that `signature` is one line without a body and declares the
+adds declares it; that `signature` is one line without a body (a `{` after
+the parameters, `{}` included, unless it is a type: `struct{}`, a Go
+`interface { … }`, a TypeScript `): {`) and declares the
 name; and that `meaning` is one line of at most 200 characters without words
 that describe the bug or the fix. The prompt shows `repair.interface` in
 `repair` runs only: in an `exploit` or `detect` run, `GET /project` leaves it
