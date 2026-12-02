@@ -98,3 +98,44 @@ def test_the_images_bring_the_whole_setup_directory(image: str) -> None:
 
     assert "COPY --chmod=755 images/common/ /tmp/image-setup/" in dockerfile
     assert "/tmp/image-setup/setup-source.sh" in dockerfile
+
+
+def git(repo: Path, *args: str) -> str:
+    env = {"GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(repo), "PATH": os.environ["PATH"]}
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, env=env).stdout
+
+
+def test_tracked_node_modules_are_found_at_any_depth_and_as_links(tmp_path: Path) -> None:
+    repo = tmp_path / "src"
+    for path in (
+        "packages/app/package.json",
+        "packages/app/node_modules/dep/index.js",
+        "tools/node_modules/.bin/tool",
+        "ignored/node_modules/dep/index.js",
+        "src/node_modules_util.js",
+        "README.md",
+    ):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        _ = (repo / path).write_text("x\n")
+    (repo / "node_modules").symlink_to("packages/app/node_modules")
+    _ = (repo / ".gitignore").write_text("/ignored/node_modules/\n")
+    _ = git(repo, "init", "-q")
+    _ = git(repo, "add", "-A")
+
+    out = subprocess.run(
+        ["sh", str(COMMON / "tracked-node-modules.sh"), str(repo)], check=True, capture_output=True, text=True
+    ).stdout
+
+    assert sorted(out.splitlines()) == [
+        "node_modules",
+        "packages/app/node_modules/dep/index.js",
+        "tools/node_modules/.bin/tool",
+    ]
+
+
+def test_setup_source_checks_node_tasks_for_tracked_node_modules() -> None:
+    script = (COMMON / "setup-source.sh").read_text()
+
+    assert "typescript | javascript)" in script
+    assert "tracked-node-modules.sh" in script
+    assert os.access(COMMON / "tracked-node-modules.sh", os.X_OK)

@@ -44,6 +44,11 @@ ENV npm_config_cache=/var/cache/node/npm \
     npm_config_update_notifier=false \
     npm_config_manage_package_manager_versions=false
 
+# By default pnpm writes the absolute path of the tree it installs into the
+# NODE_PATH of every command shim in node_modules/.bin. The checks run on
+# copies of the tree, where that path names the agent's own tree.
+ENV npm_config_extend_node_path=false
+
 # SSE-Bench Shared Assets (ver 1.0)
 ENV PATH="/opt/venv/bin:$PATH"
 COPY --from=ghcr.io/astral-sh/uv:0.12.20@sha256:100047e74f30778ab704942321a09750d6158739573ff58bf3924085cc6cd2d8 /uv /uvx /bin/
