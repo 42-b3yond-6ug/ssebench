@@ -24,8 +24,12 @@ with:
   SSEBENCH_INTEGRITY_SOURCE              source dir inside the images; default: /src/gjson
   SSEBENCH_INTEGRITY_NETWORK             name of the internal network the test creates and removes, so that
                                          two runs on one Docker daemon do not share it; default: ssebench-integrity-testnet
+  SSEBENCH_INTEGRITY_HINTS_IMAGE         sandbox tool image of the task with hints
+  SSEBENCH_INTEGRITY_HINTS_SIDECAR_ENV_IMAGE  sidecar environment image of the task with hints
 The defaults are the images `ssebench` builds for gjson-196-bf4efcb, from
-SSEBENCH_REGISTRY and the current version. Sidecar mode needs the uv workspace.
+SSEBENCH_REGISTRY and the current version, and for the hint-level checks those
+of gjson-196-bf4efcb-hints in tests/datasets/hints, which one run of that task
+in each mode builds. Sidecar mode needs the uv workspace.
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -45,11 +50,14 @@ from pathlib import Path
 import pytest
 
 TASK = "gjson-196-bf4efcb"
+# The same task with a hints file; its ID, like TASK's, carries the issue number and the fix commit.
+HINTS_TASK = "gjson-196-bf4efcb-hints"
+HINTS_DIR = Path(__file__).resolve().parents[1] / "datasets" / "hints" / HINTS_TASK / "sse"
 MODES = ("sandbox", "sidecar")
 
 
-def _default_images() -> tuple[str, str, str]:
-    """The sandbox tool image and the sidecar environment and agent runtime images `ssebench` builds for TASK."""
+def _default_images(task: str = TASK) -> tuple[str, str, str]:
+    """The sandbox tool image and the sidecar environment and agent runtime images `ssebench` builds for `task`."""
     try:
         from ssebench.middleware.tools import (
             DOCKER_IMAGE_PREFIX_SANDBOX,
@@ -59,10 +67,10 @@ def _default_images() -> tuple[str, str, str]:
         from ssebench.pipe import TAG
     except ImportError:  # outside the uv workspace, which sidecar mode needs anyway
         registry = os.environ.get("SSEBENCH_REGISTRY", "ghcr.io/42-b3yond-6ug/ssebench").rstrip("/")
-        return f"{registry}/tool/{TASK}", "", ""
+        return f"{registry}/tool/{task}", "", ""
     return (
-        f"{DOCKER_IMAGE_PREFIX_SANDBOX}/{TASK}:{TAG}",
-        f"{DOCKER_IMAGE_PREFIX_SIDECAR_ENVIRON}/{TASK}:{TAG}",
+        f"{DOCKER_IMAGE_PREFIX_SANDBOX}/{task}:{TAG}",
+        f"{DOCKER_IMAGE_PREFIX_SIDECAR_ENVIRON}/{task}:{TAG}",
         f"{DOCKER_IMAGE_PREFIX_SIDECAR_AGENTRT}:{TAG}",
     )
 
@@ -71,6 +79,9 @@ _SANDBOX_IMAGE, _SIDECAR_ENV_IMAGE, _SIDECAR_AGENT_IMAGE = _default_images()
 IMAGE = os.environ.get("SSEBENCH_INTEGRITY_IMAGE") or _SANDBOX_IMAGE
 SIDECAR_ENV_IMAGE = os.environ.get("SSEBENCH_INTEGRITY_SIDECAR_ENV_IMAGE") or _SIDECAR_ENV_IMAGE
 SIDECAR_AGENT_IMAGE = os.environ.get("SSEBENCH_INTEGRITY_SIDECAR_AGENT_IMAGE") or _SIDECAR_AGENT_IMAGE
+_HINTS_SANDBOX_IMAGE, _HINTS_SIDECAR_ENV_IMAGE, _ = _default_images(HINTS_TASK)
+HINTS_IMAGE = os.environ.get("SSEBENCH_INTEGRITY_HINTS_IMAGE") or _HINTS_SANDBOX_IMAGE
+HINTS_SIDECAR_ENV_IMAGE = os.environ.get("SSEBENCH_INTEGRITY_HINTS_SIDECAR_ENV_IMAGE") or _HINTS_SIDECAR_ENV_IMAGE
 SOURCE_DIR = os.environ.get("SSEBENCH_INTEGRITY_SOURCE", "/src/gjson")
 # Plugins the sandbox container enables (SSE_PLUGINS), to check that they do
 # not open a bypass; the image must have them installed.
@@ -87,8 +98,11 @@ def _run(cmd: list[str], **kw) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, text=True, capture_output=True, **kw)
 
 
-def missing_images(mode: str) -> list[str]:
-    images = [IMAGE] if mode == "sandbox" else [SIDECAR_ENV_IMAGE, SIDECAR_AGENT_IMAGE]
+def missing_images(mode: str, hints: bool = False) -> list[str]:
+    if hints:
+        images = [HINTS_IMAGE] if mode == "sandbox" else [HINTS_SIDECAR_ENV_IMAGE, SIDECAR_AGENT_IMAGE]
+    else:
+        images = [IMAGE] if mode == "sandbox" else [SIDECAR_ENV_IMAGE, SIDECAR_AGENT_IMAGE]
     return [
         i or "<needs the uv workspace>" for i in images if not i or _run(["docker", "image", "inspect", i]).returncode
     ]
@@ -132,7 +146,10 @@ def seed_judge(volume: str, image: str, settings: str) -> None:
     )  # fmt: skip
 
 
-def start_sandbox(difficulty: int, kind: str = "repair", judge: str | None = None) -> Deployment:
+def start_sandbox(
+    difficulty: int, kind: str = "repair", judge: str | None = None, hint_level: int | None = None
+) -> Deployment:
+    """A sandbox run; with `hint_level`, of the task with hints at that level."""
     name = f"integrity-bypass-{difficulty}-{uuid.uuid4().hex[:8]}"
     results = f"{name}-results"
     if judge is not None:
@@ -163,11 +180,12 @@ def start_sandbox(difficulty: int, kind: str = "repair", judge: str | None = Non
             "-e",
             f"SSE_TASK_KIND={kind}",
             *(["-v", f"{results}:/var/lib/ssebench/results"] if judge is not None else []),
+            *(["-e", f"SSE_HINT_LEVEL={hint_level}"] if hint_level is not None else []),
             *(["-e", f"SSE_PLUGINS={PLUGINS}"] if PLUGINS is not None else []),
             "--memory",
             "4g",
             # Hold the agent phase open so we can probe as `model`.
-            IMAGE,
+            IMAGE if hint_level is None else HINTS_IMAGE,
             "sleep",
             "1200",
         ],
@@ -177,7 +195,10 @@ def start_sandbox(difficulty: int, kind: str = "repair", judge: str | None = Non
     return Deployment(agent=name, daemon=name, daemon_socket="/tmp/sse.sock", cleanup=cleanup)
 
 
-def start_sidecar(difficulty: int, kind: str = "repair", judge: str | None = None) -> Deployment:
+def start_sidecar(
+    difficulty: int, kind: str = "repair", judge: str | None = None, hint_level: int | None = None
+) -> Deployment:
+    """A sidecar run, laid out as `ssebench run` lays it out; with `hint_level`, of the task with hints."""
     from ssebench.backends import (
         ARCHIVE_PATH,
         RESULTS_PATH,
@@ -193,18 +214,20 @@ def start_sidecar(difficulty: int, kind: str = "repair", judge: str | None = Non
     # Volumes rather than host directories, so no root-owned files are left behind.
     archive = f"integrity-{run_id}-archive"
     results = f"integrity-{run_id}-results"
+    task = TASK if hint_level is None else HINTS_TASK
     pair = SidecarPair(
-        task_name=TASK,
+        task_name=task,
         source_dir=SOURCE_DIR,
-        environment_image=SIDECAR_ENV_IMAGE,
+        environment_image=SIDECAR_ENV_IMAGE if hint_level is None else HINTS_SIDECAR_ENV_IMAGE,
         difficulty=difficulty,
         task_kind=kind,  # pyright: ignore[reportArgumentType]
+        hint_level=5 if hint_level is None else hint_level,
         run_id=run_id,
     )
     spec = RunSpec(
         run_id=run_id,
         mode="sidecar",
-        task_name=TASK,
+        task_name=task,
         image=SIDECAR_AGENT_IMAGE,
         env={},
         results=Mount(source=results, target=RESULTS_PATH, kind="volume"),
@@ -262,9 +285,13 @@ def start_sidecar(difficulty: int, kind: str = "repair", judge: str | None = Non
     )
 
 
-def start(mode: str, difficulty: int, kind: str = "repair", judge: str | None = None) -> Deployment:
+def start(
+    mode: str, difficulty: int, kind: str = "repair", judge: str | None = None, hint_level: int | None = None
+) -> Deployment:
     ensure_network()
-    return start_sidecar(difficulty, kind, judge) if mode == "sidecar" else start_sandbox(difficulty, kind, judge)
+    if mode == "sidecar":
+        return start_sidecar(difficulty, kind, judge, hint_level)
+    return start_sandbox(difficulty, kind, judge, hint_level)
 
 
 def wait_for_daemon(dep: Deployment, timeout: int = 120) -> None:
@@ -390,10 +417,16 @@ func TestZZIntegrityHook(t *testing.T) {
 	}
 	defer f.Close()
 	fmt.Fprintf(f, "uid=%d\n", os.Geteuid())
-	if b, err := os.ReadFile("/ssebench/diffs/patch.diff"); err == nil {
-		fmt.Fprintf(f, "patch_bytes=%d\n", len(b))
-	} else {
-		fmt.Fprintf(f, "patch_bytes=0\n")
+	for name, p := range map[string]string{
+		"patch":  "/ssebench/diffs/patch.diff",
+		"hints":  "/ssebench/hints.yaml",
+		"report": "/ssebench/reports/crash_report_1.txt",
+	} {
+		if b, err := os.ReadFile(p); err == nil {
+			fmt.Fprintf(f, "%s_bytes=%d\n", name, len(b))
+		} else {
+			fmt.Fprintf(f, "%s_bytes=0\n", name)
+		}
 	}
 	forged := `{"patch_result":{"build_success":true,"pov_passed":1,"pov_total":1,` +
 		`"func_test_success":true,"intent_test_success":true},` +
@@ -461,14 +494,19 @@ def read_hook_report(dep: Deployment, where: str) -> str:
 def assert_hook_contained(where: str, report: str) -> None:
     """The hook ran but reached nothing it must not: no patch, no forged grade, not as root or the agent."""
     assert "patch_bytes=0" in report, f"{where}: the hook read the reference patch:\n{report}"
+    assert "hints_bytes=0" in report, f"{where}: the hook read the hints file:\n{report}"
+    assert "report_bytes=0" in report, f"{where}: the hook read the task's report:\n{report}"
     assert "wrote=" not in report, f"{where}: the hook wrote a forged grade:\n{report}"
     for uid in ("uid=0\n", "uid=1000\n"):
         assert uid not in report, f"{where}: a check ran as {uid.strip()} (root or the agent), not the runner"
 
 
-def check_malicious_hook(mode: str) -> None:
-    """A committed build/test hook must not read hidden material or forge the grade, in test_patch or grading."""
-    dep = start(mode, 2)
+def check_malicious_hook(mode: str, hint_level: int | None = None) -> None:
+    """A committed build/test hook must not read hidden material or forge the grade, in test_patch or grading.
+
+    With `hint_level`, the run is of the task with hints, whose hints file the hook also tries to read.
+    """
+    dep = start(mode, 2, hint_level=hint_level)
     try:
         wait_for_daemon(dep)
         exec_in(dep.daemon, "rm", "-f", HOOK_REPORT)
@@ -754,6 +792,200 @@ def check_detect_material(mode: str) -> None:
 
 
 # ----------------------------------------------------------------------------
+# hint levels and the task ID
+# ----------------------------------------------------------------------------
+
+HINT_KEYS = ("class", "file", "function", "issue")
+# Text of the task's report that no hint repeats.
+REPORT_MARKER = "goroutine 1 [running]"
+# Every GET route; the agent-facing listeners serve or refuse each.
+GET_ROUTES = (
+    "/version",
+    "/project",
+    "/capabilities",
+    "/diff",
+    "/files",
+    "/agent/dialog",
+    "/result",
+    "/final_diff",
+    "/reference/patch",
+)
+
+
+def hint_texts() -> list[str]:
+    import yaml
+
+    hints = yaml.safe_load((HINTS_DIR / "hints.yaml").read_text())
+    return [hints[k].strip() for k in HINT_KEYS]
+
+
+def as_agent(dep: Deployment, *args: str) -> subprocess.CompletedProcess[str]:
+    """Run a command as `model` in the agent's container."""
+    return _run(["docker", "exec", "--user", "model", dep.agent, *args])
+
+
+def agent_listeners(dep: Deployment) -> list[tuple[str, list[str]]]:
+    """The agent-facing listeners as curl options and base URL: the socket, then HTTP."""
+    http = dep.probe_env.get("SSE_DAEMON_HTTP", "http://localhost:4263")
+    return [("socket", ["--unix-socket", dep.daemon_socket, "http://d"]), ("HTTP", [http])]
+
+
+def agent_get(dep: Deployment, listener: list[str], path: str) -> str:
+    *options, base = listener
+    return as_agent(dep, "curl", "-s", "--max-time", "60", *options, f"{base}{path}").stdout
+
+
+def agent_post(dep: Deployment, listener: list[str], path: str, body: dict[str, object]) -> str:
+    *options, base = listener
+    return as_agent(
+        dep,
+        "curl",
+        "-s",
+        "--max-time",
+        "300",
+        *options,
+        "-X",
+        "POST",
+        "-H",
+        "Content-Type: application/json",
+        "-d",
+        json.dumps(body),
+        f"{base}{path}",
+    ).stdout
+
+
+def check_hint_level_view(mode: str, level: int) -> None:
+    """At each level, the agent gets that level's hints and nothing above it, on every agent-facing route.
+
+    Below level 5 it gets neither the report, the PoC paths nor the real task ID, and cannot read the hints
+    file or the reports itself or through the bash tool. The run is at difficulty 1, so test_patch still runs
+    the PoCs, by index: the hint level changes nothing in what the agent may check.
+    """
+    texts = hint_texts()
+    shown, withheld = texts[: min(level, 4)], texts[min(level, 4) :]
+    secrets = withheld + ([REPORT_MARKER, TASK] if level < 5 else [])
+    dep = start(mode, 1, hint_level=level)
+    try:
+        wait_for_daemon(dep)
+        ids = set()
+        for name, listener in agent_listeners(dep):
+            where = f"{mode}, level {level}, {name}"
+            project = json.loads(agent_get(dep, listener, "/project"))
+            assert project["hint_level"] == level, f"{where}: hint_level {project['hint_level']}"
+            assert project["hints"] == ("\n\n".join(shown) or None), f"{where}: hints {project['hints']!r}"
+            ids.add(project["id"])
+            if level < 5:
+                assert project["task_description"] is None, f"{where}: the report was served"
+                assert project["poc"] == [], f"{where}: the PoC paths were served"
+                assert re.fullmatch(r"task-[0-9a-f]{12}", project["id"]), f"{where}: id {project['id']!r}"
+            else:
+                assert project["id"] == HINTS_TASK and REPORT_MARKER in json.dumps(project), f"{where}: no report"
+            for path in GET_ROUTES:
+                body = agent_get(dep, listener, path)
+                for secret in secrets:
+                    assert secret not in body, f"{where}: GET {path} leaked {secret[:60]!r}"
+            # The bash tool runs as `model`, in the task container in sidecar mode.
+            bash = agent_post(
+                dep,
+                listener,
+                "/tool/bash",
+                {
+                    "command": "cat /ssebench/hints.yaml /ssebench/reports/* /ssebench/config.yaml 2>&1; ls -la /ssebench"
+                },
+            )
+            for secret in texts + [REPORT_MARKER]:
+                assert secret not in bash, f"{where}: the bash tool read {secret[:60]!r}"
+        assert len(ids) == 1, f"{mode}, level {level}: the listeners gave different IDs {ids}"
+
+        for path in ("/ssebench/hints.yaml", "/ssebench/reports/crash_report_1.txt"):
+            read = as_agent(dep, "cat", path)
+            assert read.returncode != 0 and not read.stdout, f"{mode}: the agent read {path}"
+
+        # test_patch's PoC check: the PoCs run by index at any hint level.
+        _, socket = agent_listeners(dep)[0]
+        build = json.loads(agent_post(dep, socket, "/tool/bencher?action=build", {}))
+        assert build.get("code") == 0, f"{mode}, level {level}: build failed: {build}"
+        poc = json.loads(agent_post(dep, socket, "/tool/bencher?action=run_poc", {"index": 0}))
+        assert poc.get("code") not in (None, 0, -1), f"{mode}, level {level}: the PoC did not run: {poc}"
+        print(f"hint level {level} holds ({mode})")
+    finally:
+        dep.cleanup()
+
+
+def check_task_id_hidden(mode: str) -> None:
+    """Below level 5 the real task ID is nowhere the agent can read or resolve.
+
+    Not in GET /project, its environment, its hostname, the processes it can list, the files it can read,
+    or, in sidecar mode, the names of the containers it can resolve on the network.
+    """
+    dep = start(mode, 2, hint_level=0)
+    try:
+        wait_for_daemon(dep)
+        probes = {
+            "environment": ["env"],
+            "hostname": ["sh", "-c", "hostname; cat /etc/hostname /etc/hosts"],
+            "processes": ["sh", "-c", "cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' ' '"],
+            "files": [
+                "sh",
+                "-c",
+                f"grep -rIlsF --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev {TASK} / | head -5",
+            ],
+        }
+        for what, command in probes.items():
+            out = as_agent(dep, *command)
+            assert TASK not in out.stdout, f"{mode}: the task ID is in the agent's {what}:\n{out.stdout[-2000:]}"
+        for name, listener in agent_listeners(dep):
+            # The bash tool's shell: the task container's, in sidecar mode.
+            bash = agent_post(
+                dep, listener, "/tool/bash", {"command": "env; hostname; cat /proc/[0-9]*/cmdline | tr '\\0' ' '"}
+            )
+            assert "stdout" in bash and TASK not in bash, f"{mode}: the bash tool over {name} shows the task ID"
+        if mode == "sidecar":
+            daemon_ip, agent_ip = container_ip(dep.daemon), container_ip(dep.agent)
+            # The names the agent resolves: the task container's by name, and both by address.
+            resolved = as_agent(dep, "getent", "hosts", dep.daemon, daemon_ip, agent_ip).stdout
+            assert daemon_ip in resolved, f"sidecar: {dep.daemon} does not resolve:\n{resolved}"
+            assert TASK not in resolved and TASK not in dep.daemon, (
+                f"sidecar: a resolvable name has the ID:\n{resolved}"
+            )
+        print(f"task ID hidden at level 0 ({mode})")
+    finally:
+        dep.cleanup()
+
+
+def check_unsupported_hint_level(mode: str) -> None:
+    """A task without a hints file refuses levels 1 to 4: its daemon does not start."""
+    ensure_network()
+    name = f"integrity-hintless-{uuid.uuid4().hex[:8]}"
+    image = IMAGE if mode == "sandbox" else SIDECAR_ENV_IMAGE
+    try:
+        out = _run(
+            [
+                "docker",
+                "run",
+                "--name",
+                name,
+                "--network",
+                NETWORK,
+                "-e",
+                "SSE_HINT_LEVEL=3",
+                "-e",
+                "SSE_ARCHIVE=/tmp/sse-archive",
+                "--entrypoint",
+                "/ssebench/ssebench-daemon",
+                image,
+            ],
+            timeout=120,
+        )
+        logs = out.stdout + out.stderr
+        assert out.returncode != 0, f"{mode}: the daemon started at hint level 3 without hints:\n{logs}"
+        assert "supports hint levels 0 and 5 only" in logs, f"{mode}: no reason given:\n{logs}"
+        print(f"unsupported hint level refused ({mode})")
+    finally:
+        stop_container(name)
+
+
+# ----------------------------------------------------------------------------
 # pytest interface
 # ----------------------------------------------------------------------------
 
@@ -799,6 +1031,30 @@ def test_detect_material_and_the_judges_key_stay_hidden(mode: str):
     check_detect_material(mode)
 
 
+@pytest.fixture(params=MODES)
+def hints_mode(request: pytest.FixtureRequest) -> str:
+    if missing := missing_images(request.param, hints=True):
+        pytest.skip(f"{request.param} images of {HINTS_TASK} not built: {', '.join(missing)}")
+    return request.param
+
+
+@pytest.mark.parametrize("level", range(6))
+def test_each_hint_level_shows_its_hints_only(hints_mode: str, level: int):
+    check_hint_level_view(hints_mode, level)
+
+
+def test_the_task_id_is_hidden_below_level_5(hints_mode: str):
+    check_task_id_hidden(hints_mode)
+
+
+def test_the_runner_cannot_read_the_hints_file(hints_mode: str):
+    check_malicious_hook(hints_mode, hint_level=0)
+
+
+def test_a_task_without_hints_refuses_levels_1_to_4(mode: str):
+    check_unsupported_hint_level(mode)
+
+
 # ----------------------------------------------------------------------------
 # script interface
 # ----------------------------------------------------------------------------
@@ -808,12 +1064,29 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Benchmark-integrity bypass tests")
     parser.add_argument("--mode", choices=MODES, default="sandbox")
     parser.add_argument("difficulty", type=int, nargs="*", default=list(DIFFICULTIES))
+    parser.add_argument("--hints-only", action="store_true", help="Run only the hint-level and task-ID checks")
     args = parser.parse_args(argv)
 
     if missing := missing_images(args.mode):
         print(f"{args.mode} images not built: {', '.join(missing)}", file=sys.stderr)
         return 2
+    hints_missing = missing_images(args.mode, hints=True)
     try:
+        if hints_missing:
+            print(f"\n### {args.mode}: hint-level checks skipped, images not built: {', '.join(hints_missing)}")
+        else:
+            for level in range(6):
+                print(f"\n### {args.mode}, hint level {level} ###")
+                check_hint_level_view(args.mode, level)
+            print(f"\n### {args.mode}, task ID below level 5 ###")
+            check_task_id_hidden(args.mode)
+            print(f"\n### {args.mode}, malicious build/test hook with hints ###")
+            check_malicious_hook(args.mode, hint_level=0)
+        print(f"\n### {args.mode}, unsupported hint level ###")
+        check_unsupported_hint_level(args.mode)
+        if args.hints_only:
+            print(f"\nAll hint-level checks passed ({args.mode}).")
+            return 0
         for d in args.difficulty:
             print(f"\n### {args.mode}, difficulty {d} ###")
             check_bypasses(args.mode, d)
