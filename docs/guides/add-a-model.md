@@ -15,7 +15,7 @@ offered under their `model_name`. That name is what you pass to
 `ssebench run --model`.
 
 The repository has one file per provider: `anthropic-claude.yaml`,
-`google-gemini.yaml`, `openai-gpt.yaml` and `xai-grok.yaml`. `ssebench init` copies them into
+`google-gemini.yaml`, `openai-gpt.yaml`, `xai-grok.yaml` and `openrouter.yaml`. `ssebench init` copies them into
 the `models/` of your workspace when you run `ssebench` without a clone; edit
 that copy.
 
@@ -138,7 +138,7 @@ the same request to an unpriced model cost nothing.
 
 ## Provider examples
 
-The first four are the entries that `models/` already has.
+The first five are the entries that `models/` already has.
 
 ### OpenAI
 
@@ -174,6 +174,15 @@ The first four are the entries that `models/` already has.
   litellm_params:
     model: xai/grok-4.7
     api_key: os.environ/XAI_API_KEY
+```
+
+### OpenRouter
+
+```yaml
+- model_name: glm-5.3-flash
+  litellm_params:
+    model: openrouter/z-ai/glm-5.3-flash
+    api_key: os.environ/OPENROUTER_API_KEY
 ```
 
 ### Azure OpenAI
@@ -239,7 +248,7 @@ which recreates the container.
 
 ## A compatible endpoint for the bundled providers
 
-The models in `models/` call Anthropic, OpenAI, Google and xAI directly. To send them
+The models of Anthropic, OpenAI, Google and xAI in `models/` call those providers directly. To send them
 to a compatible endpoint instead, such as a model router or a company gateway
 that serves the same models, leave `models/` as it is and set the endpoint's
 base URL in `.env`, next to its key:

@@ -10,3 +10,13 @@
     input_cost_per_token: 1.5e-06
     cache_read_input_token_cost: 1.5e-07
     output_cost_per_token: 7.5e-06
+# OpenRouter's list price; it routes each call to one of several upstream
+# providers, which may bill less.
+- model_name: glm-5.3-flash
+  litellm_params:
+    model: openrouter/z-ai/glm-5.3-flash
+    api_key: os.environ/OPENROUTER_API_KEY
+  model_info:
+    input_cost_per_token: 1.5e-07
+    cache_read_input_token_cost: 3.0e-08
+    output_cost_per_token: 5.0e-07
