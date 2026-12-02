@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from ssebench import stack
-from ssebench.backends import DockerBackend
+from ssebench.backends import DockerBackend, Images
 from ssebench.cli import cli
 from ssebench.runner import BenchmarkSandboxRunner, RunOutcome
 from ssebench.runner.reference import REFERENCE_AGENT
@@ -214,3 +214,26 @@ def test_require_pass_makes_a_grade_that_is_not_passed_the_exit_status(
 
     assert cli.cmd_run(run_args(tmp_path / "pilot", require_pass=True)) == status
     assert cli.cmd_run(run_args(tmp_path / "pilot")) == 0
+
+
+def test_agent_env_reaches_the_agent_and_the_summary(
+    task: LocalTask, tmp_path: Path, runners: list[BenchmarkSandboxRunner]
+) -> None:
+    args = run_args(tmp_path / "pilot", agent_env=[("PI_MAX_CALLS", "100"), ("PI_MAX_COST_USD", "1")])
+    assert cli.cmd_run(args) == 0
+
+    [runner] = runners
+    runner.images = Images(agent="registry.test/image")
+    reference = tmp_path / "reference.patch"
+    _ = reference.write_text("")
+    env = runner.run_spec(tmp_path, reference).env
+    assert env["PI_MAX_CALLS"] == "100" and env["PI_MAX_COST_USD"] == "1"
+    assert env["TIMEOUT"] == "60"
+    assert runner._run_config().agent_env == {"PI_MAX_CALLS": "100", "PI_MAX_COST_USD": "1"}  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.parametrize("value", ["NOEQUALS", "=1", "1X=2", "SSE_API_KEY=x", "TIMEOUT=1", "HOME=/root"])
+def test_agent_env_refuses_what_is_not_an_agent_setting(value: str) -> None:
+    with pytest.raises(SystemExit):
+        parser, _ = cli.build_parser()
+        _ = parser.parse_args(["run", "--task", TASK, "--agent", "pi", "--agent-env", value])

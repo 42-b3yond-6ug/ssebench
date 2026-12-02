@@ -64,9 +64,9 @@ uv run ssebench run --local datasets/pilot --task <task-id> --agent <agent> --mo
 ssebench run [-h] [--model NAME] --agent NAME --task ID [--local DIR]
              [--catalog PATH|URL] [--build] [--mode MODE] [--backend NAME] [--prebuilt]
              [--tool-layer NAME] [--plugin NAME] [--run-id ID] [--require-pass]
-             [--timeout SECONDS] [--difficulty LEVEL] [--task-kind KIND]
-             [--judge-model MODEL] [--judge-budget USD] [--keep-container]
-             [--egress POLICY]
+             [--timeout SECONDS] [--agent-env NAME=VALUE] [--difficulty LEVEL]
+             [--task-kind KIND] [--judge-model MODEL] [--judge-budget USD]
+             [--keep-container] [--egress POLICY]
 ```
 
 | Option | Default | Description |
@@ -85,6 +85,7 @@ ssebench run [-h] [--model NAME] --agent NAME --task ID [--local DIR]
 | `--run-id ID` |  | Name the run: its directory is `results/TASK/MODEL/AGENT/ID`, and its containers get the label `ssebench.run-id=ID`, so a tool that starts the run can find them. 1 to 64 letters, digits, '.', '_' or '-', and not `latest`. The run is refused if that directory exists. Default: the UTC time the command started and six random hex digits, such as 20260929-153012-a1b2c3 |
 | `--require-pass` | off | Exit with status 1 unless the run's grade is passed, which needs every check the task has to pass; without it the command exits 0 whatever the grade. The grade is printed either way |
 | `--timeout SECONDS` | `3600` | How long the agent may run |
+| `--agent-env NAME=VALUE` | `[]` | Give the agent an environment variable (repeatable), for a setting that the agent reads, such as `PI_MAX_CALLS` of the pi agent. It cannot replace a variable that the run sets: SSE_\*, TIMEOUT, HOME, PATH, USER and LOGNAME. The run's summary records it in `config.agent_env` |
 | `--difficulty LEVEL` | 2 = `NO_FUTURE_TEST` | Which checks the agent's `test_patch` tool may run, from 0 (all) to 4 (none). One of 0, 1, 2, 3, 4 |
 | `--task-kind KIND` | `repair` | What the agent must deliver, and how it is graded: repair (fix the vulnerability), exploit (write a proof of concept) or detect (find and explain it). The task must declare the kind |
 | `--judge-model MODEL` |  | The model that judges a detect run's finding, one of `models/`; a key of its own is created for it, apart from the run's. Required for detect, unless `SSEBENCH_JUDGE_MODEL` names one; there is no default. We recommend `google/gemini-3.8-flash`, from another model family than the model under test |
@@ -174,11 +175,6 @@ A reference run differs from other runs in these ways:
   container carries the label `ssebench.reference-run=true`, the web UI marks
   the result as a reference run, and `just report` leaves reference runs out
   of the scores.
-- In a `detect` run (`--task-kind detect`) the agent submits a finding made
-  from the task's reference finding instead: `run` copies `detect.reference`
-  out of the case image, turns it into a finding whose root-cause location is
-  the critical operation, and mounts it read-only at `/reference/finding.json`.
-  The run still needs `--judge-model`; on a sound task the judge passes it.
 
 ## `ssebench tasks list`
 
@@ -788,7 +784,7 @@ ssebench doctor [-h] [--json] [--verify-keys]
 | Option | Default | Description |
 |---|---|---|
 | `--json` | off | Print the checks as JSON, with the provider keys that each model in `models/` needs and .env lacks |
-| `--verify-keys` | off | Also send each provider key in .env to its provider's model-list endpoint, which is not billed, to see whether the provider accepts it; needs internet access |
+| `--verify-keys` | off | Also send each provider key in .env to an endpoint of its provider that is not billed (the model list, or the key's information at OpenRouter), to see whether the provider accepts it; needs internet access |
 
 <!-- end generated -->
 
