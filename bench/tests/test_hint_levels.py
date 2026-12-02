@@ -414,6 +414,7 @@ def test_a_package_in_quotes_or_backticks_is_named() -> None:
         ("export async function executeWebhook(", "executeWebhook"),
         ("module.exports.parse = function (input) {", "parse"),
         ("  validate: async (value) => {", "validate"),
+        ("export const check: (x: string) => boolean = (x) => {", "check"),
     ],
 )
 def test_node_hunk_headers_name_their_function(header: str, name: str) -> None:
@@ -439,6 +440,8 @@ def test_node_hunk_headers_without_a_function_name_none(header: str) -> None:
         ("rust", "unsafe fn limit(p: *const u8) -> usize { 0 }"),
         ("go", "func (d *Decoder) MaxSize(size int) {}"),
         ("c", "int limit(void) {}"),
+        ("go", "func NewSet() map[string]struct{} {}"),
+        ("typescript", "load(): Promise<{ max: number }> { this.x = 1 }"),
     ],
 )
 def test_a_signature_with_a_body_is_refused(language: str, signature: str) -> None:

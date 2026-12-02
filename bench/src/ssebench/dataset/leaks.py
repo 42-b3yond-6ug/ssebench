@@ -33,9 +33,10 @@ _BUG_WORDS = re.compile(
     re.I,
 )
 _NAME = re.compile(r"[\w$]+(?:\.[\w$]+)?")
-# A brace after a closing parenthesis opens a body, `{}` included, unless what lies between makes it a
-# type: `struct{}` or `interface{ M() }` in Go, a type annotation (`): {`, `Promise<{`) in TypeScript.
-_AFTER_PARAMETERS = re.compile(r"\)([^{}()]*)\{")
+# A brace after a closing parenthesis, or after the brace that closes a return type such as `struct{}`,
+# opens a body, `{}` included, unless what lies between makes it a type: `struct{}` or `interface{ M() }`
+# in Go, a type annotation (`): {`, `Promise<{`) in TypeScript.
+_AFTER_PARAMETERS = re.compile(r"[)}]([^{}()]*)\{")
 _TYPE_BRACE_WORDS = {"struct", "interface"}
 
 
@@ -80,7 +81,8 @@ _NODE = _Language(
     functions=(
         re.compile(r"\bfunction\b\s*\*?\s*([A-Za-z_$][\w$]*)"),
         re.compile(
-            r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\b\s*)?"
+            # A type annotation can hold `=>`: `const check: (x: string) => boolean = (x) => {`.
+            r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::(?:=>|[^=])+?)?=\s*(?:async\b\s*)?"
             r"(?:function\b|\(|<|[A-Za-z_$][\w$]*\s*=>)"
         ),
         re.compile(
