@@ -127,6 +127,20 @@ def proxy_prices(deployment: dict[str, Any] | None) -> dict[str, float] | None:
     return prices
 
 
+def tiered_prices(deployment: dict[str, Any] | None) -> list[str]:
+    """The proxy's price fields for a deployment that pi's flat rates cannot represent.
+
+    Such as Gemini's rates above 200k input tokens, which LiteLLM names
+    `input_cost_per_token_above_200k_tokens`.
+    """
+    info = (deployment or {}).get("model_info") or {}
+    return sorted(
+        name
+        for name, value in info.items()
+        if ("_above_" in name or "tier" in name) and value not in (None, [], {})
+    )
+
+
 def catalog_entry(
     upstream: str, catalog: Path = CATALOG
 ) -> tuple[str, dict[str, Any]] | None:
@@ -240,10 +254,11 @@ def write_config(
     mcp_url: str,
     timeout: int,
     limited: bool,
-) -> tuple[str, bool]:
+) -> tuple[str, str | None]:
     """Write pi's configuration into `agent_dir`.
 
-    Returns pi's provider for the model, and whether the proxy has its prices.
+    Returns pi's provider for the model, and why pi cannot count its cost (no
+    prices from the proxy, or prices pi's flat rates cannot represent), or None.
     """
     deployment = proxy_model(base_url, api_key, model)
     upstream = upstream_model(deployment)
@@ -262,4 +277,11 @@ def write_config(
     }
     for name, content in files.items():
         _ = (agent_dir / name).write_text(json.dumps(content, indent=2) + "\n")
-    return provider, prices is not None
+    tiers = tiered_prices(deployment)
+    if prices is None:
+        uncounted = "the proxy has no prices for it"
+    elif tiers:
+        uncounted = f"the proxy prices it in tiers ({', '.join(tiers)}), and pi counts flat rates"
+    else:
+        uncounted = None
+    return provider, uncounted

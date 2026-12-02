@@ -322,6 +322,7 @@ class Limited:
     exit_code: int
     reason: str | None
     ran_test_patch: bool
+    mode: str = "sandbox"
 
 
 @pytest.mark.parametrize(
@@ -329,13 +330,15 @@ class Limited:
     [
         # The stub's first answer calls test_patch, which runs; the second call is never sent.
         Limited({"PI_MAX_CALLS": "1"}, 1, 3, "Stopped at the limit of 1 model calls", True),
+        # The settings reach the agent's container of a sidecar pair as well.
+        Limited({"PI_MAX_CALLS": "1"}, 1, 3, "Stopped at the limit of 1 model calls", True, "sidecar"),
         # The first answer already costs more, so its test_patch call does not run.
         Limited({"PI_MAX_COST_USD": "0.000001"}, 1, 3, "Stopped at the cost limit of 0.000001 USD", False),
         # The first answer fills the context; with a limit, pi does not compact, which would be a call
         # that the limits extension cannot see, and finishes in two calls.
         Limited({"PI_MAX_CALLS": "3"}, 2, 0, None, True),
     ],
-    ids=["calls", "cost", "no-compaction"],
+    ids=["calls", "calls-sidecar", "cost", "no-compaction"],
 )
 def test_pi_keeps_its_limits(
     limited: Limited,
@@ -345,15 +348,17 @@ def test_pi_keeps_its_limits(
 ) -> None:
     from ssebench import paths, stack
     from ssebench.agents import Agent
-    from ssebench.runner import BenchmarkSandboxRunner
+    from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner
     from ssebench.runner.layout import run_dir
     from ssebench.tasks import LocalTask
 
     monkeypatch.setattr(stack, "run_network", lambda egress: offline_network.name)
     task = LocalTask(TASK, paths.default_dataset_dir())
     model = StubModel("glm-5.3-flash")
-    agent = Agent("pi", task_name=task.name, settings=limited.settings)
-    runner = BenchmarkSandboxRunner(model, agent, task, AGENT_TIMEOUT, 2)  # pyright: ignore[reportArgumentType]
+    sandbox = limited.mode == "sandbox"
+    agent = Agent("pi", task_name=task.name if sandbox else "sidecar", settings=limited.settings)
+    runner_class = BenchmarkSandboxRunner if sandbox else BenchmarkSidecarRunner
+    runner = runner_class(model, agent, task, AGENT_TIMEOUT, 2)  # pyright: ignore[reportArgumentType]
     runner.build()
 
     monkeypatch.chdir(tmp_path)
@@ -373,6 +378,8 @@ def test_pi_keeps_its_limits(
     assert called_test_patch(run) == limited.ran_test_patch, report
     grade = json.loads((run / "result.json").read_text())
     assert grade["runtime_result"]["agent_exit_code"] == limited.exit_code, report
+    # The entrypoint deleted the settings file.
+    assert not (run / "agent-settings.json").exists(), report
     summary = json.loads((run / "summary.json").read_text())
     assert summary["config"]["agent_settings"] == {
         k: int(v) if k == "PI_MAX_CALLS" else float(v) for k, v in limited.settings.items()

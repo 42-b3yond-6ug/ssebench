@@ -14,6 +14,7 @@ from pi_config import (
     limits,
     models_config,
     proxy_prices,
+    tiered_prices,
 )
 from pi_dialog import PiDialog
 
@@ -309,3 +310,40 @@ def test_limits_are_off_unless_set_and_canonical() -> None:
 def test_a_limit_javascript_would_misread_is_refused(env: dict[str, str]) -> None:
     with pytest.raises(ValueError):
         _ = limits(env)
+
+
+def test_tiered_prices_are_found() -> None:
+    gemini = with_info(
+        input_cost_per_token=2e-06,
+        output_cost_per_token=1.2e-05,
+        input_cost_per_token_above_200k_tokens=4e-06,
+        output_cost_per_token_above_200k_tokens=1.8e-05,
+        input_cost_per_token_above_128k_tokens=None,
+        tiered_pricing=[],
+    )
+    assert tiered_prices(gemini) == [
+        "input_cost_per_token_above_200k_tokens",
+        "output_cost_per_token_above_200k_tokens",
+    ]
+    assert tiered_prices(DEPLOYMENT) == []
+
+
+def test_a_cost_limit_needs_flat_proxy_prices(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pi_config
+
+    def configure(info: dict[str, Any]) -> str | None:
+        monkeypatch.setattr(pi_config, "proxy_model", lambda *_: with_info(**info))
+        _, uncounted = pi_config.write_config(
+            tmp_path / "agent", "m", "http://litellm:4000", "k", "http://mcp", 60, True
+        )
+        return uncounted
+
+    flat = {"input_cost_per_token": 1e-06, "output_cost_per_token": 2e-06}
+    assert configure(flat) is None
+    tiered = configure(flat | {"input_cost_per_token_above_200k_tokens": 2e-06})
+    assert tiered and "input_cost_per_token_above_200k_tokens" in tiered
+    assert configure({}) == "the proxy has no prices for it"
+    settings = json.loads((tmp_path / "agent" / "settings.json").read_text())
+    assert settings["compaction"] == {"enabled": False}
