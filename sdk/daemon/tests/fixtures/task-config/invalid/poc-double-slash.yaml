@@ -1,0 +1,22 @@
+# files.poc spells the PoC pocs//poc.go, which is not exploit.poc
+# error: is not one of files.poc
+id: demo-1
+project: demo
+repository: https://example.org/demo
+language: go
+source: /src/demo
+task_description:
+  bug_description: A crash.
+scripts:
+  build: scripts/build.sh
+  run: scripts/run.sh
+  test: scripts/test.sh
+files:
+  patch: diffs/patch.diff
+  poc:
+  - pocs//poc.go
+kinds:
+- exploit
+exploit:
+  interface: reports/poc_interface.md
+  poc: pocs/poc.go

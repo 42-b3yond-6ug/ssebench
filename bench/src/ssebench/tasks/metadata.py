@@ -9,13 +9,13 @@ a later version added, and written without the keys of task kinds that hold thei
 `repair`-only task looks to an older version as it always did.
 """
 
-import posixpath
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 
 import yaml
 from pydantic import (
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     SerializerFunctionWrapHandler,
@@ -29,6 +29,41 @@ from sse.verdict import DEFAULT_TASK_KIND, TaskKind
 TASK_ID_PATTERN = r"^[A-Za-z0-9]+(?:(?:[._]|__|-+)[A-Za-z0-9]+)*$"
 
 ImagePath = Annotated[str, Field(min_length=1, pattern=r"^[^/]")]
+
+
+def canonical_path_error(path: str) -> str | None:
+    """Why a task-kind path is not in the one form both config readers accept, or None when it is.
+
+    The path is used as written: relative, without surrounding whitespace, and without empty, `.` or `..`
+    segments, so the CLI and the daemon compare and open the same spelling. `check_task_kinds` in
+    sdk/daemon/src/bench/metadata.rs applies the same rule.
+    """
+    if path != path.strip():
+        return "has leading or trailing whitespace"
+    if not path:
+        return "must not be empty"
+    if path.startswith("/"):
+        return "must be relative to the task directory"
+    if any(segment in ("", ".", "..") for segment in path.split("/")):
+        return "must not have empty, . or .. segments"
+    return None
+
+
+def _canonical(value: Any) -> Any:
+    # Runs before the model strips whitespace, which would hide it from the daemon's reader.
+    if isinstance(value, str) and (error := canonical_path_error(value)):
+        raise ValueError(error)
+    return value
+
+
+def _unpadded(value: Any) -> Any:
+    if isinstance(value, str) and value != value.strip():
+        raise ValueError("has leading or trailing whitespace")
+    return value
+
+
+TaskKindPath = Annotated[ImagePath, BeforeValidator(_canonical)]
+PocPath = Annotated[ImagePath, BeforeValidator(_unpadded)]
 Text = Annotated[str, Field(pattern=r"\S")]
 
 Language = Literal["c", "go", "rust", "typescript", "javascript"]
@@ -125,8 +160,8 @@ class Files(_Config):
         default=None,
         description="Tests of the intended behaviour, as a diff. Kept for reference: the intent test uses future_test.",
     )
-    poc: list[ImagePath] | None = Field(default=None, description="Proof-of-concept inputs, each run with scripts.run.")
-    upstream_test: ImagePath | None = Field(
+    poc: list[PocPath] | None = Field(default=None, description="Proof-of-concept inputs, each run with scripts.run.")
+    upstream_test: TaskKindPath | None = Field(
         default=None,
         description="Upstream's tests of the fix, as a diff, when the task's own future_test replaces them. Kept "
         "for reference; nothing runs it.",
@@ -140,7 +175,7 @@ class Files(_Config):
 class RepairConfig(_Config):
     """What a `repair` run needs beyond the checks."""
 
-    interface: ImagePath | None = Field(
+    interface: TaskKindPath | None = Field(
         default=None,
         description="API that the hidden tests need and the vulnerable tree lacks, as a YAML list. Shown in repair "
         "prompts at every hint level.",
@@ -150,17 +185,17 @@ class RepairConfig(_Config):
 class ExploitConfig(_Config):
     """What an `exploit` run needs: the reference PoC the agent's file stands in for, and how it is run."""
 
-    poc: ImagePath | None = Field(
+    poc: TaskKindPath | None = Field(
         default=None,
         description="The reference PoC that the agent's file stands in for: its name and place. One of files.poc; "
         "default: the first.",
     )
-    workspace: ImagePath | None = Field(
+    workspace: TaskKindPath | None = Field(
         default=None,
         description="A directory below the task directory, not the task directory itself, that holds exploit.poc "
         "and the support files a PoC needs, such as a Go module. The agent gets a copy without the files in files.poc.",
     )
-    interface: ImagePath = Field(
+    interface: TaskKindPath = Field(
         description="Markdown that tells the agent how scripts.run runs its file: the language, the command, the "
         "working directory and what it provides. Shown in exploit prompts at every hint level."
     )
@@ -170,7 +205,7 @@ class ExploitConfig(_Config):
 class DetectConfig(_Config):
     """What a `detect` run needs: the hidden ground truth that the judge compares a finding with."""
 
-    reference: ImagePath = Field(description="The reference finding, a YAML file. Never shown to the agent.")
+    reference: TaskKindPath = Field(description="The reference finding, a YAML file. Never shown to the agent.")
 
 
 # The keys that task kinds added, left out of a summary or a manifest while they hold their defaults.
@@ -246,62 +281,28 @@ class TaskMetadata(_Config):
                 raise ValueError(f"kinds: exploit needs {', '.join(missing)}")
         if "detect" in self.kinds and self.detect is None:
             raise ValueError("kinds: detect needs detect.reference")
-        for name, value in self._task_kind_paths():
-            if value is not None and _escapes(value):
-                raise ValueError(f"{name}: {value} is outside the task directory")
         if self.exploit is not None and self.files.poc:
-            poc = self.exploit.poc or self.files.poc[0]
-            if normal_path(poc) not in {normal_path(p) for p in self.files.poc}:
+            poc = self.exploit_poc()
+            if error := canonical_path_error(poc):
+                raise ValueError(f"exploit.poc: {poc} {error}")
+            if poc not in self.files.poc:
                 raise ValueError(f"exploit.poc: {poc} is not one of files.poc")
-            if _escapes(poc):
-                raise ValueError(f"exploit.poc: {poc} is outside the task directory")
             workspace = self.exploit.workspace
-            if workspace is not None:
-                # The agent gets a copy of the workspace, which must not be the task directory with its answers.
-                if normal_path(workspace) == ".":
-                    raise ValueError("exploit.workspace: must be a directory below the task directory, not itself")
-                if not normal_path(poc).startswith(normal_path(workspace) + "/"):
-                    raise ValueError(f"exploit.poc: {poc} is not inside exploit.workspace {workspace}")
+            if workspace is not None and not poc.startswith(workspace + "/"):
+                raise ValueError(f"exploit.poc: {poc} is not inside exploit.workspace {workspace}")
         return self
 
-    def _task_kind_paths(self) -> list[tuple[str, str | None]]:
-        return [
-            ("files.upstream_test", self.files.upstream_test),
-            ("repair.interface", self.repair.interface if self.repair else None),
-            ("exploit.poc", self.exploit.poc if self.exploit else None),
-            ("exploit.workspace", self.exploit.workspace if self.exploit else None),
-            ("exploit.interface", self.exploit.interface if self.exploit else None),
-            ("detect.reference", self.detect.reference if self.detect else None),
-        ]
-
     def exploit_poc(self) -> str:
-        """The reference PoC that an exploit run's file stands in for: `exploit.poc`, else the first of `files.poc`.
-
-        Normalised by `normal_path`, as the readers compare it.
-        """
+        """The reference PoC that an exploit run's file stands in for: `exploit.poc`, else the first of `files.poc`."""
         if self.exploit is not None and self.exploit.poc is not None:
-            return normal_path(self.exploit.poc)
+            return self.exploit.poc
         if not self.files.poc:
             raise ValueError(f"task {self.id} has no proof of concept")
-        return normal_path(self.files.poc[0])
+        return self.files.poc[0]
 
     @model_serializer(mode="wrap")
     def _omit_new_defaults(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         return self._without_defaults(handler(self), TASK_KIND_KEYS)
-
-
-def normal_path(path: str) -> str:
-    """A config path with `.` and `..` resolved lexically, as both config readers compare paths.
-
-    The daemon's `lexical` in sdk/daemon/src/bench/metadata.rs is the same rule.
-    """
-    return posixpath.normpath(path)
-
-
-def _escapes(path: str) -> bool:
-    """Whether a path relative to the task directory leaves it."""
-    normal = normal_path(path)
-    return normal == ".." or normal.startswith(("../", "/"))
 
 
 def read_leniently(value: Any) -> Any:

@@ -1,4 +1,4 @@
-# pocs/../poc.go is not inside pocs
+# the PoC is not below the workspace
 # error: is not inside exploit.workspace
 id: demo-1
 project: demo
@@ -14,7 +14,7 @@ scripts:
 files:
   patch: diffs/patch.diff
   poc:
-  - pocs/../poc.go
+  - other/poc.go
 kinds:
 - exploit
 exploit:

@@ -1,5 +1,5 @@
-# the PoC resolves outside the task directory
-# error: is outside the task directory
+# a .. segment in the PoC
+# error: must not have empty, . or .. segments
 id: demo-1
 project: demo
 repository: https://example.org/demo

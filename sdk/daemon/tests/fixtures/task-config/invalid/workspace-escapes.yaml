@@ -1,5 +1,5 @@
-# the workspace resolves outside the task directory
-# error: exploit.workspace: pocs/../.. is outside the task directory
+# a .. segment in the workspace
+# error: must not have empty, . or .. segments
 id: demo-1
 project: demo
 repository: https://example.org/demo
@@ -13,6 +13,7 @@ scripts:
   test: scripts/test.sh
 files:
   patch: diffs/patch.diff
+  future_test: diffs/test.diff
   poc:
   - pocs/poc.go
 kinds:

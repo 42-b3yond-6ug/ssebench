@@ -1,4 +1,4 @@
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use anyhow::bail;
 
@@ -216,13 +216,15 @@ impl Metadata {
         if self.kinds.contains(&TaskKind::Detect) && self.detect.is_none() {
             bail!("kinds: detect needs detect.reference");
         }
-        for (name, path) in self.task_kind_paths() {
-            let Some(path) = path else { continue };
-            if path.as_os_str().to_string_lossy().trim().is_empty() {
-                bail!("{name}: must not be empty");
+        for poc in &self.files.poc {
+            let poc = poc.to_string_lossy();
+            if poc != poc.trim() {
+                bail!("files.poc: {poc:?} has leading or trailing whitespace");
             }
-            if escapes(path) {
-                bail!("{name}: {} is outside the task directory", path.display());
+        }
+        for (name, path) in self.task_kind_paths() {
+            if let Some(error) = path.and_then(|p| canonical_path_error(p)) {
+                bail!("{name}: {} {error}", path.unwrap().display());
             }
         }
         if let Some(exploit) = &self.exploit {
@@ -231,24 +233,21 @@ impl Metadata {
             }
             if let Some(first) = self.files.poc.first() {
                 let poc = exploit.poc.as_ref().unwrap_or(first);
-                if !self.files.poc.iter().any(|p| lexical(p) == lexical(poc)) {
+                if let Some(error) = canonical_path_error(poc) {
+                    bail!("exploit.poc: {} {error}", poc.display());
+                }
+                // Spellings, not `Path` equality, which would let `a//b` match `a/b`.
+                if !self
+                    .files
+                    .poc
+                    .iter()
+                    .any(|p| p.as_os_str() == poc.as_os_str())
+                {
                     bail!("exploit.poc: {} is not one of files.poc", poc.display());
                 }
-                if escapes(poc) {
-                    bail!(
-                        "exploit.poc: {} is outside the task directory",
-                        poc.display()
-                    );
-                }
                 if let Some(workspace) = &exploit.workspace {
-                    // The agent gets a copy of the workspace, which must not be
-                    // the task directory with its answers.
-                    if lexical(workspace).is_empty() {
-                        bail!(
-                            "exploit.workspace: must be a directory below the task directory, not itself"
-                        );
-                    }
-                    if !inside(poc, workspace) {
+                    let prefix = format!("{}/", workspace.to_string_lossy());
+                    if !poc.to_string_lossy().starts_with(&prefix) {
                         bail!(
                             "exploit.poc: {} is not inside exploit.workspace {}",
                             poc.display(),
@@ -288,33 +287,25 @@ impl Metadata {
     }
 }
 
-/// Whether `path` is below `directory`, once `.` and `..` are resolved, as
-/// both are read relative to the task directory.
-fn inside(path: &Path, directory: &Path) -> bool {
-    let (path, directory) = (lexical(path), lexical(directory));
-    path.len() > directory.len() && path.starts_with(&directory)
-}
-
-/// Whether a path relative to the task directory leaves it.
-fn escapes(path: &Path) -> bool {
-    path.is_absolute() || lexical(path).first().is_some_and(|p| p == "..")
-}
-
-/// A config path with `.` and `..` resolved lexically, as both config readers
-/// compare paths; `normal_path` in bench/src/ssebench/tasks/metadata.py is the
-/// same rule.
-fn lexical(path: &Path) -> Vec<String> {
-    let mut parts: Vec<String> = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir if parts.last().is_some_and(|p| p != "..") => {
-                parts.pop();
-            }
-            other => parts.push(other.as_os_str().to_string_lossy().into_owned()),
-        }
+/// Why a task-kind path is not in the one form both config readers accept.
+///
+/// The path is used as written: relative, without surrounding whitespace, and
+/// without empty, `.` or `..` segments, so the CLI and the daemon compare and
+/// open the same spelling. `canonical_path_error` in
+/// bench/src/ssebench/tasks/metadata.py applies the same rule.
+fn canonical_path_error(path: &Path) -> Option<&'static str> {
+    let path = path.to_string_lossy();
+    if path != path.trim() {
+        Some("has leading or trailing whitespace")
+    } else if path.is_empty() {
+        Some("must not be empty")
+    } else if path.starts_with('/') {
+        Some("must be relative to the task directory")
+    } else if path.split('/').any(|s| matches!(s, "" | "." | "..")) {
+        Some("must not have empty, . or .. segments")
+    } else {
+        None
     }
-    parts
 }
 
 #[derive(Serialize)]

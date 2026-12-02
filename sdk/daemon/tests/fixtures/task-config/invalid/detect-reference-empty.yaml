@@ -1,5 +1,5 @@
 # detect.reference must not be empty
-# error: detect.reference
+# error: must not be empty
 id: demo-1
 project: demo
 repository: https://example.org/demo
