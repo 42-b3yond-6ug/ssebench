@@ -455,7 +455,7 @@ container. See [Sandbox and sidecar](/concepts/sandbox-and-sidecar#sidecar-mode)
 `ssebench run` sets these in the task container. In sidecar mode, the agent
 container gets them all except `SSE_KEEP_ALIVE`, and the environment container
 gets `SSE_ARCHIVE`, `SSE_RESULTS`, `SSE_DAEMON_SOCKET`, `SSE_DIFFICULTY`,
-`SSE_TASK_KIND` and `SSE_KEEP_ALIVE`.
+`SSE_TASK_KIND`, `SSE_HINT_LEVEL` and `SSE_KEEP_ALIVE`.
 
 | Variable | Value |
 |----------|-------|
@@ -466,6 +466,7 @@ gets `SSE_ARCHIVE`, `SSE_RESULTS`, `SSE_DAEMON_SOCKET`, `SSE_DIFFICULTY`,
 | `SSE_RESULTS` | The root-only results directory, `/var/lib/ssebench/results` |
 | `SSE_DIFFICULTY` | The [difficulty level](/concepts/difficulty-levels), from 0 to 4 |
 | `SSE_TASK_KIND` | The [task kind](/concepts/task-kinds): `repair`, `exploit` or `detect` |
+| `SSE_HINT_LEVEL` | The [hint level](/concepts/hint-levels), from 0 to 5 |
 | `TIMEOUT` | The agent's time limit in seconds (`--timeout`); the evaluator uses the same limit |
 | `SSE_KEEP_ALIVE` | `1` keeps the container running after the run (`--keep-container`), otherwise `0` |
 | `SSE_DAEMON_SOCKET` | The daemon's agent-facing Unix socket: `/tmp/sse.sock`, or `/run/ssebench/sse.sock` in sidecar mode |
@@ -487,6 +488,7 @@ generated from the [environment variable registry](/reference/environment).
 | `SSE_RESULTS` | `/var/lib/ssebench/results` | entrypoint, daemon, evaluator, plugins | The run's results directory, root-only: the grade (`result.json`), the graded patch (`final.patch`), the commit log and the run's logs. Its parent is made `0700` root, so neither the agent nor the task runner can reach it. The CLI mounts the run directory here and its `archive/` subdirectory at `SSE_ARCHIVE`. Falls back to `SSE_ARCHIVE` when unset. |
 | `SSE_DIFFICULTY` | `2` | daemon, MCP server | The [difficulty level](/concepts/difficulty-levels), from 0 to 4. The MCP server decides from it which checks `test_patch` runs, and the daemon refuses the withheld `bencher` actions on its agent-facing listeners. |
 | `SSE_TASK_KIND` | `repair` | daemon, MCP server, evaluator | The [task kind](/concepts/task-kinds) (`--task-kind`): `repair`, `exploit` or `detect`. The daemon reports it in `GET /project`, which the prompt is built from, and refuses `run_poc` and `intent_test` on its agent-facing listeners in `exploit` and `detect` runs; the MCP server offers `test_patch` in `repair` runs only; the evaluator grades the kind. Any other value, an empty one included, stops the daemon and the MCP server from starting. |
+| `SSE_HINT_LEVEL` | `5` | daemon | The [hint level](/concepts/hint-levels) (`--hint-level`), 0 to 5: what the prompt reveals about the vulnerability. The daemon reads it at startup and gives its agent-facing listeners, in `GET /project`, the hint text of that level only, and below level 5 neither the report, the PoC paths nor the real task ID. A value other than 0 to 5, or a level the task does not support (1 to 4 without a hints file), stops the daemon from starting. |
 | `TIMEOUT` | `14400` in the entrypoint, `1800` in the evaluator | entrypoint, evaluator, agents | How long the agent may run, in seconds (`--timeout`). The evaluator uses the same limit for grading. |
 | `SSE_KEEP_ALIVE` | `0` | entrypoint | `1` keeps the container running after grading (`--keep-container`), for the web UI. |
 | `SSE_PLUGINS` | the plugins `plugins.yaml` enables | entrypoint | Comma-separated plugins to run, set by `ssebench run --plugin`; when it is set, it replaces the `enabled` field of `plugins.yaml`, and an empty value runs none. See [Plugins and hooks](/concepts/plugins-and-hooks). |

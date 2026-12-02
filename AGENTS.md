@@ -239,8 +239,9 @@ and report unrelated problems you find instead of fixing them in passing.
 
 - **Benchmark integrity.** Nothing the agent can reach while it works may
   reveal the reference patch, the hidden tests, the upstream fix commit, or a
-  check that its difficulty level withholds, and nothing it does may change how
-  it is graded. The agent runs as `model` (uid 1000), created fresh with no
+  check that its difficulty level withholds, or, below the run's hint level,
+  the hint text above it, the report or the real task ID, and nothing it does
+  may change how it is graded. The agent runs as `model` (uid 1000), created fresh with no
   supplementary groups; the task's build, PoC and test scripts run as
   `sse-runner` (a third uid with no groups) in a scratch copy of the project,
   since they run code the agent wrote; task metadata and reference files are
@@ -249,7 +250,9 @@ and report unrelated problems you find instead of fixing them in passing.
   project's git history is replaced by a single commit. The daemon enforces
   this, not just the MCP server: it reads `SSE_DIFFICULTY` at startup and
   rejects withheld `bencher` actions (403) on the agent-facing listeners,
-  refuses every tool on them once the agent phase has ended, and serves the
+  reads `SSE_HINT_LEVEL` and filters `GET /project` on them by level (below
+  level 5 an opaque per-run task ID, no report, no PoC paths), refuses every
+  tool on them once the agent phase has ended, and serves the
   reference patch (`GET /reference/patch`) only on the privileged admin socket
   — never on the agent-facing listeners, which other run containers on the
   network can reach. Post-run consumers read the patch from the host (the task
@@ -276,6 +279,7 @@ and report unrelated problems you find instead of fixing them in passing.
   | `SSE_DIFFICULTY` | difficulty level, 0 to 4 |
   | `SSE_TASK_KIND` | task kind: `repair` (default), `exploit` or `detect` |
   | `judge-settings.json` in `SSE_RESULTS` | `detect` runs: the judge's model, key and budget, read and deleted by the entrypoint before anything starts, for the root evaluator only |
+  | `SSE_HINT_LEVEL` | hint level, 0 to 5 (default 5): what the prompt reveals about the bug |
   | `SSE_ARCHIVE` | the agent's writable archive directory inside the container |
   | `SSE_RESULTS` | root-only results directory (grade, graded patch, logs) |
   | `TIMEOUT` | agent time limit in seconds |

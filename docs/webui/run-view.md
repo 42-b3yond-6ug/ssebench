@@ -59,7 +59,10 @@ to the CLI stops the container the same way, and the summary is still written.
 The bar at the top of a run shows the task ID and its language, the source
 directory inside the container, the model and the agent. **More Details** opens
 the task's description, crash reports and PoC files, and the SDK version is on
-the right. The three buttons next to it hide and show the left, center and
+the right. The task ID comes from the container's `ssebench.task-id` label or
+the run's summary: below [hint level](/concepts/hint-levels#the-task-id) 5 the
+agent sees an opaque ID, and the daemon gives the web UI neither the report nor
+the PoC paths, so **More Details** shows none. The three buttons next to it hide and show the left, center and
 bottom areas.
 
 | Area | Contents |
@@ -82,7 +85,7 @@ The left area replays `dialog.jsonl`, the file that the agent writes in
 
 | Entry | Shows |
 |---|---|
-| Session Started | The agent, the model and the task |
+| Session Started | The agent, the model and the task, by its real ID |
 | Task Prompt | The prompt the agent got, shortened to 300 characters with **Show more** |
 | Assistant | The agent's message as Markdown, with its token counts |
 | Thinking | The reasoning, collapsed until you click it |

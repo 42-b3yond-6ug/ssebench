@@ -196,6 +196,7 @@ Schema, which `ssebench dataset schema` exports.
 | `patch_commit` | string |  |  | Upstream commits that fix the bug, comma-separated. |
 | `reference` | list of string |  |  | Links to the advisory, the report and the fix. |
 | `originality` | `public` \| `crafted` |  |  | Origin of the proofs of concept: public when they come from the public report or advisory, possibly adapted; crafted when they were written for the task because the report has no reproducer. |
+| `hints` | string |  |  | The hints file, a YAML file with what each of the hint levels 1 to 4 adds: class, file, function and issue. Without it the task supports hint levels 0 and 5 only. Never shown to the agent as a file. |
 | `kinds` | list of `repair` \| `exploit` \| `detect` |  | `["repair"]` | The task kinds the task supports: repair (fix the vulnerability), exploit (write a proof of concept) and detect (find and explain it). |
 | `repair` | object |  |  | Settings of repair runs. |
 | `repair.interface` | string |  |  | API that the hidden tests need and the vulnerable tree lacks, as a YAML list. Shown in repair prompts at every hint level. |

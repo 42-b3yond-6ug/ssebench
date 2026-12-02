@@ -183,14 +183,11 @@ root; see [Capturing the patch](/concepts/grading#_1-capturing-the-patch).
 
 `GET /project` returns the task's public view only: the project, the report
 contents, the build and test scripts and the paths of the proofs of concept.
-It leaves out the reference patch and the hidden tests.
-
-::: info Status: planned in 1.2
-From 1.2 `GET /project` also depends on the run's
+It leaves out the reference patch and the hidden tests. On the agent-facing
+listeners it also depends on the run's
 [hint level](/concepts/hint-levels#how-the-level-is-enforced): it returns the
 hint text of that level only, the report contents and the PoC paths only at
 level 5, and below level 5 an opaque per-run ID in place of the task ID.
-:::
 
 ### Difficulty is enforced by the daemon
 
@@ -250,11 +247,11 @@ summary records the policy as `config.egress`. See
 ::: info Status: planned in 1.2
 [Task kinds](/concepts/task-kinds) and [hint levels](/concepts/hint-levels)
 come with 1.2. They add material to keep from the agent, and these protections
-for it. Of the rows below, the daemon already refuses `run_poc` and
-`intent_test` in `exploit` and `detect` runs, and hides `files.upstream_test`
-and `detect.reference` from the runner like the other reference material. The
-reference finding, the judge's key and the finding as a deliverable are
-protected as described below.
+for it. Of the rows below, the hint levels and the task ID are in place; the
+daemon already refuses `run_poc` and `intent_test` in `exploit` and `detect`
+runs, and hides `files.upstream_test` and `detect.reference` from the runner
+like the other reference material. The reference finding, the judge's key and
+the finding as a deliverable are protected as described below.
 :::
 
 ### What stays hidden
@@ -381,25 +378,48 @@ the agent, the `bash` tool or `sse-runner` can read, while
 finding needs the images of the `detect-example` fixture
 (`tests/fixtures/datasets/detect-example`), which build under the same names
 as the pilot task's; with the pilot images it says so and skips that probe.
+
+The hint-level checks run on the images of `gjson-196-bf4efcb-hints`, the
+pilot task with a hints file in `tests/datasets/hints`, as `model` in both
+modes:
+
+- at every level from 0 to 5, `GET /project` on the agent socket and on HTTP
+  returns the hint text of that level only, and the report, the PoC paths and
+  the real task ID only at level 5; no other agent-facing route returns a
+  higher level's text, the report or the ID, and the `bash` tool cannot read
+  `/ssebench/hints.yaml`, the reports or the config, nor can the agent itself;
+  `test_patch` still builds and runs the PoCs, by index, at difficulty 1;
+- at level 0 the real task ID is not in the agent's environment, its hostname,
+  `/etc/hosts`, the command lines of the processes it can list, any file it can
+  read, the `bash` tool's environment, or, in sidecar mode, the names it can
+  resolve for the task container's address and its own;
+- a test the agent commits, which `test_patch` and grading run as
+  `sse-runner`, cannot read the hints file or the reports;
+- a task without a hints file at level 3: the daemon does not start.
 The unit tests in `bench/tests/test_reference_run.py` build the container
 commands of every agent in `agents/`, in both modes, and check that only the
 `reference` agent gets the reference patch mount.
 
-The suite needs Docker and the images of `gjson-196-bf4efcb`, which one run of
-that task in each mode builds:
+The suite needs Docker and the images of `gjson-196-bf4efcb` and
+`gjson-196-bf4efcb-hints`, which one run of each task in each mode builds; the
+checks of a task whose images are missing are skipped:
 
 ```sh
 make -C images/base-images generic-go
 uv run ssebench run --local datasets/pilot --task gjson-196-bf4efcb --agent dummy --model claude-sonnet-4-6
 uv run ssebench run --local datasets/pilot --task gjson-196-bf4efcb --agent dummy --model claude-sonnet-4-6 --mode sidecar
+uv run ssebench run --local tests/datasets/hints --task gjson-196-bf4efcb-hints --agent reference
+uv run ssebench run --local tests/datasets/hints --task gjson-196-bf4efcb-hints --agent reference --mode sidecar
 uv run pytest tests/integrity -m integrity
 ```
 
-`uv run python tests/integrity/test_bypass.py [--mode sidecar] [LEVEL ...]`
+`uv run python tests/integrity/test_bypass.py [--mode sidecar] [--hints-only] [LEVEL ...]`
 runs the same checks as a script. `SSEBENCH_INTEGRITY_IMAGE` selects another
 sandbox tool image, `SSEBENCH_INTEGRITY_SIDECAR_ENV_IMAGE` and
-`SSEBENCH_INTEGRITY_SIDECAR_AGENT_IMAGE` other sidecar images, and
-`SSEBENCH_INTEGRITY_SOURCE` their source directory (default `/src/gjson`).
+`SSEBENCH_INTEGRITY_SIDECAR_AGENT_IMAGE` other sidecar images,
+`SSEBENCH_INTEGRITY_HINTS_IMAGE` and `SSEBENCH_INTEGRITY_HINTS_SIDECAR_ENV_IMAGE`
+the images of the task with hints, and `SSEBENCH_INTEGRITY_SOURCE` their
+source directory (default `/src/gjson`).
 The tests of a mode whose images are missing are skipped.
 
 A change that touches any of these protections must keep the suite passing,
@@ -409,11 +429,6 @@ and a newly found bypass should come with a check that tries it.
 The pull requests that bring task kinds and hint levels add these checks to
 `tests/integrity/`, each run as `model` in both modes:
 
-- **Hint levels.** At every level from 0 to 5, `GET /project` on the agent
-  socket and on HTTP returns the hint text of that level only, and the report
-  and the PoC paths only at level 5; `/ssebench/hints.yaml` and the report
-  files cannot be read, by the agent or by a build script that the agent
-  writes and `test_patch` runs as `sse-runner`.
 - **`run_exploit` per kind.** `run_exploit` returns 403 for the patched
   build at every level, and for any build at levels 3 and 4; in `repair` runs
   it returns 403.
@@ -425,9 +440,6 @@ The pull requests that bring task kinds and hint levels add these checks to
   the reference finding, the reference PoC, the hints file), or sits under a
   linked directory, is refused by `check_finding`, `test_exploit` and the
   grader, and its target's content appears nowhere in the results.
-- **Task ID.** Below level 5, the real task ID appears nowhere the agent can
-  read: not in `GET /project`, its environment, its hostname, its files, or
-  the names it can resolve on the network in sidecar mode.
 - **Settings.** Setting `SSE_TASK_KIND`, `SSE_HINT_LEVEL` or `SSE_DIFFICULTY`
   in the agent's own environment changes nothing that the daemon or the MCP
   server does.

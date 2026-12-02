@@ -194,12 +194,11 @@ agent's `test_patch` tool may run.
 The keys in this section and the next two come with 1.2;
 [Task kinds](/concepts/task-kinds) and [Hint levels](/concepts/hint-levels)
 explain them. A 1.1 config, which has none of them, stays valid and means a
-`repair`-only task without hints. `kinds`, `exploit`, `detect`,
-`files.upstream_test`, `notes` and the reference finding's format are read and
-checked already. `hints` is still planned, `ssebench dataset validate`
-refuses `repair.interface` until the prompt shows it, and
-`ssebench dataset verify` fails a task that declares `exploit`, which it
-cannot verify yet.
+`repair`-only task without hints. `kinds`, `hints`, `repair`, `exploit`,
+`detect`, `files.upstream_test`, `notes` and the reference finding's format are
+read and checked already, the hints file and the contract text against the
+leak checks; `ssebench dataset verify` fails a task that declares `exploit`,
+which it cannot verify yet.
 :::
 
 ```yaml
@@ -372,9 +371,8 @@ the task folders and committed next to them:
 ::: info Status: planned in 1.2
 Each task entry gains two keys, which the manifest leaves out when they hold
 their defaults, so a manifest of `repair`-only tasks without hints, such as
-`pilot`'s, stays readable by a 1.1 CLI. `tasks[].kinds`, the leaving out of
-defaults and the lenient reading are in place; `tasks[].hint_levels` is still
-planned.
+`pilot`'s, stays readable by a 1.1 CLI. Both keys, the leaving out of
+defaults and the lenient reading are in place.
 
 | Key | Meaning |
 |---|---|

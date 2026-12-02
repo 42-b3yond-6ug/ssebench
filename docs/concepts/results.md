@@ -240,10 +240,10 @@ for this check to work.
 ::: info Status: planned in 1.2
 Everything above describes `repair` runs. The envelope below, `config.task_kind`
 and the rules for reading 1.1 results are in place, and the tools read
-`exploit_result` and `detect_result`. The `detect` grader and what it writes
-(`detect_result`, `finding.json`, `judge.json`, `judge.jsonl`,
-`config.judge_model` and `judge_spend`) are in place; the `exploit` grader,
-`exploit/<name>` and `config.hint_level` are still planned.
+`exploit_result` and `detect_result`, and `config.hint_level` is recorded. The
+`detect` grader and what it writes (`detect_result`, `finding.json`,
+`judge.json`, `judge.jsonl`, `config.judge_model` and `judge_spend`) are in
+place; the `exploit` grader and `exploit/<name>` are still planned.
 :::
 
 `result.json` and the summary hold exactly one grade object, named after the
