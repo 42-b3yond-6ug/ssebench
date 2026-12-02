@@ -1,0 +1,29 @@
+class: >-
+  This code has an operator precedence logic error (CWE-783): a length check is bypassed, so crafted input
+  makes the library slice a string with invalid bounds and panic, crashing the calling process (denial
+  of service).
+file: >-
+  The vulnerable code is in the root package github.com/tidwall/gjson, in gjson.go.
+function: >-
+  Look at unwrap, which the @join modifier (modJoin) uses with the preserve option to strip the outer
+  brackets or braces from each array element. Its guard combines a minimum-length test with two first-character
+  tests using && and || without parentheses, so Go groups it as (length test and '[') or '{'. A value
+  whose first character is '{' is sliced from index 1 to len-1 even when it is a single byte long.
+issue: |-
+  Issue report: Get panics with "slice bounds out of range [1:0]" through the @join
+  modifier.
+
+  The library documents that invalid JSON will not panic, and applications pass
+  user-supplied documents and paths to gjson.Get. The @join modifier merges an array
+  of objects into one object; with a preserve option it keeps duplicate keys by
+  stripping the braces from each element and concatenating them.
+
+  How it is triggered: call gjson.Get with both the document and the path set to a
+  string that starts with an array query running @pretty and then @join with a
+  preserve argument, and continues with malformed array content so that one element
+  evaluates to just an opening brace. The string
+  [#.@pretty.@join:{""[]""preserve"3,"][{]]] is such an input.
+
+  Expected: Get returns some (possibly empty) result for the malformed input. Actual:
+  the process panics with "slice bounds out of range [1:0]" while stripping the braces
+  from the one-character element.

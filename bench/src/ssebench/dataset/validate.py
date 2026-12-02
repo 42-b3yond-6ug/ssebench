@@ -8,11 +8,13 @@ import yaml
 from pydantic import ValidationError
 from pydantic_core import ErrorDetails
 
+from ssebench.tasks.hints import load_hints, load_interface
 from ssebench.tasks.manifest import DatasetInfo
 from ssebench.tasks.metadata import BASE_IMAGES, TaskMetadata, load_task_metadata
 from ssebench.tasks.reference_finding import ReferenceFinding
 
 from .dockerfile import REGISTRY_ARG, REGISTRY_PREFIX, Dockerfile, DockerfileError
+from .leaks import hint_leaks, interface_errors, read_text, reference_of, text_leaks
 
 CONFIG = "sse/config.yaml"
 DATASET_INFO = "dataset.yaml"
@@ -108,10 +110,6 @@ def validate_task(path: Path) -> TaskReport:
 
     if report.metadata is not None and report.metadata.id != report.id:
         errors.append(f"{CONFIG}: id: {report.metadata.id!r} must equal the folder name")
-    if report.metadata is not None and report.metadata.repair is not None and report.metadata.repair.interface:
-        errors.append(
-            f"{CONFIG}: repair.interface: not implemented in this build, which would not show it to the agent"
-        )
     # A repair run without a check grades nothing. The model accepts such a config, as 1.1 did.
     if report.metadata is not None and "repair" in report.metadata.kinds and not has_check(report.metadata):
         errors.append(
@@ -156,9 +154,49 @@ def validate_task(path: Path) -> TaskReport:
             elif dockerfile.resolve(path, image_path, directory=is_dir) is None:
                 what = "directory" if is_dir else "file"
                 errors.append(f"{CONFIG}: {name}: the Dockerfile puts no {what} of the task folder at {image_path}")
+        errors += hint_material_errors(path, dockerfile, report.metadata)
         if report.metadata.detect is not None:
             errors += _reference_finding_errors(path, dockerfile, report.metadata.detect.reference)
     return report
+
+
+def hint_material_errors(task_dir: Path, dockerfile: Dockerfile, m: TaskMetadata) -> list[str]:
+    """The hints file, `repair.interface` and `exploit.interface`, checked against the reference material.
+
+    A file the Dockerfile does not place is left to the path checks.
+    """
+
+    def host_path(config_path: str) -> Path | None:
+        return dockerfile.resolve(task_dir, posixpath.normpath(posixpath.join(IMAGE_ROOT, config_path)))
+
+    def shown(p: Path) -> str:
+        return p.relative_to(task_dir).as_posix() if p.is_relative_to(task_dir) else str(p)
+
+    ref = reference_of(m, lambda p: read_text(host_path(p)))
+    errors: list[str] = []
+    if m.hints and (hints_file := host_path(m.hints)) is not None:
+        try:
+            hints = load_hints(hints_file)
+        except (OSError, yaml.YAMLError) as e:
+            errors.append(f"{shown(hints_file)}: cannot read: {e}")
+        except ValidationError as e:
+            errors += [f"{shown(hints_file)}: {_describe(err)}" for err in e.errors()]
+        else:
+            errors += [f"{shown(hints_file)}: {e}" for e in hint_leaks(hints, ref)]
+    interface = m.repair.interface if m.repair else None
+    if interface and (interface_file := host_path(interface)) is not None:
+        try:
+            items = load_interface(interface_file).root
+        except (OSError, yaml.YAMLError) as e:
+            errors.append(f"{shown(interface_file)}: cannot read: {e}")
+        except ValidationError as e:
+            errors += [f"{shown(interface_file)}: {_describe(err)}" for err in e.errors()]
+        else:
+            errors += [f"{shown(interface_file)}: {e}" for e in interface_errors(items, ref)]
+    if m.exploit and (exploit_file := host_path(m.exploit.interface)) is not None:
+        text = read_text(exploit_file) or ""
+        errors += [f"{shown(exploit_file)}: {e}" for e in text_leaks(text, ref, "exploit.interface")]
+    return errors
 
 
 def reference_finding_file(path: Path, dockerfile: Dockerfile, reference: str) -> Path | None:
@@ -207,6 +245,7 @@ def _image_paths(m: TaskMetadata) -> list[tuple[str, str]]:
         "files.security_test": m.files.security_test,
         "files.intent_test": m.files.intent_test,
         "files.upstream_test": m.files.upstream_test,
+        "hints": m.hints,
         "repair.interface": m.repair.interface if m.repair else None,
         "exploit.interface": m.exploit.interface if m.exploit else None,
         "detect.reference": m.detect.reference if m.detect else None,

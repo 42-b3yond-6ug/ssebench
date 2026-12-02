@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import ClassVar, final, override
 
+from sse.metadata import DEFAULT_HINT_LEVEL, HINT_LEVEL_ENV
 from sse.verdict import DEFAULT_TASK_KIND, RESULT_KEYS, TASK_KIND_ENV, TaskKind
 
 from ssebench.agents import Agent
@@ -56,6 +57,7 @@ from ssebench.runner.result import (
     not_graded,
 )
 from ssebench.tasks import Task
+from ssebench.tasks.hints import check_hint_level
 from ssebench.tasks.kinds import check_task_kind
 
 logger = logging.getLogger(__name__)
@@ -228,6 +230,7 @@ class BenchmarkRunner(ABC):
         prebuilt: bool = False,
         task_kind: TaskKind = DEFAULT_TASK_KIND,
         judge: Judge | None = None,
+        hint_level: int = DEFAULT_HINT_LEVEL,
     ):
         self.model = model
         self.agent = agent
@@ -241,6 +244,7 @@ class BenchmarkRunner(ABC):
         self.prebuilt = prebuilt
         # The runners are public API, so they refuse a kind themselves rather than trust the CLI to.
         check_task_kind(task.get_task_metadata(), task_kind)
+        check_hint_level(task.get_task_metadata(), hint_level)
         self.task_kind: TaskKind = task_kind
         if (task_kind == "detect") != (judge is not None):
             raise UserError("a detect run needs a judge, and no other run has one")
@@ -249,6 +253,7 @@ class BenchmarkRunner(ABC):
         self.judge = judge
         self.reference_finding_file: Path | None = None
         """In a detect reference run, the finding the reference agent submits, while the run lasts."""
+        self.hint_level = hint_level
         self.images: Images | None = None
 
     def build(self):
@@ -354,9 +359,22 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
         prebuilt: bool = False,
         task_kind: TaskKind = DEFAULT_TASK_KIND,
         judge: Judge | None = None,
+        hint_level: int = DEFAULT_HINT_LEVEL,
     ):
         super().__init__(
-            model, agent, task, timeout, difficulty, keep_container, egress, run_id, backend, prebuilt, task_kind, judge
+            model,
+            agent,
+            task,
+            timeout,
+            difficulty,
+            keep_container,
+            egress,
+            run_id,
+            backend,
+            prebuilt,
+            task_kind,
+            judge,
+            hint_level,
         )
         if prebuilt and (tool_layer != DEFAULT_TOOL_LAYER or select_plugins):
             raise UserError(
@@ -399,6 +417,7 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
                 "SSE_ARCHIVE": ARCHIVE_PATH,
                 "SSE_DIFFICULTY": str(self.difficulty),
                 TASK_KIND_ENV: self.task_kind,
+                HINT_LEVEL_ENV: str(self.hint_level),
                 "TIMEOUT": str(self.timeout),
                 "SSE_KEEP_ALIVE": "1" if self.keep_container else "0",
                 **({"SSE_PLUGINS": ",".join(self.plugins)} if self.select_plugins else {}),
@@ -433,6 +452,7 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
             timeout=self.timeout,
             difficulty=self.difficulty,
             task_kind=self.task_kind,
+            hint_level=self.hint_level,
             tool_layer=self.tool_layer_name,
             egress="open" if self.egress == "open" else "restricted",
             reference_run=is_reference_run(self.agent.agent_name),
@@ -483,6 +503,7 @@ class BenchmarkSidecarRunner(BenchmarkRunner):
                 environment_image=self.images.environment,
                 difficulty=self.difficulty,
                 task_kind=self.task_kind,
+                hint_level=self.hint_level,
                 keep_alive=self.keep_container,
             ),
         )
@@ -501,6 +522,7 @@ class BenchmarkSidecarRunner(BenchmarkRunner):
             timeout=self.timeout,
             difficulty=self.difficulty,
             task_kind=self.task_kind,
+            hint_level=self.hint_level,
             egress="open" if self.egress == "open" else "restricted",
             reference_run=is_reference_run(self.agent.agent_name),
             judge_model=self.judge.model_name if self.judge else None,

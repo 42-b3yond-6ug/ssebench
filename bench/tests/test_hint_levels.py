@@ -1,0 +1,383 @@
+"""Hint levels: the hints file and `repair.interface`, their leak checks, `--hint-level`, and the manifest."""
+
+import argparse
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from pydantic import ValidationError
+
+from ssebench import stack
+from ssebench.cli import cli
+from ssebench.dataset.generate import build_manifest, render_manifest
+from ssebench.dataset.leaks import Reference, hint_leaks, interface_errors, read_text, reference_of
+from ssebench.dataset.validate import validate_dataset
+from ssebench.errors import UserError
+from ssebench.runner import BenchmarkSandboxRunner
+from ssebench.runner.reference import REFERENCE_AGENT
+from ssebench.runner.result import PerTaskEvaluationResult
+from ssebench.tasks import LocalTask
+from ssebench.tasks.hints import Hints, InterfaceItem, check_hint_level, hint_levels, load_hints, load_interface
+from ssebench.tasks.metadata import TaskMetadata
+
+TaskConfig = Callable[[str], dict[str, Any]]
+MakeTask = Callable[..., Path]
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = Path(__file__).parent / "fixtures" / "hints"
+HINTED = ROOT / "tests" / "datasets" / "hints"
+GJSON = HINTED / "gjson-196-bf4efcb-hints"
+
+HINTS = {
+    "class": "This code has an out-of-bounds read (CWE-125): crafted input crashes the program.",
+    "file": "The vulnerable code is in src/parse.c.",
+    "function": "Look at parse_header, which copies the header without checking its length.",
+    "issue": "Parsing a file with a long header crashes.\n\nExpected: an error. Actual: a crash.",
+}
+INTERFACE = [{"package": "src/parse.c", "name": "MAX_HEADER", "signature": "#define MAX_HEADER 256", "meaning": "x"}]
+
+
+# The fixtures: real hints from govuln-gym's audited annotations
+
+
+def fixture_reference(case: str) -> Reference:
+    if case == "gjson-196-bf4efcb":
+        metadata = TaskMetadata.model_validate(yaml.safe_load((GJSON / "sse" / "config.yaml").read_text()))
+        return reference_of(metadata, lambda p: read_text(GJSON / "sse" / p.removeprefix("scripts/")))
+    folder = FIXTURES / case
+    info = yaml.safe_load((folder / "case.yaml").read_text())
+    return Reference(
+        language=info["language"],
+        patch=read_text(folder / "patch.diff") or "",
+        tests=read_text(folder / "test.diff") or "",
+        pocs=tuple(t for p in folder.glob("poc.*") if (t := read_text(p)) is not None),
+        commits=(info["patch_commit"],),
+    )
+
+
+def hints_of(case: str) -> Path:
+    return GJSON / "sse" / "hints.yaml" if case == "gjson-196-bf4efcb" else FIXTURES / case / "hints.yaml"
+
+
+@pytest.mark.parametrize("case", ["gjson-196-bf4efcb", "schema-cd59f2f", "n8n-08f3320"])
+def test_audited_hints_pass_the_leak_checks(case: str) -> None:
+    hints = load_hints(hints_of(case))
+
+    assert hint_leaks(hints, fixture_reference(case)) == []
+
+
+def test_an_audited_interface_passes_its_checks() -> None:
+    items = load_interface(FIXTURES / "schema-cd59f2f" / "interface.yaml").root
+
+    assert [i.name for i in items] == ["Decoder.MaxSize", "Decoder.maxSize", "defaultMaxSize"]
+    assert interface_errors(items, fixture_reference("schema-cd59f2f")) == []
+
+
+def edited(case: str, key: str, text: str) -> Hints:
+    hints = load_hints(hints_of(case))
+    return hints.model_copy(update={{"class": "class_"}.get(key, key): text})
+
+
+@pytest.mark.parametrize(
+    ("case", "key", "text", "message"),
+    [
+        ("gjson-196-bf4efcb", "issue", "See https://github.com/tidwall/gjson/issues/196.", "issue: contains a URL"),
+        ("gjson-196-bf4efcb", "issue", "Fixed upstream in bf4efcb3c.", "issue: contains the fix commit bf4efcb"),
+        ("schema-cd59f2f", "issue", "Upstream fixed it in CD59F2F1 last year.", "contains the fix commit cd59f2f"),
+        ("schema-cd59f2f", "class", "This is GHSA-3669-72x9-r9p3.", "class: contains the advisory ID GHSA-3669"),
+        ("n8n-08f3320", "function", "Known as CVE-2025-68613.", "function: contains the advisory ID CVE-2025-68613"),
+        ("gjson-196-bf4efcb", "issue", "Run this:\n\n```go\nGet(x, x)\n```", "issue: contains a code fence"),
+        (
+            "gjson-196-bf4efcb",
+            "function",
+            "The guard should read if len(json) >= 2 && (json[0] == '[' || json[0] == '{') { instead.",
+            "function: quotes a line the reference patch adds",
+        ),
+        (
+            "gjson-196-bf4efcb",
+            "issue",
+            'Call it with testJson := `[#.@pretty.@join:{""[]""preserve"3,"][{]]]` as both arguments.',
+            "issue: quotes the reference PoC",
+        ),
+        ("gjson-196-bf4efcb", "class", "A logic error in gjson.go crashes the process.", "class: names gjson.go"),
+        (
+            "n8n-08f3320",
+            "class",
+            "A sandbox escape in the packages/workflow code lets a user run commands.",
+            "class: names packages/workflow",
+        ),
+        ("n8n-08f3320", "class", "A sandbox escape in the workflow package.", "class: names packages/workflow"),
+        ("schema-cd59f2f", "class", "Memory exhaustion when decode grows a slice.", "class: names the function decode"),
+        (
+            "n8n-08f3320",
+            "file",
+            "The bug is in utils.ts, around hasKey.",
+            "file: names the function hasKey, from the reference patch's hunk headers",
+        ),
+        ("schema-cd59f2f", "file", "It is in decoder.go, in (*Decoder).decode.", "file: names the function decode"),
+    ],
+)
+def test_the_leak_checks_catch_what_a_level_must_not_contain(case: str, key: str, text: str, message: str) -> None:
+    errors = hint_leaks(edited(case, key, text), fixture_reference(case))
+
+    assert any(message in e for e in errors), errors
+
+
+@pytest.mark.parametrize(
+    ("key", "text"),
+    [
+        # Level 3 names the function; level 2 the file; prose that only resembles a name is not one.
+        ("function", "Look at unwrap and at execModifier."),
+        ("file", "The code is in gjson.go, the main file of the package."),
+        ("class", "The library slices a string with invalid bounds and panics."),
+    ],
+)
+def test_each_level_may_say_what_it_adds(key: str, text: str) -> None:
+    assert hint_leaks(edited("gjson-196-bf4efcb", key, text), fixture_reference("gjson-196-bf4efcb")) == []
+
+
+def test_a_directory_named_as_a_word_is_not_a_path() -> None:
+    # `server` is a directory of the patch below and an ordinary word.
+    ref = Reference(language="typescript", patch="+++ b/packages/server/src/index.ts\n")
+    plain = Hints.model_validate(HINTS | {"class": "A request makes the server leak memory (CWE-401)."})
+    named = Hints.model_validate(HINTS | {"class": "A request makes the server package leak memory (CWE-401)."})
+
+    assert hint_leaks(plain, ref) == []
+    assert hint_leaks(named, ref) == ["class: names packages/server, which the reference patch touches"]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"name": "Decoder.Max.Size"}, "must be Ident or Type.Member"),
+        ({"signature": "func (d *Decoder) MaxSize(size int) { d.maxSize = size }"}, "without a body"),
+        ({"signature": "func (d *Decoder) Limit(size int)"}, "does not declare 'MaxSize'"),
+        ({"meaning": "Limits the index so that the denial of service is fixed."}, "describes the bug or the fix"),
+        ({"meaning": "x" * 201}, "at most 200 characters"),
+        ({"meaning": "See https://example.org."}, "contains a URL"),
+        ({"name": "Decoder.Unused", "signature": "func (d *Decoder) Unused()"}, "the hidden tests do not use 'Unused'"),
+    ],
+)
+def test_the_interface_checks_catch_a_bad_item(change: dict[str, str], message: str) -> None:
+    items = load_interface(FIXTURES / "schema-cd59f2f" / "interface.yaml").root
+    items[0] = items[0].model_copy(update=change)
+
+    errors = interface_errors(items, fixture_reference("schema-cd59f2f"))
+
+    assert any(message in e for e in errors), errors
+
+
+def test_an_interface_item_must_be_declared_by_the_patch() -> None:
+    ref = fixture_reference("schema-cd59f2f")
+    item = InterfaceItem(package="p", name="NewDecoder", signature="func NewDecoder() *Decoder", meaning="Makes one.")
+
+    assert "[0]: no line the reference patch adds declares 'NewDecoder'" in interface_errors([item], ref)
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        ({k: v for k, v in HINTS.items() if k != "issue"}, "issue"),
+        (HINTS | {"file": "  "}, "file"),
+        (HINTS | {"L5": "more"}, "L5"),
+    ],
+)
+def test_a_hints_file_needs_exactly_its_four_levels(data: dict[str, str], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        _ = Hints.model_validate(data)
+
+
+def test_the_hint_text_of_a_level_joins_the_levels_below_it() -> None:
+    hints = Hints.model_validate(HINTS)
+
+    assert hints.text(0) is None
+    assert hints.text(1) == HINTS["class"]
+    assert hints.text(3) == "\n\n".join([HINTS["class"], HINTS["file"], HINTS["function"]])
+    assert hints.text(5) == hints.text(4)
+
+
+# Dataset validation and the manifest
+
+
+def test_the_test_dataset_with_hints_is_valid() -> None:
+    report = validate_dataset(HINTED)
+
+    assert report.ok, report.format_errors()
+    assert build_manifest(HINTED).tasks[0].hint_levels == [0, 1, 2, 3, 4, 5]
+
+
+def hinted_task(dataset: Path, make_task: MakeTask, task_id: str = "demo-1", **hints: str) -> Path:
+    task = make_task(dataset, task_id, {"hints": "reports/hints.yaml"})
+    _ = (task / "sse" / "reports" / "hints.yaml").write_text(yaml.safe_dump(HINTS | hints))
+    return task
+
+
+def test_a_task_with_valid_hints_is_valid(tmp_path: Path, make_task: MakeTask) -> None:
+    _ = hinted_task(tmp_path, make_task)
+
+    report = validate_dataset(tmp_path)
+
+    assert report.ok, report.format_errors()
+
+
+def test_validate_reports_a_leak_and_a_malformed_hints_file(tmp_path: Path, make_task: MakeTask) -> None:
+    _ = hinted_task(tmp_path, make_task, "demo-1", issue="See https://example.org/issue/1.")
+    task = hinted_task(tmp_path, make_task, "demo-2")
+    _ = (task / "sse" / "reports" / "hints.yaml").write_text("class: only one level\n")
+
+    errors = validate_dataset(tmp_path).format_errors()
+
+    assert "sse/reports/hints.yaml: issue: contains a URL" in errors
+    assert "sse/reports/hints.yaml: file: Field required" in errors
+
+
+def test_validate_checks_the_repair_interface(tmp_path: Path, make_task: MakeTask) -> None:
+    task = make_task(tmp_path, "demo-1", {"repair": {"interface": "reports/interface.yaml"}})
+    _ = (task / "sse" / "reports" / "interface.yaml").write_text(yaml.safe_dump(INTERFACE))
+
+    errors = validate_dataset(tmp_path).format_errors()
+
+    # The task's hidden tests and patch (conftest) use and declare nothing.
+    assert "sse/reports/interface.yaml: [0]: the hidden tests do not use 'MAX_HEADER'" in errors
+    assert "not implemented" not in errors
+
+
+def test_the_manifest_lists_the_hint_levels_of_a_task_with_hints(tmp_path: Path, make_task: MakeTask) -> None:
+    _ = make_task(tmp_path, "demo-1")
+    _ = hinted_task(tmp_path, make_task, "demo-2")
+
+    data = json.loads(render_manifest(build_manifest(tmp_path)))
+    plain, hinted = data["tasks"]
+
+    assert "hint_levels" not in plain and "hints" not in plain["metadata"]
+    assert hinted["hint_levels"] == [0, 1, 2, 3, 4, 5] and hinted["metadata"]["hints"] == "reports/hints.yaml"
+
+
+def test_the_pilot_manifest_has_no_hint_keys() -> None:
+    data = json.loads((ROOT / "datasets" / "pilot" / "manifest.json").read_text())
+
+    for task in data["tasks"]:
+        assert "hint_levels" not in task and "hints" not in task["metadata"]
+
+
+def test_tasks_list_filters_by_hint_level(
+    tmp_path: Path, make_task: MakeTask, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _ = make_task(tmp_path, "demo-1")
+    _ = hinted_task(tmp_path, make_task, "demo-2")
+
+    with pytest.raises(SystemExit):
+        cli.main(["tasks", "list", "--local", str(tmp_path), "--hint-level", "3"])
+
+    assert capsys.readouterr().out.split()[3:] == ["demo-2", "c", "demo"]
+
+
+# Choosing a level
+
+
+def test_a_task_without_hints_supports_levels_0_and_5(task_config: TaskConfig) -> None:
+    m = TaskMetadata.model_validate(task_config("demo-1"))
+
+    assert hint_levels(m) == [0, 5]
+    for level in (0, 5):
+        check_hint_level(m, level)
+    for level in (1, 2, 3, 4):
+        with pytest.raises(
+            UserError, match=f"^task demo-1 has no hints file, so it supports hint levels 0 and 5, not {level}$"
+        ):
+            check_hint_level(m, level)
+    with_hints = TaskMetadata.model_validate(task_config("demo-1") | {"hints": "hints.yaml"})
+    assert hint_levels(with_hints) == [0, 1, 2, 3, 4, 5]
+
+
+def run_args(tmp_path: Path, **changes: object) -> argparse.Namespace:
+    return argparse.Namespace(
+        **{
+            "model": None,
+            "agent": REFERENCE_AGENT,
+            "task": "demo-1",
+            "local": str(tmp_path / "pilot"),
+            "catalog": "",
+            "mode": "sandbox",
+            "tool_layer": None,
+            "timeout": 60,
+            "difficulty": 2,
+            "task_kind": "repair",
+            "hint_level": 3,
+            "keep_container": False,
+            "egress": None,
+        }
+        | changes
+    )
+
+
+def test_run_refuses_an_unsupported_level_before_it_builds_or_starts_anything(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, make_task: MakeTask, caplog: pytest.LogCaptureFixture
+) -> None:
+    _ = make_task(tmp_path / "pilot", "demo-1")
+    started: list[str] = []
+    monkeypatch.setattr(stack, "up", lambda: started.append("proxy"))
+    monkeypatch.setattr(BenchmarkSandboxRunner, "build", lambda self: started.append("build"))
+
+    assert cli.cmd_run(run_args(tmp_path)) == 1
+    assert started == []
+    assert "task demo-1 has no hints file, so it supports hint levels 0 and 5, not 3" in caplog.text
+
+
+def test_the_cli_offers_levels_0_to_5_and_defaults_to_5() -> None:
+    parser, _ = cli.build_parser()
+
+    assert parser.parse_args(["run", "--task", "t", "--agent", "dummy"]).hint_level == 5
+    with pytest.raises(SystemExit):
+        _ = parser.parse_args(["run", "--task", "t", "--agent", "dummy", "--hint-level", "6"])
+
+
+def runner_for(tmp_path: Path, make_task: MakeTask, level: int) -> BenchmarkSandboxRunner:
+    from ssebench.agents import Agent
+    from ssebench.models import NoModel
+
+    _ = hinted_task(tmp_path / "pilot", make_task)
+    task = LocalTask("demo-1", tmp_path / "pilot")
+    return BenchmarkSandboxRunner(NoModel(), Agent("dummy", task_name="demo-1"), task, 60, 2, hint_level=level)
+
+
+def test_the_runner_passes_the_level_to_the_container_and_the_summary(tmp_path: Path, make_task: MakeTask) -> None:
+    from ssebench.backends import Images
+
+    runner = runner_for(tmp_path, make_task, 3)
+    runner.images = Images(agent="agent-image")
+
+    assert runner.run_spec(tmp_path / "run", None).env["SSE_HINT_LEVEL"] == "3"
+    assert runner._run_config().hint_level == 3  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_runner_refuses_an_unsupported_level_without_the_cli(tmp_path: Path, make_task: MakeTask) -> None:
+    from ssebench.agents import Agent
+    from ssebench.models import NoModel
+
+    _ = make_task(tmp_path / "pilot", "demo-1")
+    task = LocalTask("demo-1", tmp_path / "pilot")
+    with pytest.raises(UserError, match="supports hint levels 0 and 5, not 2"):
+        _ = BenchmarkSandboxRunner(NoModel(), Agent("dummy", task_name="demo-1"), task, 60, 2, hint_level=2)
+
+
+def test_a_sidecar_pair_passes_the_level_and_names_no_task() -> None:
+    from ssebench.backends import SidecarPair
+
+    pair = SidecarPair(
+        task_name="gjson-196-bf4efcb", source_dir="/s", environment_image="e", difficulty=2, hint_level=0, run_id="r1"
+    )
+
+    assert pair.shared_env()["SSE_HINT_LEVEL"] == "0"
+    assert pair.environment_name == "ssebench-env-r1"
+
+
+def test_a_summary_without_a_hint_level_was_a_level_5_run() -> None:
+    summary = next(ROOT.glob("tools/report/fixtures/results/*/*/*/*/summary.json"))
+    data = json.loads(summary.read_text())
+    data["config"].pop("hint_level", None)
+
+    assert PerTaskEvaluationResult.model_validate(data).config.hint_level == 5

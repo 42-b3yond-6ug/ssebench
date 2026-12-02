@@ -1,0 +1,16 @@
+diff --git a/packages/workflow/src/expression-evaluator-proxy.ts b/packages/workflow/src/expression-evaluator-proxy.ts
+--- a/packages/workflow/src/expression-evaluator-proxy.ts
++++ b/packages/workflow/src/expression-evaluator-proxy.ts
+@@ -1,13 +1,17 @@
++	before: [FunctionThisSanitizer],
+diff --git a/packages/workflow/src/expression-sandboxing.ts b/packages/workflow/src/expression-sandboxing.ts
+--- a/packages/workflow/src/expression-sandboxing.ts
++++ b/packages/workflow/src/expression-sandboxing.ts
+@@ -8,6 +8,10 @@ const sanitizerIdentifier = b.identifier(sanitizerName);
++const EMPTY_CONTEXT = b.objectExpression([
+@@ -49,6 +53,69 @@ const isValidDollarPropertyAccess = (expr: unknown): boolean => {
++export const FunctionThisSanitizer: ASTBeforeHook = (ast, dataNode) => {
+diff --git a/packages/workflow/src/utils.ts b/packages/workflow/src/utils.ts
+--- a/packages/workflow/src/utils.ts
++++ b/packages/workflow/src/utils.ts
+@@ -332,7 +332,15 @@ export function hasKey<T extends PropertyKey>(value: unknown, key: T): value is

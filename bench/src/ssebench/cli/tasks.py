@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from sse.metadata import HINT_LEVELS
 from sse.verdict import TASK_KINDS
 
 from ssebench.dataset.generate import InvalidDatasetError, build_manifest
@@ -41,6 +42,15 @@ def add_parser(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]"
         metavar="KIND",
         help="List only the tasks that support this task kind: repair, exploit or detect",
     )
+    _ = listing.add_argument(
+        "--hint-level",
+        type=int,
+        choices=HINT_LEVELS,
+        default=None,
+        metavar="LEVEL",
+        help="List only the tasks that support this hint level, from 0 to 5; a task without a hints file supports "
+        "0 and 5",
+    )
     listing.set_defaults(handler=cmd_list)
 
 
@@ -60,7 +70,12 @@ def cmd_list(args: argparse.Namespace) -> int:
             catalog = load_catalog(args.catalog)
         manifest = catalog.manifest
         images = {t.id: catalog.image_ref(t) for t in manifest.tasks}
-        listed = [t for t in manifest.tasks if args.task_kind is None or args.task_kind in t.kinds]
+        listed = [
+            t
+            for t in manifest.tasks
+            if (args.task_kind is None or args.task_kind in t.kinds)
+            and (args.hint_level is None or args.hint_level in t.hint_levels)
+        ]
     except InvalidDatasetError as e:
         print(e.report.format_errors(), file=sys.stderr)
         print(f"{args.local}: not a valid dataset", file=sys.stderr)

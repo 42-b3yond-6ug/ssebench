@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from ssebench.arch import Arch
+from ssebench.tasks.hints import hint_levels
 from ssebench.tasks.manifest import Check, Manifest, ManifestTask, case_image_name, task_files
 from ssebench.tasks.metadata import TaskMetadata
 
@@ -49,6 +50,7 @@ def manifest_task(dataset: str, task: TaskReport) -> ManifestTask:
         checks=checks(m),
         files=task_files(task.path),
         kinds=m.kinds,
+        hint_levels=hint_levels(m),
         metadata=m,
     )
 

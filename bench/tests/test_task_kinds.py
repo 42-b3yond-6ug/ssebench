@@ -131,7 +131,7 @@ def test_both_readers_reject_the_invalid_fixtures(path: Path) -> None:
 
 
 def test_a_config_is_strict_but_a_summary_or_manifest_is_read_leniently(task_config: TaskConfig) -> None:
-    later = config(task_config, hints="hints.yaml") | {"files": task_config("demo-1")["files"] | {"later": "x.diff"}}
+    later = config(task_config, judged_by="later") | {"files": task_config("demo-1")["files"] | {"later": "x.diff"}}
 
     with pytest.raises(ValidationError, match="Extra inputs"):
         _ = TaskMetadata.model_validate(later)
@@ -194,12 +194,6 @@ def test_a_repair_task_needs_a_check(tmp_path: Path, make_task: MakeTask) -> Non
     _ = make_task(tmp_path, "demo-1", {"scripts": {}})
 
     assert "kinds: repair needs at least one check" in validate_dataset(tmp_path).format_errors()
-
-
-def test_the_interface_of_repair_is_refused_until_the_prompt_shows_it(tmp_path: Path, make_task: MakeTask) -> None:
-    _ = make_task(tmp_path, "demo-1", {"repair": {"interface": "reports/crash.txt"}})
-
-    assert "repair.interface: not implemented in this build" in validate_dataset(tmp_path).format_errors()
 
 
 def test_the_manifest_leaves_out_the_default_kinds(tmp_path: Path, make_task: MakeTask) -> None:

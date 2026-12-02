@@ -3,3 +3,4 @@
 # vendored sources reproduce upstream files, line endings included.
 datasets/** -text
 tests/fixtures/datasets/** -text
+tests/datasets/** -text

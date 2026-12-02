@@ -50,6 +50,10 @@ type Task struct {
 	// when the task supports repair only.
 	Kinds []string `json:"kinds,omitempty"`
 
+	// HintLevels are the hint levels the task supports; the manifest leaves
+	// them out when they are 0 and 5, those of a task without a hints file.
+	HintLevels []int `json:"hint_levels,omitempty"`
+
 	// Files maps each file of the task folder to its SHA-256.
 	Files map[string]string `json:"files,omitempty"`
 

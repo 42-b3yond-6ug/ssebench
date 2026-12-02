@@ -59,9 +59,21 @@ func TestParseKeepsTheTaskKinds(t *testing.T) {
 	}
 }
 
-func TestParseIgnoresAndKeepsUnknownFields(t *testing.T) {
+func TestParseKeepsTheHintLevels(t *testing.T) {
 	content := strings.Replace(validManifest, `"checks": ["build", "poc"],`,
 		`"checks": ["build", "poc"], "hint_levels": [0, 1, 2, 3, 4, 5],`, 1)
+	m, err := Parse([]byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary := m.Tasks[0].Summary(); len(summary.HintLevels) != 6 {
+		t.Errorf("hint levels %v, want 0 to 5", summary.HintLevels)
+	}
+}
+
+func TestParseIgnoresAndKeepsUnknownFields(t *testing.T) {
+	content := strings.Replace(validManifest, `"checks": ["build", "poc"],`,
+		`"checks": ["build", "poc"], "judged_by": ["someone"],`, 1)
 	content = strings.Replace(content, `"version"`, `"later": 1, "version"`, 1)
 	m, err := Parse([]byte(content))
 	if err != nil {

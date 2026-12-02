@@ -34,26 +34,27 @@ run-all *args:
         echo "usage: just run-all --agent <agent> --model <model> [ssebench run options]" >&2
         exit 2
     fi
-    # Only the tasks that declare the run's task kind; the others are skipped.
+    # Only the tasks that declare the run's task kind and support its hint level; the others are skipped.
     kind=repair
+    level=5
     previous=
     for arg in "$@"; do
-        case "$previous" in --task-kind) kind=$arg ;; esac
-        case "$arg" in --task-kind=*) kind=${arg#*=} ;; esac
+        case "$previous" in --task-kind) kind=$arg ;; --hint-level) level=$arg ;; esac
+        case "$arg" in --task-kind=*) kind=${arg#*=} ;; --hint-level=*) level=${arg#*=} ;; esac
         previous=$arg
     done
     uv run python -c 'import sys; from ssebench.tasks.kinds import GRADED_KINDS
     sys.exit(None if sys.argv[1] in GRADED_KINDS else f"task kind {sys.argv[1]} is not implemented in this build")' "$kind" || exit 1
-    listed=$(uv run ssebench tasks list --local datasets/pilot --task-kind "$kind") || exit 1
+    listed=$(uv run ssebench tasks list --local datasets/pilot --task-kind "$kind" --hint-level "$level") || exit 1
     tasks=($(tail -n +2 <<<"$listed" | awk '{print $1}'))
     if [ ${#tasks[@]} -eq 0 ]; then
-        echo "No pilot task supports task kind $kind" >&2
+        echo "No pilot task supports task kind $kind at hint level $level" >&2
         exit 1
     fi
     all=(datasets/pilot/*/)
     skipped=$((${#all[@]} - ${#tasks[@]}))
     if [ "$skipped" -gt 0 ]; then
-        echo "Skipping $skipped tasks that do not support task kind $kind" >&2
+        echo "Skipping $skipped tasks that do not support task kind $kind at hint level $level" >&2
     fi
     failed=()
     for task in "${tasks[@]}"; do
