@@ -142,7 +142,7 @@ class Deployment:
 
 
 # Bounds each container the suite starts, on a host other work shares.
-MEMORY = ["--memory", "4g"]
+MEMORY = ["--memory", "4g", "--cpus", "8"]
 
 
 def staged_run_dir() -> tuple[Path, tuple[Mount, Mount], Callable[[], None]]:
