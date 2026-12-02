@@ -7,12 +7,13 @@ MCP server's `test_patch`. The wrapper records the session in the archive:
 - pi-events.jsonl, pi's event stream without its streaming deltas;
 - pi-sessions/, pi's own session file.
 
-It stops pi after MAX_TURNS model calls, once pi's count of the cost reaches
-MAX_COST, or shortly before the time limit. The two limits are the defaults
-govuln-gym ran pi with, so that the results compare.
+It stops pi shortly before the time limit. PI_MAX_CALLS and PI_MAX_COST_USD,
+when set, also limit the model calls and their cost (at the proxy's prices);
+limits.ts enforces them inside pi. govuln-gym ran pi with 100 calls and 1 USD.
 
-Exit status: 0 when pi finished, 1 when the model's last response was an error,
-EXIT_LIMIT at a limit, 124 at the time limit, otherwise pi's own.
+Exit status: 0 when pi finished, 1 when the model's last response was an error
+or cut off, or when the wrapper cannot start pi, EXIT_LIMIT at a call or cost
+limit, 124 at the time limit, otherwise pi's own.
 """
 
 from __future__ import annotations
@@ -29,13 +30,12 @@ from typing import BinaryIO
 from sse import project
 from sse.prompt import task_prompt
 
-from pi_config import PI_HOME, write_config
+from pi_config import PI_HOME, limits, write_config
 from pi_dialog import PiDialog
 
 PI = PI_HOME / "bin/pi"
 MCP_URL = "http://localhost:3000/mcp"
-MAX_TURNS = 100
-MAX_COST = 1.0
+LIMITS_EXTENSION = Path(__file__).with_name("limits.ts")
 EXIT_LIMIT = 3
 EXIT_TIMEOUT = 124
 # pi's events hold whole conversations (agent_end), far beyond asyncio's 64 KiB.
@@ -81,8 +81,10 @@ async def run_pi(
     model: str,
     archive: Path,
     seconds: float,
+    limited: bool,
 ) -> int:
     body, tail = stdin_prompt(prompt)
+    extensions = ["--extension", str(LIMITS_EXTENSION)] if limited else []
     argv = [
         str(PI),
         "--mode",
@@ -100,6 +102,7 @@ async def run_pi(
         "--no-themes",
         "--no-approve",
         "--offline",
+        *extensions,
         "--",
         *tail,
     ]
@@ -117,10 +120,7 @@ async def run_pi(
     process.stdin.close()
     stdout = process.stdout
 
-    limit: str | None = None
-
     async def read(events: BinaryIO) -> None:
-        nonlocal limit
         while line := await stdout.readline():
             # message_end repeats what the streaming deltas say.
             if not line.startswith(b'{"type":"message_update"'):
@@ -129,17 +129,8 @@ async def run_pi(
                 event = json.loads(line)
             except ValueError:
                 continue
-            if not isinstance(event, dict):
-                continue
-            dialog.handle(event)
-            if event.get("type") != "turn_end":
-                continue
-            if dialog.turns >= MAX_TURNS:
-                limit = f"Stopped at the limit of {MAX_TURNS} model calls"
-            elif dialog.cost >= MAX_COST:
-                limit = f"Stopped at the cost limit of {MAX_COST:.2f} USD"
-            if limit:
-                return
+            if isinstance(event, dict):
+                dialog.handle(event)
 
     timed_out = False
     with (archive / "pi-events.jsonl").open("wb") as events:
@@ -147,8 +138,8 @@ async def run_pi(
             await asyncio.wait_for(read(events), seconds)
         except TimeoutError:
             timed_out = True
-    if timed_out or limit:
-        log(limit or "stopping pi before the time limit")
+    if timed_out:
+        log("stopping pi before the time limit")
         await stop(process)
     code = await process.wait()
     if code < 0:
@@ -158,8 +149,9 @@ async def run_pi(
     if timed_out:
         dialog.complete("timeout", "Stopped before the time limit")
         return EXIT_TIMEOUT
-    if limit:
-        dialog.complete("error", limit)
+    if dialog.limit:
+        log(dialog.limit)
+        dialog.complete("error", dialog.limit)
         return EXIT_LIMIT
     if code != 0:
         dialog.complete("error", f"pi exited with status {code}")
@@ -182,10 +174,25 @@ async def main() -> int:
         return 1
     timeout = int(os.environ.get("TIMEOUT", "3600"))
     archive = Path(os.environ.get("SSE_ARCHIVE", "/tmp/sse-archive"))
+    try:
+        max_calls, max_cost = limits(os.environ)
+    except ValueError as e:
+        log(str(e))
+        return 1
 
     # pi's default configuration directory.
     agent_dir = Path.home() / ".pi" / "agent"
-    provider = write_config(agent_dir, model, base_url, api_key, MCP_URL, timeout)
+    provider, priced = write_config(
+        agent_dir, model, base_url, api_key, MCP_URL, timeout
+    )
+    if max_cost and not priced:
+        log(
+            f"PI_MAX_COST_USD is set, but the proxy has no prices for {model}, "
+            "so pi cannot count the cost; give the model prices in models/"
+        )
+        return 1
+    if max_calls or max_cost:
+        log(f"limits: {max_calls or 'no'} model calls, {max_cost or 'no'} USD")
 
     dialog = PiDialog(archive / "dialog.jsonl")
     dialog.write(
@@ -204,7 +211,8 @@ async def main() -> int:
     margin = min(30, timeout // 10)
     seconds = max(1.0, timeout - margin - (time.monotonic() - started))
     try:
-        return await run_pi(dialog, prompt, provider, model, archive, seconds)
+        limited = bool(max_calls or max_cost)
+        return await run_pi(dialog, prompt, provider, model, archive, seconds, limited)
     except Exception as e:
         dialog.complete("error", str(e))
         raise

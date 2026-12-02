@@ -7,7 +7,8 @@ JSON line, so a test can tell which agent called what.
 
 A Chat Completions request that offers the tool TOOL_CALL and holds no tool result yet
 is answered with a call to it, so an agent that names the MCP server's test_patch that
-way (pi) shows that it reaches the tool.
+way (pi) shows that it reaches the tool. GET /v1/model/info describes the deployments of
+MODEL_INFO, as the proxy does for the models of models/*.yaml.
 
     python stub_llm.py [PORT]      # default 4000, the proxy's port
 
@@ -24,6 +25,18 @@ from typing import Any
 
 ANSWER = "I'm done."
 TOOL_CALL = "mcp__ssebench__test_patch"
+# The deployment of models/openrouter.yaml, which pi finds in its own catalog.
+MODEL_INFO = [
+    {
+        "model_name": "glm-5.3-flash",
+        "litellm_params": {"model": "openrouter/z-ai/glm-5.3-flash"},
+        "model_info": {
+            "input_cost_per_token": 1.5e-07,
+            "cache_read_input_token_cost": 3.0e-08,
+            "output_cost_per_token": 5.0e-07,
+        },
+    }
+]
 
 
 def sse(events: list[tuple[str | None, dict[str, Any] | str]]) -> bytes:
@@ -179,7 +192,6 @@ def responses(model: str, stream: bool) -> tuple[str, bytes]:
 
 ROUTES = {
     "/messages": anthropic,
-    "/chat/completions": chat_completions,
     "/responses": responses,
 }
 
@@ -212,6 +224,8 @@ class Handler(BaseHTTPRequestHandler):
         self.record()
         if self.route() in ("", "/health", "/health/liveliness"):
             self.reply(200, "application/json", b'{"status": "ok"}')
+        elif self.route() == "/model/info":
+            self.reply(200, "application/json", json.dumps({"data": MODEL_INFO}).encode())
         elif self.route() == "/models":
             body = {"object": "list", "data": [{"id": "stub", "object": "model", "owned_by": "stub"}]}
             self.reply(200, "application/json", json.dumps(body).encode())
@@ -232,7 +246,8 @@ class Handler(BaseHTTPRequestHandler):
             request = {}
         model = str(request.get("model", "stub"))
         stream = bool(request.get("stream"))
-        self.record(model=model, stream=stream)
+        bearer = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+        self.record(model=model, stream=stream, key=bearer or self.headers.get("x-api-key"))
         route = self.route()
         if route == "/messages/count_tokens":
             self.reply(200, "application/json", b'{"input_tokens": 1}')

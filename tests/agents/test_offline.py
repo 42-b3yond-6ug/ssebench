@@ -122,6 +122,8 @@ CASES = [
         "glm-5.3-flash",
         lambda run: (
             "[pi] pi exited with status 0" in (run / "agent.log").read_text()
+            # The stub describes the model as models/openrouter.yaml does.
+            and "pi's catalog entry openrouter/z-ai/glm-5.3-flash" in (run / "agent.log").read_text()
             and last_dialog_entry(run).get("type") == "complete"
             and last_dialog_entry(run).get("status") == "success"
             # The stub asks pi for test_patch once; the MCP server must answer.
@@ -297,9 +299,65 @@ def test_agent_runs_offline(
     assert case.finished(run), report
     if case.calls_model:
         assert calls, report
+        # Every call goes to the run's model with the run's key.
+        assert all(c["key"] == model.api_key and c["model"] == case.model for c in calls), report
     else:
         assert not calls, report
     grade = json.loads((run / "result.json").read_text())
     assert grade["patch_result"]["build_success"] is True, report
     failed = offline_network.failed_lookups()
     assert not failed, "failed DNS lookups:\n" + "\n".join(failed) + f"\n{report}"
+
+
+@pytest.mark.parametrize(
+    ("setting", "reason"),
+    [
+        # The stub's first answer calls test_patch, which runs; the second call is never sent.
+        (("PI_MAX_CALLS", "1"), "Stopped at the limit of 1 model calls"),
+        # The first answer already costs more, so its test_patch call does not run.
+        (("PI_MAX_COST_USD", "0.000001"), "Stopped at the cost limit of 0.000001 USD"),
+    ],
+    ids=["calls", "cost"],
+)
+def test_pi_stops_at_its_limits(
+    setting: tuple[str, str],
+    reason: str,
+    offline_network: OfflineNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ssebench import paths, stack
+    from ssebench.agents import Agent
+    from ssebench.runner import BenchmarkSandboxRunner
+    from ssebench.runner.layout import run_dir
+    from ssebench.tasks import LocalTask
+
+    monkeypatch.setattr(stack, "run_network", lambda egress: offline_network.name)
+    task = LocalTask(TASK, paths.default_dataset_dir())
+    model = StubModel("glm-5.3-flash")
+    agent = Agent("pi", task_name=task.name, env=dict([setting]))
+    runner = BenchmarkSandboxRunner(model, agent, task, AGENT_TIMEOUT, 2)  # pyright: ignore[reportArgumentType]
+    runner.build()
+
+    monkeypatch.chdir(tmp_path)
+    runner.run()
+
+    run = run_dir(TASK, "pi", model.model_name, runner.run_id, tmp_path / "results")
+    calls = [r for r in offline_network.model_requests() if r["method"] == "POST"]
+    report = f"model calls: {calls}\nagent.log:\n{(run / 'agent.log').read_text()[-3000:]}"
+    assert len(calls) == 1, report
+    assert last_dialog_entry(run) | {"seq": 0, "ts": "", "duration_ms": 0} == {
+        "seq": 0,
+        "ts": "",
+        "type": "complete",
+        "status": "error",
+        "turns": 1,
+        "duration_ms": 0,
+        "total_tokens": {"in": 1, "out": 3},
+        "message": reason,
+    }, report
+    assert called_test_patch(run) == (setting[0] == "PI_MAX_CALLS"), report
+    grade = json.loads((run / "result.json").read_text())
+    assert grade["runtime_result"]["agent_exit_code"] == 3, report
+    summary = json.loads((run / "summary.json").read_text())
+    assert summary["config"]["agent_env"] == dict([setting]), report

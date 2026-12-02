@@ -6,7 +6,16 @@ import json
 from pathlib import Path
 from typing import Any
 
-from pi_config import GENERIC_PROFILE, catalog_entry, models_config
+import pytest
+
+from pi_config import (
+    GENERIC_PROFILE,
+    catalog_entry,
+    limits,
+    models_config,
+    priced,
+    proxy_prices,
+)
 from pi_dialog import PiDialog
 
 
@@ -196,3 +205,68 @@ def test_a_model_pi_does_not_know_gets_a_generic_entry(tmp_path: Path) -> None:
         "api": "openai-completions",
         **GENERIC_PROFILE,
     }
+
+
+def test_a_cut_off_or_aborted_last_response_is_reported(tmp_path: Path) -> None:
+    dialog = PiDialog(tmp_path / "dialog.jsonl")
+    dialog.handle(assistant([{"type": "text", "text": "The fix is"}], stop="length"))
+    assert dialog.error and "output token limit" in dialog.error
+    dialog.handle(assistant([{"type": "text", "text": "Done."}]))
+    assert dialog.error is None
+
+    # The turn the limits extension aborts is no model call, and says why.
+    aborted = assistant([], stop="aborted")
+    dialog.handle(aborted)
+    dialog.handle({"type": "turn_end", "message": aborted["message"]})
+    dialog.handle(
+        {
+            "type": "entry_appended",
+            "entry": {
+                "type": "custom",
+                "customType": "ssebench-limit",
+                "data": {"reason": "Stopped at the limit of 100 model calls"},
+            },
+        }
+    )
+    assert dialog.turns == 0
+    assert dialog.limit == "Stopped at the limit of 100 model calls"
+
+
+DEPLOYMENT = {
+    "model_name": "glm-5.3-flash",
+    "litellm_params": {"model": "openrouter/z-ai/glm-5.3-flash"},
+    "model_info": {
+        "input_cost_per_token": 1.5e-07,
+        "output_cost_per_token": 5.0e-07,
+        "cache_read_input_token_cost": 3.0e-08,
+        "cache_creation_input_token_cost": None,
+    },
+}
+
+
+def test_the_proxy_prices_replace_the_catalog_prices(tmp_path: Path) -> None:
+    prices = proxy_prices(DEPLOYMENT)
+    assert prices == pytest.approx(
+        {"input": 0.15, "output": 0.5, "cacheRead": 0.03, "cacheWrite": 0.0}
+    )
+    found = catalog_entry("openrouter/z-ai/glm-5.3-flash", catalog(tmp_path))
+    for chosen in (found, None):
+        _, config = models_config(
+            "glm-5.3-flash", "http://litellm:4000", chosen, prices
+        )
+        assert priced(config)
+        (provider,) = config["providers"].values()
+        assert provider["models"][0]["cost"] == prices
+
+    # A model the proxy has no prices for: pi cannot count its cost.
+    unpriced = {**DEPLOYMENT, "model_info": {"input_cost_per_token": None}}
+    assert proxy_prices(unpriced) is None
+    assert not priced(models_config("local", "http://litellm:4000", None, None)[1])
+
+
+def test_limits_are_off_unless_set() -> None:
+    assert limits({}) == (0, 0.0)
+    assert limits({"PI_MAX_CALLS": "100", "PI_MAX_COST_USD": "1"}) == (100, 1.0)
+    for env in ({"PI_MAX_CALLS": "many"}, {"PI_MAX_COST_USD": "-1"}):
+        with pytest.raises(ValueError):
+            _ = limits(env)

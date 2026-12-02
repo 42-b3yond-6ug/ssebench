@@ -24,25 +24,39 @@ which model serves it (`GET $SSE_BASE_URL/v1/model/info`, which the run's key
 may read for its own model). When pi's model catalog has that model as a Chat
 Completions model, such as `openrouter/z-ai/glm-5.3-flash`, the run's model
 joins the catalog's provider with the catalog's settings (reasoning format,
-context window, output limit, prices), and only its base URL points at the
-proxy, as govuln-gym does. Any other model gets an OpenAI-compatible entry with
+context window, output limit), and only its base URL points at the proxy, as
+govuln-gym does. Any other model gets an OpenAI-compatible entry with
 `reasoning_effort`, which the proxy maps to the provider's own parameter.
+Either way pi counts the cost at the prices the proxy charges the run.
 
 ## Limits
 
-The wrapper stops pi (and the commands it started) at the first of:
+Like the other agents, pi runs until it finishes or until shortly before its
+time limit: the wrapper stops it 30 seconds (a tenth of `TIMEOUT` if less)
+before `TIMEOUT`, so that the dialog and the session end properly, and exits
+with 124. The proxy's budget for the run applies as for every agent.
 
-| Limit | Value | Exit status |
+Two more limits are off unless the run sets them with `--agent-env`:
+
+| Setting | Limit | Exit status |
 |---|---|---|
-| Model calls (pi's turns) | 100 | 3 |
-| Cost, as pi counts it from its catalog's prices | 1.00 USD | 3 |
-| Time | 30 seconds (a tenth of `TIMEOUT` if less) before `TIMEOUT` | 124 |
+| `PI_MAX_CALLS` | Model calls; the call past the limit is never sent | 3 |
+| `PI_MAX_COST_USD` | The cost of the calls at the proxy's prices; the response that reaches it runs none of its tool calls | 3 |
 
-The call and cost limits are govuln-gym's defaults; pass `--timeout 1800` for
-its time limit. Grading takes whatever pi left in the source tree, as after any
-other stop. Otherwise the wrapper exits with 0 when pi finished, 1 when the
-model's last response was an error (pi retries transient errors first), and
-pi's own status when pi failed.
+`limits.ts`, a pi extension, enforces them inside pi. A cost limit needs the
+model's prices; the wrapper refuses to start without them. govuln-gym ran pi
+with 100 calls, 1 USD and 1800 seconds:
+
+```sh
+uv run ssebench run --local datasets/pilot --task gjson-196-bf4efcb \
+  --agent pi --model glm-5.3-flash --timeout 1800 \
+  --agent-env PI_MAX_CALLS=100 --agent-env PI_MAX_COST_USD=1
+```
+
+Grading takes whatever pi left in the source tree, as after any other stop.
+Otherwise the wrapper exits with 0 when pi finished, 1 when the model's last
+response was an error or was cut off at its output limit (pi retries transient
+errors first), and pi's own status when pi failed.
 
 ## What it records
 
