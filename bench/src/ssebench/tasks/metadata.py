@@ -256,7 +256,7 @@ class TaskMetadata(_Config):
         "possibly adapted; crafted when they were written for the task because the report has no reproducer.",
     )
 
-    hints: ImagePath | None = Field(
+    hints: TaskKindPath | None = Field(
         default=None,
         description="The hints file, a YAML file with what each of the hint levels 1 to 4 adds: class, file, "
         "function and issue. Without it the task supports hint levels 0 and 5 only. Never shown to the agent as a "

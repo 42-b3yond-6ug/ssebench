@@ -1,0 +1,14 @@
+# a hints file outside the task directory
+# error: must not have . or .. segments
+id: demo-1
+project: demo
+repository: https://example.org/demo
+language: go
+source: /src/demo
+task_description:
+  bug_description: A crash.
+scripts:
+  build: scripts/build.sh
+files:
+  patch: diffs/patch.diff
+hints: ../hints.yaml
