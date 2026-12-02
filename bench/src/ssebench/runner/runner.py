@@ -80,19 +80,35 @@ def prepare_run_directory(results_path: Path, staging: Path | None = None) -> Pa
         UserError: If the directory exists, since a run never adds to another run's results.
     """
     results_path.parent.mkdir(parents=True, exist_ok=True)
+    taken = UserError(f"{results_path} already has results; give the run another --run-id")
     if staging is not None and (results_path.exists() or results_path.is_symlink()):
-        raise UserError(f"{results_path} already has results; give the run another --run-id")
+        raise taken
     directory = staging or results_path
     directory.parent.mkdir(parents=True, exist_ok=True)
     try:
         directory.mkdir()
     except FileExistsError:
-        raise UserError(f"{results_path} already has results; give the run another --run-id") from None
-    (directory / ARCHIVE_DIR).mkdir()
-    (directory / "result.json").touch()
-    if staging is not None:
-        results_path.symlink_to(os.path.relpath(staging, results_path.parent), target_is_directory=True)
+        raise taken from None
+    try:
+        (directory / ARCHIVE_DIR).mkdir()
+        (directory / "result.json").touch()
+        if staging is not None:
+            _link(results_path, staging)
+    except OSError as e:
+        # A run that started at the same moment with the same run ID, or a file system error: this run
+        # leaves nothing behind.
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
+        if isinstance(e, FileExistsError):
+            raise taken from None
+        raise UserError(f"Could not create the run directory {results_path}: {e}") from e
     return results_path / "result.json"
+
+
+def _link(results_path: Path, staging: Path) -> None:
+    """Point the run directory at its staging directory, by a relative path between their real places."""
+    target = os.path.relpath(staging.resolve(), results_path.parent.resolve())
+    results_path.symlink_to(target, target_is_directory=True)
 
 
 def settle_run_directory(results_path: Path) -> None:
@@ -105,7 +121,10 @@ def settle_run_directory(results_path: Path) -> None:
         _ = staging.rename(results_path)
     except OSError as e:
         logger.error(f"Could not move {staging} to {results_path}: {e}; the run's files stay in {staging}")
-        results_path.symlink_to(os.path.relpath(staging, results_path.parent), target_is_directory=True)
+        try:
+            _link(results_path, staging)
+        except OSError as link_error:
+            logger.error(f"Could not link {results_path} to {staging}: {link_error}")
 
 
 def run_mounts(results_path: Path) -> tuple[Mount, Mount]:

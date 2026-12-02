@@ -311,3 +311,52 @@ def test_a_second_run_with_the_same_id_is_refused_and_leaves_the_first_alone(
         sandbox(task, "same").run()
 
     assert (tmp_path / "results" / TASK / "none" / "dummy" / "same" / "summary.json").read_text() == before
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [(FileExistsError, "already has results"), (PermissionError, "Could not create the run directory")],
+)
+def test_a_staged_run_that_cannot_link_its_directory_leaves_nothing_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[OSError], message: str
+) -> None:
+    # FileExistsError: a run with the same run ID linked the run directory between the check and the link.
+    def refuse(self: Path, target: str, target_is_directory: bool = False) -> None:
+        raise error("taken")
+
+    monkeypatch.setattr(Path, "symlink_to", refuse)
+    staging = staging_dir(tmp_path / "results")
+
+    with pytest.raises(UserError, match=message):
+        _ = prepare_run_directory(tmp_path / "results" / TASK / "m" / "a" / "r", staging)
+
+    assert not staging.exists()
+
+
+def test_a_staged_run_settles_under_a_linked_results_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = tmp_path / "elsewhere"
+    real.mkdir()
+    (tmp_path / "results").symlink_to(real, target_is_directory=True)
+    run_dir = tmp_path / "results" / TASK / "m" / "a" / "r"
+    staging = staging_dir(tmp_path / "results")
+    _ = prepare_run_directory(run_dir, staging)
+    assert run_dir.resolve() == staging.resolve()
+
+    # The move fails: the run directory links to the files again, by a path that still resolves.
+    monkeypatch.setattr(Path, "rename", lambda self, target: (_ for _ in ()).throw(OSError("busy")))
+    settle_run_directory(run_dir)
+    assert run_dir.is_symlink() and run_dir.resolve() == staging.resolve()
+
+    # And when linking fails too, nothing escapes: the runner still records the run.
+    def refuse(self: Path, target: str, target_is_directory: bool = False) -> None:
+        raise OSError("read-only")
+
+    monkeypatch.setattr(Path, "symlink_to", refuse)
+    settle_run_directory(run_dir)
+    assert not run_dir.exists() and staging.exists()
+
+    monkeypatch.undo()
+    other = tmp_path / "results" / TASK / "m" / "a" / "s"
+    _ = prepare_run_directory(other, staging_dir(tmp_path / "results"))
+    settle_run_directory(other)
+    assert other.is_dir() and not other.is_symlink() and (real / TASK / "m" / "a" / "s" / "archive").is_dir()
