@@ -2,7 +2,9 @@
 # Run as root after COPY --chown=1000:1000 has populated SOURCE_DIR.
 set -e
 
-SOURCE_DIR="${1:?Usage: setup-source.sh <SOURCE_DIR>}"
+SOURCE_DIR="${1:?Usage: setup-source.sh <SOURCE_DIR> [LANGUAGE]}"
+# The task's language, as the CLI validated it; the Node checks below need it.
+LANGUAGE="${2:-}"
 
 # The agent runs as "model" (uid/gid 1000), created fresh: a base image's
 # uid-1000 user (ubuntu in ubuntu:24.04) comes with groups such as sudo and adm.
@@ -53,13 +55,20 @@ su model -c "
 # patch that grading applies are taken against it, and a check copies the
 # whole tree. A Node project's .gitignore lists node_modules, unless the case
 # image's Dockerfile installed into a tree whose .gitignore does not.
-language=$(sed -n 's/^language:[[:space:]]*//p' /ssebench/config.yaml 2>/dev/null | tr -d "\"' \r" | head -n 1)
-case "${language}" in
+case "${LANGUAGE}" in
 typescript | javascript)
 	tracked=$(su model -c "'$(dirname "$0")/tracked-node-modules.sh' '${SOURCE_DIR}'")
 	if [ -n "${tracked}" ]; then
 		echo "setup-source.sh: node_modules in ${SOURCE_DIR} is not git-ignored; add it to .gitignore in the case image:" >&2
 		echo "${tracked}" | head -n 3 >&2
+		exit 1
+	fi
+	# A check runs these shims in its copy of the tree, where a NODE_PATH that
+	# names SOURCE_DIR would load modules from the agent's tree.
+	shims=$("$(dirname "$0")/node-path-shims.sh" "${SOURCE_DIR}")
+	if [ -n "${shims}" ]; then
+		echo "setup-source.sh: command shims in ${SOURCE_DIR} set NODE_PATH to the source tree; install with pnpm's extend-node-path off:" >&2
+		echo "${shims}" | head -n 3 >&2
 		exit 1
 	fi
 	;;

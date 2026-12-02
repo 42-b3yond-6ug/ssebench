@@ -133,9 +133,44 @@ def test_tracked_node_modules_are_found_at_any_depth_and_as_links(tmp_path: Path
     ]
 
 
-def test_setup_source_checks_node_tasks_for_tracked_node_modules() -> None:
+def test_shims_that_set_node_path_to_the_source_are_found_at_any_depth(tmp_path: Path) -> None:
+    source = tmp_path / "src" / "app"
+    shims = {
+        # pnpm's shim with extend-node-path on
+        "node_modules/.bin/vitest": f'export NODE_PATH="{source}/node_modules/.pnpm/node_modules"\nexec node x\n',
+        "packages/a/node_modules/.bin/tsc": f'NODE_PATH="{source}/node_modules/.pnpm/node_modules:$NODE_PATH"\n',
+        # with it off
+        "node_modules/.bin/unbuild": 'basedir=$(dirname "$0")\nexec node "$basedir/../unbuild/dist/cli.mjs"\n',
+        # NODE_PATH elsewhere, and the source path without NODE_PATH
+        "node_modules/.bin/other": 'export NODE_PATH="/opt/lib"\n',
+        "node_modules/.bin/named": f"# installed in {source}/\n",
+        # not a shim
+        "node_modules/dep/index.js": f'process.env.NODE_PATH = "{source}/lib"\n',
+    }
+    for path, text in shims.items():
+        (source / path).parent.mkdir(parents=True, exist_ok=True)
+        _ = (source / path).write_text(text)
+    (source / "node_modules" / ".bin" / "linked").symlink_to("../dep/index.js")
+
+    out = subprocess.run(
+        ["sh", str(COMMON / "node-path-shims.sh"), str(source)], check=True, capture_output=True, text=True
+    ).stdout
+
+    assert sorted(out.splitlines()) == [
+        str(source / "node_modules/.bin/vitest"),
+        str(source / "packages/a/node_modules/.bin/tsc"),
+    ]
+
+
+def test_setup_source_checks_node_tasks_by_their_validated_language() -> None:
     script = (COMMON / "setup-source.sh").read_text()
 
-    assert "typescript | javascript)" in script
-    assert "tracked-node-modules.sh" in script
-    assert os.access(COMMON / "tracked-node-modules.sh", os.X_OK)
+    assert 'LANGUAGE="${2:-}"' in script
+    assert 'case "${LANGUAGE}" in\ntypescript | javascript)' in script
+    assert "/ssebench/config.yaml" not in script
+    for helper in ("tracked-node-modules.sh", "node-path-shims.sh"):
+        assert helper in script
+        assert os.access(COMMON / helper, os.X_OK)
+    for image in ("sandbox", "sidecar-case"):
+        dockerfile = (COMMON.parent / image / "Dockerfile").read_text()
+        assert 'setup-source.sh "${SOURCE_DIR}" "${LANGUAGE}"' in dockerfile

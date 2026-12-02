@@ -100,7 +100,9 @@ on top of the case image:
    source and commits the tree again as a single commit, `buggy commit`, and
    stops if that commit of a TypeScript or JavaScript task holds a
    `node_modules` directory or link, at any depth, because it is not
-   git-ignored;
+   git-ignored, or if a command shim in its `node_modules/.bin` directories
+   sets `NODE_PATH` to the source tree. The CLI passes the task's language,
+   from its validated config, as the `LANGUAGE` build argument;
 4. adds the runtime:
 
 | Path | Component |

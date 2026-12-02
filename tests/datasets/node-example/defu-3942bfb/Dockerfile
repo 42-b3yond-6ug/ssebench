@@ -15,7 +15,7 @@ RUN git clone https://github.com/unjs/defu.git /src/defu && \
     git config --global user.name "tmp" && \
     git config --global user.email "tmp@example.com" && \
     rm -rf .git && git init && git add --all && git commit -m "buggy commit" && \
-    pnpm install --frozen-lockfile
+    pnpm install --frozen-lockfile --config.extend-node-path=false
 
 COPY sse/config.yaml /ssebench/config.yaml
 COPY sse/build.sh /ssebench/scripts/build.sh

@@ -88,6 +88,22 @@ def test_every_tool_layer_builds_for_the_run_platform(
     assert "--platform" not in without
 
 
+@pytest.mark.parametrize("layer", [SandboxToolLayer, SidecarToolLayerEnvironment])
+def test_the_task_layers_pass_the_language_to_the_build(
+    monkeypatch: pytest.MonkeyPatch, layer: type[ToolLayer]
+) -> None:
+    commands: list[list[str]] = []
+    monkeypatch.setattr(
+        subprocess, "run", lambda cmd, **kwargs: commands.append(cmd) or subprocess.CompletedProcess(cmd, 0)
+    )
+
+    context = ToolLayerContext(task_name="defu-3942bfb", source_dir="/src/defu", language="typescript")
+    _ = layer(context).docker_image("case:1")
+
+    [command] = commands
+    assert "LANGUAGE=typescript" in [command[i + 1] for i, arg in enumerate(command) if arg == "--build-arg"]
+
+
 def just_images() -> dict[str, str]:
     """The image name that `just runtime-images` gives each Dockerfile it builds, with the variables filled in."""
     text = (CHECKOUT / "just" / "infra.just").read_text().replace("\\\n", " ")

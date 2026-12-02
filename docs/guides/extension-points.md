@@ -90,6 +90,9 @@ from ssebench.extensions import ToolLayer, ToolLayerContext
 - `ToolLayerContext` has these fields:
   - `task_name`: the task ID, for example `gjson-196-bf4efcb`;
   - `source_dir`: the absolute path of the project source in the case image;
+  - `language`: the task's language from its validated config, such as
+    `typescript`, which the built-in layers pass to `setup-source.sh`; empty
+    when the layer is built outside a run;
   - `build_root`: the SSEBench home, which holds `images/`, `runtime/` and
     `sdk/` and is the build context of the built-in layers. Without a clone
     of the repository, it is the copy of these directories that `ssebench`
