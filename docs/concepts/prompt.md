@@ -5,7 +5,7 @@ outline: deep
 # Task prompt
 
 The agent learns about its task from one prompt. The bundled agents,
-`claude-code`, `codex` and `opencode`, all send the same prompt, which
+`claude-code`, `codex`, `opencode` and `pi`, all send the same prompt, which
 `sse.prompt.task_prompt()` in the [Python SDK](/reference/python-sdk) builds
 from the task's public metadata. So for a given task, a difference between their
 results comes from the agent and the model, not from what they were told.

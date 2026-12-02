@@ -1,0 +1,169 @@
+"""pi's configuration for one run: the model behind the proxy, settings and MCP."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+PI_HOME = Path("/opt/pi")
+CATALOG = PI_HOME / "lib/node_modules/@earendil-works/pi-ai/dist/providers/data"
+
+# LiteLLM's provider prefix -> pi's provider ID, for the providers of models/.
+PI_PROVIDERS = {
+    "openrouter": "openrouter",
+    "openai": "openai",
+    "anthropic": "anthropic",
+    "gemini": "google",
+    "xai": "xai",
+}
+
+# The fields of a catalog entry that describe the model rather than where it is.
+PROFILE_FIELDS = (
+    "reasoning",
+    "thinkingLevelMap",
+    "input",
+    "inputLimits",
+    "cost",
+    "contextWindow",
+    "maxTokens",
+    "compat",
+)
+
+# For a model pi's catalog does not know: the proxy speaks the OpenAI API and
+# maps `reasoning_effort` to each provider's own parameter.
+GENERIC_PROFILE: dict[str, Any] = {
+    "reasoning": True,
+    "input": ["text"],
+    "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+    "contextWindow": 128000,
+    "maxTokens": 32768,
+    "compat": {"thinkingFormat": "openai"},
+}
+
+SETTINGS = {"enableInstallTelemetry": False, "enableAnalytics": False}
+
+
+def _log(message: str) -> None:
+    print(f"[pi] {message}", file=sys.stderr, flush=True)
+
+
+def upstream_model(base_url: str, api_key: str, model: str) -> str | None:
+    """The LiteLLM model behind `model`, such as `openrouter/z-ai/glm-5.3-flash`.
+
+    The run's key may read the information of its own model only.
+    """
+    try:
+        response = httpx.get(
+            f"{base_url.rstrip('/')}/v1/model/info",
+            headers={"Authorization": f"Bearer {api_key}"},
+            timeout=30,
+        )
+        response.raise_for_status()
+        entries = response.json().get("data") or []
+    except (httpx.HTTPError, ValueError, AttributeError) as e:
+        reason = str(e).splitlines()[0] if str(e) else type(e).__name__
+        _log(f"cannot read the model information from the proxy: {reason}")
+        return None
+    for entry in entries:
+        if isinstance(entry, dict) and entry.get("model_name") == model:
+            upstream = (entry.get("litellm_params") or {}).get("model")
+            return upstream if isinstance(upstream, str) else None
+    return None
+
+
+def catalog_entry(
+    upstream: str, catalog: Path = CATALOG
+) -> tuple[str, dict[str, Any]] | None:
+    """pi's provider ID and catalog entry for a LiteLLM model, if pi knows it.
+
+    Only Chat Completions entries qualify: that is the API the proxy serves for
+    every model, and the one the entry's compatibility settings describe.
+    """
+    prefix, _, model_id = upstream.partition("/")
+    provider = PI_PROVIDERS.get(prefix)
+    if provider is None or not model_id:
+        return None
+    try:
+        data = json.loads((catalog / f"{provider}.json").read_text())
+    except (OSError, ValueError):
+        return None
+    entries = data.get("openai-completions") if isinstance(data, dict) else None
+    for entry in (entries or {}).values():
+        if isinstance(entry, dict) and entry.get("id") == model_id:
+            return provider, entry
+    return None
+
+
+def models_config(
+    model: str, base_url: str, found: tuple[str, dict[str, Any]] | None
+) -> tuple[str, dict[str, Any]]:
+    """pi's provider for the run and the `models.json` that defines it.
+
+    A model in pi's catalog joins the catalog's provider, with the proxy as its
+    base URL, so pi treats it as it treats that provider's own models.
+    """
+    if found is None:
+        provider, profile = "ssebench", GENERIC_PROFILE
+    else:
+        provider, entry = found
+        profile = {k: entry[k] for k in PROFILE_FIELDS if k in entry}
+    config = {
+        "providers": {
+            provider: {
+                "baseUrl": f"{base_url.rstrip('/')}/v1",
+                "api": "openai-completions",
+                # pi reads the key from the environment, so it is not in the file.
+                "apiKey": "$SSE_API_KEY",
+                "models": [
+                    {
+                        "id": model,
+                        "name": model,
+                        "api": "openai-completions",
+                        **profile,
+                    }
+                ],
+            }
+        }
+    }
+    return provider, config
+
+
+def mcp_config(mcp_url: str, timeout: int) -> dict[str, Any]:
+    """The MCP server's `test_patch` as a tool pi declares to the model."""
+    return {
+        "mcpServers": {
+            "ssebench": {
+                "url": mcp_url,
+                "exposure": "direct",
+                # A test_patch call builds and tests the project.
+                "timeout": timeout,
+                "description": "Builds and tests the current source tree",
+            }
+        }
+    }
+
+
+def write_config(
+    agent_dir: Path, model: str, base_url: str, api_key: str, mcp_url: str, timeout: int
+) -> str:
+    """Write pi's configuration into `agent_dir`; returns pi's provider for the model."""
+    upstream = upstream_model(base_url, api_key, model)
+    found = catalog_entry(upstream) if upstream else None
+    if found:
+        _log(f"model {model}: pi's catalog entry {found[0]}/{found[1]['id']}")
+    else:
+        _log(f"model {model} ({upstream or 'unknown upstream'}): not in pi's catalog")
+    provider, models = models_config(model, base_url, found)
+    agent_dir.mkdir(parents=True, exist_ok=True)
+    files = {
+        "models.json": models,
+        "settings.json": SETTINGS,
+        "mcp.json": mcp_config(mcp_url, timeout),
+    }
+    for name, content in files.items():
+        _ = (agent_dir / name).write_text(json.dumps(content, indent=2) + "\n")
+    return provider

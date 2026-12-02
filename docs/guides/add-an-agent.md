@@ -35,6 +35,7 @@ convention of the bundled agents:
 |---|---|---|
 | `claude-code` | Claude Code, pointed at the LiteLLM proxy | `claude-code-sse`: starts it and converts its output to `dialog.jsonl` |
 | `codex` | OpenAI Codex CLI | `codex-sse` |
+| `pi` | The pi coding agent, on a Node.js of its own | `pi-sse`: starts it, converts its JSON events and stops it at its limits |
 | `opencode` | The OpenCode server that the entrypoint starts | `opencode-sse`: an HTTP client of that server |
 | `dummy` | `echo`; it changes nothing | none |
 | `reference` | Applies the task's known fix | `reference-sse`, the smallest wrapper that uses the SDK |

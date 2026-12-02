@@ -478,9 +478,10 @@ COPY --from=ghcr.io/42-b3yond-6ug/ssebench/runtime:1.2.0 /usr/local/bin/entrypoi
 Upstream images are pinned by tag, and most also by digest. Dependabot
 proposes monthly updates for the directories it watches; the base images are left to
 change with the datasets (see [Base images](/dataset/manifest#base-images)).
-Tools downloaded during a build (Claude Code, Codex, OpenCode, ccache) are
+Tools downloaded during a build (Claude Code, Codex, OpenCode, pi, ccache) are
 pinned by version, and binaries also by their SHA-256 sum, next to the
-download; update those by hand.
+download; update those by hand. pi is pinned with its whole dependency tree by
+`agents/pi/runtime/package-lock.json`; `agents/pi/README.md` says how to bump it.
 
 ## Binaries
 

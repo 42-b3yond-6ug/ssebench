@@ -73,7 +73,7 @@ the folder.
 ### 2. Agent
 
 One card per directory under `agents/`: `claude-code`, `codex`, `dummy`,
-`opencode` and `reference` at the time of writing, and any agent you
+`opencode`, `pi` and `reference` at the time of writing, and any agent you
 [add](/guides/add-an-agent). `claude-code` is selected first. The cards show a
 description only for `claude-code` and `codex`.
 

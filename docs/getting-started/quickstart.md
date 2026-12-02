@@ -199,7 +199,7 @@ takes a few minutes for the images. Names come from these places:
 | What | Where | List them |
 |---|---|---|
 | Task | `datasets/pilot/<task-id>/` | `uv run ssebench tasks list` |
-| Agent | `agents/<name>/` | `claude-code`, `codex`, `opencode`, `dummy`, `reference` |
+| Agent | `agents/<name>/` | `claude-code`, `codex`, `opencode`, `pi`, `dummy`, `reference` |
 | Model | `models/*.yaml` | `grep -h model_name models/*.yaml` |
 
 Without arguments, `just run` opens fzf pickers for the task, the model, the

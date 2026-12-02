@@ -1,9 +1,13 @@
 """A stand-in for the LiteLLM proxy that answers every model call with "I'm done."
 
 It speaks the three APIs the bundled agents use: Anthropic Messages (claude-code),
-OpenAI Responses (codex) and OpenAI Chat Completions (opencode), streaming or not,
+OpenAI Responses (codex) and OpenAI Chat Completions (opencode, pi), streaming or not,
 with or without the /v1 prefix. Each request is logged to standard output as one
 JSON line, so a test can tell which agent called what.
+
+A Chat Completions request that offers the tool TOOL_CALL and holds no tool result yet
+is answered with a call to it, so an agent that names the MCP server's test_patch that
+way (pi) shows that it reaches the tool.
 
     python stub_llm.py [PORT]      # default 4000, the proxy's port
 
@@ -19,6 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 ANSWER = "I'm done."
+TOOL_CALL = "mcp__ssebench__test_patch"
 
 
 def sse(events: list[tuple[str | None, dict[str, Any] | str]]) -> bytes:
@@ -79,15 +84,29 @@ def anthropic(model: str, stream: bool) -> tuple[str, bytes]:
     )
 
 
-def chat_completions(model: str, stream: bool) -> tuple[str, bytes]:
+def wants_tool_call(request: dict[str, Any]) -> bool:
+    """Whether a Chat Completions request offers TOOL_CALL and has no tool result yet."""
+    tools = [t.get("function", {}).get("name") for t in request.get("tools") or [] if isinstance(t, dict)]
+    answered = any(isinstance(m, dict) and m.get("role") == "tool" for m in request.get("messages") or [])
+    return TOOL_CALL in tools and not answered
+
+
+def chat_completions(model: str, stream: bool, call: bool = False) -> tuple[str, bytes]:
     usage = {"prompt_tokens": 1, "completion_tokens": 3, "total_tokens": 4}
+    tool_call = {"id": "call_stub", "type": "function", "function": {"name": TOOL_CALL, "arguments": "{}"}}
+    message: dict[str, Any] = (
+        {"role": "assistant", "content": None, "tool_calls": [tool_call]}
+        if call
+        else {"role": "assistant", "content": ANSWER}
+    )
+    finish = "tool_calls" if call else "stop"
     if not stream:
         body = {
             "id": "chatcmpl-stub",
             "object": "chat.completion",
             "created": 0,
             "model": model,
-            "choices": [{"index": 0, "message": {"role": "assistant", "content": ANSWER}, "finish_reason": "stop"}],
+            "choices": [{"index": 0, "message": message, "finish_reason": finish}],
             "usage": usage,
         }
         return "application/json", json.dumps(body).encode()
@@ -104,8 +123,8 @@ def chat_completions(model: str, stream: bool) -> tuple[str, bytes]:
 
     return "text/event-stream", sse(
         [
-            (None, chunk({"role": "assistant", "content": ANSWER}, None)),
-            (None, chunk({}, "stop", usage=usage)),
+            (None, chunk({**message, "tool_calls": [{"index": 0, **tool_call}]} if call else message, None)),
+            (None, chunk({}, finish, usage=usage)),
             (None, "[DONE]"),
         ]
     )
@@ -217,6 +236,8 @@ class Handler(BaseHTTPRequestHandler):
         route = self.route()
         if route == "/messages/count_tokens":
             self.reply(200, "application/json", b'{"input_tokens": 1}')
+        elif route == "/chat/completions":
+            self.reply(200, *chat_completions(model, stream, wants_tool_call(request)))
         elif route in ROUTES:
             self.reply(200, *ROUTES[route](model, stream))
         else:

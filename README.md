@@ -20,7 +20,7 @@ the fix or changes how it is graded
 ([integrity model](https://ssebench.b3yond.ai/concepts/integrity)).
 
 - **55 tasks** in the pilot dataset: 27 Go, 20 C, 8 Rust.
-- **Any agent, any model:** Claude Code, Codex, OpenCode or your own harness,
+- **Any agent, any model:** Claude Code, Codex, OpenCode, pi or your own harness,
   against any model behind a LiteLLM proxy.
 - **A web UI** to launch runs and watch them live: the agent dialog, the diff,
   a terminal into the container, and the grade.
