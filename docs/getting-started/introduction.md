@@ -22,7 +22,7 @@ running code, not from a judge model.
 | SSEBench | Reinforcement learning |
 |---|---|
 | a [task](/concepts/tasks-and-datasets): case image, build, PoC and test scripts, hidden tests | environment |
-| a model driving an agent harness (Claude Code, Codex, OpenCode, your own) | policy |
+| a model driving an agent harness (Claude Code, Codex, OpenCode, pi, your own) | policy |
 | the issue or crash report the agent receives | initial observation |
 | one run of agent × model × task | episode (rollout) |
 | the `test_patch` tool, gated by the [difficulty level](/concepts/difficulty-levels) | feedback during the episode |
@@ -53,7 +53,7 @@ See [the integrity model](/concepts/integrity).
 
 - **Train.** Use the tasks as environments and `result.json` as the reward for
   a policy that repairs vulnerabilities.
-- **Compare agents.** Run Claude Code, Codex, OpenCode or your own agent on the
+- **Compare agents.** Run Claude Code, Codex, OpenCode, pi or your own agent on the
   same tasks and compare how they plan, use tools and verify their fixes.
 - **Compare models.** Run one agent against different models. Agents and models
   are decoupled, so any agent can use any model.
@@ -99,6 +99,7 @@ The container image for a run is assembled from four
 - **Claude Code**: Anthropic's command-line coding agent.
 - **Codex**: OpenAI's command-line coding agent.
 - **OpenCode**: an open-source terminal coding agent.
+- **pi**: the pi coding agent, run with the limits govuln-gym runs it with.
 - **dummy**: does nothing and makes no model calls; for testing the pipeline.
 - **reference**: applies the task's known fix and makes no model calls; its
   runs check a task, and never count as a model's score. See

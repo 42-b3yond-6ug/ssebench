@@ -69,6 +69,17 @@ def last_dialog_entry(run: Path) -> dict[str, object]:
     return json.loads(lines[-1])
 
 
+def called_test_patch(run: Path) -> bool:
+    """Whether the dialog shows a test_patch call that the MCP server answered."""
+    lines = (run / "archive" / "dialog.jsonl").read_text().splitlines()
+    return any(
+        entry.get("name") == "mcp__ssebench__test_patch"
+        and entry.get("status") == "success"
+        and str(entry.get("result", "")).startswith("test_patch result:")
+        for entry in map(json.loads, lines)
+    )
+
+
 @dataclass(frozen=True)
 class Case:
     agent: str
@@ -105,6 +116,17 @@ CASES = [
             last_dialog_entry(run).get("type") == "complete" and last_dialog_entry(run).get("status") == "success"
         ),
         sidecar=False,
+    ),
+    Case(
+        "pi",
+        "glm-5.3-flash",
+        lambda run: (
+            "[pi] pi exited with status 0" in (run / "agent.log").read_text()
+            and last_dialog_entry(run).get("type") == "complete"
+            and last_dialog_entry(run).get("status") == "success"
+            # The stub asks pi for test_patch once; the MCP server must answer.
+            and called_test_patch(run)
+        ),
     ),
 ]
 PARAMS = [

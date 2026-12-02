@@ -34,7 +34,7 @@ features:
   - icon: "🤖"
     title: Multi-Agent Support
     details: >
-      Run Claude Code, Codex, OpenCode or your own agent against any model.
+      Run Claude Code, Codex, OpenCode, pi or your own agent against any model.
   - icon: "📊"
     title: Verifiable Rewards
     details: >

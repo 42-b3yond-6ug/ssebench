@@ -233,7 +233,7 @@ Fix the key in `.env`, restart the proxy with `ssebench proxy up`, and run again
   is one.
 - **`Unknown agent 'no-such-agent'. Available agents: ...`** The name is not a
   directory under `agents/`. SSEBench ships `claude-code`, `codex`, `opencode`,
-  `dummy` and `reference`.
+  `pi`, `dummy` and `reference`.
 - **`Model '<name>': <VARIABLE> is not set in .env.`** The model's provider key
   is missing; see [Provider keys](#provider-keys).
 - **`Benchmark task no-such-task does not exist.`** With `--local DIR`, the

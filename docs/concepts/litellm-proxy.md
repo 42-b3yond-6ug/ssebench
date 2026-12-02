@@ -127,6 +127,7 @@ agent keeps its own client and is only pointed at the proxy:
 | `claude-code` | `ANTHROPIC_BASE_URL=$SSE_BASE_URL`, `ANTHROPIC_AUTH_TOKEN=$SSE_API_KEY`, and the model name for every model slot |
 | `codex` | A model provider with base URL `$SSE_BASE_URL` and the Responses API, keyed by `SSE_API_KEY` |
 | `opencode` | An OpenAI-compatible provider at `$SSE_BASE_URL/v1` |
+| `pi` | An OpenAI-compatible provider at `$SSE_BASE_URL/v1`; for a model in pi's own catalog, that model's provider and settings, as the proxy's `/v1/model/info` names it |
 | `dummy` | Makes no model calls |
 
 An agent of your own does the same; see [Add an agent](/guides/add-an-agent)

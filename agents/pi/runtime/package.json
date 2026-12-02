@@ -1,0 +1,8 @@
+{
+  "name": "ssebench-pi-runtime",
+  "private": true,
+  "description": "The pinned pi coding agent of the SSEBench pi agent",
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.6.1"
+  }
+}

@@ -20,7 +20,7 @@ ssebench/
 │   ├── daemon/          # ssebench-daemon (Rust)
 │   └── python/          # ssebench-sdk, imported as `sse` (Python)
 ├── images/              # Base images, LiteLLM proxy, sandbox and sidecar tool layers
-├── agents/              # Agent layers: claude-code, codex, opencode, dummy, reference
+├── agents/              # Agent layers: claude-code, codex, opencode, pi, dummy, reference
 ├── models/              # LiteLLM model definitions, one file per provider
 ├── catalog/             # Task catalog service (Go)
 ├── webui/               # Web UI: Vite + React client, Bun/Hono server, pty-proxy (Go)
@@ -90,6 +90,7 @@ agents/
 │   └── Dockerfile
 ├── codex/
 ├── opencode/
+├── pi/                    # pi on its own Node.js (runtime/), and its wrapper pi-sse/
 ├── dummy/                 # Does nothing; for testing the pipeline
 └── reference/             # Applies the task's known fix; for checking tasks
 ```

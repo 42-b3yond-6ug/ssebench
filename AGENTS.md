@@ -54,7 +54,7 @@ runtime/plugins/       plugins and plugins.yaml (hooks around agent and grading)
 sdk/daemon/            ssebench-daemon (Rust, actix-web)
 sdk/python/            ssebench-sdk, import name `sse` (Python)
 images/                base images, litellm, sandbox and sidecar tool layers, shared scripts
-agents/                claude-code, codex, opencode, dummy, reference; each has agent.yaml and a Dockerfile
+agents/                claude-code, codex, opencode, pi, dummy, reference; each has agent.yaml and a Dockerfile
 models/                LiteLLM model definitions, one YAML file per provider
 catalog/               task catalog service (Go)
 webui/                 web UI: Vite + React client, Bun/Hono server, pty-proxy (Go)
