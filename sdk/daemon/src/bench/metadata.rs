@@ -370,9 +370,10 @@ impl Metadata {
         Ok(())
     }
 
-    fn task_kind_paths(&self) -> [(&'static str, Option<&PathBuf>); 6] {
+    fn task_kind_paths(&self) -> [(&'static str, Option<&PathBuf>); 7] {
         [
             ("files.upstream_test", self.files.upstream_test.as_ref()),
+            ("hints", self.hints.as_ref()),
             (
                 "repair.interface",
                 self.repair.as_ref().and_then(|r| r.interface.as_ref()),
@@ -446,15 +447,17 @@ pub fn check_plain_strings(yaml_content: &str) -> anyhow::Result<()> {
     let doc: Value = serde_yaml::from_str(yaml_content)?;
     let at = |keys: &[&str]| keys.iter().try_fold(&doc, |value, key| value.get(*key));
     let mut values: Vec<(String, &Value)> = Vec::new();
-    for keys in [
-        ["files", "upstream_test"],
-        ["repair", "interface"],
-        ["exploit", "poc"],
-        ["exploit", "workspace"],
-        ["exploit", "interface"],
-        ["detect", "reference"],
-    ] {
-        if let Some(value) = at(&keys) {
+    let keys: [&[&str]; 7] = [
+        &["files", "upstream_test"],
+        &["hints"],
+        &["repair", "interface"],
+        &["exploit", "poc"],
+        &["exploit", "workspace"],
+        &["exploit", "interface"],
+        &["detect", "reference"],
+    ];
+    for keys in keys {
+        if let Some(value) = at(keys) {
             values.push((keys.join("."), value));
         }
     }
