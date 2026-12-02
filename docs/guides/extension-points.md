@@ -495,6 +495,8 @@ generated from the [environment variable registry](/reference/environment).
 | `SSE_AGENT_USER` | `model` | daemon | The agent's user, whose processes the daemon kills when the agent phase ends. |
 | `SSE_RUNNER_USER` | `sse-runner` | daemon | The unprivileged user the daemon runs the task's build, PoC and test scripts as, when it runs as root. A dedicated uid with no groups, neither the agent nor root; the tool layer creates it. The daemon refuses to start as root without it. |
 | `SSE_RUNNER_DIR` | `/var/lib/ssebench-runner` | daemon | The root of the task runner's scratch copies, reachable only by the runner and root (`0710`). Each check runs in a private copy of the project here. |
+| `PI_MAX_CALLS` | no limit | pi agent | The most model calls the `pi` agent makes; a call past it is not sent, and the agent exits with 3. Give it with `ssebench run --agent-env PI_MAX_CALLS=<n>`. |
+| `PI_MAX_COST_USD` | no limit | pi agent | The most the `pi` agent's model calls may cost, in US dollars at the proxy's prices for the model; the response that reaches it runs none of its tool calls, and the agent exits with 3. A model without prices in `models/` cannot have this limit. Give it with `ssebench run --agent-env PI_MAX_COST_USD=<usd>`. |
 | `SSE_DAEMON_TIMEOUT` | `300` | entrypoint | Seconds to wait for the daemon's socket. |
 | `SSE_MCP_TIMEOUT` | `300` | entrypoint | Seconds to wait for the MCP server. |
 | `SSE_DEBUG` | unset | entrypoint | Any non-empty value turns on debug logs. |

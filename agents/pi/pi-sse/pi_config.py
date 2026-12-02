@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -46,13 +47,21 @@ GENERIC_PROFILE: dict[str, Any] = {
 
 SETTINGS = {"enableInstallTelemetry": False, "enableAnalytics": False}
 
+# LiteLLM's price fields (USD per token) -> pi's (USD per million tokens).
+PRICE_FIELDS = {
+    "input": "input_cost_per_token",
+    "output": "output_cost_per_token",
+    "cacheRead": "cache_read_input_token_cost",
+    "cacheWrite": "cache_creation_input_token_cost",
+}
+
 
 def _log(message: str) -> None:
     print(f"[pi] {message}", file=sys.stderr, flush=True)
 
 
-def upstream_model(base_url: str, api_key: str, model: str) -> str | None:
-    """The LiteLLM model behind `model`, such as `openrouter/z-ai/glm-5.3-flash`.
+def proxy_model(base_url: str, api_key: str, model: str) -> dict[str, Any] | None:
+    """The proxy's deployment of `model`: its `litellm_params` and `model_info`.
 
     The run's key may read the information of its own model only.
     """
@@ -70,9 +79,24 @@ def upstream_model(base_url: str, api_key: str, model: str) -> str | None:
         return None
     for entry in entries:
         if isinstance(entry, dict) and entry.get("model_name") == model:
-            upstream = (entry.get("litellm_params") or {}).get("model")
-            return upstream if isinstance(upstream, str) else None
+            return entry
     return None
+
+
+def upstream_model(deployment: dict[str, Any] | None) -> str | None:
+    """The LiteLLM model of a deployment, such as `openrouter/z-ai/glm-5.3-flash`."""
+    upstream = ((deployment or {}).get("litellm_params") or {}).get("model")
+    return upstream if isinstance(upstream, str) else None
+
+
+def proxy_prices(deployment: dict[str, Any] | None) -> dict[str, float] | None:
+    """The prices the proxy charges for a deployment, in pi's units; None when unpriced."""
+    info = (deployment or {}).get("model_info") or {}
+    prices: dict[str, float] = {}
+    for field, litellm_field in PRICE_FIELDS.items():
+        value = info.get(litellm_field)
+        prices[field] = float(value) * 1e6 if isinstance(value, int | float) else 0.0
+    return prices if prices["input"] > 0 and prices["output"] > 0 else None
 
 
 def catalog_entry(
@@ -99,18 +123,25 @@ def catalog_entry(
 
 
 def models_config(
-    model: str, base_url: str, found: tuple[str, dict[str, Any]] | None
+    model: str,
+    base_url: str,
+    found: tuple[str, dict[str, Any]] | None,
+    prices: dict[str, float] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """pi's provider for the run and the `models.json` that defines it.
 
     A model in pi's catalog joins the catalog's provider, with the proxy as its
-    base URL, so pi treats it as it treats that provider's own models.
+    base URL, so pi treats it as it treats that provider's own models. The
+    proxy's `prices` replace the catalog's, so that pi counts the cost the run
+    is charged.
     """
     if found is None:
-        provider, profile = "ssebench", GENERIC_PROFILE
+        provider, profile = "ssebench", dict(GENERIC_PROFILE)
     else:
         provider, entry = found
         profile = {k: entry[k] for k in PROFILE_FIELDS if k in entry}
+    if prices is not None:
+        profile["cost"] = prices
     config = {
         "providers": {
             provider: {
@@ -147,17 +178,49 @@ def mcp_config(mcp_url: str, timeout: int) -> dict[str, Any]:
     }
 
 
+def limits(env: Mapping[str, str]) -> tuple[int, float]:
+    """The call and cost limits (PI_MAX_CALLS, PI_MAX_COST_USD); 0 is no limit.
+
+    Raises:
+        ValueError: A limit is not a non-negative number.
+    """
+    calls_text = env.get("PI_MAX_CALLS", "").strip() or "0"
+    cost_text = env.get("PI_MAX_COST_USD", "").strip() or "0"
+    try:
+        calls, cost = int(calls_text), float(cost_text)
+    except ValueError:
+        raise ValueError(
+            f"PI_MAX_CALLS={calls_text!r} and PI_MAX_COST_USD={cost_text!r} must be numbers"
+        ) from None
+    if calls < 0 or not cost >= 0:
+        raise ValueError("PI_MAX_CALLS and PI_MAX_COST_USD must not be negative")
+    return calls, cost
+
+
+def priced(models: dict[str, Any]) -> bool:
+    """Whether pi can count the cost of the model in a `models.json`."""
+    for provider in models["providers"].values():
+        for model in provider["models"]:
+            cost = model.get("cost") or {}
+            return bool(cost.get("input")) and bool(cost.get("output"))
+    return False
+
+
 def write_config(
     agent_dir: Path, model: str, base_url: str, api_key: str, mcp_url: str, timeout: int
-) -> str:
-    """Write pi's configuration into `agent_dir`; returns pi's provider for the model."""
-    upstream = upstream_model(base_url, api_key, model)
+) -> tuple[str, bool]:
+    """Write pi's configuration into `agent_dir`.
+
+    Returns pi's provider for the model, and whether pi knows its prices.
+    """
+    deployment = proxy_model(base_url, api_key, model)
+    upstream = upstream_model(deployment)
     found = catalog_entry(upstream) if upstream else None
     if found:
         _log(f"model {model}: pi's catalog entry {found[0]}/{found[1]['id']}")
     else:
         _log(f"model {model} ({upstream or 'unknown upstream'}): not in pi's catalog")
-    provider, models = models_config(model, base_url, found)
+    provider, models = models_config(model, base_url, found, proxy_prices(deployment))
     agent_dir.mkdir(parents=True, exist_ok=True)
     files = {
         "models.json": models,
@@ -166,4 +229,4 @@ def write_config(
     }
     for name, content in files.items():
         _ = (agent_dir / name).write_text(json.dumps(content, indent=2) + "\n")
-    return provider
+    return provider, priced(models)

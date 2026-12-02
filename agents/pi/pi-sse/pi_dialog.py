@@ -49,6 +49,8 @@ class PiDialog:
         # The error of the last assistant message; pi retries transient ones, so
         # an error followed by a good message does not count.
         self.error: str | None = None
+        # Why the limits extension (limits.ts) stopped pi, if it did.
+        self.limit: str | None = None
         self.pending: dict[str, str] = {}
         self.completed = False
         self.file: IO[str] | None = None
@@ -78,7 +80,18 @@ class PiDialog:
         """Record one pi event. Events the dialog has no entry for are skipped."""
         kind = event.get("type")
         if kind == "turn_end":
-            self.turns += 1
+            message = event.get("message")
+            # A turn the limits extension aborted made no model call.
+            if not (
+                isinstance(message, dict) and message.get("stopReason") == "aborted"
+            ):
+                self.turns += 1
+        elif kind == "entry_appended":
+            entry = event.get("entry")
+            if isinstance(entry, dict) and entry.get("customType") == "ssebench-limit":
+                data = entry.get("data")
+                reason = data.get("reason") if isinstance(data, dict) else None
+                self.limit = str(reason or "Stopped at a limit")
         elif kind == "message_end":
             message = event.get("message")
             if isinstance(message, dict) and message.get("role") == "assistant":
@@ -125,12 +138,16 @@ class PiDialog:
                 self.write("message", role="assistant", content=block["text"], **tokens)
                 tokens = {}
 
-        if message.get("stopReason") == "error":
+        stop = message.get("stopReason")
+        if stop == "error":
             self.error = str(
                 message.get("errorMessage")
                 or "The model's response ended with an error"
             )
-        else:
+        elif stop == "length":
+            # A cut-off last response is a failure, as pi's text mode reports it.
+            self.error = "The model's response reached its output token limit"
+        elif stop != "aborted":
             self.error = None
 
     def complete(self, status: str, message: str | None = None) -> None:
