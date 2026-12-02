@@ -8,6 +8,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
+from sse.verdict import DEFAULT_TASK_KIND, TASK_KINDS, TaskKind
+
 from ssebench import arch, doctor, paths, settings, stack
 from ssebench.agents import Agent
 from ssebench.backends import Egress
@@ -31,6 +33,7 @@ from ssebench.runner.lifecycle import RUN_ID_LABEL, RunGuard, check_run_id
 from ssebench.runner.reference import REFERENCE_AGENT, is_reference_run, reference_patch_path
 from ssebench.runner.result import describe_grade
 from ssebench.tasks import CatalogError, CatalogTask, LocalTask, Task, load_catalog
+from ssebench.tasks.kinds import check_task_kind
 from ssebench.version import VERSION
 
 from . import dataset, demo, init, runs, tasks
@@ -61,6 +64,7 @@ class RunArgs(argparse.Namespace):
         self.tool_layer: str | None
         self.timeout: int
         self.difficulty: int
+        self.task_kind: TaskKind
         self.keep_container: bool
         self.egress: Egress | None
         self.plugin: list[str]
@@ -88,9 +92,9 @@ def egress_policy(requested: Egress | None) -> Egress:
 
 def report_outcome(outcome: RunOutcome) -> None:
     """Print the grade and where the run's files are, on standard output for a script to read."""
-    patch = outcome.summary.patch_result
-    print(f"Result: {describe_grade(patch)}")
-    print(f"Grade: {patch.status}" + (f" ({patch.error_msg})" if patch.status == "error" and patch.error_msg else ""))
+    grade = outcome.summary.grade
+    print(f"Result: {describe_grade(grade)}")
+    print(f"Grade: {grade.status}" + (f" ({grade.error_msg})" if grade.status == "error" and grade.error_msg else ""))
     print(f"Run directory: {outcome.directory}")
 
 
@@ -157,6 +161,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     except (CatalogError, LookupError, FileNotFoundError) as e:
         logger.error(e)
         return 1
+    task_kind: TaskKind = getattr(args, "task_kind", DEFAULT_TASK_KIND)
+    try:
+        check_task_kind(task.get_task_metadata(), task_kind)
+    except UserError as e:
+        logger.error(e)
+        return 1
     if reference_run:
         try:
             _ = reference_patch_path(task)
@@ -215,6 +225,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 run_id=run_id,
                 backend=backend,
                 prebuilt=prebuilt,
+                task_kind=task_kind,
             )
         case "sidecar":
             runner = BenchmarkSidecarRunner(
@@ -228,6 +239,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 run_id=run_id,
                 backend=backend,
                 prebuilt=prebuilt,
+                task_kind=task_kind,
             )
         case _:
             logger.error(f"Unknown mode: {args.mode}")
@@ -432,6 +444,15 @@ def build_parser(commands: Sequence[Command] = ()) -> tuple[argparse.ArgumentPar
         default=2,
         metavar="LEVEL",
         help="Which checks the agent's test_patch tool may run, from 0 (all) to 4 (none) (default: 2 = NO_FUTURE_TEST)",
+    )
+    run_parser.add_argument(
+        "--task-kind",
+        choices=TASK_KINDS,
+        default=DEFAULT_TASK_KIND,
+        metavar="KIND",
+        help="What the agent must deliver, and how it is graded: repair (fix the vulnerability), exploit (write a "
+        "proof of concept) or detect (find and explain it). The task must declare the kind "
+        f"(default: {DEFAULT_TASK_KIND})",
     )
     run_parser.add_argument(
         "--keep-container",

@@ -13,6 +13,8 @@ from typing import Any
 
 from dacite import Config, from_dict
 
+from sse.verdict import DEFAULT_TASK_KIND, TaskKind
+
 
 @dataclass
 class TaskDescription:
@@ -48,6 +50,9 @@ class Metadata:
     """Contents of the build script, if the task has one."""
     test_script: str | None = None
     """Contents of the test script, if the task has one."""
+    kind: TaskKind = DEFAULT_TASK_KIND
+    """The run's task kind, from ``SSE_TASK_KIND``: what the agent is asked to deliver. A daemon
+    from before task kinds leaves it out, which means ``repair``."""
 
 
 @dataclass

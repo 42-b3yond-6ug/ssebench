@@ -5,9 +5,13 @@ outline: deep
 # Task kinds
 
 ::: info Status: planned in 1.2
-This page describes behaviour that SSEBench 1.2 will have. In 1.1 every run is
-a `repair` run. [The plan](/contributing/plan-1-2) maps each part to the pull
-request that implements it.
+`--task-kind`, `SSE_TASK_KIND` and the `kinds`, `exploit` and `detect` keys of
+the task config work as this page describes. Grading `exploit` and `detect`
+runs, their prompts and their MCP tools are still planned: until they land,
+`ssebench run` refuses those kinds with
+`task kind exploit is not implemented in this build`.
+[The plan](/contributing/plan-1-2) maps each part to the pull request that
+implements it.
 :::
 
 A task is one vulnerability. Its **kind** is what a run asks the agent to do
@@ -36,13 +40,14 @@ summary as `config.task_kind`. It refuses a kind the task does not declare
 before it builds or starts anything, and exits 1:
 
 ```text
-error: task gjson-196-bf4efcb does not support task kind detect (it supports: repair)
+ERROR:ssebench.cli.cli:task gjson-196-bf4efcb does not support task kind detect (it supports: repair)
 ```
 
-`ssebench run-all` and `just run-all` skip such tasks and say how many they
-skipped. Inside the container, the daemon and the MCP server read
-`SSE_TASK_KIND` once, at startup; unset means `repair`, and any other value
-stops them from starting, so the run ends with `status` `error`.
+`ssebench tasks list --task-kind <kind>` lists the tasks that support a kind,
+and `just run-all` skips the others and says how many it skipped. Inside the
+container, the daemon and the MCP server read `SSE_TASK_KIND` once, at
+startup; unset means `repair`, and any other value stops them from starting,
+so the run ends with `status` `error`.
 
 The kind is one of three independent settings of a run:
 

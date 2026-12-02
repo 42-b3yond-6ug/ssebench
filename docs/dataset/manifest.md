@@ -194,7 +194,12 @@ agent's `test_patch` tool may run.
 The keys in this section and the next two come with 1.2;
 [Task kinds](/concepts/task-kinds) and [Hint levels](/concepts/hint-levels)
 explain them. A 1.1 config, which has none of them, stays valid and means a
-`repair`-only task without hints.
+`repair`-only task without hints. `kinds`, `exploit`, `detect`,
+`files.upstream_test` and `notes` are read and checked already. `hints` and
+the reference finding's format are still planned, `ssebench dataset
+validate` refuses `repair.interface` until the prompt shows it, and
+`ssebench dataset verify` fails a task that declares `exploit` or `detect`,
+which it cannot verify yet.
 :::
 
 ```yaml
@@ -231,7 +236,9 @@ notes: >-
 Every path is relative to `/ssebench`, like the other keys, and must be a file
 or directory the Dockerfile copies. `ssebench dataset validate` also checks:
 
-- that every kind in `kinds` has what [it needs](/concepts/task-kinds#declaring-kinds-in-a-task);
+- that every kind in `kinds` has what [it needs](/concepts/task-kinds#declaring-kinds-in-a-task),
+  and that a `repair`, `exploit` or `detect` section is there only for a kind
+  in `kinds`;
 - the hints file and the contract text against the
   [leak checks](/concepts/hint-levels#what-ssebench-dataset-validate-checks),
   and `repair.interface` against its own rules;
@@ -359,7 +366,9 @@ the task folders and committed next to them:
 ::: info Status: planned in 1.2
 Each task entry gains two keys, which the manifest leaves out when they hold
 their defaults, so a manifest of `repair`-only tasks without hints, such as
-`pilot`'s, stays readable by a 1.1 CLI:
+`pilot`'s, stays readable by a 1.1 CLI. `tasks[].kinds`, the leaving out of
+defaults and the lenient reading are in place; `tasks[].hint_levels` is still
+planned.
 
 | Key | Meaning |
 |---|---|

@@ -107,6 +107,16 @@ def validate_task(path: Path) -> TaskReport:
 
     if report.metadata is not None and report.metadata.id != report.id:
         errors.append(f"{CONFIG}: id: {report.metadata.id!r} must equal the folder name")
+    if report.metadata is not None and report.metadata.repair is not None and report.metadata.repair.interface:
+        errors.append(
+            f"{CONFIG}: repair.interface: not implemented in this build, which would not show it to the agent"
+        )
+    # A repair run without a check grades nothing. The model accepts such a config, as 1.1 did.
+    if report.metadata is not None and "repair" in report.metadata.kinds and not has_check(report.metadata):
+        errors.append(
+            f"{CONFIG}: kinds: repair needs at least one check: scripts.build, scripts.test, or scripts.run with "
+            "files.poc"
+        )
 
     try:
         report.dockerfile = Dockerfile.read(path / "Dockerfile")
@@ -136,13 +146,21 @@ def validate_task(path: Path) -> TaskReport:
         errors.append(f"Dockerfile: must copy {CONFIG} to {IMAGE_ROOT}/config.yaml")
 
     if report.metadata is not None:
-        for name, value in _image_paths(report.metadata):
+        directories = _image_directories(report.metadata)
+        for name, value in _image_paths(report.metadata) + directories:
             image_path = posixpath.normpath(posixpath.join(IMAGE_ROOT, value))
+            is_dir = (name, value) in directories
             if not image_path.startswith(IMAGE_ROOT + "/"):
                 errors.append(f"{CONFIG}: {name}: {value} is outside {IMAGE_ROOT}")
-            elif dockerfile.resolve(path, image_path) is None:
-                errors.append(f"{CONFIG}: {name}: the Dockerfile puts no file of the task folder at {image_path}")
+            elif dockerfile.resolve(path, image_path, directory=is_dir) is None:
+                what = "directory" if is_dir else "file"
+                errors.append(f"{CONFIG}: {name}: the Dockerfile puts no {what} of the task folder at {image_path}")
     return report
+
+
+def has_check(m: TaskMetadata) -> bool:
+    """Whether the grader of a repair run has a check to run; see `ssebench.dataset.generate.checks`."""
+    return bool(m.scripts.build or m.scripts.test or (m.scripts.run and m.files.poc))
 
 
 def pinned(image: str) -> bool:
@@ -166,11 +184,21 @@ def _image_paths(m: TaskMetadata) -> list[tuple[str, str]]:
         "files.future_test": m.files.future_test,
         "files.security_test": m.files.security_test,
         "files.intent_test": m.files.intent_test,
+        "files.upstream_test": m.files.upstream_test,
+        "repair.interface": m.repair.interface if m.repair else None,
+        "exploit.interface": m.exploit.interface if m.exploit else None,
+        "detect.reference": m.detect.reference if m.detect else None,
     }
     paths = [(name, value) for name, value in singles.items() if value]
     paths += [(f"files.poc[{i}]", p) for i, p in enumerate(m.files.poc or [])]
     paths += [(f"task_description.crash_report[{i}]", p) for i, p in enumerate(m.task_description.crash_report or [])]
     return paths
+
+
+def _image_directories(m: TaskMetadata) -> list[tuple[str, str]]:
+    """Every directory in the config, with its location."""
+    workspace = m.exploit.workspace if m.exploit else None
+    return [("exploit.workspace", workspace)] if workspace else []
 
 
 def _describe(error: ErrorDetails) -> str:

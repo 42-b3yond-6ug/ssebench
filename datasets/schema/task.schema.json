@@ -1,6 +1,79 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
+    "DetectConfig": {
+      "additionalProperties": false,
+      "description": "What a `detect` run needs: the hidden ground truth that the judge compares a finding with.",
+      "properties": {
+        "reference": {
+          "description": "The reference finding, a YAML file. Never shown to the agent.",
+          "minLength": 1,
+          "pattern": "^[^/]",
+          "title": "Reference",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reference"
+      ],
+      "title": "DetectConfig",
+      "type": "object"
+    },
+    "ExploitConfig": {
+      "additionalProperties": false,
+      "description": "What an `exploit` run needs: the reference PoC the agent's file stands in for, and how it is run.",
+      "properties": {
+        "poc": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "pattern": "^[^/]",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The reference PoC that the agent's file stands in for: its name and place. One of files.poc; default: the first.",
+          "title": "Poc"
+        },
+        "workspace": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "pattern": "^[^/]",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A directory that holds exploit.poc and the support files a PoC needs, such as a Go module. The agent gets a copy without the files in files.poc.",
+          "title": "Workspace"
+        },
+        "interface": {
+          "description": "Markdown that tells the agent how scripts.run runs its file: the language, the command, the working directory and what it provides. Shown in exploit prompts at every hint level.",
+          "minLength": 1,
+          "pattern": "^[^/]",
+          "title": "Interface",
+          "type": "string"
+        },
+        "timeout": {
+          "default": 300,
+          "description": "Seconds that one run of scripts.run may take.",
+          "exclusiveMinimum": 0,
+          "title": "Timeout",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "interface"
+      ],
+      "title": "ExploitConfig",
+      "type": "object"
+    },
     "Files": {
       "additionalProperties": false,
       "description": "Reference material. None of it is shown to the agent.",
@@ -82,9 +155,47 @@
           "default": null,
           "description": "Proof-of-concept inputs, each run with scripts.run.",
           "title": "Poc"
+        },
+        "upstream_test": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "pattern": "^[^/]",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Upstream's tests of the fix, as a diff, when the task's own future_test replaces them. Kept for reference; nothing runs it.",
+          "title": "Upstream Test"
         }
       },
       "title": "Files",
+      "type": "object"
+    },
+    "RepairConfig": {
+      "additionalProperties": false,
+      "description": "What a `repair` run needs beyond the checks.",
+      "properties": {
+        "interface": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "pattern": "^[^/]",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "API that the hidden tests need and the vulnerable tree lacks, as a YAML list. Shown in repair prompts at every hint level.",
+          "title": "Interface"
+        }
+      },
+      "title": "RepairConfig",
       "type": "object"
     },
     "Scripts": {
@@ -374,6 +485,72 @@
       "default": null,
       "description": "Origin of the proofs of concept: public when they come from the public report or advisory, possibly adapted; crafted when they were written for the task because the report has no reproducer.",
       "title": "Originality"
+    },
+    "kinds": {
+      "default": [
+        "repair"
+      ],
+      "description": "The task kinds the task supports: repair (fix the vulnerability), exploit (write a proof of concept) and detect (find and explain it).",
+      "items": {
+        "enum": [
+          "repair",
+          "exploit",
+          "detect"
+        ],
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Kinds",
+      "type": "array"
+    },
+    "repair": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RepairConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Settings of repair runs."
+    },
+    "exploit": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExploitConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Settings of exploit runs; required with exploit."
+    },
+    "detect": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DetectConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Settings of detect runs; required with detect."
+    },
+    "notes": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Free text for maintainers and reviewers. Never shown to the agent.",
+      "title": "Notes"
     }
   },
   "required": [

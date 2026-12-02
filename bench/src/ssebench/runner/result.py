@@ -1,15 +1,17 @@
 from datetime import datetime
-from typing import Literal, Self
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, Field, SerializerFunctionWrapHandler, model_serializer, model_validator
+from sse import verdict
+from sse.verdict import DEFAULT_TASK_KIND, RESULT_KEYS, ExploitVerdict, GradeStatus, TaskKind
 
 from ssebench.runner.plugin_report import PluginOutcome
-from ssebench.tasks.metadata import TaskMetadata
-
-GradeStatus = Literal["passed", "failed", "error"]
+from ssebench.tasks.metadata import TaskMetadata, read_leniently
 
 
 class PatchResult(BaseModel):
+    """The grade of a `repair` run."""
+
     # Derived from the checks when absent: the CLI's own no-result record,
     # and result.json from an evaluator that predates the field.
     status: GradeStatus | None = None
@@ -24,25 +26,81 @@ class PatchResult(BaseModel):
     @model_validator(mode="after")
     def derive_status(self) -> Self:
         if self.status is None:
-            self.status = grade_status(self)
+            self.status = verdict.repair(
+                build_success=self.build_success,
+                pov_passed=self.pov_passed,
+                pov_total=self.pov_total,
+                func_test_success=self.func_test_success,
+                intent_test_success=self.intent_test_success,
+            )
         return self
 
 
-def grade_status(r: PatchResult) -> GradeStatus:
-    """`error` when no check ran, since nothing graded the patch; else whether every check that ran passed."""
-    if all(v is None for v in (r.build_success, r.pov_total, r.func_test_success, r.intent_test_success)):
-        return "error"
-    failed = (
-        r.build_success is False
-        or (r.pov_total is not None and r.pov_passed != r.pov_total)
-        or r.func_test_success is False
-        or r.intent_test_success is False
-    )
-    return "failed" if failed else "passed"
+class ExploitRun(BaseModel):
+    """One build of an `exploit` grade, vulnerable or patched, and what `run.sh` showed on it."""
+
+    build_success: bool
+    verdict: ExploitVerdict | None = None
+    exit_code: int | None = None
 
 
-def describe_grade(r: PatchResult) -> str:
-    """One line with the outcome of each check, such as `build passed, PoC 0/1 passed, ...`; a check that did not run says so."""
+class ExploitResult(BaseModel):
+    """The grade of an `exploit` run."""
+
+    status: GradeStatus
+    poc: str | None = None
+    vulnerable: ExploitRun | None = None
+    patched: ExploitRun | None = None
+    error_msg: str | None = None
+    error_log: str | None = None
+
+
+class JudgeInfo(BaseModel):
+    model: str
+    calls: int
+    rubric: str
+
+
+class DetectResult(BaseModel):
+    """The grade of a `detect` run."""
+
+    status: GradeStatus
+    finding_valid: bool = False
+    score: float | None = None
+    band: Literal["exact", "close", "partial", "miss"] | None = None
+    levels: dict[str, int] | None = None
+    judge: JudgeInfo | None = None
+    error_msg: str | None = None
+    error_log: str | None = None
+
+
+Grade = PatchResult | ExploitResult | DetectResult
+
+
+def not_graded(kind: TaskKind, error_msg: str) -> Grade:
+    """The grade of a run of `kind` that was not graded, such as one whose container wrote no result."""
+    match kind:
+        case "repair":
+            return PatchResult(status="error", error_msg=error_msg)
+        case "exploit":
+            return ExploitResult(status="error", error_msg=error_msg)
+        case "detect":
+            return DetectResult(status="error", error_msg=error_msg)
+
+
+def describe_grade(grade: Grade) -> str:
+    """One line with the outcome of the grade's parts, such as `build passed, PoC 0/1 passed, ...`."""
+    match grade:
+        case PatchResult():
+            return _describe_patch(grade)
+        case ExploitResult():
+            return _describe_exploit(grade)
+        case DetectResult():
+            return _describe_finding(grade)
+
+
+def _describe_patch(r: PatchResult) -> str:
+    """Each check's outcome; a check that did not run says so."""
 
     def outcome(ok: bool | None) -> str:
         return "not run" if ok is None else "passed" if ok else "failed"
@@ -56,6 +114,56 @@ def describe_grade(r: PatchResult) -> str:
             f"intent tests {outcome(r.intent_test_success)}",
         ]
     )
+
+
+def _describe_exploit(r: ExploitResult) -> str:
+    def outcome(name: str, run: ExploitRun | None) -> str:
+        if run is None:
+            return f"{name} build not run"
+        if not run.build_success:
+            return f"{name} build failed"
+        return f"{name} build {(run.verdict or 'not run').replace('_', ' ')}"
+
+    if r.poc is None:
+        return "no proof of concept"
+    return f"{outcome('vulnerable', r.vulnerable)}, {outcome('patched', r.patched)}"
+
+
+def _describe_finding(r: DetectResult) -> str:
+    if not r.finding_valid:
+        return "finding invalid"
+    if r.score is None or r.levels is None:
+        return "finding valid, no judgment"
+    levels = ", ".join(f"{name.replace('_', ' ')} {level}" for name, level in r.levels.items())
+    band = f" ({r.band})" if r.band else ""
+    return f"finding valid, score {r.score:g}{band}: {levels}"
+
+
+class _OneGrade(BaseModel):
+    """A result with exactly one grade object, the one of its task kind; the others are left out of its JSON."""
+
+    @model_validator(mode="after")
+    def exactly_one_grade(self) -> Self:
+        given = [key for key in RESULT_KEYS.values() if getattr(self, key, None) is not None]
+        if len(given) != 1:
+            raise ValueError(f"expected one of {', '.join(RESULT_KEYS.values())}, got {', '.join(given) or 'none'}")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _omit_other_grades(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        return {k: v for k, v in data.items() if k not in RESULT_KEYS.values() or v is not None}
+
+    @property
+    def kind(self) -> TaskKind:
+        """The task kind of the grade."""
+        return next(kind for kind, key in RESULT_KEYS.items() if getattr(self, key, None) is not None)
+
+    @property
+    def grade(self) -> Grade:
+        """The grade object of the result's task kind."""
+        grade: Grade = getattr(self, RESULT_KEYS[self.kind])
+        return grade
 
 
 class RuntimeResult(BaseModel):
@@ -72,6 +180,8 @@ class RunConfig(BaseModel):
     mode: Literal["sidecar", "sandbox"]
     timeout: int
     difficulty: int = Field(ge=0, le=4)
+    # What the agent was asked to deliver; a summary from before task kinds has none and was a repair run.
+    task_kind: TaskKind = DEFAULT_TASK_KIND
     tool_layer: str | None = None  # set in sandbox mode; sidecar mode has fixed layers
     egress: Literal["restricted", "open"] = "restricted"
     # The reference agent applied the task's known fix: the grade measures the task, not a model.
@@ -79,10 +189,12 @@ class RunConfig(BaseModel):
     plugins: list[str] = []  # plugins enabled for the run, in plugins.yaml order
 
 
-class EvaluationResult(BaseModel):
+class EvaluationResult(_OneGrade):
     """result.json: the evaluator's grade, to which `ssebench run` adds the run settings."""
 
-    patch_result: PatchResult
+    patch_result: PatchResult | None = None
+    exploit_result: ExploitResult | None = None
+    detect_result: DetectResult | None = None
     runtime_result: RuntimeResult
     config: RunConfig | None = None
 
@@ -107,14 +219,17 @@ class FrameworkResult(BaseModel):
     spend: float  # the spend of LLM
 
 
-class PerTaskEvaluationResult(BaseModel):
-    """
-    PerTaskEvaluationResult will be provided as JSON to Typst (PDF render) to generate the per-task report.
+class PerTaskEvaluationResult(_OneGrade):
+    """summary.json, which the report and the web UI read.
+
+    `task` is read ignoring the config keys that a later version added.
     """
 
-    task: TaskMetadata
+    task: Annotated[TaskMetadata, BeforeValidator(read_leniently)]
     config: RunConfig
-    patch_result: PatchResult
+    patch_result: PatchResult | None = None
+    exploit_result: ExploitResult | None = None
+    detect_result: DetectResult | None = None
     runtime_result: RuntimeResult
     spend: float
     # The name of the run's directory under results/<task>/<model>/<agent>/, and when its container
@@ -138,6 +253,8 @@ class PerTaskEvaluationResult(BaseModel):
             task=tm,
             config=rc,
             patch_result=crs.patch_result,
+            exploit_result=crs.exploit_result,
+            detect_result=crs.detect_result,
             runtime_result=crs.runtime_result,
             spend=frs.spend,
             run_id=run_id,

@@ -1,6 +1,7 @@
 //! Contract test between the daemon and `openapi.yaml`, its hand-written API
 //! description. It fails when a route, a method, an access rule, the
-//! difficulty gate or a response field changes on one side only.
+//! difficulty gate, the task-kind gate or a response field changes on one side
+//! only.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -11,7 +12,7 @@ use actix_web::{App, web};
 use serde_json::Value as Json;
 use serde_yaml::Value as Yaml;
 use ssebench::api::{Access, AppState, Difficulty, ROUTES, configure_routes};
-use ssebench::bench::BenchCore;
+use ssebench::bench::{BenchCore, TaskKind};
 use tempfile::TempDir;
 
 const SPEC: &str = include_str!("../openapi.yaml");
@@ -398,5 +399,95 @@ async fn difficulty_gate_matches_the_description() {
                 );
             }
         }
+    }
+}
+
+/// The `bencher` actions that `x-task-kind-gate` withholds in each kind.
+fn task_kind_gate(op: &Operation) -> Option<(String, BTreeMap<String, BTreeSet<String>>)> {
+    let gate = op.op.get("x-task-kind-gate")?;
+    let tool = gate["tool"]
+        .as_str()
+        .expect("x-task-kind-gate.tool")
+        .to_string();
+    let withheld = gate["withheld"]
+        .as_mapping()
+        .expect("x-task-kind-gate.withheld")
+        .iter()
+        .map(|(kind, actions)| {
+            let actions = actions
+                .as_sequence()
+                .expect("a list of actions")
+                .iter()
+                .map(|a| a.as_str().unwrap().to_string())
+                .collect();
+            (kind.as_str().unwrap().to_string(), actions)
+        })
+        .collect();
+    Some((tool, withheld))
+}
+
+#[actix_web::test]
+async fn task_kind_gate_matches_the_description() {
+    let spec = spec();
+    let gated: Vec<_> = operations(&spec)
+        .into_iter()
+        .filter_map(|op| {
+            let gate = task_kind_gate(&op)?;
+            Some((op, gate))
+        })
+        .collect();
+    assert_eq!(
+        gated.len(),
+        1,
+        "expected one operation with x-task-kind-gate"
+    );
+    let (_dir, core) = bench();
+
+    for (op, (tool, withheld)) in gated {
+        let (_, levels) = op
+            .gate()
+            .expect("the task-kind gate is on the difficulty-gated operation");
+        let described: BTreeSet<&str> = withheld.keys().map(String::as_str).collect();
+        let kinds: BTreeSet<&str> = TaskKind::ALL.iter().map(|k| k.as_str()).collect();
+        assert_eq!(
+            described, kinds,
+            "x-task-kind-gate must list every task kind"
+        );
+        for kind in TaskKind::ALL {
+            // Level 0 withholds nothing, so only the kind can refuse an action.
+            let state = app_state(&core, Difficulty::FullAssistance).with_task_kind(kind);
+            let (agent, admin) = listeners(&state);
+            for action in levels.keys() {
+                let uri = format!("{}?action={action}", op.path.replace("{name}", &tool));
+                let refused = withheld[kind.as_str()].contains(action);
+                let (status, _) = agent.call(&op.method, &uri).await;
+                assert_eq!(
+                    status == StatusCode::FORBIDDEN,
+                    refused,
+                    "{uri} in a {} run on an agent-facing listener answered {status}",
+                    kind.as_str()
+                );
+                assert_eq!(kind.allows_bencher_action(action), !refused);
+                let (status, _) = admin.call(&op.method, &uri).await;
+                assert_ne!(
+                    status,
+                    StatusCode::FORBIDDEN,
+                    "{uri} in a {} run on the admin socket",
+                    kind.as_str()
+                );
+            }
+        }
+    }
+}
+
+#[actix_web::test]
+async fn the_project_reports_the_task_kind() {
+    let (_dir, core) = bench();
+    for kind in TaskKind::ALL {
+        let (agent, _) =
+            listeners(&app_state(&core, Difficulty::NoFutureTest).with_task_kind(kind));
+        let (status, body) = agent.call("get", "/project").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["kind"], kind.as_str());
     }
 }

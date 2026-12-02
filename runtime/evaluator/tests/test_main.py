@@ -2,6 +2,7 @@
 
 import asyncio
 import importlib.util
+import json
 import threading
 from pathlib import Path
 from types import ModuleType
@@ -22,7 +23,7 @@ evaluator = load_evaluator()
 
 
 def grade_with(result: SDKPatchResult):
-    return lambda: result
+    return evaluator.repair_grader(lambda: result)
 
 
 def test_passing_checks_are_passed() -> None:
@@ -52,7 +53,7 @@ def test_an_exception_is_an_error() -> None:
     def grade() -> SDKPatchResult:
         raise RuntimeError("daemon unreachable")
 
-    result, timed_out = asyncio.run(evaluator.run_grading(10, grade))
+    result, timed_out = asyncio.run(evaluator.run_grading(10, evaluator.repair_grader(grade)))
     assert result.status == "error"
     assert result.error_msg == "Exception: daemon unreachable"
     assert result.build_success is None
@@ -69,7 +70,7 @@ def test_a_timeout_is_an_error() -> None:
     async def run():
         # asyncio.run waits for the grading thread, so release it first.
         try:
-            return await evaluator.run_grading(0.05, grade)
+            return await evaluator.run_grading(0.05, evaluator.repair_grader(grade))
         finally:
             release.set()
 
@@ -85,7 +86,61 @@ def test_status_is_written_to_result_json(status: str) -> None:
         patch_result=evaluator.PatchResult(status=status),
         runtime_result=evaluator.RuntimeResult(agent_duration=0, agent_timeout=False, evaluator_timeout=False),
     )
-    assert f'"status":"{status}"' in result.model_dump_json()
+    assert f'"status":"{status}"' in result.to_json()
+
+
+RUNTIME = evaluator.RuntimeResult(agent_duration=0, agent_timeout=False, evaluator_timeout=False)
+
+
+def test_a_repair_result_has_only_the_patch_result() -> None:
+    sdk = SDKPatchResult(build_success=True, pov_passed=1, pov_total=1)
+    result, _ = asyncio.run(evaluator.run_grading(10, grade_with(sdk)))
+    written = json.loads(evaluator.EvaluationResult.of("repair", result, RUNTIME).to_json())
+    assert list(written) == ["patch_result", "runtime_result"]
+    assert list(written["patch_result"]) == [
+        "status",
+        "build_success",
+        "pov_passed",
+        "pov_total",
+        "func_test_success",
+        "intent_test_success",
+        "error_msg",
+        "error_log",
+    ]
+
+
+@pytest.mark.parametrize(("kind", "key"), [("exploit", "exploit_result"), ("detect", "detect_result")])
+def test_a_kind_this_build_cannot_grade_is_an_error(kind: str, key: str) -> None:
+    result, timed_out = asyncio.run(evaluator.run_grading(10, evaluator.grader_for(kind), kind))
+    assert not timed_out
+    written = json.loads(evaluator.EvaluationResult.of(kind, result, RUNTIME).to_json())
+    assert list(written) == [key, "runtime_result"]
+    assert written[key] == {
+        "status": "error",
+        "error_msg": f"Task kind {kind} is not implemented in this build",
+        "error_log": None,
+    }
+
+
+def test_a_timeout_of_another_kind_is_an_error_under_its_key() -> None:
+    release = threading.Event()
+
+    def grade() -> SDKPatchResult:
+        _ = release.wait(10)
+        raise AssertionError("not reached")
+
+    async def run():
+        try:
+            return await evaluator.run_grading(0.05, grade, "exploit")
+        finally:
+            release.set()
+
+    result, timed_out = asyncio.run(run())
+    assert timed_out
+    assert (
+        json.loads(evaluator.EvaluationResult.of("exploit", result, RUNTIME).to_json())["exploit_result"]["error_msg"]
+        == "Timeout (0.05s)"
+    )
 
 
 @pytest.mark.parametrize(("value", "status"), [("0", 0), ("1", 1), ("124", 124), ("", None), ("x", None)])

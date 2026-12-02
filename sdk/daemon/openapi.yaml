@@ -16,6 +16,9 @@
 #   x-difficulty-gate on an operation: for each action of a tool, the highest
 #     difficulty level (SSE_DIFFICULTY) at which the agent-facing listeners run
 #     it. At a higher level they answer 403; the admin socket runs every action.
+#   x-task-kind-gate on an operation: for each task kind (SSE_TASK_KIND), the
+#     actions of a tool that the agent-facing listeners refuse with 403 at every
+#     difficulty level. The admin socket runs every action.
 openapi: 3.1.0
 info:
   title: ssebench-daemon
@@ -98,7 +101,9 @@ paths:
         command in one interactive shell in the source tree, as the unprivileged
         user `model`. The daemon runs one action at a time. A script that runs and
         fails is a 200 with a non-zero `code`. The agent-facing listeners serve
-        tools during the agent phase only, and never with `grading: true`.
+        tools during the agent phase only, and never with `grading: true`; the
+        task kind and the difficulty level withhold some `bencher` actions from
+        them.
       operationId: tool
       x-access: agent-phase
       x-difficulty-gate:
@@ -108,6 +113,12 @@ paths:
           function_test: 2
           run_poc: 1
           intent_test: 0
+      x-task-kind-gate:
+        tool: bencher
+        withheld:
+          repair: []
+          exploit: [run_poc, intent_test]
+          detect: [run_poc, intent_test]
       parameters:
         - name: name
           in: path
@@ -365,7 +376,7 @@ components:
           description: The daemon's version, which is the SSEBench version.
     Metadata:
       type: object
-      required: [id, project, language, source, task_description, poc, build_script, test_script]
+      required: [id, project, language, source, task_description, poc, build_script, test_script, kind]
       properties:
         id:
           type: string
@@ -392,6 +403,13 @@ components:
         test_script:
           type: [string, "null"]
           description: Contents of the test script.
+        kind:
+          type: string
+          enum: [repair, exploit, detect]
+          description: >-
+            The run's task kind, from `SSE_TASK_KIND`: what the agent must
+            deliver. A daemon from before task kinds leaves it out, which means
+            `repair`.
     TaskDescription:
       type: object
       required: [issue, crash_report, bug_description]

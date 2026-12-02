@@ -34,9 +34,23 @@ run-all *args:
         echo "usage: just run-all --agent <agent> --model <model> [ssebench run options]" >&2
         exit 2
     fi
+    # Only the tasks that declare the run's task kind; the others are skipped.
+    kind=repair
+    previous=
+    for arg in "$@"; do
+        case "$previous" in --task-kind) kind=$arg ;; esac
+        case "$arg" in --task-kind=*) kind=${arg#*=} ;; esac
+        previous=$arg
+    done
+    listed=$(uv run ssebench tasks list --local datasets/pilot --task-kind "$kind") || exit 1
+    tasks=($(tail -n +2 <<<"$listed" | awk '{print $1}'))
+    all=(datasets/pilot/*/)
+    skipped=$((${#all[@]} - ${#tasks[@]}))
+    if [ "$skipped" -gt 0 ]; then
+        echo "Skipping $skipped tasks that do not support task kind $kind" >&2
+    fi
     failed=()
-    for dir in datasets/pilot/*/; do
-        task=$(basename "$dir")
+    for task in "${tasks[@]}"; do
         echo ">>> $task"
         uv run ssebench run --local datasets/pilot --task "$task" "$@" || failed+=("$task")
     done

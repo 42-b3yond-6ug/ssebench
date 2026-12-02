@@ -7,6 +7,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import ClassVar, final, override
 
+from sse.verdict import DEFAULT_TASK_KIND, RESULT_KEYS, TASK_KIND_ENV, TaskKind
+
 from ssebench.agents import Agent
 from ssebench.backends import (
     AGENT_LABEL,
@@ -43,11 +45,11 @@ from ssebench.runner.reference import (
 from ssebench.runner.result import (
     EvaluationResult,
     FrameworkResult,
-    PatchResult,
     PerTaskEvaluationResult,
     RunConfig,
     RuntimeResult,
     model_never_answered,
+    not_graded,
 )
 from ssebench.tasks import Task
 
@@ -115,7 +117,7 @@ class RunOutcome:
 
     @property
     def passed(self) -> bool:
-        return self.summary.patch_result.status == "passed"
+        return self.summary.grade.status == "passed"
 
 
 def record_results(
@@ -138,17 +140,20 @@ def record_results(
         container_result = EvaluationResult.model_validate_json(content)
     else:
         logger.error("Evaluator produced no output; recording framework failure.")
-        container_result = EvaluationResult(
-            patch_result=PatchResult(error_msg="No result: evaluator did not produce output"),
-            runtime_result=RuntimeResult(agent_duration=0, agent_timeout=False, evaluator_timeout=False),
+        grade = not_graded(run_config.task_kind, "No result: evaluator did not produce output")
+        container_result = EvaluationResult.model_validate(
+            {
+                RESULT_KEYS[run_config.task_kind]: grade,
+                "runtime_result": RuntimeResult(agent_duration=0, agent_timeout=False, evaluator_timeout=False),
+            }
         )
     if settled_spend is not None and container_result.runtime_result.agent_exit_code not in (None, 0):
         spend = spend or settled_spend()
         if (reason := model_never_answered(container_result, spend)) is not None:
             logger.error(reason)
-            patch = container_result.patch_result
-            patch.error_msg = f"{reason}; grading said: {patch.error_msg}" if patch.error_msg else reason
-            patch.status = "error"
+            grade = container_result.grade
+            grade.error_msg = f"{reason}; grading said: {grade.error_msg}" if grade.error_msg else reason
+            grade.status = "error"
     container_result.config = run_config
     replace_file(evaluator_file, container_result.model_dump_json())
 
@@ -187,6 +192,7 @@ class BenchmarkRunner(ABC):
         run_id: str | None = None,
         backend: Backend | None = None,
         prebuilt: bool = False,
+        task_kind: TaskKind = DEFAULT_TASK_KIND,
     ):
         self.model = model
         self.agent = agent
@@ -198,6 +204,7 @@ class BenchmarkRunner(ABC):
         self.run_id = run_id or new_run_id()
         self.backend = backend or get_backend(DEFAULT_BACKEND)
         self.prebuilt = prebuilt
+        self.task_kind: TaskKind = task_kind
         self.images: Images | None = None
 
     def build(self):
@@ -288,8 +295,11 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
         run_id: str | None = None,
         backend: Backend | None = None,
         prebuilt: bool = False,
+        task_kind: TaskKind = DEFAULT_TASK_KIND,
     ):
-        super().__init__(model, agent, task, timeout, difficulty, keep_container, egress, run_id, backend, prebuilt)
+        super().__init__(
+            model, agent, task, timeout, difficulty, keep_container, egress, run_id, backend, prebuilt, task_kind
+        )
         if prebuilt and (tool_layer != DEFAULT_TOOL_LAYER or select_plugins):
             raise UserError(
                 "Prebuilt images come with their tool layer and plugins; --tool-layer and --plugin need a build"
@@ -330,6 +340,7 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
                 "SSE_MODEL_NAME": self.model.model_name,
                 "SSE_ARCHIVE": ARCHIVE_PATH,
                 "SSE_DIFFICULTY": str(self.difficulty),
+                TASK_KIND_ENV: self.task_kind,
                 "TIMEOUT": str(self.timeout),
                 "SSE_KEEP_ALIVE": "1" if self.keep_container else "0",
                 **({"SSE_PLUGINS": ",".join(self.plugins)} if self.select_plugins else {}),
@@ -361,6 +372,7 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
             mode="sandbox",
             timeout=self.timeout,
             difficulty=self.difficulty,
+            task_kind=self.task_kind,
             tool_layer=self.tool_layer_name,
             egress="open" if self.egress == "open" else "restricted",
             reference_run=is_reference_run(self.agent.agent_name),
@@ -405,6 +417,7 @@ class BenchmarkSidecarRunner(BenchmarkRunner):
                 source_dir=self.task.get_task_metadata().source,
                 environment_image=self.images.environment,
                 difficulty=self.difficulty,
+                task_kind=self.task_kind,
                 keep_alive=self.keep_container,
             ),
         )
@@ -422,6 +435,7 @@ class BenchmarkSidecarRunner(BenchmarkRunner):
             mode="sidecar",
             timeout=self.timeout,
             difficulty=self.difficulty,
+            task_kind=self.task_kind,
             egress="open" if self.egress == "open" else "restricted",
             reference_run=is_reference_run(self.agent.agent_name),
         )

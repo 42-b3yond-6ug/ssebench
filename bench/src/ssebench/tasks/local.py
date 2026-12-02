@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from ssebench.arch import Arch, platform_args
 from ssebench.pipe import REGISTRY
-from ssebench.tasks.manifest import Manifest, case_image_name, task_files_digest
+from ssebench.tasks.manifest import READ_CONTEXT, Manifest, case_image_name, task_files_digest
 from ssebench.tasks.metadata import TaskMetadata, load_task_metadata
 
 from .task import Task
@@ -120,7 +120,10 @@ def manifest_arches(manifest: Path) -> dict[str, list[Arch]]:
     if not manifest.is_file():
         return {}
     try:
-        return {task.id: task.arch for task in Manifest.model_validate_json(manifest.read_text()).tasks}
+        return {
+            task.id: task.arch
+            for task in Manifest.model_validate_json(manifest.read_text(), context=READ_CONTEXT).tasks
+        }
     except (OSError, ValidationError) as e:
         logger.warning(f"Cannot read {manifest}, so its tasks are not limited to an architecture: {e}")
         return {}

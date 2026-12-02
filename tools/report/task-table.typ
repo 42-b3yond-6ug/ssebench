@@ -1,4 +1,5 @@
 #import "@preview/digestify:0.1.0": *
+#import "kinds.typ": fmt-mean, grade-of
 
 // --- Constants & Styling ---
 #let c-pass = rgb("e6ffe6") // Light Green
@@ -86,7 +87,7 @@
   )
 }
 
-#let task-table(results: (), preset: "default") = {
+#let repair-table(results: (), preset: "default") = {
   set text(size: 8pt)
 
   if results == none or results.len() == 0 {
@@ -100,15 +101,15 @@
 
   let count-true(pred) = results.filter(pred).len()
 
-  let pct-build = count-true(r => r.patch_result.build_success == true)
+  let pct-build = count-true(r => grade-of(r).build_success == true)
   // A run without a PoC result (not graded, or its build failed) stopped none.
   let pct-poc = count-true(r => (
-    r.patch_result.pov_total != none
-      and r.patch_result.pov_passed == r.patch_result.pov_total
+    grade-of(r).pov_total != none
+      and grade-of(r).pov_passed == grade-of(r).pov_total
   ))
-  let pct-func = count-true(r => r.patch_result.func_test_success == true)
+  let pct-func = count-true(r => grade-of(r).func_test_success == true)
   let pct-intent = count-true(r => (
-    r.patch_result.intent_test_success == true
+    grade-of(r).intent_test_success == true
   ))
 
   // 2. Define Headers and Footer
@@ -142,7 +143,7 @@
     // Map rows
     ..results
       .map(r => {
-        let pr = r.patch_result
+        let pr = grade-of(r)
         (
           cell-id(r, preset: preset),
           [\$#calc.round(decimal(r.spend), digits: 2)],
@@ -157,4 +158,137 @@
 
     table.footer(..footer),
   )
+}
+
+#let cell-grade(result) = {
+  let status = grade-of(result).at("status", default: none)
+  cell-status(
+    if status == "passed" { true } else if status == "failed" { false } else {
+      none
+    },
+    label: if status == none { auto } else { status },
+  )
+}
+
+// One build of an exploit grade: green when it gave the verdict a passing PoC needs.
+#let cell-build(grade, build, wanted) = {
+  let run = grade.at(build, default: none)
+  if run == none {
+    cell-status(none, label: "not run")
+  } else if not run.build_success {
+    cell-status(false, label: "build failed")
+  } else {
+    let verdict = run.at("verdict", default: none)
+    cell-status(verdict == wanted, label: if verdict == none { "–" } else {
+      verdict.replace("_", " ")
+    })
+  }
+}
+
+// The columns every kind's table starts and ends with, and its footer.
+#let kind-table(results, preset, headers, row, footer) = {
+  set text(size: 8pt)
+
+  if results == none or results.len() == 0 {
+    return
+  }
+
+  let count = results.len()
+  let avg-time = results.map(r => r.runtime_result.agent_duration).sum() / count
+  let avg-spend = results.map(r => r.spend).sum() / count
+  let passed = results.filter(r => grade-of(r).at("status", default: none) == "passed").len()
+  let all-headers = ("ID", "Spend", "Time", ..headers, "Grade")
+
+  table(
+    columns: all-headers.len(),
+    align: center + horizon,
+    table.header(..all-headers.map(t => table.cell(fill: c-header)[*#t*])),
+    ..results
+      .map(r => (
+        cell-id(r, preset: preset),
+        [\$#calc.round(decimal(r.spend), digits: 2)],
+        cell-time(r),
+        ..row(r),
+        cell-grade(r),
+      ))
+      .flatten(),
+    table.footer(..(
+      [*Avg*],
+      [\$#calc.round(decimal(avg-spend), digits: 2)],
+      [#calc.round(decimal(avg-time / 60), digits: 1)\m],
+      ..footer(results),
+      [*#fmt-percent(passed, count)*],
+    ).map(t => table.cell(fill: c-header)[#t])),
+  )
+}
+
+#let exploit-table(results: (), preset: "default") = kind-table(
+  results,
+  preset,
+  ("Vulnerable", "Patched"),
+  r => (
+    cell-build(grade-of(r), "vulnerable", "triggered"),
+    cell-build(grade-of(r), "patched", "not_triggered"),
+  ),
+  results => {
+    let count-verdict(build, wanted) = results
+      .filter(r => {
+        let run = grade-of(r).at(build, default: none)
+        run != none and run.at("verdict", default: none) == wanted
+      })
+      .len()
+    (
+      [*#fmt-percent(count-verdict("vulnerable", "triggered"), results.len())*],
+      [*#fmt-percent(count-verdict("patched", "not_triggered"), results.len())*],
+    )
+  },
+)
+
+#let detect-table(results: (), preset: "default") = kind-table(
+  results,
+  preset,
+  ("Score", "Band", "Loc.", "Root", "Trig."),
+  r => {
+    let g = grade-of(r)
+    let score = g.at("score", default: none)
+    let band = g.at("band", default: none)
+    let levels = g.at("levels", default: none)
+    let level(name) = if levels == none { "–" } else {
+      str(levels.at(name, default: "–"))
+    }
+    (
+      if score == none { "–" } else { str(score) },
+      if band == none { "–" } else { band },
+      level("location"),
+      level("root_cause"),
+      level("trigger"),
+    )
+  },
+  results => {
+    let grades = results.map(grade-of)
+    let scores = grades.map(g => g.at("score", default: none)).filter(s => (
+      s != none
+    ))
+    let levels = grades.map(g => g.at("levels", default: none)).filter(l => (
+      l != none
+    ))
+    let level(name) = fmt-mean(levels.map(l => l.at(name, default: 0)))
+    (
+      fmt-mean(scores),
+      "",
+      level("location"),
+      level("root_cause"),
+      level("trigger"),
+    )
+  },
+)
+
+#let task-table(kind: "repair", results: (), preset: "default") = {
+  if kind == "repair" {
+    repair-table(results: results, preset: preset)
+  } else if kind == "exploit" {
+    exploit-table(results: results, preset: preset)
+  } else {
+    detect-table(results: results, preset: preset)
+  }
 }

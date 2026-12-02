@@ -25,14 +25,14 @@ def test_no_result_from_the_container_is_an_error() -> None:
 )
 def test_status_is_derived_when_result_json_has_none(patch_result: str, status: str) -> None:
     result = EvaluationResult.model_validate_json(f'{{"patch_result": {patch_result}, {RUNTIME}}}')
-    assert result.patch_result.status == status
+    assert result.grade.status == status
 
 
 def test_status_from_the_evaluator_is_kept() -> None:
     result = EvaluationResult.model_validate_json(
         f'{{"patch_result": {{"status": "error", "error_msg": "No check ran"}}, {RUNTIME}}}'
     )
-    assert result.patch_result.status == "error"
+    assert result.grade.status == "error"
 
 
 def test_unknown_status_is_rejected() -> None:

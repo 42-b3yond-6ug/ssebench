@@ -17,6 +17,8 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, ClassVar, Final, Literal
 from uuid import uuid4
 
+from sse.verdict import DEFAULT_TASK_KIND, TASK_KIND_ENV, TaskKind
+
 from ssebench.errors import UserError
 
 if TYPE_CHECKING:
@@ -157,6 +159,7 @@ class SidecarPair:
     """Absolute path of the project source, the same in both containers."""
     environment_image: str
     difficulty: int
+    task_kind: TaskKind = DEFAULT_TASK_KIND
     keep_alive: bool = False
     run_id: str = field(default_factory=lambda: uuid4().hex[:12])
     """Identifies this pair's containers and volumes, which carry it as the `ssebench.run` label."""
@@ -185,6 +188,7 @@ class SidecarPair:
             "SSE_DAEMON_SOCKET": SIDECAR_DAEMON_SOCKET,
             # The daemon enforces the difficulty gate; the agent container's MCP server mirrors it.
             "SSE_DIFFICULTY": str(self.difficulty),
+            TASK_KIND_ENV: self.task_kind,
             "SSE_RESULTS": RESULTS_PATH,
         }
 

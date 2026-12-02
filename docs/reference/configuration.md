@@ -163,34 +163,46 @@ Schema, which `ssebench dataset schema` exports.
 
 <!-- generated: config task -->
 
-| Key | Type | Required | Description |
-|---|---|---|---|
-| `id` | string | yes | Task ID, equal to the task's folder name. |
-| `project` | string | yes | Name of the upstream project. |
-| `repository` | string | yes | URL of the upstream repository. |
-| `language` | `c` \| `go` \| `rust` \| `typescript` \| `javascript` | yes | Language of the project. The case image builds on the base image of that language: base-generic-c, base-generic-go, base-generic-rust, or base-generic-node for typescript and javascript. |
-| `source` | string | yes | Absolute path of the project's source tree in the case image. |
-| `task_description` | object | yes | What the agent is told about the vulnerability. At least one field must be set. |
-| `task_description.issue` | string |  | Issue text given to the agent. |
-| `task_description.crash_report` | list of string |  | Report files given to the agent, such as the upstream issue or a sanitizer log. |
-| `task_description.bug_description` | string |  | Short description of the bug given to the agent. |
-| `scripts` | object | yes | Scripts that the grader and the agent's `test_patch` tool run. |
-| `scripts.build` | string |  | Builds the project in the source directory. |
-| `scripts.run` | string |  | Runs the proof of concept given as its argument. |
-| `scripts.test` | string |  | Runs the project's tests. |
-| `files` | object | yes | Reference material. None of it is shown to the agent. |
-| `files.patch` | string |  | The upstream fix, as a diff against the source directory. |
-| `files.future_test` | string |  | Hidden tests of the fix, usually those added upstream, as a diff. The intent test applies it and runs `scripts.test`. |
-| `files.security_test` | string |  | Regression test for the vulnerability, as a diff. Kept for reference: the grader does not apply it, and its security check runs the proofs of concept instead. |
-| `files.intent_test` | string |  | Tests of the intended behaviour, as a diff. Kept for reference: the intent test uses `future_test`. |
-| `files.poc` | list of string |  | Proof-of-concept inputs, each run with `scripts.run`. |
-| `sanitizer` | string |  | Sanitizer the build enables, such as address. |
-| `type` | string |  | Class of the bug, such as Heap Buffer Overflow or a CWE. |
-| `binary` | string |  | Program or harness that the proofs of concept exercise. |
-| `trigger_commit` | string |  | Upstream revision that the case image builds. |
-| `patch_commit` | string |  | Upstream commits that fix the bug, comma-separated. |
-| `reference` | list of string |  | Links to the advisory, the report and the fix. |
-| `originality` | `public` \| `crafted` |  | Origin of the proofs of concept: public when they come from the public report or advisory, possibly adapted; crafted when they were written for the task because the report has no reproducer. |
+| Key | Type | Required | Default | Description |
+|---|---|---|---|---|
+| `id` | string | yes |  | Task ID, equal to the task's folder name. |
+| `project` | string | yes |  | Name of the upstream project. |
+| `repository` | string | yes |  | URL of the upstream repository. |
+| `language` | `c` \| `go` \| `rust` \| `typescript` \| `javascript` | yes |  | Language of the project. The case image builds on the base image of that language: base-generic-c, base-generic-go, base-generic-rust, or base-generic-node for typescript and javascript. |
+| `source` | string | yes |  | Absolute path of the project's source tree in the case image. |
+| `task_description` | object | yes |  | What the agent is told about the vulnerability. At least one field must be set. |
+| `task_description.issue` | string | yes |  |  |
+| `task_description.crash_report` | list of any | yes |  |  |
+| `task_description.bug_description` | string | yes |  |  |
+| `scripts` | object | yes |  | Scripts that the grader and the agent's `test_patch` tool run. |
+| `scripts.build` | string |  |  | Builds the project in the source directory. |
+| `scripts.run` | string |  |  | Runs the proof of concept given as its argument. |
+| `scripts.test` | string |  |  | Runs the project's tests. |
+| `files` | object | yes |  | Reference material. None of it is shown to the agent. |
+| `files.patch` | string |  |  | The upstream fix, as a diff against the source directory. |
+| `files.future_test` | string |  |  | Hidden tests of the fix, usually those added upstream, as a diff. The intent test applies it and runs `scripts.test`. |
+| `files.security_test` | string |  |  | Regression test for the vulnerability, as a diff. Kept for reference: the grader does not apply it, and its security check runs the proofs of concept instead. |
+| `files.intent_test` | string |  |  | Tests of the intended behaviour, as a diff. Kept for reference: the intent test uses `future_test`. |
+| `files.poc` | list of string |  |  | Proof-of-concept inputs, each run with `scripts.run`. |
+| `files.upstream_test` | string |  |  | Upstream's tests of the fix, as a diff, when the task's own `future_test` replaces them. Kept for reference; nothing runs it. |
+| `sanitizer` | string |  |  | Sanitizer the build enables, such as address. |
+| `type` | string |  |  | Class of the bug, such as Heap Buffer Overflow or a CWE. |
+| `binary` | string |  |  | Program or harness that the proofs of concept exercise. |
+| `trigger_commit` | string |  |  | Upstream revision that the case image builds. |
+| `patch_commit` | string |  |  | Upstream commits that fix the bug, comma-separated. |
+| `reference` | list of string |  |  | Links to the advisory, the report and the fix. |
+| `originality` | `public` \| `crafted` |  |  | Origin of the proofs of concept: public when they come from the public report or advisory, possibly adapted; crafted when they were written for the task because the report has no reproducer. |
+| `kinds` | list of `repair` \| `exploit` \| `detect` |  | `["repair"]` | The task kinds the task supports: repair (fix the vulnerability), exploit (write a proof of concept) and detect (find and explain it). |
+| `repair` | object |  |  | Settings of repair runs. |
+| `repair.interface` | string |  |  | API that the hidden tests need and the vulnerable tree lacks, as a YAML list. Shown in repair prompts at every hint level. |
+| `exploit` | object |  |  | Settings of exploit runs; required with exploit. |
+| `exploit.poc` | string |  |  | The reference PoC that the agent's file stands in for: its name and place. One of `files.poc`; default: the first. |
+| `exploit.workspace` | string |  |  | A directory that holds `exploit.poc` and the support files a PoC needs, such as a Go module. The agent gets a copy without the files in `files.poc`. |
+| `exploit.interface` | string | yes |  | Markdown that tells the agent how `scripts.run` runs its file: the language, the command, the working directory and what it provides. Shown in exploit prompts at every hint level. |
+| `exploit.timeout` | integer |  | `300` | Seconds that one run of `scripts.run` may take. |
+| `detect` | object |  |  | Settings of detect runs; required with detect. |
+| `detect.reference` | string | yes |  | The reference finding, a YAML file. Never shown to the agent. |
+| `notes` | string |  |  | Free text for maintainers and reviewers. Never shown to the agent. |
 
 <!-- end generated -->
 

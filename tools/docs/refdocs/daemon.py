@@ -88,10 +88,11 @@ def overview(spec: dict[str, Any]) -> str:
 
 
 def gate(spec: dict[str, Any]) -> str:
-    gates = [(method, path, op["x-difficulty-gate"]) for method, path, op in operations(spec) if "x-difficulty-gate" in op]
+    gates = [(method, path, op) for method, path, op in operations(spec) if "x-difficulty-gate" in op]
     if len(gates) != 1:
         raise PageError(f"{SPEC.relative_to(ROOT)}: expected one operation with x-difficulty-gate, found {len(gates)}")
-    method, path, spec_gate = gates[0]
+    method, path, op = gates[0]
+    spec_gate = op["x-difficulty-gate"]
     actions: dict[str, int] = spec_gate["actions"]
     header = ["Level", *(code(a) for a in actions)]
     rows = []
@@ -103,7 +104,15 @@ def gate(spec: dict[str, Any]) -> str:
         f"The {tool} actions of [{code(f'{method} {path}')}](#{anchor(method, path)}) on the agent-facing "
         "listeners, by difficulty level:"
     )
-    return f"{intro}\n\n{table(header, rows)}"
+    kind_gate = op.get("x-task-kind-gate")
+    if kind_gate is None or kind_gate["tool"] != spec_gate["tool"]:
+        raise PageError(f"{SPEC.relative_to(ROOT)}: {method.upper()} {path} needs an x-task-kind-gate for {tool}")
+    withheld: dict[str, list[str]] = kind_gate["withheld"]
+    kind_rows = [
+        [code(kind), *("403" if action in withheld[kind] else "by level" for action in actions)] for kind in withheld
+    ]
+    kind_intro = "And by task kind (`SSE_TASK_KIND`), at every difficulty level; `by level` follows the table above:"
+    return f"{intro}\n\n{table(header, rows)}\n\n{kind_intro}\n\n{table(['Task kind', *header[1:]], kind_rows)}"
 
 
 def parameters_table(op: dict[str, Any]) -> str:

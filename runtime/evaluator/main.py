@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel
 from sse.grading import PatchResult as SDKPatchResult
 from sse.grading import grade
+from sse.verdict import RESULT_KEYS, GradeStatus, TaskKind, task_kind_from_env
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
@@ -19,7 +20,9 @@ NO_CHECK_RAN = "No check ran"
 
 
 class PatchResult(BaseModel):
-    status: Literal["passed", "failed", "error"]
+    """The grade of a `repair` run."""
+
+    status: GradeStatus
     build_success: bool | None = None
     pov_passed: int | None = None
     pov_total: int | None = None
@@ -42,9 +45,38 @@ class PatchResult(BaseModel):
             error_log=sdk_result.error_log,
         )
 
-    @classmethod
-    def not_graded(cls, error_msg: str) -> "PatchResult":
-        return cls(status="error", error_msg=error_msg)
+
+class NotGraded(BaseModel):
+    """The grade object of a run that was not graded, for a kind whose full grade this evaluator cannot make."""
+
+    status: Literal["error"] = "error"
+    error_msg: str
+    error_log: str | None = None
+
+
+Grade = PatchResult | NotGraded
+Grader = Callable[[], Grade]
+
+
+def not_graded(kind: TaskKind, error_msg: str) -> Grade:
+    return PatchResult(status="error", error_msg=error_msg) if kind == "repair" else NotGraded(error_msg=error_msg)
+
+
+def repair_grader(grade_patch: Callable[[], SDKPatchResult] = grade) -> Grader:
+    return lambda: PatchResult.from_sdk(grade_patch())
+
+
+def not_implemented(kind: TaskKind) -> Grader:
+    return lambda: NotGraded(error_msg=f"Task kind {kind} is not implemented in this build")
+
+
+def grader_for(kind: TaskKind) -> Grader:
+    """What grades a run of `kind`."""
+    match kind:
+        case "repair":
+            return repair_grader()
+        case "exploit" | "detect":
+            return not_implemented(kind)
 
 
 class RuntimeResult(BaseModel):
@@ -56,25 +88,38 @@ class RuntimeResult(BaseModel):
 
 
 class EvaluationResult(BaseModel):
-    patch_result: PatchResult
+    """result.json: one grade object, the one of the run's task kind, and how the run went."""
+
+    patch_result: Grade | None = None
+    exploit_result: Grade | None = None
+    detect_result: Grade | None = None
     runtime_result: RuntimeResult
 
+    @classmethod
+    def of(cls, kind: TaskKind, grade: Grade, runtime_result: RuntimeResult) -> "EvaluationResult":
+        return cls.model_validate({RESULT_KEYS[kind]: grade, "runtime_result": runtime_result})
 
-async def run_grading(timeout: float, grade_patch: Callable[[], SDKPatchResult] = grade) -> tuple[PatchResult, bool]:
-    """Grade the agent's patch within timeout seconds.
+    def to_json(self, indent: int | None = None) -> str:
+        """The JSON of result.json, without the grade objects of the other kinds."""
+        absent = {key for key in RESULT_KEYS.values() if getattr(self, key) is None}
+        return self.model_dump_json(exclude=absent, indent=indent)
 
-    Returns the result and whether grading timed out. A grading that raised or
+
+async def run_grading(timeout: float, grader: Grader, kind: TaskKind = "repair") -> tuple[Grade, bool]:
+    """Grade the agent's work within timeout seconds.
+
+    Returns the grade and whether grading timed out. A grading that raised or
     timed out ran no check to completion, so its result is an error.
     """
     try:
-        sdk_result = await asyncio.wait_for(asyncio.to_thread(grade_patch), timeout=timeout)
+        result = await asyncio.wait_for(asyncio.to_thread(grader), timeout=timeout)
     except TimeoutError:
         logger.error(f"[evaluator] Timeout after {timeout}s")
-        return PatchResult.not_graded(f"Timeout ({timeout}s)"), True
+        return not_graded(kind, f"Timeout ({timeout}s)"), True
     except Exception as e:
         logger.error(f"[evaluator] Unexpected Error: {e}", exc_info=True)
-        return PatchResult.not_graded(f"Exception: {e!s}"), False
-    return PatchResult.from_sdk(sdk_result), False
+        return not_graded(kind, f"Exception: {e!s}"), False
+    return result, False
 
 
 def agent_exit_status() -> int | None:
@@ -116,26 +161,38 @@ async def main_async():
 
     evaluator_timeout = int(os.getenv("TIMEOUT", 30 * 60))
 
-    logger.info(f"[evaluator] Grading Start (Timeout: {evaluator_timeout}s)")
+    kind: TaskKind
+    try:
+        kind = task_kind_from_env()
+    except ValueError as e:
+        # The daemon refuses to start on such a value, so the run is not graded; say why under repair's key.
+        logger.error(f"[evaluator] {e}")
+        kind, reason = "repair", f"Exception: {e}"
+        grader = lambda: not_graded("repair", reason)  # noqa: E731
+    else:
+        grader = grader_for(kind)
 
-    patch_result, is_self_timeout = await run_grading(evaluator_timeout)
+    logger.info(f"[evaluator] Grading Start (task kind: {kind}, timeout: {evaluator_timeout}s)")
 
-    match patch_result.status:
+    result, is_self_timeout = await run_grading(evaluator_timeout, grader, kind)
+
+    match result.status:
         case "passed":
-            logger.info("[result] Patch success")
+            logger.info("[result] Patch success" if kind == "repair" else f"[result] {kind} passed")
         case "failed":
-            logger.warning("[result] Patch failed")
+            logger.warning("[result] Patch failed" if kind == "repair" else f"[result] {kind} failed")
         case "error":
-            logger.error(f"[result] Not graded: {patch_result.error_msg}")
+            logger.error(f"[result] Not graded: {result.error_msg}")
 
     # Save Output
     await asyncio.to_thread(backup_src)
 
     agent_duration = int(os.getenv("AGENT_DURATION", "0"))
     agent_timeout_flag = os.getenv("SSE_METRIC_AGENT_TIMEOUT") is not None
-    evaluation_result = EvaluationResult(
-        patch_result=patch_result,
-        runtime_result=RuntimeResult(
+    evaluation_result = EvaluationResult.of(
+        kind,
+        result,
+        RuntimeResult(
             agent_duration=agent_duration,
             agent_timeout=agent_timeout_flag,
             evaluator_timeout=is_self_timeout,
@@ -144,11 +201,11 @@ async def main_async():
     )
 
     try:
-        write_result(evaluation_result.model_dump_json())
+        write_result(evaluation_result.to_json())
     except OSError as e:
         logger.error(f"Failed to write results: {e}")
 
-    logger.info(evaluation_result.model_dump_json(indent=2))
+    logger.info(evaluation_result.to_json(indent=2))
 
     # In some cases, the test function may never terminate.
     # Without calling exit(0), the event loop will continue waiting until the thread completes.

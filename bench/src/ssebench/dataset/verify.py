@@ -27,6 +27,7 @@ from ssebench.models import NO_MODEL
 from ssebench.pipe import REGISTRY
 from ssebench.runner.layout import new_run_id, summary_path
 from ssebench.runner.result import PatchResult, PerTaskEvaluationResult
+from ssebench.tasks.kinds import GRADED_KINDS
 from ssebench.tasks.manifest import Check, case_image_name, task_files
 
 from .generate import MANIFEST, checks
@@ -69,6 +70,8 @@ class TaskVerdict:
     checks: list[Check]
     pocs: int
     runs: dict[str, RunReport] = field(default_factory=dict)
+    kinds: list[str] = field(default_factory=lambda: ["repair"])
+    """The task kinds the task declares; the runs verify `repair`."""
 
     @property
     def ok(self) -> bool:
@@ -76,8 +79,16 @@ class TaskVerdict:
 
     @property
     def failures(self) -> list[str]:
-        missing = [f"{agent}: no result, the verification did not finish" for agent in AGENTS if agent not in self.runs]
-        failures = missing + [f"{run.agent}: {f}" for run in self.runs.values() for f in run.failures]
+        unverified = [
+            f"{kind}: verifying this task kind is not implemented in this build"
+            for kind in self.kinds
+            if kind not in GRADED_KINDS
+        ]
+        expected = AGENTS if "repair" in self.kinds else ()
+        missing = [
+            f"{agent}: no result, the verification did not finish" for agent in expected if agent not in self.runs
+        ]
+        failures = unverified + missing + [f"{run.agent}: {f}" for run in self.runs.values() for f in run.failures]
         if len({run.image for run in self.runs.values() if run.image}) > 1:
             failures.append("the runs graded different case images, so no single image has been verified")
         return failures
@@ -94,6 +105,7 @@ class TaskVerdict:
         return {
             "task": self.task,
             "base": self.base,
+            **({} if self.kinds == ["repair"] else {"kinds": self.kinds}),
             "checks": self.checks,
             "pocs": self.pocs,
             "ok": self.ok,
@@ -105,7 +117,13 @@ class TaskVerdict:
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> TaskVerdict:
-        verdict = cls(task=data["task"], base=data["base"], checks=data["checks"], pocs=data["pocs"])
+        verdict = cls(
+            task=data["task"],
+            base=data["base"],
+            checks=data["checks"],
+            pocs=data["pocs"],
+            kinds=data.get("kinds", ["repair"]),
+        )
         verdict.runs = {agent: RunReport(**run) for agent, run in data["runs"].items()}
         return verdict
 
@@ -288,10 +306,15 @@ def run_agent(opts: Options, task: TaskReport, agent: str) -> RunReport:
 def verify_task(opts: Options, task: TaskReport) -> TaskVerdict:
     assert task.metadata is not None
     verdict = TaskVerdict(
-        task=task.id, base=task.base, checks=checks(task.metadata), pocs=len(task.metadata.files.poc or [])
+        task=task.id,
+        base=task.base,
+        checks=checks(task.metadata),
+        pocs=len(task.metadata.files.poc or []),
+        kinds=list(task.metadata.kinds),
     )
-    for agent in AGENTS:
-        verdict.runs[agent] = run_agent(opts, task, agent)
+    if "repair" in verdict.kinds:
+        for agent in AGENTS:
+            verdict.runs[agent] = run_agent(opts, task, agent)
     write_verdict(opts.output, verdict)
     return verdict
 
@@ -429,7 +452,8 @@ def collect_verdicts(output: Path, tasks: Sequence[TaskReport], complete: bool) 
             verdicts.append(found[task.id])
         elif complete:
             assert task.metadata is not None
-            verdicts.append(TaskVerdict(task.id, task.base, checks(task.metadata), len(task.metadata.files.poc or [])))
+            m = task.metadata
+            verdicts.append(TaskVerdict(task.id, task.base, checks(m), len(m.files.poc or []), kinds=list(m.kinds)))
     return verdicts
 
 
