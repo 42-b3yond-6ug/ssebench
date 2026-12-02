@@ -612,6 +612,10 @@ func (rt *Runtime) setupSignalHandler() {
 // after ten seconds, which would turn the status into 137. A signal before
 // that interrupts the run and exits 1.
 func (rt *Runtime) stopOn(sig os.Signal) int {
+	// The caller exits, which skips the deferred removal in runMode.
+	if rt.hasJudge {
+		_ = os.Remove(rt.cfg.JudgePath)
+	}
 	if rt.keptAlive.Load() {
 		logger.Info("Stopped after grading", "signal", sig)
 		rt.sm.cfg.CleanupWait = 0

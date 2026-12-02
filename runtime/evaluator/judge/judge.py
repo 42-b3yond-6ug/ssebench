@@ -405,7 +405,8 @@ def run_loop(
                 raise
             body["tool_choice"] = "auto"  # some models reject a forced tool choice
             response, cost = client(body)
-        usage.add(response, call_cost(cfg, response, cost))
+        cost = call_cost(cfg, response, cost)
+        usage.add(response, cost)
         choices = response.get("choices") or []
         transcript.write(
             {
