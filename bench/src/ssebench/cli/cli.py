@@ -491,8 +491,9 @@ def build_parser(commands: Sequence[Command] = ()) -> tuple[argparse.ArgumentPar
         default=[],
         metavar="NAME=VALUE",
         help="Give the agent a value for a setting that its agent.yaml declares (repeatable), such as PI_MAX_CALLS "
-        "of the pi agent. The value must have the setting's type and bounds. Only the agent's own process gets it, as "
-        "an environment variable; the run's summary records it in config.agent_settings",
+        "of the pi agent. The value must have the setting's type and bounds. The agent reads it from "
+        "/run/ssebench-agent/agent-settings.json, never from its environment or arguments; the run's summary "
+        "records it in config.agent_settings",
     )
     run_parser.add_argument(
         "--difficulty",

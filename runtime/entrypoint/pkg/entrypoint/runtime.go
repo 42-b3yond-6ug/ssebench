@@ -444,9 +444,6 @@ func (rt *Runtime) startAgent() (*exec.Cmd, time.Time, error) {
 	logger.Info("Agent timeout", "seconds", int(rt.cfg.AgentTimeout.Seconds()))
 	logger.Info("Agent command", "cmd", strings.Join(rt.agentCmd, " "))
 
-	if err := writeAgentSettings(agentHomeDir(), rt.cfg.AgentSettings); err != nil {
-		return nil, time.Time{}, fmt.Errorf("failed to give the agent its settings: %w", err)
-	}
 	cmd := agentCommand(strings.Join(rt.agentCmd, " "))
 
 	logFile, _, err := openLog(rt.logFiles["agent"])

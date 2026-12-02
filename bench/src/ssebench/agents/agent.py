@@ -19,7 +19,7 @@ class AgentError(UserError):
     """The agent is unknown, or its `agent.yaml` is missing or invalid."""
 
 
-# Settings reach the agent as keys of a JSON file in its home, never as environment variables or arguments.
+# Settings reach the agent as keys of /run/ssebench-agent/agent-settings.json, never in an environment or argv.
 SETTING_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
 INTEGER = re.compile(r"[0-9]+")
 NUMBER = re.compile(r"([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?")
@@ -34,7 +34,7 @@ class AgentSetting(BaseModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
-    name: str = Field(description="The environment variable the agent reads it from.")
+    name: str = Field(description="Its key in the file the agent reads, /run/ssebench-agent/agent-settings.json.")
     type: Literal["integer", "number"] = Field(description="`integer`, or `number` (a finite decimal).")
     description: str = Field(default="", description="What the setting does.")
     minimum: float | None = Field(default=None, description="The smallest value allowed.")

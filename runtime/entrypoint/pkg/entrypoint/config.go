@@ -67,9 +67,9 @@ type Config struct {
 	// without plugins.yaml simply has no plugins.
 	PluginsDir string
 
-	// AgentSettings are the agent's settings, from the results directory.
-	// Only the agent can read them; see [writeAgentSettings].
-	AgentSettings map[string]string
+	// AgentSettingsDir is where the agent reads its settings: a directory
+	// that only root writes; see [publishAgentSettings].
+	AgentSettingsDir string
 
 	// AgentTimeout is how long the agent may run, from TIMEOUT (seconds).
 	AgentTimeout time.Duration
@@ -142,6 +142,7 @@ func defaultConfig() Config {
 		EvaluatorPath:      "/evaluator",
 		JudgePath:          DefaultJudgePath,
 		PluginsDir:         "/plugins",
+		AgentSettingsDir:   "/run/ssebench-agent",
 		AgentTimeout:       4 * time.Hour,
 		DaemonTimeout:      5 * time.Minute,
 		MCPTimeout:         5 * time.Minute,
@@ -172,9 +173,6 @@ func (c *Config) applyEnvOverrides() {
 // values from `ssebench run --agent-setting`, in the results directory.
 const agentSettingsFile = "agent-settings.json"
 
-// agentSettingsPath is where the agent reads its settings, under its home.
-const agentSettingsPath = ".ssebench/agent-settings.json"
-
 // A setting's name and value, as the CLI checks them.
 var (
 	settingName  = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
@@ -183,8 +181,8 @@ var (
 
 // takeAgentSettings reads the agent's settings from the results directory
 // and deletes the file. It runs before the entrypoint starts anything. The
-// settings never enter an environment or a command line: [Runtime.RunAgent]
-// writes them to a file in the agent's home that only the agent can read.
+// settings never enter an environment or a command line: see
+// [publishAgentSettings].
 func takeAgentSettings(resultsPath string) (map[string]string, error) {
 	path := filepath.Join(resultsPath, agentSettingsFile)
 	data, err := os.ReadFile(path)
@@ -213,36 +211,33 @@ func takeAgentSettings(resultsPath string) (map[string]string, error) {
 	return settings, nil
 }
 
-// writeAgentSettings puts the settings where the agent reads them,
-// ~/.ssebench/agent-settings.json, owned by the agent's user and readable by
-// it alone. A run without settings removes the file. The home comes from the
-// agent's image, so nothing found there is followed: a symbolic link in the
-// way is replaced, not written through.
-func writeAgentSettings(home string, settings map[string]string) error {
-	path := filepath.Join(home, agentSettingsPath)
-	dir := filepath.Dir(path)
+// publishAgentSettings puts the settings where the agent reads them:
+// agent-settings.json in dir, a directory that root creates afresh and alone
+// can write, so no path the agent's user could change is ever written as root.
+// The file is root's and world-readable: settings are bounded numbers, never
+// secrets. It runs before the entrypoint starts anything, and first removes
+// what the image or an earlier run left there; a run without settings leaves
+// no directory.
+func publishAgentSettings(dir string, settings map[string]string) error {
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
 	if len(settings) == 0 {
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
-			return err
-		}
 		return nil
 	}
 	data, err := json.Marshal(settings)
 	if err != nil {
 		return err
 	}
-	if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
-		if err := os.Remove(dir); err != nil {
-			return err
-		}
-	}
-	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := os.Mkdir(dir, 0o755); err != nil {
 		return err
 	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	// Mkdir and OpenFile apply the umask; the agent must be able to read.
+	if err := os.Chmod(dir, 0o755); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o400)
+	path := filepath.Join(dir, agentSettingsFile)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o444)
 	if err != nil {
 		return err
 	}
@@ -250,17 +245,8 @@ func writeAgentSettings(home string, settings map[string]string) error {
 	if _, err := f.Write(data); err != nil {
 		return err
 	}
-	if isRoot() {
-		agent, err := lookupAccount(agentUser)
-		if err != nil {
-			return err
-		}
-		if err := os.Lchown(dir, int(agent.uid), int(agent.gid)); err != nil {
-			return err
-		}
-		if err := f.Chown(int(agent.uid), int(agent.gid)); err != nil {
-			return err
-		}
+	if err := f.Chmod(0o444); err != nil {
+		return err
 	}
 	return f.Close()
 }

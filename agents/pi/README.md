@@ -42,7 +42,7 @@ One more limit is off unless the run sets it with `--agent-setting`;
 |---|---|---|
 | `PI_MAX_CALLS` | Model calls; the call past the limit is never sent | 3 |
 
-The wrapper reads it from `~/.ssebench/agent-settings.json`, where the
+The wrapper reads it from `/run/ssebench-agent/agent-settings.json`, where the
 entrypoint puts the run's settings, and passes it to `limits.ts`, a pi
 extension that enforces it inside pi, before each model request of the agent
 loop. Two things call the model outside that loop, so with the limit set the

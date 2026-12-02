@@ -348,16 +348,16 @@ largest JavaScript reads exactly. The run's summary records the values as
 
 A name is capitals, digits and underscores, such as `PI_MAX_CALLS`.
 
-The agent reads its settings from `~/.ssebench/agent-settings.json`, a JSON
-object of names and values (decimal text, such as `{"PI_MAX_CALLS": "100"}`);
-without settings there is no file. No environment variable and no command line
-carries them. The CLI writes them to `agent-settings.json` in the root-only
-results directory; the entrypoint reads and deletes it before it starts
-anything, and writes the agent's file, owned by `model` and readable by it
-alone, before it starts the agent. Processes of the same user can read it, as
-they can read anything of the agent's: the
-[plugins](/concepts/plugins-and-hooks) that run as `model` during the agent
-phase, say. A setting is a bounded number, never a secret.
+The agent reads its settings from `/run/ssebench-agent/agent-settings.json`, a
+JSON object of names and values (decimal text, such as
+`{"PI_MAX_CALLS": "100"}`); without settings there is no file. No environment
+variable and no command line carries them. The CLI writes them to
+`agent-settings.json` in the root-only results directory; the entrypoint reads
+and deletes it, then removes `/run/ssebench-agent` and creates it afresh, owned
+by root, with the file owned by root and readable by everyone, all before it
+starts anything. So root never writes a path the agent's user could change, and
+the agent cannot change its settings. Any process in the container can read
+them: a setting is a bounded number, never a secret.
 
 The tool layer's entrypoint must know about settings: the bundled tool layers
 carry the label `ssebench.agent-settings=1`, and the CLI refuses settings for a
