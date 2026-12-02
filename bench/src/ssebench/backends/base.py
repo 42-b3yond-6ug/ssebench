@@ -295,10 +295,10 @@ class Backend(ABC):
     """Whether `prepare_images` can build the layers of a run. A backend without it needs `prebuilt=True`."""
 
     supports_exec: bool = False
+    """Whether `exec_argv` works, which is what the web UI's terminal and assistant need."""
 
     supports_judge: bool = False
     """Whether the backend hands a detect run's judge settings (`RunSpec.judge_settings`) to its evaluator."""
-    """Whether `exec_argv` works, which is what the web UI's terminal and assistant need."""
 
     def proxy(self) -> ProxyEndpoint | None:
         """The backend's own LiteLLM proxy, or None for the local Compose stack, which `ssebench run` starts.

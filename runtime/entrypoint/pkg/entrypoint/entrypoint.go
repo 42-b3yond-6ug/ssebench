@@ -123,6 +123,10 @@ func runMode(name string, agentCmd []string) int {
 	if err != nil {
 		logger.Error("Failed to keep the judge's settings; the finding will not be judged", "err", err)
 	}
+	if hasJudge {
+		// However the run ends, a kept container does not keep the key.
+		defer os.Remove(cfg.JudgePath)
+	}
 
 	rt := newRuntime(cfg, agentCmd)
 	rt.hasJudge = hasJudge

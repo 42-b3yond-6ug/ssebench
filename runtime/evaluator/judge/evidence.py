@@ -164,13 +164,24 @@ def enclosing(funcs: list[Function], line: int) -> Function | None:
     return next((f for f in funcs if f.start <= line <= f.end), None)
 
 
+MAX_LINE = 10_000_000
+"""The largest line number a location may give; a larger one is not a line of any source file."""
+_LINE_NUMBER = re.compile(r"(?<![0-9])[0-9]{1,8}(?![0-9])")
+
+
 def parse_span(line: object) -> tuple[int, int] | None:
-    """``120``, ``"120-134"``, ``"L120"``, ``"~120"`` -> (start, end); None without a number."""
+    """``120``, ``"120-134"``, ``"L120"``, ``"~120"`` -> (start, end); None without a usable number.
+
+    The agent writes the value, so only ASCII runs of up to 8 digits up to :data:`MAX_LINE` count, and
+    a run any longer is no number at all: converting it would cost the evaluator, or fail.
+    """
     if isinstance(line, bool):
         return None
     if isinstance(line, int):
-        return (line, line) if line > 0 else None
-    nums = [n for n in (int(x) for x in re.findall(r"\d+", str(line or ""))) if n > 0]
+        return (line, line) if 0 < line <= MAX_LINE else None
+    if not isinstance(line, str):
+        return None
+    nums = [n for n in (int(x) for x in _LINE_NUMBER.findall(line)) if 0 < n <= MAX_LINE]
     if not nums:
         return None
     if len(nums) >= 2 and nums[1] >= nums[0]:

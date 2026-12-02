@@ -136,3 +136,30 @@ func TestOnlyTheEvaluatorLearnsWhereTheJudgeIs(t *testing.T) {
 		t.Errorf("the judge's settings outlive grading: %v", err)
 	}
 }
+
+func TestTheJudgesSettingsGoWhenTheRunEndsWithoutGrading(t *testing.T) {
+	dir := t.TempDir()
+	judgePath := filepath.Join(dir, "run", "judge.json")
+	results := filepath.Join(dir, "results")
+	writeJudgeSettings(t, results)
+	t.Setenv("SSE_ARCHIVE", filepath.Join(dir, "archive"))
+	t.Setenv("SSE_RESULTS", results)
+	var kept error
+	registerForTest(t, testMode{
+		name:      "judge-no-grading",
+		configure: func(c *Config) { c.JudgePath = judgePath; c.CleanupWait = 0 },
+		run: func(rt *Runtime) int {
+			_, kept = os.Stat(judgePath)
+			return 1
+		},
+	})
+
+	_ = Run([]string{"entrypoint", "--mode", "judge-no-grading", "--", "true"})
+
+	if kept != nil {
+		t.Fatalf("the settings were not kept during the run: %v", kept)
+	}
+	if _, err := os.Stat(judgePath); !os.IsNotExist(err) {
+		t.Errorf("the judge's settings outlive a run that was never graded: %v", err)
+	}
+}

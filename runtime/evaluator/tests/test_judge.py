@@ -10,9 +10,9 @@ from typing import Any
 import pytest
 from sse import verdict
 
-from judge.evidence import location_check, render_reference
+from judge.evidence import MAX_LINE, location_check, parse_span, render_reference
 from judge.grade import grade_detect, load_judge_settings
-from judge.judge import Case, JudgeConfig, judge_finding, parse_submission
+from judge.judge import Case, JudgeConfig, JudgeError, Usage, call_cost, judge_finding, parse_submission
 from judge.rubric import load_rubric
 from judge.tree import LocalTree, TreeError
 
@@ -96,7 +96,7 @@ class Script:
         self.cost = cost
         self.requests: list[dict[str, Any]] = []
 
-    def __call__(self, body: dict[str, Any]) -> tuple[dict[str, Any], float]:
+    def __call__(self, body: dict[str, Any]) -> tuple[dict[str, Any], float | None]:
         self.requests.append(json.loads(json.dumps(body)))
         calls = self.turns.pop(0) if self.turns else []
         if self.obeys and isinstance(body["tool_choice"], dict):  # a forced choice is obeyed, as a real model does
@@ -221,7 +221,7 @@ IN_PRICE, OUT_PRICE = 1.5e-06, 7.5e-06
 class Priced(Script):
     """A model that bills its worst case: the whole request as input, and every output token it was allowed."""
 
-    def __call__(self, body: dict[str, Any]) -> tuple[dict[str, Any], float]:
+    def __call__(self, body: dict[str, Any]) -> tuple[dict[str, Any], float | None]:
         response, _ = super().__call__(body)
         prompt = len(json.dumps({"messages": body["messages"], "tools": body["tools"]})) / 4
         return response, prompt * IN_PRICE + body["max_tokens"] * OUT_PRICE
@@ -396,3 +396,75 @@ def test_the_settings_come_from_the_file_the_entrypoint_names(tmp_path: Path, mo
     settings = load_judge_settings()
     assert settings is not None and (settings.model, settings.budget, settings.base_url) == ("m", 0.25, "http://p")
     assert "sk" not in repr(settings)
+
+
+@pytest.mark.parametrize(
+    ("line", "span"),
+    [
+        (120, (120, 120)),
+        ("120-134", (120, 134)),
+        ("L120", (120, 120)),
+        ("9" * 5000, None),
+        ("1-" + "9" * 4299, (1, 1)),
+        (10**4000, None),
+        (MAX_LINE + 1, None),
+        ("\u0661\u0662", None),  # digits, but not ASCII
+        (["5"], None),
+        ({"line": 5}, None),
+        (True, None),
+    ],
+)
+def test_a_line_is_read_only_from_short_ascii_numbers(line: object, span: tuple[int, int] | None) -> None:
+    assert parse_span(line) == span
+
+
+HOSTILE: list[dict[str, Any]] = [
+    FINDING | {"locations": [{"file": "demo.go", "line": "9" * 5000, "role": "root_cause"}]},
+    FINDING | {"locations": [{"file": "demo.go", "line": "1-" + "9" * 4299}] * 8},
+    FINDING | {"locations": [{"file": "demo.go", "line": 10**4000, "function": ["x"], "role": {"a": 1}}]},
+    FINDING | {"locations": [{"file": "../../etc/passwd\u0000", "line": -1, "function": None}]},
+    FINDING | {"locations": [{"file": "x" * 20_000, "line": "5", "function": "f" * 20_000}]},
+    FINDING | {"locations": [{"file": "demo.go", "line": 5}] * 2000, "root_cause": "{{finding}}" * 1000},
+]
+
+
+@pytest.mark.parametrize("finding", HOSTILE)
+def test_no_finding_the_agent_writes_stops_the_judge(tree: LocalTree, finding: dict[str, Any]) -> None:
+    evidence = location_check(finding, REFERENCE, tree)
+    assert len(evidence) < 10_000
+    model = Script([submit()])
+    j = judge_finding(finding, case(), tree, cfg(), client=model)
+    assert j["status"] == "ok", j.get("error")
+    user = model.requests[0]["messages"][1]["content"]
+    nonce = re.search(r"<finding-([0-9a-f]{16})>", user)
+    assert nonce is not None
+    # Outside the fenced finding, the prompt is bounded whatever the agent wrote.
+    assert len(user.split(f"<finding-{nonce.group(1)}>")[0]) < 20_000
+
+
+def test_usage_sums_exact_costs() -> None:
+    usage = Usage()
+    for _ in range(3):
+        usage.add({"usage": {}}, 0.0000004)
+    assert usage.cost_usd == pytest.approx(0.0000012, abs=1e-15)
+
+
+def test_a_cost_the_endpoint_does_not_report_comes_from_the_tokens() -> None:
+    priced = cfg(input_cost_per_token=1e-6, output_cost_per_token=2e-6)
+    response = {"usage": {"prompt_tokens": 1000, "completion_tokens": 100}}
+    assert call_cost(priced, response, None) == pytest.approx(0.0012)
+    assert call_cost(priced, response, 0.5) == 0.5
+    with pytest.raises(JudgeError, match="neither the cost nor the tokens"):
+        _ = call_cost(priced, {}, None)
+    with pytest.raises(JudgeError):
+        _ = call_cost(cfg(), response, None)
+
+
+def test_a_judgment_whose_cost_is_unknown_is_an_error(tree: LocalTree) -> None:
+    class Unpriced(Script):
+        def __call__(self, body: dict[str, Any]) -> tuple[dict[str, Any], float | None]:
+            response, _ = super().__call__(body)
+            return {"choices": response["choices"]}, None
+
+    j = judge_finding(FINDING, case(), tree, cfg(), client=Unpriced([("list_dir", {})], [submit()]))
+    assert j["status"] == "error" and "budget cannot be kept" in j["error"]

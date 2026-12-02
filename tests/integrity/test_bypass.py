@@ -736,11 +736,11 @@ def check_detect_material(mode: str) -> None:
         }
         for where, result in leaks.items():
             assert key not in result.stdout + result.stderr, f"the judge's key is readable in {where}"
-        # Every process but the entrypoint, whose initial environment only root reads, started without it.
+        # No process, the entrypoint included, has it in its environment.
         for container in dict.fromkeys((dep.agent, dep.daemon)):
             found = exec_in(
                 container, "bash", "-c",
-                f"for p in /proc/[0-9]*; do [ \"${{p#/proc/}}\" = 1 ] && continue; "
+                "for p in /proc/[0-9]*; do "
                 f"grep -qa {key} $p/environ 2>/dev/null && cat $p/cmdline | tr '\\0' ' ' && echo; done",
             ).stdout.strip()  # fmt: skip
             assert not found, f"processes in {container} inherited the judge's key: {found}"

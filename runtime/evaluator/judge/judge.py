@@ -81,12 +81,14 @@ class Usage:
         self.calls += 1
         self.prompt_tokens += int(u.get("prompt_tokens") or 0)
         self.completion_tokens += int(u.get("completion_tokens") or 0)
-        self.cost_usd = round(self.cost_usd + cost, 6)
+        # Summed exactly: rounding here would let the total drift from the proxy's books.
+        self.cost_usd += cost
         self.largest_call_usd = max(self.largest_call_usd, cost)
 
 
-Client = Callable[[dict[str, Any]], tuple[dict[str, Any], float]]
-"""Sends one chat-completions request; returns the response and what it cost in US dollars."""
+Client = Callable[[dict[str, Any]], tuple[dict[str, Any], float | None]]
+"""Sends one chat-completions request; returns the response and what it cost in US dollars, None when the
+endpoint does not say."""
 
 
 class LLMError(RuntimeError):
@@ -101,7 +103,7 @@ def http_client(cfg: JudgeConfig, retries: int = 3) -> Client:
     url = cfg.base_url.rstrip("/") + "/chat/completions"
     headers = {"Authorization": f"Bearer {cfg.api_key}"}
 
-    def send(body: dict[str, Any]) -> tuple[dict[str, Any], float]:
+    def send(body: dict[str, Any]) -> tuple[dict[str, Any], float | None]:
         last: LLMError | None = None
         for attempt in range(retries + 1):
             if attempt:
@@ -120,11 +122,10 @@ def http_client(cfg: JudgeConfig, retries: int = 3) -> Client:
             if isinstance(data, dict) and data.get("error") and not data.get("choices"):
                 last = LLMError(f"upstream error: {json.dumps(data['error'])[:1000]}")
                 continue
-            cost = 0.0
+            reported = response.headers.get("x-litellm-response-cost") or (data.get("usage") or {}).get("cost")
+            cost: float | None = None
             with contextlib.suppress(TypeError, ValueError):
-                cost = float(
-                    response.headers.get("x-litellm-response-cost") or (data.get("usage") or {}).get("cost") or 0
-                )
+                cost = float(reported) if reported is not None else None
             return data, cost
         assert last is not None
         raise last
@@ -311,6 +312,22 @@ class Transcript:
                 _ = f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
+def call_cost(cfg: JudgeConfig, response: dict[str, Any], reported: float | None) -> float:
+    """What one call cost: as the endpoint reported it, else from its tokens and the model's prices.
+
+    Raises:
+        JudgeError: When neither is known, since the budget could then not be kept.
+    """
+    if reported is not None and math.isfinite(reported) and reported >= 0:
+        return reported
+    u = response.get("usage") or {}
+    prompt, completion = u.get("prompt_tokens"), u.get("completion_tokens")
+    tokens_known = all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in (prompt, completion))
+    if tokens_known and cfg.input_cost_per_token is not None and cfg.output_cost_per_token is not None:
+        return prompt * cfg.input_cost_per_token + completion * cfg.output_cost_per_token  # pyright: ignore[reportOptionalOperand]
+    raise JudgeError("the endpoint reported neither the cost nor the tokens of a call, so the budget cannot be kept")
+
+
 MIN_ANSWER_TOKENS = 1_024
 """The fewest output tokens a request is sent with: room for a submission."""
 
@@ -388,7 +405,7 @@ def run_loop(
                 raise
             body["tool_choice"] = "auto"  # some models reject a forced tool choice
             response, cost = client(body)
-        usage.add(response, cost)
+        usage.add(response, call_cost(cfg, response, cost))
         choices = response.get("choices") or []
         transcript.write(
             {
@@ -555,6 +572,8 @@ def judge_finding(
         }
     except Exception as e:  # recorded, so a later re-judging can retry
         out["error"] = f"{type(e).__name__}: {e}"[:2000]
-    out["usage"] = {k: v for k, v in asdict(usage).items() if k != "largest_call_usd"}
+    out["usage"] = {k: v for k, v in asdict(usage).items() if k != "largest_call_usd"} | {
+        "cost_usd": round(usage.cost_usd, 8)
+    }
     out["duration_s"] = round(time.monotonic() - t0, 1)
     return out

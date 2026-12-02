@@ -180,6 +180,18 @@ def test_judge_spend_waits_for_every_call_the_evaluator_counted(monkeypatch: pyt
     assert judge.spend(0.009) == 0.009
     judge.key = type("K", (), {"get_spend": lambda self: 0.0})()  # pyright: ignore[reportAttributeAccessIssue]
     assert judge.spend(0.003, seconds=0) == 0.003
+    # The evaluator's rounded total can sit just above the proxy's: that is settled, not waited for.
+    calls = []
+    judge.key = type("K", (), {"get_spend": lambda self: calls.append(1) or 0.0123454})()  # pyright: ignore[reportAttributeAccessIssue]
+    assert judge.spend(0.012346) == 0.012346 and len(calls) == 1
+
+
+@pytest.mark.parametrize("budget", [0, -1, float("inf"), float("nan")])
+def test_a_judge_budget_must_be_a_positive_finite_amount(budget: float) -> None:
+    from ssebench.runner.judge import judge_budget
+
+    with pytest.raises(Exception, match="--judge-budget"):
+        _ = judge_budget(budget)
 
 
 def test_a_reference_location_must_stay_in_the_tree() -> None:
