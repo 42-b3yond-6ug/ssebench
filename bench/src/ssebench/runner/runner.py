@@ -393,7 +393,7 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
             task_name=self.task.name,
             image=self.images.agent,
             env={
-                **self.agent.env,
+                **self.agent.settings_env(),
                 "SSE_API_KEY": self.model.api_key,
                 "SSE_BASE_URL": self.model.service_url,
                 "SSE_MODEL_NAME": self.model.model_name,
@@ -438,7 +438,7 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
             reference_run=is_reference_run(self.agent.agent_name),
             plugins=self.plugins,
             judge_model=self.judge.model_name if self.judge else None,
-            agent_env=self.agent.env,
+            agent_settings=self.agent.settings,
         )
 
 
@@ -461,7 +461,7 @@ class BenchmarkSidecarRunner(BenchmarkRunner):
             task_name=self.task.name,
             image=self.images.agent,
             env={
-                **self.agent.env,
+                **self.agent.settings_env(),
                 "SSE_API_KEY": self.model.api_key,
                 "SSE_BASE_URL": self.model.service_url,
                 "SSE_MODEL_NAME": self.model.model_name,
@@ -504,5 +504,5 @@ class BenchmarkSidecarRunner(BenchmarkRunner):
             egress="open" if self.egress == "open" else "restricted",
             reference_run=is_reference_run(self.agent.agent_name),
             judge_model=self.judge.model_name if self.judge else None,
-            agent_env=self.agent.env,
+            agent_settings=self.agent.settings,
         )

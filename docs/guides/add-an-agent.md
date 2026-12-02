@@ -324,6 +324,31 @@ is the reference. Keep `name` equal to the folder name: `--agent` takes the
 folder name, and the results directory, the container's `ssebench.agent` label
 and `config.agent` in the results all use it, while the images use `name`.
 
+### Settings
+
+An agent that has options a run should choose, such as a limit, declares them
+under `settings`, and a run gives values with `ssebench run --agent-setting
+NAME=VALUE`:
+
+```yaml
+name: pi
+settings:
+  - name: PI_MAX_CALLS
+    type: integer
+    minimum: 1
+    description: The most model calls pi makes.
+```
+
+A setting is an `integer` or a `number` (a finite decimal), with optional
+bounds `minimum`, `exclusive_minimum` and `maximum`. The CLI refuses a name the
+agent does not declare and a value outside its type or bounds, so nothing else,
+a provider key say, can reach the agent this way. Integers stop at 2^53 - 1, the
+largest JavaScript reads exactly. The agent's process gets each value as an
+environment variable named after the setting; the entrypoint keeps them from
+every other process, the evaluator included. The run's summary records them as
+`config.agent_settings`. A name may not start with `SSE_` or be one the run
+sets, such as `TIMEOUT` or `HOME`.
+
 ## The Dockerfile contract
 
 ### How it is built
