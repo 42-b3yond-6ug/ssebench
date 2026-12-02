@@ -149,8 +149,13 @@ def node_tree(tmp_path: Path) -> Path:
         "packages/a/node_modules/.bin/tsc": f'NODE_PATH="{source}/node_modules/.pnpm/node_modules:$NODE_PATH"\n',
         # with it off
         "node_modules/.bin/unbuild": 'basedir=$(dirname "$0")\nexec node "$basedir/../unbuild/dist/cli.mjs"\n',
-        # NODE_PATH elsewhere, and the source path without NODE_PATH
+        # NODE_PATH set to the source directory itself
+        "node_modules/.bin/exact": f"NODE_PATH={source} exec node x\n",
+        # NODE_PATH elsewhere: a sibling, a longer name, the path under another root
         "node_modules/.bin/other": 'export NODE_PATH="/opt/lib"\n',
+        "node_modules/.bin/sibling": f'export NODE_PATH="{source}2/lib:{source}.bak"\n',
+        "node_modules/.bin/rooted": f'export NODE_PATH="/opt{source}"\n',
+        # the source path without NODE_PATH
         "node_modules/.bin/named": f"# installed in {source}/\n",
         # launchers that npm and Yarn Classic link to from .bin
         "node_modules/dep/cli.js": f'process.env.NODE_PATH = "{source}/lib";\n',
@@ -176,6 +181,7 @@ def node_tree(tmp_path: Path) -> Path:
 def test_commands_that_set_node_path_to_the_source_are_found(node_tree: Path, form: str) -> None:
     assert node_path_shims(form.format(node_tree)) == [
         str(node_tree / "node_modules/.bin/dep"),
+        str(node_tree / "node_modules/.bin/exact"),
         str(node_tree / "node_modules/.bin/vitest"),
         str(node_tree / "packages/a/node_modules/.bin/tsc"),
         str(node_tree / "tools/bin/tool"),
