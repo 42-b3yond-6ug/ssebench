@@ -6,16 +6,29 @@ import (
 	"testing"
 )
 
-func TestStashJudgeMovesTheKeyOutOfTheEnvironment(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "run", "judge.json")
-	t.Setenv(JudgeEnv, `{"model":"m","key":"sk-judge","budget":0.5,"base_url":"http://proxy"}`)
+const judgeSettings = `{"model":"m","key":"sk-judge","budget":0.5,"base_url":"http://proxy"}`
 
-	given, err := stashJudge(path)
+func writeJudgeSettings(t *testing.T, results string) {
+	t.Helper()
+	if err := os.MkdirAll(results, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(results, JudgeSettingsFile), []byte(judgeSettings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStashJudgeMovesTheSettingsOutOfTheResultsDirectory(t *testing.T) {
+	results := t.TempDir()
+	path := filepath.Join(t.TempDir(), "run", "judge.json")
+	writeJudgeSettings(t, results)
+
+	given, err := stashJudge(results, path)
 	if err != nil || !given {
 		t.Fatalf("stashJudge = %v, %v", given, err)
 	}
-	if _, ok := os.LookupEnv(JudgeEnv); ok {
-		t.Fatalf("%s is still in the environment", JudgeEnv)
+	if _, err := os.Stat(filepath.Join(results, JudgeSettingsFile)); !os.IsNotExist(err) {
+		t.Errorf("the settings are still in the results directory: %v", err)
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -27,16 +40,14 @@ func TestStashJudgeMovesTheKeyOutOfTheEnvironment(t *testing.T) {
 	if dir, _ := os.Stat(filepath.Dir(path)); dir.Mode().Perm() != 0o700 {
 		t.Errorf("a new directory gets mode %v, want 0700", dir.Mode().Perm())
 	}
-	data, _ := os.ReadFile(path)
-	if string(data) != `{"model":"m","key":"sk-judge","budget":0.5,"base_url":"http://proxy"}` {
+	if data, _ := os.ReadFile(path); string(data) != judgeSettings {
 		t.Errorf("stored %q", data)
 	}
 }
 
 func TestStashJudgeWithoutAJudge(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "judge.json")
-	t.Setenv(JudgeEnv, "")
-	given, err := stashJudge(path)
+	given, err := stashJudge(t.TempDir(), path)
 	if err != nil || given {
 		t.Fatalf("stashJudge = %v, %v", given, err)
 	}
@@ -45,32 +56,45 @@ func TestStashJudgeWithoutAJudge(t *testing.T) {
 	}
 }
 
-func TestStashJudgeRefusesALink(t *testing.T) {
+func TestStashJudgeRefusesLinks(t *testing.T) {
 	dir := t.TempDir()
+	results := filepath.Join(dir, "results")
+	writeJudgeSettings(t, results)
 	target := filepath.Join(dir, "elsewhere")
 	path := filepath.Join(dir, "judge.json")
 	if err := os.Symlink(target, path); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(JudgeEnv, `{"key":"sk-judge"}`)
-	if _, err := stashJudge(path); err == nil {
+	if _, err := stashJudge(results, path); err == nil {
 		t.Fatal("stashJudge wrote through a symbolic link")
-	}
-	if _, ok := os.LookupEnv(JudgeEnv); ok {
-		t.Fatalf("%s is still in the environment after a failure", JudgeEnv)
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
 		t.Error("the link's target was created")
+	}
+	if _, err := os.Stat(filepath.Join(results, JudgeSettingsFile)); !os.IsNotExist(err) {
+		t.Error("the settings stayed in the results directory after a failure")
+	}
+
+	linked := filepath.Join(dir, "linked")
+	if err := os.MkdirAll(linked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(results, "nothing"), filepath.Join(linked, JudgeSettingsFile)); err != nil {
+		t.Fatal(err)
+	}
+	if given, err := stashJudge(linked, filepath.Join(dir, "other.json")); err == nil || given {
+		t.Errorf("a linked settings file was read: %v, %v", given, err)
 	}
 }
 
 func TestOnlyTheEvaluatorLearnsWhereTheJudgeIs(t *testing.T) {
 	dir := t.TempDir()
 	judgePath := filepath.Join(dir, "run", "judge.json")
+	results := filepath.Join(dir, "results")
+	writeJudgeSettings(t, results)
 	admin := newAdminServer(t, filepath.Join(dir, "graded"))
 	t.Setenv("SSE_ARCHIVE", filepath.Join(dir, "archive"))
-	t.Setenv("SSE_RESULTS", filepath.Join(dir, "results"))
-	t.Setenv(JudgeEnv, `{"key":"sk-judge"}`)
+	t.Setenv("SSE_RESULTS", results)
 	useEvaluator(t, "env > "+filepath.Join(dir, "evaluator.env")+"; cat \"$SSE_JUDGE_FILE\" > "+filepath.Join(dir, "seen"))
 	registerForTest(t, testMode{
 		name: "judge-check",
@@ -97,9 +121,6 @@ func TestOnlyTheEvaluatorLearnsWhereTheJudgeIs(t *testing.T) {
 
 	for _, name := range []string{"service.env", "agent.env"} {
 		env := readEnv(t, filepath.Join(dir, name))
-		if _, ok := env[JudgeEnv]; ok {
-			t.Errorf("%s has %s", name, JudgeEnv)
-		}
 		if _, ok := env[JudgeFileEnv]; ok {
 			t.Errorf("%s has %s", name, JudgeFileEnv)
 		}
@@ -108,10 +129,7 @@ func TestOnlyTheEvaluatorLearnsWhereTheJudgeIs(t *testing.T) {
 	if env[JudgeFileEnv] != judgePath {
 		t.Errorf("the evaluator got %s=%q, want %q", JudgeFileEnv, env[JudgeFileEnv], judgePath)
 	}
-	if _, ok := env[JudgeEnv]; ok {
-		t.Errorf("the evaluator got the key in %s", JudgeEnv)
-	}
-	if seen, _ := os.ReadFile(filepath.Join(dir, "seen")); string(seen) != `{"key":"sk-judge"}` {
+	if seen, _ := os.ReadFile(filepath.Join(dir, "seen")); string(seen) != judgeSettings {
 		t.Errorf("the evaluator read %q", seen)
 	}
 	if _, err := os.Stat(judgePath); !os.IsNotExist(err) {

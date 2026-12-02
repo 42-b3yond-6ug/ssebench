@@ -33,6 +33,7 @@ from ssebench.runner.layout import new_run_id, summary_path
 from ssebench.runner.result import DetectResult, PatchResult, PerTaskEvaluationResult
 from ssebench.tasks.kinds import GRADED_KINDS
 from ssebench.tasks.manifest import Check, case_image_name, task_files
+from ssebench.tasks.metadata import canonical_path_error
 from ssebench.tasks.reference_finding import ReferenceFinding, code_problems, finding_from_reference
 
 from .generate import MANIFEST, checks
@@ -397,7 +398,10 @@ def check_reference_finding(opts: Options, task: TaskReport) -> RunReport:
 
 
 def read_image_file(image: str, source_dir: str, path: str) -> str | None:
-    """A file of the project's tree in `image`, by its path relative to the tree; None if it has none."""
+    """A file of the project's tree in `image`, by its path relative to the tree; None if it has none, or if
+    the path could leave the tree. A link is not followed: `docker cp` copies the link itself."""
+    if canonical_path_error(path):
+        return None
     create = subprocess.run(["docker", "create", image, "true"], capture_output=True, text=True)
     if create.returncode != 0:
         return None

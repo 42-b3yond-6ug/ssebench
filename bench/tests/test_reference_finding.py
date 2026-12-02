@@ -15,7 +15,7 @@ from pydantic import ValidationError
 from sse.finding import parse_finding
 
 from ssebench.dataset.validate import validate_task
-from ssebench.runner.judge import JUDGE_ENV, judge_model
+from ssebench.runner.judge import judge_model
 from ssebench.tasks.reference_finding import ReferenceFinding, code_problems, finding_from_reference
 
 FIXTURE = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "datasets" / "detect-example"
@@ -107,9 +107,10 @@ def test_a_detect_run_needs_a_judge(monkeypatch: pytest.MonkeyPatch) -> None:
     assert judge_model("detect", "gemini-3.8-flash") == "gemini-3.8-flash"
 
 
-def test_the_judge_goes_only_to_the_evaluators_container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_judge_goes_only_to_the_evaluator_as_a_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from ssebench.agents import Agent
-    from ssebench.backends import DockerBackend, Images
+    from ssebench.backends import JUDGE_SETTINGS_FILE, DockerBackend, Images
+    from ssebench.backends.base import write_judge_settings
     from ssebench.models import NoModel
     from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner
     from ssebench.runner.judge import Judge
@@ -119,30 +120,80 @@ def test_the_judge_goes_only_to_the_evaluators_container(tmp_path: Path, monkeyp
         model_name, api_key, service_url = "google/gemini-3.8-flash", "sk-judge", "http://litellm:4000"
 
     judge = Judge.__new__(Judge)
-    judge.key, judge.budget = FakeKey(), 0.5  # pyright: ignore[reportAttributeAccessIssue]
+    judge.key, judge.budget, judge.prices = FakeKey(), 0.5, (1.5e-06, 7.5e-06)  # pyright: ignore[reportAttributeAccessIssue]
     monkeypatch.chdir(tmp_path)
     task = LocalTask("gjson-196-bf4efcb", FIXTURE)
     agent = Agent("dummy", task_name=task.name)
+    docker = DockerBackend()
 
     sandbox = BenchmarkSandboxRunner(NoModel(), agent, task, 60, 2, run_id="r1", task_kind="detect", judge=judge)
     sandbox.images = Images(agent="registry.test/agent")
-    env = sandbox.run_spec(tmp_path, None).env
-    assert json.loads(env[JUDGE_ENV]) == {
+    spec = sandbox.run_spec(tmp_path, None)
+    assert spec.judge_settings is not None
+    assert json.loads(spec.judge_settings) == {
         "model": "google/gemini-3.8-flash",
         "key": "sk-judge",
         "budget": 0.5,
         "base_url": "http://litellm:4000",
+        "input_cost_per_token": 1.5e-06,
+        "output_cost_per_token": 7.5e-06,
     }
-    assert "sk-judge" not in repr(sandbox.run_spec(tmp_path, None))
+    # Never in an environment, which every `docker exec` session of the container would inherit.
+    assert "sk-judge" not in json.dumps(dict(spec.env)) and "sk-judge" not in " ".join(docker.run_command(spec))
+    assert "sk-judge" not in repr(spec)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    write_judge_settings(spec, run_dir)
+    written = run_dir / JUDGE_SETTINGS_FILE
+    assert written.stat().st_mode & 0o777 == 0o600 and json.loads(written.read_text())["key"] == "sk-judge"
 
     sidecar = BenchmarkSidecarRunner(NoModel(), agent, task, 60, 2, run_id="r1", task_kind="detect", judge=judge)
     sidecar.images = Images(agent="registry.test/agent", environment="registry.test/environment")
     spec = sidecar.run_spec(tmp_path, None)
-    docker = DockerBackend()
-    environment = " ".join(docker.environment_command(spec))
-    assert "sk-judge" not in environment and JUDGE_ENV not in environment
-    assert any(JUDGE_ENV in arg for arg in docker.run_command(spec))
+    for command in (docker.environment_command(spec), docker.run_command(spec)):
+        assert "sk-judge" not in " ".join(command)
     assert sidecar._run_config().judge_model == "google/gemini-3.8-flash"  # pyright: ignore[reportPrivateUsage]
 
     with pytest.raises(Exception, match="a detect run needs a judge"):
         _ = BenchmarkSandboxRunner(NoModel(), agent, task, 60, 2, task_kind="detect")
+
+
+def test_a_judge_without_prices_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ssebench.runner.judge.require_defined", lambda model: None)
+    monkeypatch.setattr("ssebench.runner.judge.model_prices", lambda model: None)
+    with pytest.raises(Exception, match="no input_cost_per_token and output_cost_per_token"):
+        _ = judge_model("detect", "free-model")
+
+
+def test_judge_spend_waits_for_every_call_the_evaluator_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ssebench.runner.judge import Judge
+
+    booked = iter([0.004, 0.004, 0.009])
+
+    class Key:
+        def get_spend(self) -> float:
+            return next(booked)
+
+    judge = Judge.__new__(Judge)
+    judge.key = Key()  # pyright: ignore[reportAttributeAccessIssue]
+    monkeypatch.setattr("ssebench.runner.judge.time.sleep", lambda seconds: None)
+    assert judge.spend(0.009) == 0.009
+    judge.key = type("K", (), {"get_spend": lambda self: 0.0})()  # pyright: ignore[reportAttributeAccessIssue]
+    assert judge.spend(0.003, seconds=0) == 0.003
+
+
+def test_a_reference_location_must_stay_in_the_tree() -> None:
+    for path in ("../../etc/passwd", "/etc/passwd", "a/./b.go", "a b.go"):
+        data = copy.deepcopy(reference())
+        data["entries"][0]["entry_point"]["file"] = path
+        data["entries"][0]["trace"][0]["file"] = path
+        with pytest.raises(ValidationError, match="file"):
+            _ = ReferenceFinding.model_validate(data)
+
+
+def test_a_runner_subclass_keeps_the_old_run_spec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import inspect
+
+    from ssebench.runner.runner import BenchmarkRunner
+
+    assert list(inspect.signature(BenchmarkRunner.run_spec).parameters) == ["self", "results_path", "reference"]

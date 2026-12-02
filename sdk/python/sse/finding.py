@@ -159,7 +159,8 @@ def parse_finding(data: bytes) -> dict[str, Any]:
         )
     try:
         finding = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+    # ValueError covers a number past the decoder's digit limit; RecursionError, nesting past its depth.
+    except (ValueError, RecursionError) as e:
         raise InvalidFinding(f"it is not valid JSON: {e}") from None
     if not isinstance(finding, dict):
         raise InvalidFinding("it is not a JSON object")

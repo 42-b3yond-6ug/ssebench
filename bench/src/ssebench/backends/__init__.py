@@ -1,6 +1,7 @@
 from .base import (
     AGENT_LABEL,
     ARCHIVE_PATH,
+    JUDGE_SETTINGS_FILE,
     MODEL_LABEL,
     PAIR_LABEL,
     RESULTS_LABEL,
@@ -34,6 +35,7 @@ from .kubernetes import KubernetesBackend, KubernetesRun
 __all__ = [
     "AGENT_LABEL",
     "ARCHIVE_PATH",
+    "JUDGE_SETTINGS_FILE",
     "MODEL_LABEL",
     "PAIR_LABEL",
     "RESULTS_LABEL",

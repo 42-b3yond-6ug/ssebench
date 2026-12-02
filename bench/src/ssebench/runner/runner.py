@@ -1,3 +1,4 @@
+import json
 import logging
 import shutil
 from abc import ABC, abstractmethod
@@ -13,6 +14,7 @@ from ssebench.agents import Agent
 from ssebench.backends import (
     AGENT_LABEL,
     ARCHIVE_PATH,
+    JUDGE_SETTINGS_FILE,
     MODEL_LABEL,
     RESULTS_LABEL,
     RESULTS_PATH,
@@ -123,6 +125,18 @@ class RunOutcome:
         return self.summary.grade.status == "passed"
 
 
+JUDGE_RESULT_FILE = "judge.json"
+
+
+def judged_cost(path: Path) -> float:
+    """What the judge's calls cost, as the evaluator counted them in `judge.json`; 0 without a judgment."""
+    try:
+        usage = json.loads(path.read_text()).get("usage") or {}
+        return float(usage.get("cost_usd") or 0)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return 0.0
+
+
 def record_results(
     task: Task,
     run_config: RunConfig,
@@ -176,8 +190,7 @@ def record_results(
 
     judge_spend = 0.0
     if judge is not None:
-        judged = container_result.detect_result
-        judge_spend = judge.spend(made_calls=bool(judged and judged.judge and judged.judge.calls))
+        judge_spend = judge.spend(judged_cost(evaluator_file.with_name(JUDGE_RESULT_FILE)))
     per_task_result = PerTaskEvaluationResult.build(
         tm=task.get_task_metadata(),
         rc=run_config,
@@ -231,7 +244,11 @@ class BenchmarkRunner(ABC):
         self.task_kind: TaskKind = task_kind
         if (task_kind == "detect") != (judge is not None):
             raise UserError("a detect run needs a judge, and no other run has one")
+        if judge is not None and not self.backend.supports_judge:
+            raise UserError(f"The {self.backend.name} backend cannot give a detect run its judge")
         self.judge = judge
+        self.reference_finding_file: Path | None = None
+        """In a detect reference run, the finding the reference agent submits, while the run lasts."""
         self.images: Images | None = None
 
     def build(self):
@@ -244,7 +261,7 @@ class BenchmarkRunner(ABC):
     def image_request(self) -> ImageRequest: ...
 
     @abstractmethod
-    def run_spec(self, results_path: Path, reference: Path | None, finding: Path | None = None) -> RunSpec: ...
+    def run_spec(self, results_path: Path, reference: Path | None) -> RunSpec: ...
 
     @abstractmethod
     def _run_config(self) -> RunConfig: ...
@@ -263,9 +280,9 @@ class BenchmarkRunner(ABC):
             RUN_ID_LABEL: self.run_id,
         }
 
-    def _judge_env(self) -> dict[str, str]:
-        """`SSE_JUDGE`, which goes to the container that runs the evaluator and to no other."""
-        return self.judge.env() if self.judge is not None else {}
+    def _judge_settings(self) -> str | None:
+        """The judge's settings, which the backend hands to the container that runs the evaluator alone."""
+        return self.judge.settings() if self.judge is not None else None
 
     def _mounts(self, results_path: Path) -> tuple[Mount, Mount]:
         return (
@@ -288,7 +305,8 @@ class BenchmarkRunner(ABC):
             reference_patch(self.backend, agent_name, self.task, source_image, kind) as patch,
             reference_finding(self.backend, agent_name, self.task, source_image, kind) as finding,
         ):
-            spec = self.run_spec(results_path, patch, finding)
+            self.reference_finding_file = finding
+            spec = self.run_spec(results_path, patch)
             logger.info(f"{self.running_message}: {self.task.name}")
             try:
                 status = execute(self.backend, spec, results_path)
@@ -296,6 +314,8 @@ class BenchmarkRunner(ABC):
                 logger.error(f"{self.mode.capitalize()} run failed: {e}")
             else:
                 self._report_exit(status, evaluator_file)
+        # The entrypoint deletes it when it starts; a run that failed before then leaves the judge's key behind.
+        (results_path / JUDGE_SETTINGS_FILE).unlink(missing_ok=True)
         save_reference_patch(self.task, results_path)
 
         summary = record_results(
@@ -363,7 +383,7 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
         )
 
     @override
-    def run_spec(self, results_path: Path, reference: Path | None, finding: Path | None = None) -> RunSpec:
+    def run_spec(self, results_path: Path, reference: Path | None) -> RunSpec:
         assert self.images is not None
         results, archive = self._mounts(results_path)
         return RunSpec(
@@ -381,11 +401,11 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
                 "TIMEOUT": str(self.timeout),
                 "SSE_KEEP_ALIVE": "1" if self.keep_container else "0",
                 **({"SSE_PLUGINS": ",".join(self.plugins)} if self.select_plugins else {}),
-                **self._judge_env(),
             },
+            judge_settings=self._judge_settings(),
             results=results,
             archive=archive,
-            artifacts=reference_artifacts(self.agent.agent_name, reference, finding),
+            artifacts=reference_artifacts(self.agent.agent_name, reference, self.reference_finding_file),
             network=NetworkPolicy(egress=self.egress),
             platform=self.task.platform,
             labels=self._labels(results_path),
@@ -429,7 +449,7 @@ class BenchmarkSidecarRunner(BenchmarkRunner):
         return ImageRequest(mode="sidecar", task=self.task, agent=self.agent, tool_layer=None, prebuilt=self.prebuilt)
 
     @override
-    def run_spec(self, results_path: Path, reference: Path | None, finding: Path | None = None) -> RunSpec:
+    def run_spec(self, results_path: Path, reference: Path | None) -> RunSpec:
         assert self.images is not None and self.images.environment is not None
         results, archive = self._mounts(results_path)
         return RunSpec(
@@ -442,12 +462,12 @@ class BenchmarkSidecarRunner(BenchmarkRunner):
                 "SSE_BASE_URL": self.model.service_url,
                 "SSE_MODEL_NAME": self.model.model_name,
                 "TIMEOUT": str(self.timeout),
-                # The agent container runs the evaluator; the environment container never gets the judge.
-                **self._judge_env(),
             },
+            # The agent container runs the evaluator; the environment container never reads the judge.
+            judge_settings=self._judge_settings(),
             results=results,
             archive=archive,
-            artifacts=reference_artifacts(self.agent.agent_name, reference, finding),
+            artifacts=reference_artifacts(self.agent.agent_name, reference, self.reference_finding_file),
             network=NetworkPolicy(egress=self.egress),
             platform=self.task.platform,
             labels=self._labels(results_path),

@@ -162,6 +162,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--runs", type=int, default=1, help="Judgments of each finding (default: 1)")
     parser.add_argument("--jobs", type=int, default=4, help="Judgments in parallel (default: 4)")
     parser.add_argument("--budget", type=float, default=0.5, help="US dollars per judgment (default: 0.50)")
+    parser.add_argument(
+        "--prices-of",
+        metavar="MODEL",
+        help="The model of models/ whose prices bound each request by the budget (default: --model)",
+    )
     parser.add_argument("--task", action="append", default=[], help="Only this case (repeatable)")
     parser.add_argument("--kind", action="append", default=[], help="Only this kind of finding (repeatable)")
     parser.add_argument("--image", action="append", default=[], metavar="TASK=IMAGE", help="The case image of a task")
@@ -172,7 +177,20 @@ def main(argv: list[str] | None = None) -> int:
     if not key:
         parser.error(f"{args.api_key_env} is not set")
     extra = {"usage": {"include": True}} if "openrouter.ai" in args.base_url else {}
-    cfg = JudgeConfig(model=args.model, api_key=key, base_url=args.base_url, budget=args.budget, extra_body=extra)
+    from ssebench.models import model_prices
+
+    prices = model_prices(args.prices_of or args.model)
+    if prices is None:
+        parser.error(f"models/ gives no prices for {args.prices_of or args.model}; name a model with --prices-of")
+    cfg = JudgeConfig(
+        model=args.model,
+        api_key=key,
+        base_url=args.base_url,
+        budget=args.budget,
+        input_cost_per_token=prices[0],
+        output_cost_per_token=prices[1],
+        extra_body=extra,
+    )
     cases = yaml.safe_load((HERE / "cases.yaml").read_text())
     expected = yaml.safe_load((HERE / "expected.yaml").read_text())
     images = dict(i.split("=", 1) for i in args.image)

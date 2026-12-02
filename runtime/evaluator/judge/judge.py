@@ -17,6 +17,7 @@ import contextlib
 import datetime as dt
 import hashlib
 import json
+import math
 import re
 import secrets
 import time
@@ -54,6 +55,10 @@ class JudgeConfig:
     temperature: float | None = 0.0
     seed: int | None = 0
     max_tokens: int = 16_000
+    input_cost_per_token: float | None = None
+    output_cost_per_token: float | None = None
+    """The judge model's prices. With them, every request is bounded so that even its longest answer fits in
+    what remains of the budget; without them, only the proxy's limit on the key holds the budget."""
     extra_body: dict[str, Any] = field(default_factory=dict)
     """Endpoint-specific request fields, such as OpenRouter's ``usage`` accounting."""
     timeout: float = 300
@@ -243,7 +248,12 @@ def tool_specs(rubric: Rubric) -> list[dict[str, Any]]:
 
 
 def parse_submission(args: dict[str, Any], rubric: Rubric) -> dict[str, Any]:
-    """Check the arguments of ``submit_judgment``; raises ValueError with what is wrong."""
+    """Check the arguments of ``submit_judgment`` against its schema; raises ValueError with what is wrong.
+
+    Every field the schema requires must be there with its type: a level is an integer from 0 to 4 and
+    every reason, the matched entry and the summary are non-empty text, so a judgment that gives levels
+    without its reasons is not scored.
+    """
     problems: list[str] = []
     levels: dict[str, int] = {}
     reasons: dict[str, str] = {}
@@ -256,30 +266,32 @@ def parse_submission(args: dict[str, Any], rubric: Rubric) -> dict[str, Any]:
             problems.append(f"{d.name}: expected an object with level and reasoning")
             continue
         level = v.get("level")
-        if isinstance(level, bool) or not isinstance(level, int | float | str):
-            problems.append(f"{d.name}.level: expected an integer 0-{MAX_LEVEL}")
+        if isinstance(level, bool) or not isinstance(level, int) or not 0 <= level <= MAX_LEVEL:
+            problems.append(f"{d.name}.level: expected an integer from 0 to {MAX_LEVEL}, got {level!r}")
             continue
-        try:
-            lvl = int(level)
-        except ValueError:
-            problems.append(f"{d.name}.level: expected an integer 0-{MAX_LEVEL}")
+        if not _text(v.get("reasoning")):
+            problems.append(f"{d.name}.reasoning: expected a non-empty string")
             continue
-        if not 0 <= lvl <= MAX_LEVEL or lvl != float(level):
-            problems.append(f"{d.name}.level: {level} is not an integer from 0 to {MAX_LEVEL}")
-            continue
-        levels[d.name], reasons[d.name] = lvl, str(v.get("reasoning") or "").strip()
+        levels[d.name], reasons[d.name] = level, v["reasoning"].strip()
+    for key in ("matched_entry", "summary"):
+        if not _text(args.get(key)):
+            problems.append(f"{key}: expected a non-empty string")
+    checks = args.get("checks", [])
+    if not isinstance(checks, list) or not all(isinstance(c, str) for c in checks):
+        problems.append("checks: expected a list of strings")
     if problems:
         raise ValueError("; ".join(problems))
-    checks = args.get("checks") or []
-    if isinstance(checks, str):
-        checks = [checks]
     return {
         "levels": levels,
         "reasoning": reasons,
-        "matched_entry": str(args.get("matched_entry") or "none"),
-        "checks": [str(c) for c in checks] if isinstance(checks, list) else [],
-        "summary": str(args.get("summary") or "").strip(),
+        "matched_entry": args["matched_entry"].strip(),
+        "checks": checks,
+        "summary": args["summary"].strip(),
     }
+
+
+def _text(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
 
 
 # -- the loop --------------------------------------------------------------------------------
@@ -297,6 +309,25 @@ class Transcript:
         if self.path:
             with open(self.path, "a") as f:
                 _ = f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+MIN_ANSWER_TOKENS = 1_024
+"""The fewest output tokens a request is sent with: room for a submission."""
+
+
+def token_limit(cfg: JudgeConfig, usage: Usage, wire: list[dict[str, Any]], tools: list[dict[str, Any]]) -> int | None:
+    """The output tokens the next request may use so that, at its longest, it stays within the budget.
+
+    The input is counted as one token per three characters of the request's JSON, more than models use, so
+    the bound errs on the side of the budget. None without the model's prices.
+    """
+    if cfg.input_cost_per_token is None or cfg.output_cost_per_token is None:
+        return None
+    prompt_tokens = len(json.dumps({"messages": wire, "tools": tools})) / 3
+    room = cfg.budget - usage.cost_usd - prompt_tokens * cfg.input_cost_per_token
+    if cfg.output_cost_per_token <= 0:
+        return cfg.max_tokens if room >= 0 else 0
+    return max(0, math.floor(room / cfg.output_cost_per_token))
 
 
 def run_loop(
@@ -328,11 +359,27 @@ def run_loop(
     add({"role": "user", "content": user})
     tool_calls = 0
     for n in range(cfg.max_calls):
-        # The next call may cost as much as the largest so far; stop before the budget is spent.
-        last = n == cfg.max_calls - 1 or usage.cost_usd + usage.largest_call_usd >= cfg.budget
+        limit = token_limit(cfg, usage, wire, tools)
+        out_price = cfg.output_cost_per_token
+        if limit is None:
+            # Without prices: the next call may cost as much as the largest so far.
+            tight = usage.cost_usd + usage.largest_call_usd >= cfg.budget
+        elif out_price is None or out_price <= 0:
+            tight = limit < MIN_ANSWER_TOKENS
+        else:
+            # Force the submission now unless, after this call at full length, a shortest call with at
+            # least this prompt still fits: the prompt only grows.
+            prompt_in_output_tokens = (cfg.budget - usage.cost_usd) / out_price - limit
+            tight = limit < cfg.max_tokens + MIN_ANSWER_TOKENS + prompt_in_output_tokens
+        last = n == cfg.max_calls - 1 or tight
         if last:
             add({"role": "user", "content": f"Budget reached. Call {SUBMIT} now with your best assessment."})
+            limit = token_limit(cfg, usage, wire, tools)
+        if limit is not None and limit < MIN_ANSWER_TOKENS:
+            raise JudgeError(f"the budget of {cfg.budget} USD leaves no room for a judgment")
         body: dict[str, Any] = {"model": cfg.model, "messages": list(wire), "tools": tools, **params}
+        if limit is not None:
+            body["max_tokens"] = min(cfg.max_tokens, limit)
         body["tool_choice"] = {"type": "function", "function": {"name": SUBMIT}} if last else "auto"
         try:
             response, cost = client(body)

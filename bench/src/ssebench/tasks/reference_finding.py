@@ -16,6 +16,8 @@ from typing import Annotated, Any, Literal, Self
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
+from ssebench.tasks.metadata import canonical_path_error
+
 CATEGORIES = (
     "Denial of Service",
     "Authentication Bypass",
@@ -46,6 +48,14 @@ class Location(_Strict):
     line: int | str = Field(description='A line number, or a range such as "120-134".')
     code: str = Field(min_length=1, description="Exactly those lines of the vulnerable tree.")
     desc: Text = Field(description="What the line does in the attack.")
+
+    @field_validator("file")
+    @classmethod
+    def a_path_in_the_tree(cls, value: str) -> str:
+        # The code check reads this path in the case image, so it must not leave the source tree.
+        if error := canonical_path_error(value):
+            raise ValueError(error)
+        return value
 
     @field_validator("line")
     @classmethod

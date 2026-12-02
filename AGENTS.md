@@ -275,7 +275,7 @@ and report unrelated problems you find instead of fixing them in passing.
   | `SSE_BASE_URL`, `SSE_API_KEY`, `SSE_MODEL_NAME` | LiteLLM proxy endpoint, key and model name for the agent |
   | `SSE_DIFFICULTY` | difficulty level, 0 to 4 |
   | `SSE_TASK_KIND` | task kind: `repair` (default), `exploit` or `detect` |
-  | `SSE_JUDGE` | `detect` runs: the judge's model, key and budget, for the root evaluator only |
+  | `judge-settings.json` in `SSE_RESULTS` | `detect` runs: the judge's model, key and budget, read and deleted by the entrypoint before anything starts, for the root evaluator only |
   | `SSE_ARCHIVE` | the agent's writable archive directory inside the container |
   | `SSE_RESULTS` | root-only results directory (grade, graded patch, logs) |
   | `TIMEOUT` | agent time limit in seconds |

@@ -41,6 +41,22 @@ def model_names() -> set[str]:
     return names
 
 
+def model_prices(model: str) -> tuple[float, float] | None:
+    """The input and output price per token that `models/*.yaml` give `model`, or None without both."""
+    for path in sorted(paths.models_dir().glob("*.y*ml")):
+        try:
+            entries = yaml.safe_load(path.read_text())
+        except yaml.YAMLError:
+            continue
+        for entry in entries if isinstance(entries, list) else []:
+            if isinstance(entry, dict) and entry.get("model_name") == model:
+                info = entry.get("model_info") or {}
+                prices = info.get("input_cost_per_token"), info.get("output_cost_per_token")
+                if all(isinstance(p, int | float) and not isinstance(p, bool) for p in prices):
+                    return float(prices[0]), float(prices[1])  # pyright: ignore[reportArgumentType]
+    return None
+
+
 def unknown_model(model: str, defined: set[str]) -> ModelError:
     """The error for a model that is not among the `defined` ones, listing them."""
     known = sorted(defined)

@@ -9,6 +9,7 @@ This module imports nothing from the runner, so an extension can depend on it al
 """
 
 import logging
+import os
 import shlex
 from abc import ABC, abstractmethod
 from collections.abc import Iterator, Mapping, Sequence
@@ -35,6 +36,10 @@ RunState = Literal["created", "running", "exited", "unknown"]
 
 # ==================== the container contract ====================
 
+JUDGE_SETTINGS_FILE: Final = "judge-settings.json"
+"""The detect judge's model, key, budget and prices, as JSON, in the run directory. The entrypoint of the
+container that runs the evaluator reads and deletes it before it starts anything; it never goes through the
+container's environment, which every `docker exec` session inherits."""
 ARCHIVE_PATH: Final = "/tmp/sse-archive"
 """Where a task container has the agent's archive (`SSE_ARCHIVE`): the run directory's `archive/`."""
 RESULTS_PATH: Final = "/var/lib/ssebench/results"
@@ -238,6 +243,9 @@ class RunSpec:
     keep: bool = False
     """Leave the containers and volumes in place when the run ends, so they can be inspected."""
     sidecar: SidecarPair | None = None
+    judge_settings: str | None = field(default=None, repr=False)
+    """In a detect run, the judge's settings, which hold its key; the backend puts them in
+    `JUDGE_SETTINGS_FILE` of the run directory, for the container the run waits for."""
 
     def __post_init__(self) -> None:
         if (self.mode == "sidecar") != (self.sidecar is not None):
@@ -287,6 +295,9 @@ class Backend(ABC):
     """Whether `prepare_images` can build the layers of a run. A backend without it needs `prebuilt=True`."""
 
     supports_exec: bool = False
+
+    supports_judge: bool = False
+    """Whether the backend hands a detect run's judge settings (`RunSpec.judge_settings`) to its evaluator."""
     """Whether `exec_argv` works, which is what the web UI's terminal and assistant need."""
 
     def proxy(self) -> ProxyEndpoint | None:
@@ -415,6 +426,16 @@ class Backend(ABC):
             BackendError: If the run cannot run commands, for example because it is not running.
         """
         raise BackendError(f"The {self.name} backend cannot run commands in a run")
+
+
+def write_judge_settings(spec: RunSpec, run_directory: Path) -> None:
+    """Put a detect run's judge settings where the entrypoint reads them: a file only its owner can read."""
+    if spec.judge_settings is None:
+        return
+    path = run_directory / JUDGE_SETTINGS_FILE
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as file:
+        _ = file.write(spec.judge_settings)
 
 
 def describe_command(command: list[str]) -> str:

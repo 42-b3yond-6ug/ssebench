@@ -4,7 +4,6 @@ vulnerable tree and relates it to the reference locations. Neither calls a model
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
 from typing import Any
@@ -19,6 +18,7 @@ MAX_EVIDENCE_LOCATIONS = 8
 """Locations of a finding that the location check resolves."""
 
 FENCES = {"go": "go", "c": "c", "c++": "cpp", "cpp": "cpp", "rust": "rust", "typescript": "ts", "javascript": "js"}
+LOCATION_ROLES = ("root_cause", "entry_point", "trace", "related")
 JS_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 
 
@@ -178,16 +178,6 @@ def parse_span(line: object) -> tuple[int, int] | None:
     return nums[0], nums[0]
 
 
-def quoted(value: object, limit: int = 120) -> str:
-    """A value the agent wrote, as one quoted line of at most ``limit`` characters.
-
-    The location check is outside the finding's fenced block, so what it repeats from the finding
-    must not be able to pass for the evaluator's own text.
-    """
-    text = json.dumps(str(value), ensure_ascii=False)
-    return text if len(text) <= limit else text[: limit - 4] + '…"'
-
-
 def _ident(function: str) -> str | None:
     """The bare function name from ``(*Context).ClientIP``, ``Context.ClientIP()``, …"""
     ids = [w for w in re.findall(r"[A-Za-z_]\w*", function or "") if w != "func"]
@@ -212,7 +202,7 @@ def resolve_path(raw: str, files: list[str], source_dir: str) -> tuple[str | Non
     if len(shorter) == 1:
         return shorter[0], f"resolved to {shorter[0]}"
     if len(shorter) > 1:
-        return None, f"ambiguous: {len(shorter)} files end with {quoted(p)}"
+        return None, f"ambiguous: {len(shorter)} files of the tree match"
     return None, "not found in the tree"
 
 
@@ -320,7 +310,12 @@ def render_reference(
 
 def location_check(finding: dict[str, Any], reference: dict[str, Any], tree: SourceTree) -> str:
     """For each location the finding cites (up to 8): the file it resolves to, the enclosing
-    function, how it relates to each reference location in that file, and the cited lines."""
+    function, how it relates to each reference location in that file, and the cited lines.
+
+    This section is outside the finding's fenced block, so it repeats no text the agent wrote: only a
+    role from :data:`LOCATION_ROLES`, a path of the tree, line numbers, and code and function names
+    read from the pristine tree. The finding's own words stay in the block.
+    """
     locs = [x for x in finding.get("locations") or [] if isinstance(x, dict)]
     if not locs:
         return "The finding lists no locations."
@@ -329,9 +324,11 @@ def location_check(finding: dict[str, Any], reference: dict[str, Any], tree: Sou
     out: list[str] = []
     for i, loc in enumerate(locs[:MAX_EVIDENCE_LOCATIONS], 1):
         fn = str(loc.get("function") or "")
-        fields = {k: loc.get(k) for k in ("role", "file", "line", "function")}
-        out.append(f"[{i}] " + " ".join(f"{k}={quoted(v) if v not in (None, '') else '?'}" for k, v in fields.items()))
+        role = loc.get("role") if loc.get("role") in LOCATION_ROLES else "other" if loc.get("role") else "none"
         path, note = resolve_path(str(loc.get("file") or ""), files, tree.source_dir)
+        cited = parse_span(loc.get("line"))
+        lines_given = f"{cited[0]}-{cited[1]}" if cited else "none"
+        out.append(f"[{i}] role={role} file={path or '(not resolved)'} lines={lines_given}")
         if path is None:
             out.append(f"    file: {note}")
             continue
@@ -353,9 +350,9 @@ def location_check(finding: dict[str, Any], reference: dict[str, Any], tree: Sou
             ident = _ident(fn)
             named = next((f for f in funcs if f.name == ident), None)
             if named:
-                out.append(f"    function {ident} is defined here at {named.start}-{named.end}")
+                out.append(f"    the named function is {named.display}, defined here at {named.start}-{named.end}")
             elif ident:
-                out.append(f"    function {ident} is not defined in this file")
+                out.append("    the named function is not defined in this file")
         same_file = [(label, r) for label, r in ref_locs if r.get("file") == path]
         rel: list[str] = []
         for label, r in same_file:
