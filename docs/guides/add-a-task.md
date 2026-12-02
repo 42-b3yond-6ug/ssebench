@@ -361,7 +361,8 @@ and `b/` prefixes, relative to the source directory:
 
 ::: info Status: planned in 1.2
 This section describes what a task needs for the features 1.2 adds. A task
-without them is a `repair` task without hints, as every task is in 1.1.
+without them is a `repair` task without hints, as every task is in 1.1. Hints
+and `repair.interface` are in place; `exploit` and `detect` are still planned.
 :::
 
 ### The tests, settled
@@ -387,7 +388,24 @@ reference patch, the PoC, the report and the code first; describe the bug,
 never the remedy. `ssebench dataset validate` runs
 [the leak checks](/concepts/hint-levels#what-ssebench-dataset-validate-checks);
 they catch quotes, not paraphrases, so read each level once more for what it
-gives away.
+gives away. The Dockerfile copies the file into the image like the other task
+files:
+
+```dockerfile
+COPY sse/hints.yaml /ssebench/hints.yaml
+```
+
+Check the prompt at each level with a run of the `reference` agent, which
+records the prompt a model would get in `dialog.jsonl`:
+
+```sh
+uv run ssebench run --local datasets/<dataset> --task <id> --agent reference --hint-level 3
+```
+
+When the hidden tests call API that the vulnerable tree lacks, describe it in
+`repair.interface` ([Contract text](/concepts/hint-levels#contract-text-shown-at-every-level)),
+copy that file into the image too, and report repair results of the task apart
+from the others.
 
 ### Exploit
 

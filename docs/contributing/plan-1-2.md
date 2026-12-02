@@ -66,8 +66,7 @@ object. S1 is independent of all of them.
 
 S2 also landed the config keys `repair.interface` and `exploit.timeout` (default
 300), so that both config readers agree on the schema before S3 and S5 start;
-those pieces consume the keys rather than add them. Until S3 shows
-`repair.interface` in the prompt, `ssebench dataset validate` refuses it.
+those pieces consume the keys rather than add them.
 
 ### What the container contract gains
 

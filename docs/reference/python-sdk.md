@@ -164,10 +164,11 @@ non-zero exit code, not an error.
 ### `run_poc()`
 
 ```python
-def run_poc(poc: Path) -> ScriptResult
+def run_poc(poc: Path | int) -> ScriptResult
 ```
 
-Run one proof of concept, one of `all_poc`, against the last `build`.
+Run one proof of concept against the last `build`: one of `all_poc`, or its
+index from 0 to `capabilities.poc_count - 1`, which works at every hint level.
 
 Exit code 0 means that the vulnerability no longer triggers. Without a build the result has
 exit code -1. Raises `SDKError` as `build` does.
@@ -201,6 +202,39 @@ return them.
 They live apart from `sse.project`, which asks the daemon for them on import, so that code
 built on them, such as `sse.prompt.build_prompt`, works without a daemon.
 
+### `HINT_LEVEL_ENV`
+
+```python
+HINT_LEVEL_ENV: Final
+```
+
+The environment variable that sets a run's hint level, which the daemon reads at startup.
+
+### `HINT_LEVELS`
+
+```python
+HINT_LEVELS: Final
+```
+
+Every hint level: 0 tells nothing, 1 to 4 add the levels of the task's hints file, 5 adds the
+task's report.
+
+### `DEFAULT_HINT_LEVEL`
+
+```python
+DEFAULT_HINT_LEVEL: Final
+```
+
+The hint level of a run that sets none: the task's whole report, as before hint levels.
+
+### `LEVELS_WITHOUT_HINTS`
+
+```python
+LEVELS_WITHOUT_HINTS: Final
+```
+
+The hint levels of a task without a hints file, which need nothing from one.
+
 ### `class TaskDescription`
 
 ```python
@@ -220,6 +254,22 @@ What the agent is told about the vulnerability.
 | `crash_report` | `list[str] \| None` | Contents of the report files, such as the upstream issue or a sanitizer log, in the order of the task config. |
 | `bug_description` | `str \| None` | Short description of the bug. |
 
+### `class InterfaceItem`
+
+```python
+@dataclass
+class InterfaceItem(package: str, name: str, signature: str, meaning: str)
+```
+
+A declaration that the hidden tests use and the vulnerable tree lacks (`repair.interface`).
+
+| Field | Type | Description |
+|---|---|---|
+| `package` | `str` | The package or file that declares it. |
+| `name` | `str` | The identifier, such as `Decoder.MaxSize`. |
+| `signature` | `str` | Its declaration, one line without a body. |
+| `meaning` | `str` | What it is for, in one line. |
+
 ### `class Metadata`
 
 ```python
@@ -229,11 +279,14 @@ class Metadata(
     project: str,
     language: str,
     source: Path,
-    task_description: TaskDescription,
+    task_description: TaskDescription | None,
     poc: list[Path],
     build_script: str | None = None,
     test_script: str | None = None,
     kind: TaskKind = DEFAULT_TASK_KIND,
+    hint_level: int = DEFAULT_HINT_LEVEL,
+    hints: str | None = None,
+    interface: list[InterfaceItem] | None = None,
 )
 ```
 
@@ -241,15 +294,18 @@ The task, as the daemon's `GET /project` returns it. Reference material is left 
 
 | Field | Type | Description |
 |---|---|---|
-| `id` | `str` | Task ID. |
+| `id` | `str` | Task ID; below hint level 5, an opaque ID that the daemon makes for the run. |
 | `project` | `str` | Name of the upstream project. |
 | `language` | `str` | Language of the project: `c`, `go`, `rust`, `typescript` or `javascript`. |
 | `source` | `Path` | The project's source tree, which the agent edits. |
-| `task_description` | `TaskDescription` | What the agent is told about the vulnerability. |
-| `poc` | `list[Path]` | Proof-of-concept inputs, to pass to `sse.project.run_poc`. Only the daemon can read them. |
+| `task_description` | `TaskDescription \| None` | The task's report; `None` below hint level 5. |
+| `poc` | `list[Path]` | Proof-of-concept inputs, to pass to `sse.project.run_poc`. Only the daemon can read them. Empty below hint level 5, where `sse.project.run_poc` takes their index. |
 | `build_script` | `str \| None` | Contents of the build script, if the task has one. |
 | `test_script` | `str \| None` | Contents of the test script, if the task has one. |
 | `kind` | `TaskKind` | The run's task kind, from `SSE_TASK_KIND`: what the agent is asked to deliver. A daemon from before task kinds leaves it out, which means `repair`. |
+| `hint_level` | `int` | The run's hint level, from `SSE_HINT_LEVEL`. A daemon from before hint levels leaves it out, which means 5. |
+| `hints` | `str \| None` | The hint text of levels 1 to the run's level; `None` at level 0 and for a task without hints. |
+| `interface` | `list[InterfaceItem] \| None` | `repair.interface`, in `repair` runs of a task that has one. |
 
 ### `class Capabilities`
 
@@ -301,12 +357,14 @@ def build_prompt(metadata: Metadata) -> str
 
 Return the task prompt for a task's public metadata.
 
-The prompt depends on the run's task kind, `metadata.kind`. It names the
-project and its language and says what to deliver, gives the kind's fixed
-instructions, then every description field that is set (the bug
-description, the issue and each report), the source path, and the build
-and test scripts. A field that is empty or holds the placeholder `none`
-is left out.
+The prompt depends on the run's task kind, `metadata.kind`, and its hint
+level, `metadata.hint_level`. It names the project and its language and
+says what to deliver, gives the kind's fixed instructions, the hint text
+of the level, at level 5 every description field that is set (the bug
+description, the issue and each report), the required interface of a
+`repair` task that has one, the source path, and the build and test
+scripts. A field that is empty or holds the placeholder `none` is left
+out.
 
 **Raises:**
 
@@ -349,7 +407,8 @@ applied the agent's diff to, instead of the source tree the agent edits.
 def run_poc(poc, *, grading: bool = False) -> ScriptResult
 ```
 
-Run the proof of concept `poc` against the last `build`.
+Run the proof of concept `poc`, a path or an index into the task's list, against the last
+`build`.
 
 Exit code 0 means that the vulnerability no longer triggers; without a build the exit code is
 -1. `grading` has no effect: the proof of concept runs in whatever the last build built.

@@ -118,11 +118,12 @@ prompt shows up there. Regenerate it with
 
 ::: info Status: planned in 1.2
 The prompt is built per [task kind](/concepts/task-kinds), from the `kind` that
-`GET /project` reports, and the `repair` prompt is the one above, byte for
-byte. The `detect` prompt is in place, as the snapshot
+`GET /project` reports, and per [hint level](/concepts/hint-levels); the
+`repair` prompt at level 5 is the one above, byte for byte. The `detect` prompt
+is in place, as the snapshot
 `sdk/python/tests/snapshots/gjson-196-bf4efcb.detect.L5.prompt.md` shows. The
-`exploit` prompt and the [hint levels](/concepts/hint-levels) are still
-planned: `build_prompt` raises `NotImplementedError` for `exploit`.
+`exploit` prompt is still planned: `build_prompt` raises `NotImplementedError`
+for `exploit`.
 :::
 
 `GET /project` tells the prompt builder the run's kind and hint level and gives
@@ -155,8 +156,15 @@ stay out of every prompt; an `exploit` run learns how its file is run from
 `exploit.interface`. The test script is shown in every kind.
 
 There is one snapshot per kind and level that the tests cover,
-`sdk/python/tests/snapshots/<task>.<kind>.L<level>.prompt.md`; the `repair`
-snapshot at level 5 keeps its 1.1 name.
+`sdk/python/tests/snapshots/<task>.<kind>.L<level>.prompt.md`, for
+`gjson-196-bf4efcb-hints`, the pilot task with a hints file in
+`tests/datasets/hints`. The 1.1 snapshot of the pilot task, without hints at
+level 5, keeps its name.
+
+The hint section is headed "What is known about the vulnerability" and holds
+the hint text as `GET /project` gives it. The interface section lists each
+item on one line, as `` `package`: `signature` (name). meaning``, after a
+paragraph that tells the agent to declare each one exactly as given.
 
 ## In your own agent
 

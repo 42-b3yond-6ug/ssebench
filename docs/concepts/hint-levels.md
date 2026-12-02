@@ -4,13 +4,6 @@ outline: deep
 
 # Hint levels
 
-::: info Status: planned in 1.2
-This page describes behaviour that SSEBench 1.2 will have. In 1.1 every prompt
-shows the task's full report, which is hint level 5 below.
-[The plan](/contributing/plan-1-2) maps each part to the pull request that
-implements it.
-:::
-
 The hint level decides what the agent's [prompt](/concepts/prompt) reveals
 about the vulnerability, from nothing to the task's full report. It is
 independent of the other two settings of a run:
@@ -19,7 +12,9 @@ independent of the other two settings of a run:
   agent may run while it works, and changes nothing in the prompt;
 - the [task kind](/concepts/task-kinds) decides what the agent must deliver.
 
-Any hint level can go with any difficulty level and any kind.
+Any hint level can go with any difficulty level and any kind. `test_patch`
+runs the same checks at every hint level, so at difficulty levels 0 and 1 the
+output of the proofs of concept can still tell the agent about the bug.
 
 Set it with `ssebench run --hint-level LEVEL`; the default is 5. The CLI passes
 it to the container as `SSE_HINT_LEVEL` and records it in the summary as
@@ -75,13 +70,19 @@ full text one request away, so the **daemon** filters:
 - it reads `SSE_HINT_LEVEL` once, at startup. Unset means 5; anything but an
   integer from 0 to 5, or a level the task does not support, stops it from
   starting, and the run ends with `status` `error`;
-- `GET /project` returns `hints`, the joined text of levels 1 to the run's
-  level (`null` at level 0), and returns `task_description` and the PoC
-  paths only at level 5;
+- `GET /project` on the agent-facing listeners returns `hint_level`,
+  `hints`, the joined text of levels 1 to the run's level (`null` at level 0
+  and for a task without hints), and returns `task_description` and the PoC
+  paths only at level 5: below it, `task_description` is `null` and `poc` is
+  empty. `test_patch` runs the proofs of concept by their index instead, so
+  the difficulty level decides, as before, whether they run;
 - below level 5 it returns an opaque task ID instead of the real one; see
   [below](#the-task-id);
-- the hints file, like the config, is readable by root only, so neither the
-  agent nor the task scripts read the other levels from disk.
+- the admin socket, which only root in the container reaches, gets the real
+  ID, the report and the PoC paths, which grading needs;
+- the hints file, the reports and `repair.interface`, like the config, are
+  readable by root only and are not shared with `sse-runner`, so neither the
+  agent nor the task scripts read them from disk.
 
 The [integrity model](/concepts/integrity#task-kinds-and-hint-levels) lists the
 bypass tests that hold this in place.
@@ -96,9 +97,9 @@ below level 5 nothing the agent can reach carries the real ID:
   digits, which the daemon makes at startup and keeps for the whole run. It is
   unrelated to the task ID and to the run ID. An agent's wrapper that records
   the ID, such as the `task` field of `dialog.jsonl`, records the opaque one;
-- in sidecar mode, the task container is named `ssebench-env-<run id>`, without
-  the task ID, since the agent container can resolve that name on the shared
-  network.
+- in sidecar mode, the task container is named `ssebench-env-<run id>`, at
+  every level, without the task ID, since the agent container can resolve
+  that name on the shared network.
 
 The real ID stays where only the host and root read it: the run directory's
 path (`results/<task>/…`), `task.id` in `summary.json`, the containers'
@@ -112,7 +113,9 @@ reads names the bug anyway.
 
 `sse/hints.yaml`, named by the config key `hints` and copied to `/ssebench/hints.yaml`,
 stores what each level **adds**; the daemon joins levels 1 to k with a blank
-line between them. All four keys are required:
+line between them. All four keys are required, each with text, and no other
+key is allowed; the daemon refuses to start with a hints file that breaks
+these rules:
 
 ```yaml
 class: >-
@@ -148,17 +151,31 @@ bug, never of the remedy.
 At every level, and in the contract text below, the text must not contain:
 
 - a URL;
-- the fix commit (`patch_commit`, any prefix of 7 or more characters);
-- an advisory ID (`CVE-`, `GHSA-`, `GO-`, `RUSTSEC-`, ...);
+- the fix commit (`patch_commit`, any prefix of 7 or more characters, in any
+  case);
+- an advisory ID (`CVE-`, `GHSA-`, `GO-`, `RUSTSEC-`, `PYSEC-`, `OSV-`,
+  `GMS-`, `SNYK-`);
 - a code fence;
 - a line that the reference patch adds, or a line of a reference PoC, of 24
-  characters or more once whitespace is collapsed.
+  characters or more once whitespace is collapsed. A PoC's boilerplate
+  (imports, comments, closing brackets) does not count. The
+  `signature` of `repair.interface` is exempt from the patch's lines, since it
+  declares what the patch adds.
 
 And per level:
 
-- `class` must not name a file or directory that the reference patch touches,
-  or a function from its hunk headers;
-- `class` and `file` must not name a function from the patch's hunk headers.
+- `class` must not name a file that the reference patch touches, by its path
+  or its name, or a directory that holds one, written as a path
+  (`middleware/csrf`, `csrf/`) or as a package (`the csrf package`); a
+  directory's name alone, such as `server`, is often an ordinary word;
+- `class` and `file` must not name a function from the patch's hunk headers,
+  as a whole word, so `decode` is named in `(*Decoder).decode` but not in
+  `decoder.go`.
+
+The checks were tuned on the 118 audited cases of govuln-gym, where they flag
+one: a `class` that says a URL should not *match* a route, in a task whose
+patch changes `match`. Reword such a text; the check cannot tell the word from
+the name.
 
 ## Contract text shown at every level
 
@@ -181,10 +198,14 @@ the same leak checks as the hints. `repair.interface` is a YAML list:
   meaning: Sets the largest slice index the decoder accepts.
 ```
 
-`ssebench dataset validate` also checks that each `name` appears in the hidden
-tests and is declared by a line the reference patch adds, that `signature` is
-one line without a body, and that `meaning` is one line of at most 200
-characters without words that describe the bug or the fix. A name alone can
+`ssebench dataset validate` also checks that each `name` is `Ident` or
+`Type.Member` and appears in the hidden tests, or in the `signature` of an item
+that does (a parameter or result type), and that a line the reference patch
+adds declares it; that `signature` is one line without a body and declares the
+name; and that `meaning` is one line of at most 200 characters without words
+that describe the bug or the fix. The prompt shows `repair.interface` in
+`repair` runs only: in an `exploit` or `detect` run, `GET /project` leaves it
+out, since the names would point at the bug. A name alone can
 still tell the agent what kind of change is wanted, so report repair results of
 tasks with an interface apart from the others.
 

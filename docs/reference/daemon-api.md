@@ -51,6 +51,14 @@ the [integrity model](/concepts/integrity) explains why:
   answers `403` to `run_poc` and `intent_test` at every level; see
   [Difficulty gate](#difficulty-gate). An unset variable means `repair`; any
   other value stops the daemon from starting.
+- **Hint level.** The daemon reads `SSE_HINT_LEVEL` when it starts (unset
+  means 5) and filters `GET /project` on the agent-facing listeners by it:
+  `hints` holds the text of levels 1 to the run's level, and below level 5 `id`
+  is an opaque per-run ID, `task_description` is null and `poc` is empty;
+  `run_poc` takes the PoC's `index` instead. The admin socket gets the real ID,
+  the report and the PoC paths. A value other than 0 to 5, or a level the task
+  does not support, stops the daemon from starting; see
+  [Hint levels](/concepts/hint-levels#how-the-level-is-enforced).
 - **Agent phase.** Once the agent phase ends — the entrypoint calls
   `POST /admin/agent_exited` on the admin socket when the agent process exits —
   the agent-facing listeners answer `403` to every tool, and the daemon kills
@@ -140,7 +148,7 @@ Served on: every listener.
 
 The task's metadata, without the reference material.
 
-The task config, with the contents of the report files and of the build and test scripts instead of their paths. The reference patch and the hidden tests are left out.
+The task config, with the contents of the report files and of the build and test scripts instead of their paths. The reference patch and the hidden tests are left out. On the agent-facing listeners the run's hint level (`SSE_HINT_LEVEL`) decides the rest: below level 5, `id` is an opaque per-run ID, `task_description` is null and `poc` is empty. The admin socket always gets the real ID, the report and the PoC paths.
 
 Served on: every listener.
 
@@ -385,15 +393,27 @@ Served on: admin socket only.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `id` | `string` | yes | Task ID. |
+| `id` | `string` | yes | Task ID; below hint level 5, on the agent-facing listeners, an opaque ID, `task-` and 12 hex digits, that the daemon makes for the run. |
 | `project` | `string` | yes | Name of the upstream project. |
 | `language` | `string` | yes | Language of the project, such as `c`, `go`, `rust` or `typescript`. |
 | `source` | `string` | yes | Absolute path of the source tree that the agent edits. |
-| `task_description` | [TaskDescription](#taskdescription) | yes |  |
-| `poc` | array of `string` | yes | Absolute paths of the proof-of-concept inputs, to pass to `run_poc`. |
+| `task_description` | [TaskDescription](#taskdescription) \| `null` | yes | The task's report; null below hint level 5 on the agent-facing listeners. |
+| `poc` | array of `string` | yes | Absolute paths of the proof-of-concept inputs, to pass to `run_poc`; empty below hint level 5 on the agent-facing listeners, where `run_poc` takes an index instead. |
 | `build_script` | `string` \| `null` | yes | Contents of the build script. |
 | `test_script` | `string` \| `null` | yes | Contents of the test script. |
 | `kind` | `repair` \| `exploit` \| `detect` | yes | The run's task kind, from `SSE_TASK_KIND`: what the agent must deliver. A daemon from before task kinds leaves it out, which means `repair`. |
+| `hint_level` | `integer` | yes | The run's hint level, from `SSE_HINT_LEVEL`. A daemon from before hint levels leaves it out, which means 5. |
+| `hints` | `string` \| `null` | yes | The hint text of levels 1 to the run's level, joined by blank lines; null at level 0 and for a task without a hints file. |
+| `interface` | array of [InterfaceItem](#interfaceitem) \| `null` | yes | `repair.interface`: API the hidden tests use that the vulnerable tree lacks. Null outside `repair` runs and for a task without one. |
+
+### InterfaceItem
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `package` | `string` | yes | The package or file that declares it. |
+| `name` | `string` | yes | The identifier, such as `Decoder.MaxSize`. |
+| `signature` | `string` | yes | Its declaration, one line without a body. |
+| `meaning` | `string` | yes | What it is for, in one line. |
 
 ### TaskDescription
 
@@ -423,11 +443,12 @@ The argument of `build`, `function_test` and `intent_test`.
 
 ### PocArgument
 
-The argument of `run_poc`. It runs in the output of the last `build`.
+The argument of `run_poc`: exactly one of `poc` and `index`. It runs in the output of the last `build`.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `poc` | `string` | yes | Path of the proof of concept, one of `poc` in the metadata. |
+| `poc` | `string` | no | Path of the proof of concept, one of `poc` in the metadata. |
+| `index` | `integer` | no | Position of the proof of concept in the task config's `files.poc`, from 0 to `poc_count` - 1 of `GET /capabilities`. |
 
 ### BashArgument
 
