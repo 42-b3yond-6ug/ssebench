@@ -47,7 +47,8 @@ type AgentResult struct {
 	ExitStatus int
 	// Duration is how long the agent ran.
 	Duration time.Duration
-	// TimedOut reports whether the run reached [Config.AgentTimeout].
+	// TimedOut reports whether the run reached [Config.AgentTimeout], or the
+	// agent exited with 124 to say it stopped at its time limit.
 	TimedOut bool
 }
 
@@ -497,7 +498,9 @@ func (rt *Runtime) waitAgent(cmd *exec.Cmd, startTime time.Time) AgentResult {
 	logger.Info("Elapsed time", "seconds", int(elapsed.Seconds()))
 
 	result := AgentResult{ExitStatus: status, Duration: elapsed}
-	if elapsed >= rt.cfg.AgentTimeout {
+	// An agent that stops itself just before its time limit, to finish its
+	// dialog, reports that with 124 as well.
+	if elapsed >= rt.cfg.AgentTimeout || status == 124 {
 		logger.Warn("Execution hit timeout threshold", "seconds", int(rt.cfg.AgentTimeout.Seconds()))
 		result.TimedOut = true
 	}

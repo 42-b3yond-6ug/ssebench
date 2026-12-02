@@ -405,7 +405,8 @@ In a reference run `SSE_MODEL_NAME` is `none`, and `SSE_API_KEY` and
 - **Time limit.** At `TIMEOUT` seconds the entrypoint kills the agent's process
   group with `SIGKILL`, and the exit status is 124. The agent gets no chance to
   clean up, so an agent that wants to end its dialog with `complete` must stop
-  before the limit. The result records `agent_timeout: true`.
+  before the limit, and exit with 124 to say it stopped at the limit. Either
+  way the result records `agent_timeout: true`.
 - **What is graded.** The daemon diffs the source tree against its initial
   commit when the agent phase ends, whether or not the agent committed. Files
   the agent leaves behind that `.gitignore` does not ignore become part of the

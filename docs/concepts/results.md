@@ -148,7 +148,7 @@ above produces:
 | `patch_result.error_msg` | string or null | The first failure: `Build failed`, `PoC failed: <poc>`, `Function test failed`, `Intent test failed` or `Patch apply failed`; or, with `status` `error`, why the run was not graded or says nothing about the model: `Timeout (<n>s)`, `Exception: <message>`, `No check ran` or `The agent exited with status <n> and the model answered no call ...`. |
 | `patch_result.error_log` | string or null | The output of the check that failed first. |
 | `runtime_result.agent_duration` | int | Seconds the agent ran. |
-| `runtime_result.agent_timeout` | bool | The agent reached `--timeout` and was stopped. |
+| `runtime_result.agent_timeout` | bool | The agent reached `--timeout` and was stopped, or exited with 124 to say it stopped itself at the limit. |
 | `runtime_result.agent_exit_code` | int or null | The agent's exit status, 124 after a timeout. `null` when the container did not record one, as with a runtime that predates the field. |
 | `runtime_result.evaluator_timeout` | bool | Grading did not finish within the time limit. |
 | `config` | object | The run settings, as in the [summary](#the-summary). |
