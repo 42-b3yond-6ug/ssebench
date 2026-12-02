@@ -211,6 +211,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         platform=task.platform,
         settings=dict(getattr(args, "agent_setting", None) or []),
     )
+    if agent.settings and not backend.supports_agent_settings:
+        # The run's results volume starts empty there, so the settings file has no way in.
+        logger.error(f"The {backend.name} backend does not support agent settings (--agent-setting) yet")
+        return 1
     if args.model is not None and not reference_run:
         require_defined(args.model)
         if args.agent not in KEYLESS_AGENTS and proxy is None:
@@ -285,6 +289,12 @@ def cmd_run(args: argparse.Namespace) -> int:
         runner.build()
     except CatalogError as e:
         logger.error(e)
+        return 1
+    if agent.settings and runner.images and not backend.image_takes_agent_settings(runner.images.agent):
+        logger.error(
+            f"The image {runner.images.agent} has an entrypoint that predates agent settings and would ignore "
+            "them; rebuild it, or run without --agent-setting"
+        )
         return 1
     # SIGTERM or SIGINT stops the container; the results are still recorded.
     with RunGuard():

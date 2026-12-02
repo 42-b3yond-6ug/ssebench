@@ -18,6 +18,7 @@ from typing import get_args, override
 from ssebench import stack
 from ssebench.arch import platform_args
 from ssebench.backends.base import (
+    AGENT_SETTINGS_LABEL,
     PAIR_LABEL,
     RUN_ID_LABEL,
     STOP_GRACE_SECONDS,
@@ -33,8 +34,8 @@ from ssebench.backends.base import (
     RunState,
     SidecarPair,
     describe_command,
-    write_judge_settings,
     write_agent_settings,
+    write_judge_settings,
 )
 from ssebench.backends.images import prebuilt_images
 from ssebench.middleware import SidecarToolLayerAgentRuntime, SidecarToolLayerEnvironment, ToolLayerContext
@@ -75,6 +76,7 @@ class DockerBackend(Backend):
     builds_images = True
     supports_exec = True
     supports_judge = True
+    supports_agent_settings = True
 
     def __init__(self, network: str | None = None) -> None:
         self.network = network
@@ -218,7 +220,25 @@ class DockerBackend(Backend):
     # ==================== the run ====================
 
     @override
+    def image_takes_agent_settings(self, image: str) -> bool:
+        result = subprocess.run(
+            [
+                "docker",
+                "image",
+                "inspect",
+                "--format",
+                f'{{{{ index .Config.Labels "{AGENT_SETTINGS_LABEL}" }}}}',
+                image,
+            ],
+            capture_output=True,
+            text=True,
+        )
+        return result.returncode == 0 and result.stdout.strip() == "1"
+
+    @override
     def start(self, spec: RunSpec) -> RunHandle:
+        if spec.agent_settings and not self.image_takes_agent_settings(spec.image):
+            raise BackendError(f"The entrypoint of {spec.image} predates agent settings, so it would ignore them")
         # The run directory is bind-mounted, so the file is in place when the container starts.
         try:
             write_judge_settings(spec, Path(spec.results.source))

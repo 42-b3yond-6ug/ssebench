@@ -5,13 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 )
@@ -70,10 +67,9 @@ type Config struct {
 	// without plugins.yaml simply has no plugins.
 	PluginsDir string
 
-	// AgentSettings are the agent's settings ("NAME=VALUE"), from the
-	// results directory. Only the agent's command gets them; see
-	// [takeAgentSettings].
-	AgentSettings []string
+	// AgentSettings are the agent's settings, from the results directory.
+	// Only the agent can read them; see [writeAgentSettings].
+	AgentSettings map[string]string
 
 	// AgentTimeout is how long the agent may run, from TIMEOUT (seconds).
 	AgentTimeout time.Duration
@@ -176,24 +172,20 @@ func (c *Config) applyEnvOverrides() {
 // values from `ssebench run --agent-setting`, in the results directory.
 const agentSettingsFile = "agent-settings.json"
 
-// A setting's name and value, as the CLI checks them: the entrypoint puts them
-// in the agent's command line, so it checks them again.
+// agentSettingsPath is where the agent reads its settings, under its home.
+const agentSettingsPath = ".ssebench/agent-settings.json"
+
+// A setting's name and value, as the CLI checks them.
 var (
-	settingName  = regexp.MustCompile(`^[A-Z][A-Z0-9]*_[A-Z0-9_]+$`)
+	settingName  = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 	settingValue = regexp.MustCompile(`^[0-9][0-9.eE+-]*$`)
-	// Variables of loaders, language runtimes, git, the shell and SSEBench.
-	deniedSettingPrefixes = []string{
-		"LD_", "DYLD_", "SSE_", "GIT_", "BASH", "NODE_", "NPM_", "PYTHON", "PERL",
-		"RUBY", "JAVA_", "CARGO_", "RUST", "LC_", "XDG_",
-	}
 )
 
 // takeAgentSettings reads the agent's settings from the results directory
-// and deletes the file. It runs before the entrypoint starts anything, and the
-// settings never enter an environment: [Runtime.RunAgent] sets them inside the
-// agent's command line, which the shell runs once su has dropped to the
-// agent's user, so neither su nor any root process has them.
-func takeAgentSettings(resultsPath string) ([]string, error) {
+// and deletes the file. It runs before the entrypoint starts anything. The
+// settings never enter an environment or a command line: [Runtime.RunAgent]
+// writes them to a file in the agent's home that only the agent can read.
+func takeAgentSettings(resultsPath string) (map[string]string, error) {
 	path := filepath.Join(resultsPath, agentSettingsFile)
 	data, err := os.ReadFile(path)
 	// No results directory, say, has no settings; the setup reports it later.
@@ -206,33 +198,69 @@ func takeAgentSettings(resultsPath string) ([]string, error) {
 	if err := os.Remove(path); err != nil {
 		return nil, err
 	}
-	var values map[string]string
-	if err := json.Unmarshal(data, &values); err != nil {
+	var settings map[string]string
+	if err := json.Unmarshal(data, &settings); err != nil {
 		return nil, fmt.Errorf("%s is not a JSON object of strings: %w", agentSettingsFile, err)
 	}
-	settings := make([]string, 0, len(values))
-	for _, name := range slices.Sorted(maps.Keys(values)) {
-		value := values[name]
-		if !settingName.MatchString(name) || slices.ContainsFunc(deniedSettingPrefixes, func(p string) bool {
-			return strings.HasPrefix(name, p)
-		}) {
+	for name, value := range settings {
+		if !settingName.MatchString(name) {
 			return nil, fmt.Errorf("%s names %q, which is not a setting", agentSettingsFile, name)
 		}
 		if !settingValue.MatchString(value) {
 			return nil, fmt.Errorf("%s gives %s the value %q, which is not a number", agentSettingsFile, name, value)
 		}
-		settings = append(settings, name+"="+value)
 	}
 	return settings, nil
 }
 
-// settingsPrefix is the start of the agent's command line that exports its
-// settings.
-func settingsPrefix(settings []string) string {
-	var b strings.Builder
-	for _, setting := range settings {
-		name, value, _ := strings.Cut(setting, "=")
-		fmt.Fprintf(&b, "export %s='%s'; ", name, value)
+// writeAgentSettings puts the settings where the agent reads them,
+// ~/.ssebench/agent-settings.json, owned by the agent's user and readable by
+// it alone. A run without settings removes the file. The home comes from the
+// agent's image, so nothing found there is followed: a symbolic link in the
+// way is replaced, not written through.
+func writeAgentSettings(home string, settings map[string]string) error {
+	path := filepath.Join(home, agentSettingsPath)
+	dir := filepath.Dir(path)
+	if len(settings) == 0 {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return err
+		}
+		return nil
 	}
-	return b.String()
+	data, err := json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
+		if err := os.Remove(dir); err != nil {
+			return err
+		}
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o400)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := f.Write(data); err != nil {
+		return err
+	}
+	if isRoot() {
+		agent, err := lookupAccount(agentUser)
+		if err != nil {
+			return err
+		}
+		if err := os.Lchown(dir, int(agent.uid), int(agent.gid)); err != nil {
+			return err
+		}
+		if err := f.Chown(int(agent.uid), int(agent.gid)); err != nil {
+			return err
+		}
+	}
+	return f.Close()
 }

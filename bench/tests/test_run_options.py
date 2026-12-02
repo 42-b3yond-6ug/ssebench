@@ -249,7 +249,7 @@ def test_agent_settings_reach_the_run_only_as_its_settings_file(
     run.mkdir()
 
     spec = runner.run_spec(run, None)
-    # No environment carries them: not the container's, so not root's in it.
+    # Neither the container's environment nor its command line carries them.
     command = " ".join(DockerBackend().run_command(spec))
     assert "LIMITED_" not in command
     assert spec.agent_settings == {"LIMITED_MAX_CALLS": "100", "LIMITED_MAX_COST_USD": "1.0"}
@@ -288,24 +288,59 @@ def test_an_undeclared_or_invalid_setting_is_refused(
         _ = Agent("limited", settings=dict([setting]))
 
 
-@pytest.mark.parametrize(
-    ("agent", "name", "problem"),
-    [
-        # Even an agent whose prefix they would carry cannot declare loader, shell or SSEBench variables.
-        ("ld", "LD_PRELOAD", "not a name a setting can have"),
-        ("ld", "LD_LIBRARY_PATH", "not a name a setting can have"),
-        ("bash", "BASH_ENV", "not a name a setting can have"),
-        ("sse", "SSE_API_KEY", "not a name a setting can have"),
-        ("limited", "PATH", "not a name a setting can have"),
-        ("limited", "limited_max", "not a name a setting can have"),
-        # A setting carries its agent's name.
-        ("limited", "OTHER_MAX_CALLS", "must start with the agent's prefix 'LIMITED_'"),
-    ],
-)
-def test_an_agent_can_declare_only_settings_of_its_own(
-    agent: str, name: str, problem: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("name", ["limited_max", "1MAX", "MAX-CALLS", "MAX CALLS", ""])
+def test_a_setting_name_is_capitals_digits_and_underscores(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    write_agent(tmp_path / "agents", f"settings:\n  - {{name: {name}, type: integer}}\n", name=agent)
+    write_agent(tmp_path / "agents", f"settings:\n  - {{name: '{name}', type: integer}}\n")
     monkeypatch.setattr(paths, "agents_dir", lambda: tmp_path / "agents")
-    with pytest.raises(AgentError, match=problem):
-        _ = Agent(agent)
+    with pytest.raises(AgentError, match="not a name a setting can have"):
+        _ = Agent("limited")
+
+
+def reference_with_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A reference agent that declares a setting, so a run needs no model."""
+    write_agent(tmp_path / "agents", "settings:\n  - {name: MAX_CALLS, type: integer}\n", name=REFERENCE_AGENT)
+    monkeypatch.setattr(paths, "agents_dir", lambda: tmp_path / "agents")
+
+
+def test_a_backend_that_cannot_deliver_settings_refuses_them_before_the_run(
+    task: LocalTask,
+    tmp_path: Path,
+    runners: list[BenchmarkSandboxRunner],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    reference_with_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(DockerBackend, "supports_agent_settings", False)
+
+    assert cli.cmd_run(run_args(tmp_path / "pilot", agent_setting=[("MAX_CALLS", "3")])) == 1
+    assert not runners
+    assert "does not support agent settings" in caplog.text
+
+
+@pytest.mark.parametrize("labelled", [True, False])
+def test_settings_need_an_image_whose_entrypoint_reads_them(
+    labelled: bool,
+    task: LocalTask,
+    tmp_path: Path,
+    runners: list[BenchmarkSandboxRunner],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    reference_with_settings(tmp_path, monkeypatch)
+    ran: list[bool] = []
+
+    def build(self: BenchmarkSandboxRunner) -> None:
+        self.images = Images(agent="registry.test/old-image")
+
+    monkeypatch.setattr(BenchmarkSandboxRunner, "build", build)
+    monkeypatch.setattr(
+        BenchmarkSandboxRunner, "run", lambda self: ran.append(True) or outcome(task, tmp_path / "run", {})
+    )
+    monkeypatch.setattr(DockerBackend, "image_takes_agent_settings", lambda self, image: labelled)
+
+    status = cli.cmd_run(run_args(tmp_path / "pilot", agent_setting=[("MAX_CALLS", "3")]))
+
+    assert (status, bool(ran)) == ((0, True) if labelled else (1, False))
+    assert labelled or "predates agent settings" in caplog.text

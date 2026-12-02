@@ -45,6 +45,8 @@ ARCHIVE_PATH: Final = "/tmp/sse-archive"
 """Where a task container has the agent's archive (`SSE_ARCHIVE`): the run directory's `archive/`."""
 RESULTS_PATH: Final = "/var/lib/ssebench/results"
 """Where a task container has the run directory: root-only, for the grade, the graded patch and the logs."""
+AGENT_SETTINGS_LABEL: Final = "ssebench.agent-settings"
+"""Set to `1` on a tool layer whose entrypoint gives the agent its settings."""
 AGENT_SETTINGS_FILE: Final = "agent-settings.json"
 """The agent's settings, as a JSON object, in the run directory. The entrypoint reads and deletes it before it
 starts anything, and gives the settings to the agent's process alone."""
@@ -305,6 +307,13 @@ class Backend(ABC):
 
     supports_judge: bool = False
     """Whether the backend hands a detect run's judge settings (`RunSpec.judge_settings`) to its evaluator."""
+
+    supports_agent_settings: bool = False
+    """Whether the backend hands a run's agent settings (`RunSpec.agent_settings`) to the entrypoint."""
+
+    def image_takes_agent_settings(self, image: str) -> bool:
+        """Whether the entrypoint of `image` gives the agent its settings: the image has `AGENT_SETTINGS_LABEL`."""
+        return False
 
     def proxy(self) -> ProxyEndpoint | None:
         """The backend's own LiteLLM proxy, or None for the local Compose stack, which `ssebench run` starts.
