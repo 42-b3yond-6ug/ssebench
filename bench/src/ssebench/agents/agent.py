@@ -1,5 +1,4 @@
 import difflib
-import json
 import math
 import re
 import subprocess
@@ -8,7 +7,7 @@ from pathlib import Path
 from typing import ClassVar, Literal, final, override
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from ssebench import paths
 from ssebench.arch import platform_args
@@ -20,10 +19,28 @@ class AgentError(UserError):
     """The agent is unknown, or its `agent.yaml` is missing or invalid."""
 
 
-# Settings travel as environment variables of the agent process.
-SETTING_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-# Names the run, the entrypoint or the shell give the agent, which a setting must not replace.
-RESERVED_NAMES = frozenset({"TIMEOUT", "HOME", "PATH", "USER", "LOGNAME", "SHELL"})
+# Settings become environment variables of the agent's process, so they live in a namespace of their own:
+# capitals, digits and underscores with at least one underscore, starting with the agent's name (PI_ for pi),
+# and never a variable that a loader, a language runtime, git, the shell or SSEBench reads. The entrypoint
+# checks the pattern and the prefixes again.
+SETTING_NAME = re.compile(r"[A-Z][A-Z0-9]*_[A-Z0-9_]+")
+DENIED_PREFIXES = (
+    "LD_",
+    "DYLD_",
+    "SSE_",
+    "GIT_",
+    "BASH",
+    "NODE_",
+    "NPM_",
+    "PYTHON",
+    "PERL",
+    "RUBY",
+    "JAVA_",
+    "CARGO_",
+    "RUST",
+    "LC_",
+    "XDG_",
+)
 INTEGER = re.compile(r"[0-9]+")
 NUMBER = re.compile(r"([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?")
 # JavaScript's Number.MAX_SAFE_INTEGER: agents written in JavaScript read integers as doubles.
@@ -47,8 +64,11 @@ class AgentSetting(BaseModel):
     @field_validator("name")
     @classmethod
     def name_is_a_setting(cls, v: str) -> str:
-        if not SETTING_NAME.fullmatch(v) or v.startswith("SSE_") or v in RESERVED_NAMES:
-            raise ValueError(f"{v!r} is not a name a setting can have")
+        if not SETTING_NAME.fullmatch(v) or v.startswith(DENIED_PREFIXES):
+            raise ValueError(
+                f"{v!r} is not a name a setting can have: capitals, digits and underscores, such as PI_MAX_CALLS, "
+                f"and no name that starts with {', '.join(DENIED_PREFIXES)}"
+            )
         return v
 
     def parse(self, text: str) -> SettingValue:
@@ -100,6 +120,19 @@ class AgentConfig(BaseModel):
         if not v or not v.strip():
             raise ValueError("Name must be a non-empty string.")
         return v.strip()
+
+    @model_validator(mode="after")
+    def settings_carry_the_agent_name(self) -> "AgentConfig":
+        prefix = setting_prefix(self.name)
+        for setting in self.settings:
+            if not setting.name.startswith(prefix):
+                raise ValueError(f"setting {setting.name!r} must start with the agent's prefix {prefix!r}")
+        return self
+
+
+def setting_prefix(agent: str) -> str:
+    """The prefix of an agent's settings: its name in capitals, other characters as `_`, then `_`."""
+    return re.sub(r"[^A-Z0-9]", "_", agent.upper()) + "_"
 
 
 def available_agents() -> list[str]:
@@ -202,11 +235,9 @@ class Agent(DockerLayerMixin):
                 raise AgentError(f"Agent {self.agent_name!r}: {e}") from None
         return values
 
-    def settings_env(self) -> dict[str, str]:
-        """The run environment that carries the settings to the entrypoint, which gives them to the agent only."""
-        if not self.settings:
-            return {}
-        return {"SSE_AGENT_SETTINGS": json.dumps({name: str(value) for name, value in self.settings.items()})}
+    def settings_text(self) -> dict[str, str]:
+        """The settings as the agent's process gets them: canonical decimal text."""
+        return {name: str(value) for name, value in self.settings.items()}
 
     @override
     def describe(self) -> str:

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import stat
 from collections.abc import Callable
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pytest
 from ssebench import paths, stack
 from ssebench.agents import Agent, AgentError
 from ssebench.backends import DockerBackend, Images
+from ssebench.backends.base import AGENT_SETTINGS_FILE, write_agent_settings
 from ssebench.cli import cli
 from ssebench.models import NoModel
 from ssebench.runner import BenchmarkSandboxRunner, RunOutcome
@@ -219,45 +221,45 @@ def test_require_pass_makes_a_grade_that_is_not_passed_the_exit_status(
     assert cli.cmd_run(run_args(tmp_path / "pilot")) == 0
 
 
-def write_agent(agents: Path, settings: str) -> None:
-    (agents / "limited").mkdir(parents=True)
-    _ = (agents / "limited" / "agent.yaml").write_text("name: limited\n" + settings)
+def write_agent(agents: Path, settings: str, name: str = "limited") -> None:
+    (agents / name).mkdir(parents=True)
+    _ = (agents / name / "agent.yaml").write_text(f"name: {name}\n" + settings)
 
 
 LIMITED = """settings:
-  - {name: MAX_CALLS, type: integer, minimum: 1}
-  - {name: MAX_COST_USD, type: number, exclusive_minimum: 0}
+  - {name: LIMITED_MAX_CALLS, type: integer, minimum: 1}
+  - {name: LIMITED_MAX_COST_USD, type: number, exclusive_minimum: 0}
 """
 
 
-def test_agent_settings_reach_only_the_settings_variable_and_the_summary(
+def test_agent_settings_reach_the_run_only_as_its_settings_file(
     task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     write_agent(tmp_path / "agents", LIMITED)
     monkeypatch.setattr(paths, "agents_dir", lambda: tmp_path / "agents")
     parser, _ = cli.build_parser()
     args = parser.parse_args(
-        [
-            "run",
-            "--task",
-            TASK,
-            "--agent",
-            "limited",
-            "--agent-setting",
-            "MAX_CALLS=100",
-            "--agent-setting",
-            "MAX_COST_USD=1",
-        ]
+        ["run", "--task", TASK, "--agent", "limited"]
+        + ["--agent-setting", "LIMITED_MAX_CALLS=100", "--agent-setting", "LIMITED_MAX_COST_USD=1"]
     )
     agent = Agent("limited", task_name=TASK, settings=dict(args.agent_setting))
     runner = BenchmarkSandboxRunner(NoModel(), agent, task, 60, 2)
     runner.images = Images(agent="registry.test/image")
+    run = tmp_path / "run"
+    run.mkdir()
 
-    env = runner.run_spec(tmp_path, None).env
-    # The entrypoint takes the settings from this one variable and gives them to the agent's process alone.
-    assert json.loads(env["SSE_AGENT_SETTINGS"]) == {"MAX_CALLS": "100", "MAX_COST_USD": "1.0"}
-    assert "MAX_CALLS" not in env and "MAX_COST_USD" not in env
-    assert runner._run_config().agent_settings == {"MAX_CALLS": 100, "MAX_COST_USD": 1.0}  # pyright: ignore[reportPrivateUsage]
+    spec = runner.run_spec(run, None)
+    # No environment carries them: not the container's, so not root's in it.
+    command = " ".join(DockerBackend().run_command(spec))
+    assert "LIMITED_" not in command
+    assert spec.agent_settings == {"LIMITED_MAX_CALLS": "100", "LIMITED_MAX_COST_USD": "1.0"}
+    assert runner._run_config().agent_settings == {"LIMITED_MAX_CALLS": 100, "LIMITED_MAX_COST_USD": 1.0}  # pyright: ignore[reportPrivateUsage]
+
+    # The entrypoint reads them from the run directory, where only the owner can read the file.
+    write_agent_settings(spec, run)
+    written = run / AGENT_SETTINGS_FILE
+    assert json.loads(written.read_text()) == {"LIMITED_MAX_CALLS": "100", "LIMITED_MAX_COST_USD": "1.0"}
+    assert stat.S_IMODE(written.stat().st_mode) == 0o600
 
 
 @pytest.mark.parametrize(
@@ -265,15 +267,16 @@ def test_agent_settings_reach_only_the_settings_variable_and_the_summary(
     [
         (("OPENROUTER_API_KEY", "sk-x"), "has no setting"),
         (("SSE_API_KEY", "sk-x"), "has no setting"),
+        (("LD_PRELOAD", "1"), "has no setting"),
         (("PYTHONPATH", "/tmp"), "has no setting"),
-        (("MAX_CALLS", "0"), "at least 1"),
-        (("MAX_CALLS", "1_000"), "whole number"),
-        (("MAX_CALLS", "-1"), "whole number"),
-        (("MAX_CALLS", "9007199254740992"), "whole number"),
-        (("MAX_COST_USD", "1e999"), "finite"),
-        (("MAX_COST_USD", "nan"), "finite"),
-        (("MAX_COST_USD", "1_0"), "finite"),
-        (("MAX_COST_USD", "0"), "greater than 0"),
+        (("LIMITED_MAX_CALLS", "0"), "at least 1"),
+        (("LIMITED_MAX_CALLS", "1_000"), "whole number"),
+        (("LIMITED_MAX_CALLS", "-1"), "whole number"),
+        (("LIMITED_MAX_CALLS", "9007199254740992"), "whole number"),
+        (("LIMITED_MAX_COST_USD", "1e999"), "finite"),
+        (("LIMITED_MAX_COST_USD", "nan"), "finite"),
+        (("LIMITED_MAX_COST_USD", "1_0"), "finite"),
+        (("LIMITED_MAX_COST_USD", "0"), "greater than 0"),
     ],
 )
 def test_an_undeclared_or_invalid_setting_is_refused(
@@ -285,8 +288,24 @@ def test_an_undeclared_or_invalid_setting_is_refused(
         _ = Agent("limited", settings=dict([setting]))
 
 
-def test_an_agent_cannot_declare_a_setting_the_run_owns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    write_agent(tmp_path / "agents", "settings:\n  - {name: SSE_API_KEY, type: integer}\n")
+@pytest.mark.parametrize(
+    ("agent", "name", "problem"),
+    [
+        # Even an agent whose prefix they would carry cannot declare loader, shell or SSEBench variables.
+        ("ld", "LD_PRELOAD", "not a name a setting can have"),
+        ("ld", "LD_LIBRARY_PATH", "not a name a setting can have"),
+        ("bash", "BASH_ENV", "not a name a setting can have"),
+        ("sse", "SSE_API_KEY", "not a name a setting can have"),
+        ("limited", "PATH", "not a name a setting can have"),
+        ("limited", "limited_max", "not a name a setting can have"),
+        # A setting carries its agent's name.
+        ("limited", "OTHER_MAX_CALLS", "must start with the agent's prefix 'LIMITED_'"),
+    ],
+)
+def test_an_agent_can_declare_only_settings_of_its_own(
+    agent: str, name: str, problem: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_agent(tmp_path / "agents", f"settings:\n  - {{name: {name}, type: integer}}\n", name=agent)
     monkeypatch.setattr(paths, "agents_dir", lambda: tmp_path / "agents")
-    with pytest.raises(AgentError, match="not a name a setting can have"):
-        _ = Agent("limited")
+    with pytest.raises(AgentError, match=problem):
+        _ = Agent(agent)

@@ -2,13 +2,17 @@ package entrypoint
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -66,8 +70,8 @@ type Config struct {
 	// without plugins.yaml simply has no plugins.
 	PluginsDir string
 
-	// AgentSettings are the agent's settings ("NAME=VALUE"), from
-	// SSE_AGENT_SETTINGS. Only the agent's command gets them; see
+	// AgentSettings are the agent's settings ("NAME=VALUE"), from the
+	// results directory. Only the agent's command gets them; see
 	// [takeAgentSettings].
 	AgentSettings []string
 
@@ -168,35 +172,67 @@ func (c *Config) applyEnvOverrides() {
 	}
 }
 
-// agentSettingsEnv carries the agent's settings, as a JSON object of names
-// and values, from `ssebench run --agent-setting`.
-const agentSettingsEnv = "SSE_AGENT_SETTINGS"
+// agentSettingsFile holds the agent's settings, a JSON object of names and
+// values from `ssebench run --agent-setting`, in the results directory.
+const agentSettingsFile = "agent-settings.json"
 
-var settingName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+// A setting's name and value, as the CLI checks them: the entrypoint puts them
+// in the agent's command line, so it checks them again.
+var (
+	settingName  = regexp.MustCompile(`^[A-Z][A-Z0-9]*_[A-Z0-9_]+$`)
+	settingValue = regexp.MustCompile(`^[0-9][0-9.eE+-]*$`)
+	// Variables of loaders, language runtimes, git, the shell and SSEBench.
+	deniedSettingPrefixes = []string{
+		"LD_", "DYLD_", "SSE_", "GIT_", "BASH", "NODE_", "NPM_", "PYTHON", "PERL",
+		"RUBY", "JAVA_", "CARGO_", "RUST", "LC_", "XDG_",
+	}
+)
 
-// takeAgentSettings reads the agent's settings from SSE_AGENT_SETTINGS and
-// removes the variable from the entrypoint's environment, so that no process
-// it starts inherits it: the settings reach the agent's command alone, never
-// the daemon, the MCP server, the plugins or the evaluator. It must run before
-// the entrypoint starts any process.
-func takeAgentSettings() ([]string, error) {
-	text, ok := os.LookupEnv(agentSettingsEnv)
-	if !ok {
+// takeAgentSettings reads the agent's settings from the results directory
+// and deletes the file. It runs before the entrypoint starts anything, and the
+// settings never enter an environment: [Runtime.RunAgent] sets them inside the
+// agent's command line, which the shell runs once su has dropped to the
+// agent's user, so neither su nor any root process has them.
+func takeAgentSettings(resultsPath string) ([]string, error) {
+	path := filepath.Join(resultsPath, agentSettingsFile)
+	data, err := os.ReadFile(path)
+	// No results directory, say, has no settings; the setup reports it later.
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return nil, nil
 	}
-	if err := os.Unsetenv(agentSettingsEnv); err != nil {
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Remove(path); err != nil {
 		return nil, err
 	}
 	var values map[string]string
-	if err := json.Unmarshal([]byte(text), &values); err != nil {
-		return nil, fmt.Errorf("%s is not a JSON object of strings: %w", agentSettingsEnv, err)
+	if err := json.Unmarshal(data, &values); err != nil {
+		return nil, fmt.Errorf("%s is not a JSON object of strings: %w", agentSettingsFile, err)
 	}
 	settings := make([]string, 0, len(values))
 	for _, name := range slices.Sorted(maps.Keys(values)) {
-		if !settingName.MatchString(name) || strings.HasPrefix(name, "SSE_") {
-			return nil, fmt.Errorf("%s names %q, which is not a setting", agentSettingsEnv, name)
+		value := values[name]
+		if !settingName.MatchString(name) || slices.ContainsFunc(deniedSettingPrefixes, func(p string) bool {
+			return strings.HasPrefix(name, p)
+		}) {
+			return nil, fmt.Errorf("%s names %q, which is not a setting", agentSettingsFile, name)
 		}
-		settings = append(settings, name+"="+values[name])
+		if !settingValue.MatchString(value) {
+			return nil, fmt.Errorf("%s gives %s the value %q, which is not a number", agentSettingsFile, name, value)
+		}
+		settings = append(settings, name+"="+value)
 	}
 	return settings, nil
+}
+
+// settingsPrefix is the start of the agent's command line that exports its
+// settings.
+func settingsPrefix(settings []string) string {
+	var b strings.Builder
+	for _, setting := range settings {
+		name, value, _ := strings.Cut(setting, "=")
+		fmt.Fprintf(&b, "export %s='%s'; ", name, value)
+	}
+	return b.String()
 }

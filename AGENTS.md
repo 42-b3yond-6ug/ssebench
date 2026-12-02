@@ -282,7 +282,7 @@ and report unrelated problems you find instead of fixing them in passing.
   | `SSE_DAEMON_SOCKET` | agent-facing daemon Unix socket, 0666 (default `/tmp/sse.sock`) |
   | `SSE_ADMIN_SOCKET` | privileged daemon Unix socket, 0600 root-only (default `/run/ssebench/admin.sock`); the only listener that serves `GET /reference/patch` |
   | `SSE_KEEP_ALIVE`, `SSE_DEBUG` | keep the container after the run; verbose entrypoint logs |
-  | `SSE_AGENT_SETTINGS` | the settings that `agent.yaml` declares, from `--agent-setting`, as JSON; the entrypoint gives each to the agent's process only, as a variable of that name |
+  | agent settings | the settings that `agent.yaml` declares, from `--agent-setting`: `agent-settings.json` in the results directory, which the entrypoint deletes before anything starts; the agent's process alone gets each as a variable of that name |
   | daemon HTTP port | 4263 (agent-facing) |
   | MCP server | port 3000, path `/mcp` |
   | OpenCode server | port 4096, when the agent image includes OpenCode |

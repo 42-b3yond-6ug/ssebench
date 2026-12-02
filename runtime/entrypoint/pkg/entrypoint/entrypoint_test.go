@@ -2,6 +2,7 @@ package entrypoint
 
 import (
 	"errors"
+	"io/fs"
 	"maps"
 	"net"
 	"net/http"
@@ -385,24 +386,35 @@ func TestRunAgentEndsTheAgentPhaseAfterTheAgentExits(t *testing.T) {
 }
 
 func TestOnlyTheAgentGetsItsSettings(t *testing.T) {
-	t.Setenv(agentSettingsEnv, `{"PI_MAX_CALLS": "3", "PI_MAX_COST_USD": "0.5"}`)
-	settings, err := takeAgentSettings()
+	dir := t.TempDir()
+	file := filepath.Join(dir, agentSettingsFile)
+	if err := os.WriteFile(file, []byte(`{"PI_MAX_CALLS": "3", "PI_MAX_COST_USD": "0.5"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := takeAgentSettings(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"PI_MAX_CALLS=3", "PI_MAX_COST_USD=0.5"}; !slices.Equal(settings, want) {
 		t.Errorf("settings = %q, want %q", settings, want)
 	}
-	if _, ok := os.LookupEnv(agentSettingsEnv); ok {
-		t.Errorf("%s is still in the entrypoint's environment", agentSettingsEnv)
+	if _, err := os.Stat(file); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("%s is still there: %v", agentSettingsFile, err)
 	}
 
-	dir := t.TempDir()
 	seen, graded := filepath.Join(dir, "agent-env"), filepath.Join(dir, "graded")
 	admin := newAdminServer(t)
 	rt, _ := testRuntime(t, admin, time.Minute, "env > "+seen)
 	rt.cfg.AgentSettings = settings
 	useEvaluator(t, "env > "+graded)
+	// The command that stands for su, which runs as root: its environment must not hold the settings.
+	var started *exec.Cmd
+	saved := agentCommand
+	agentCommand = func(cmdline string) *exec.Cmd {
+		started = saved(cmdline)
+		return started
+	}
+	t.Cleanup(func() { agentCommand = saved })
 
 	result, err := rt.RunAgent()
 	if err != nil {
@@ -415,19 +427,42 @@ func TestOnlyTheAgentGetsItsSettings(t *testing.T) {
 		t.Errorf("the agent got PI_MAX_CALLS=%q PI_MAX_COST_USD=%q", agent["PI_MAX_CALLS"], agent["PI_MAX_COST_USD"])
 	}
 	evaluator := readEnv(t, graded)
-	for _, name := range []string{"PI_MAX_CALLS", "PI_MAX_COST_USD", agentSettingsEnv} {
+	for _, name := range []string{"PI_MAX_CALLS", "PI_MAX_COST_USD"} {
 		if value, ok := evaluator[name]; ok {
 			t.Errorf("the evaluator got %s=%q", name, value)
+		}
+		if value, ok := os.LookupEnv(name); ok {
+			t.Errorf("the entrypoint has %s=%q", name, value)
+		}
+		for _, entry := range started.Env {
+			if strings.HasPrefix(entry, name+"=") {
+				t.Errorf("su's environment holds %s", entry)
+			}
 		}
 	}
 }
 
 func TestInvalidAgentSettingsAreRefused(t *testing.T) {
-	for _, text := range []string{`not json`, `{"SSE_API_KEY": "x"}`, `{"A B": "x"}`, `{"N": 1}`} {
-		t.Setenv(agentSettingsEnv, text)
-		if _, err := takeAgentSettings(); err == nil {
-			t.Errorf("%s=%s was accepted", agentSettingsEnv, text)
+	for _, text := range []string{
+		`not json`,
+		`{"SSE_API_KEY": "x"}`,
+		`{"LD_PRELOAD": "1"}`,
+		`{"LD_LIBRARY_PATH": "1"}`,
+		`{"BASH_ENV": "1"}`,
+		`{"PATH": "1"}`,
+		`{"PI_MAX_CALLS": "1; id"}`,
+		`{"PI_MAX_CALLS": 1}`,
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, agentSettingsFile), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
 		}
+		if _, err := takeAgentSettings(dir); err == nil {
+			t.Errorf("%s was accepted", text)
+		}
+	}
+	if settings, err := takeAgentSettings(t.TempDir()); err != nil || settings != nil {
+		t.Errorf("no file gave %q, %v", settings, err)
 	}
 }
 
