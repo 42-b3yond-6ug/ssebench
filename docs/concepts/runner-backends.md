@@ -45,7 +45,7 @@ needs.
 | `run_id`, `task_name`, `mode` | The run's ID (`--run-id`), the task, and `sandbox` or `sidecar`. |
 | `image` | The image of the container the run waits for: the whole run in sandbox mode, the agent runtime in sidecar mode. |
 | `env` | The environment of that container: the run's model key and proxy URL, the difficulty, the timeout and the paths of the [container contract](/guides/extension-points#environment-variables). It holds a secret, so it is left out of the dataclass's `repr`; never log it. |
-| `results` | The run directory, mounted at `/var/lib/ssebench/results`. Root-only in the container: it holds the grade. |
+| `results` | The run's staging directory, `results/.staging/<random hex>`, which takes the run directory's place when the run ends; mounted at `/var/lib/ssebench/results`. Root-only in the container: it holds the grade. Its path names no task, since the container can read the host path of a mount. |
 | `archive` | The run directory's `archive/`, mounted at `/tmp/sse-archive`. It belongs to the agent's user. |
 | `artifacts` | Read-only files for the container. For the `reference` agent this is the reference patch, at `/reference/patch.diff`; for every other agent it is empty. |
 | `network` | A `NetworkPolicy`: `restricted` reaches the LiteLLM proxy and nothing else, and `open` also has internet access (`--egress`). |
@@ -176,11 +176,14 @@ For one run, the runner:
 
 1. calls `prepare_images` once (`ssebench run` does this before it starts the
    run);
-2. creates the run directory and its `archive/`, and for the `reference` agent
-   asks the backend to copy the patch out of an image;
+2. creates the run directory and its `archive/` in a staging directory named by
+   random hex digits, and the run directory as a link to it, and for the
+   `reference` agent asks the backend to copy the patch out of an image;
 3. calls `start`, `wait`, `collect_results` and `cleanup`, in this order, and
    calls `cleanup` also when `wait` is interrupted;
-4. records the run: `result.json` gets the run's settings, and `summary.json`
+4. moves the staging directory to the run directory's place, replacing the
+   link;
+5. records the run: `result.json` gets the run's settings, and `summary.json`
    is written beside it. It does this also when the container failed, was
    stopped, or produced no grade.
 
@@ -198,7 +201,8 @@ format](/concepts/results).
 The runner does not assume where those directories live. A backend either:
 
 - shares the storage with the runner, as the Docker backend does by
-  bind-mounting the run directory; `collect_results` then has nothing to do; or
+  bind-mounting the paths in the spec; `collect_results` then has nothing to
+  do; or
 - keeps the results in its own storage, such as a volume or an object store, and
   copies them into `dest` in `collect_results`. `dest` already holds the
   skeleton the runner made (`archive/` and an empty `result.json`), and the files

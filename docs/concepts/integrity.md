@@ -389,10 +389,13 @@ modes:
   higher level's text, the report or the ID, and the `bash` tool cannot read
   `/ssebench/hints.yaml`, the reports or the config, nor can the agent itself;
   `test_patch` still builds and runs the PoCs, by index, at difficulty 1;
-- at level 0 the real task ID is not in the agent's environment, its hostname,
-  `/etc/hosts`, the command lines of the processes it can list, any file it can
-  read, the `bash` tool's environment, or, in sidecar mode, the names it can
-  resolve for the task container's address and its own;
+- at level 0, with a run directory named after the task and mounted as
+  `ssebench run` mounts it, the real task ID is not in the agent's environment,
+  its hostname, `/etc/hosts`, `/proc/self/mountinfo`, `/proc/1/mountinfo`,
+  `findmnt`, its cgroup, the command lines of the processes it can list, any
+  file it can read, the same seen through the `bash` tool, or, in sidecar
+  mode, the names it can resolve for the task container's address and its
+  own;
 - a test the agent commits, which `test_patch` and grading run as
   `sse-runner`, cannot read the hints file or the reports;
 - a task without a hints file at level 3: the daemon does not start.

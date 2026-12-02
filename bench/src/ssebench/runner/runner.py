@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import shutil
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -37,7 +38,7 @@ from ssebench.errors import UserError
 from ssebench.extensions import DEFAULT_BACKEND, DEFAULT_TOOL_LAYER, get_backend, get_tool_layer
 from ssebench.models import Model, NoModel
 from ssebench.runner.judge import Judge
-from ssebench.runner.layout import SUMMARY_FILE, mark_latest, new_run_id, run_dir
+from ssebench.runner.layout import RESULTS_DIR, SUMMARY_FILE, mark_latest, new_run_id, run_dir, staging_dir
 from ssebench.runner.lifecycle import execute
 from ssebench.runner.plugin_report import read_plugin_report
 from ssebench.runner.reference import (
@@ -69,21 +70,52 @@ REFERENCE_PATCH_FILE = "reference.patch"
 STOP_STATUSES = (143, 137)
 
 
-def prepare_run_directory(results_path: Path) -> Path:
+def prepare_run_directory(results_path: Path, staging: Path | None = None) -> Path:
     """Create the run directory with its agent archive, and return the path of its `result.json`.
+
+    With `staging`, the directory is created there and `results_path` is a link to it until
+    `settle_run_directory`, so the container's mounts name no task; see `layout.staging_dir`.
 
     Raises:
         UserError: If the directory exists, since a run never adds to another run's results.
     """
     results_path.parent.mkdir(parents=True, exist_ok=True)
+    if staging is not None and (results_path.exists() or results_path.is_symlink()):
+        raise UserError(f"{results_path} already has results; give the run another --run-id")
+    directory = staging or results_path
+    directory.parent.mkdir(parents=True, exist_ok=True)
     try:
-        results_path.mkdir()
+        directory.mkdir()
     except FileExistsError:
         raise UserError(f"{results_path} already has results; give the run another --run-id") from None
-    (results_path / ARCHIVE_DIR).mkdir()
-    evaluator_file = results_path / "result.json"
-    evaluator_file.touch()
-    return evaluator_file
+    (directory / ARCHIVE_DIR).mkdir()
+    (directory / "result.json").touch()
+    if staging is not None:
+        results_path.symlink_to(os.path.relpath(staging, results_path.parent), target_is_directory=True)
+    return results_path / "result.json"
+
+
+def settle_run_directory(results_path: Path) -> None:
+    """Move a staged run directory to its place, replacing the link to it; nothing for a plain directory."""
+    if not results_path.is_symlink():
+        return
+    staging = results_path.resolve()
+    results_path.unlink()
+    try:
+        _ = staging.rename(results_path)
+    except OSError as e:
+        logger.error(f"Could not move {staging} to {results_path}: {e}; the run's files stay in {staging}")
+        results_path.symlink_to(os.path.relpath(staging, results_path.parent), target_is_directory=True)
+
+
+def run_mounts(results_path: Path) -> tuple[Mount, Mount]:
+    """The results and archive mounts of a run directory; a staged one by its staging path, which names no task."""
+    if results_path.is_symlink():
+        results_path = results_path.resolve()
+    return (
+        Mount(source=str(results_path), target=RESULTS_PATH),
+        Mount(source=str(results_path / ARCHIVE_DIR), target=ARCHIVE_PATH),
+    )
 
 
 def save_reference_patch(task: Task, results_path: Path) -> None:
@@ -290,38 +322,38 @@ class BenchmarkRunner(ABC):
         return self.judge.settings() if self.judge is not None else None
 
     def _mounts(self, results_path: Path) -> tuple[Mount, Mount]:
-        return (
-            Mount(source=str(results_path), target=RESULTS_PATH),
-            Mount(source=str(results_path / ARCHIVE_DIR), target=ARCHIVE_PATH),
-        )
+        return run_mounts(results_path)
 
     def run(self) -> RunOutcome:
         assert self.images is not None
 
         started_at = datetime.now(UTC)
         results_path = run_dir(self.task.name, self.agent.agent_name, self.model.model_name, self.run_id).absolute()
-        evaluator_file = prepare_run_directory(results_path)
+        evaluator_file = prepare_run_directory(results_path, staging_dir(Path(RESULTS_DIR).absolute()))
         mark_latest(results_path)
 
         # A prebuilt run has no case image; the image it runs holds the same task files.
         source_image = self.images.task_image() if self.prebuilt else None
-        agent_name, kind = self.agent.agent_name, self.task_kind
-        with (
-            reference_patch(self.backend, agent_name, self.task, source_image, kind) as patch,
-            reference_finding(self.backend, agent_name, self.task, source_image, kind) as finding,
-        ):
-            self.reference_finding_file = finding
-            spec = self.run_spec(results_path, patch)
-            logger.info(f"{self.running_message}: {self.task.name}")
-            try:
-                status = execute(self.backend, spec, results_path)
-            except BackendError as e:
-                logger.error(f"{self.mode.capitalize()} run failed: {e}")
-            else:
-                self._report_exit(status, evaluator_file)
-            finally:
-                # The entrypoint deletes it when it starts; a run that failed before then leaves the judge's key.
-                (results_path / JUDGE_SETTINGS_FILE).unlink(missing_ok=True)
+        try:
+            agent_name, kind = self.agent.agent_name, self.task_kind
+            with (
+                reference_patch(self.backend, agent_name, self.task, source_image, kind) as patch,
+                reference_finding(self.backend, agent_name, self.task, source_image, kind) as finding,
+            ):
+                self.reference_finding_file = finding
+                spec = self.run_spec(results_path, patch)
+                logger.info(f"{self.running_message}: {self.task.name}")
+                try:
+                    status = execute(self.backend, spec, results_path)
+                except BackendError as e:
+                    logger.error(f"{self.mode.capitalize()} run failed: {e}")
+                else:
+                    self._report_exit(status, evaluator_file)
+                finally:
+                    # The entrypoint deletes it when it starts; a run that failed before then leaves the judge's key.
+                    (results_path / JUDGE_SETTINGS_FILE).unlink(missing_ok=True)
+        finally:
+            settle_run_directory(results_path)
         save_reference_patch(self.task, results_path)
 
         summary = record_results(
