@@ -185,13 +185,13 @@ async def main() -> int:
 
     # pi's default configuration directory.
     agent_dir = Path.home() / ".pi" / "agent"
-    provider, priced = write_config(
+    provider, uncounted = write_config(
         agent_dir, model, base_url, api_key, MCP_URL, timeout, bool(run_limits)
     )
-    if "PI_MAX_COST_USD" in run_limits and not priced:
+    if "PI_MAX_COST_USD" in run_limits and uncounted:
         log(
-            f"PI_MAX_COST_USD is set, but the proxy has no prices for {model}, "
-            "so pi cannot count the cost; give the model prices in models/"
+            f"PI_MAX_COST_USD is set, but pi cannot count the cost of {model}: "
+            f"{uncounted}. Run it without a cost limit; the proxy's budget still applies"
         )
         return 1
     if run_limits:

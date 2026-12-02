@@ -54,7 +54,9 @@ prices for the model; the wrapper refuses to start without them, and counts a
 cache rate the proxy lacks at the input rate, as the proxy does. The cost limit
 is approximate: pi can count less than the proxy books, about 20% less in a GLM
 5.3 Flash run (likely cached tokens), so the proxy's budget for the run stays the
-hard limit.
+hard limit. A model whose proxy prices change with the request, such as
+Gemini 3.1 Pro above 200k input tokens, cannot have a cost limit either: pi
+counts flat rates, so the wrapper refuses it.
 
 govuln-gym ran pi with 100 calls, 1 USD and 1800 seconds:
 
