@@ -41,7 +41,7 @@ Two more limits are off unless the run sets them with `--agent-setting`; `agent.
 | Setting | Limit | Exit status |
 |---|---|---|
 | `PI_MAX_CALLS` | Model calls; the call past the limit is never sent | 3 |
-| `PI_MAX_COST_USD` | The cost of the calls at the proxy's prices; the response that reaches it runs none of its tool calls | 3 |
+| `PI_MAX_COST_USD` | The cost of the calls, from pi's token counts at the proxy's prices; the response that reaches it runs none of its tool calls | 3 |
 
 `limits.ts`, a pi extension, enforces them inside pi, before each model request
 of the agent loop. Two things call the model outside that loop, so with either
@@ -51,7 +51,10 @@ retries stay off as well). A run that would have compacted then ends with the
 provider's context-overflow error instead. Of govuln-gym's 849 pi runs, 2
 compacted, both on n8n; none warmed the cache. A cost limit needs the proxy's
 prices for the model; the wrapper refuses to start without them, and counts a
-cache rate the proxy lacks at the input rate, as the proxy does.
+cache rate the proxy lacks at the input rate, as the proxy does. The cost limit
+is approximate: pi can count less than the proxy books, about 20% less in a GLM
+5.3 Flash run (likely cached tokens), so the proxy's budget for the run stays the
+hard limit.
 
 govuln-gym ran pi with 100 calls, 1 USD and 1800 seconds:
 
