@@ -128,4 +128,7 @@ COPY --from=python-builder /plugins /plugins
 COPY --from=runtime /ssebench/ssebench-daemon /ssebench/ssebench-daemon
 
 COPY --from=runtime /usr/local/bin/entrypoint /usr/local/bin/entrypoint
+# This entrypoint gives the agent its settings (--agent-setting); the CLI refuses
+# settings for an image without the label, whose entrypoint would ignore them.
+LABEL ssebench.agent-settings="1"
 ENTRYPOINT [ "/usr/local/bin/entrypoint" ]

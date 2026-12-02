@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import ClassVar, Literal, final, override
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from ssebench import paths
 from ssebench.arch import platform_args
@@ -19,28 +19,8 @@ class AgentError(UserError):
     """The agent is unknown, or its `agent.yaml` is missing or invalid."""
 
 
-# Settings become environment variables of the agent's process, so they live in a namespace of their own:
-# capitals, digits and underscores with at least one underscore, starting with the agent's name (PI_ for pi),
-# and never a variable that a loader, a language runtime, git, the shell or SSEBench reads. The entrypoint
-# checks the pattern and the prefixes again.
-SETTING_NAME = re.compile(r"[A-Z][A-Z0-9]*_[A-Z0-9_]+")
-DENIED_PREFIXES = (
-    "LD_",
-    "DYLD_",
-    "SSE_",
-    "GIT_",
-    "BASH",
-    "NODE_",
-    "NPM_",
-    "PYTHON",
-    "PERL",
-    "RUBY",
-    "JAVA_",
-    "CARGO_",
-    "RUST",
-    "LC_",
-    "XDG_",
-)
+# Settings reach the agent as keys of a JSON file in its home, never as environment variables or arguments.
+SETTING_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
 INTEGER = re.compile(r"[0-9]+")
 NUMBER = re.compile(r"([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?")
 # JavaScript's Number.MAX_SAFE_INTEGER: agents written in JavaScript read integers as doubles.
@@ -64,10 +44,9 @@ class AgentSetting(BaseModel):
     @field_validator("name")
     @classmethod
     def name_is_a_setting(cls, v: str) -> str:
-        if not SETTING_NAME.fullmatch(v) or v.startswith(DENIED_PREFIXES):
+        if not SETTING_NAME.fullmatch(v):
             raise ValueError(
-                f"{v!r} is not a name a setting can have: capitals, digits and underscores, such as PI_MAX_CALLS, "
-                f"and no name that starts with {', '.join(DENIED_PREFIXES)}"
+                f"{v!r} is not a name a setting can have: capitals, digits and underscores, such as PI_MAX_CALLS"
             )
         return v
 
@@ -120,19 +99,6 @@ class AgentConfig(BaseModel):
         if not v or not v.strip():
             raise ValueError("Name must be a non-empty string.")
         return v.strip()
-
-    @model_validator(mode="after")
-    def settings_carry_the_agent_name(self) -> "AgentConfig":
-        prefix = setting_prefix(self.name)
-        for setting in self.settings:
-            if not setting.name.startswith(prefix):
-                raise ValueError(f"setting {setting.name!r} must start with the agent's prefix {prefix!r}")
-        return self
-
-
-def setting_prefix(agent: str) -> str:
-    """The prefix of an agent's settings: its name in capitals, other characters as `_`, then `_`."""
-    return re.sub(r"[^A-Z0-9]", "_", agent.upper()) + "_"
 
 
 def available_agents() -> list[str]:
@@ -236,7 +202,7 @@ class Agent(DockerLayerMixin):
         return values
 
     def settings_text(self) -> dict[str, str]:
-        """The settings as the agent's process gets them: canonical decimal text."""
+        """The settings as the agent reads them: canonical decimal text."""
         return {name: str(value) for name, value in self.settings.items()}
 
     @override

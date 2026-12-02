@@ -35,7 +35,7 @@ convention of the bundled agents:
 |---|---|---|
 | `claude-code` | Claude Code, pointed at the LiteLLM proxy | `claude-code-sse`: starts it and converts its output to `dialog.jsonl` |
 | `codex` | OpenAI Codex CLI | `codex-sse` |
-| `pi` | The pi coding agent, on a Node.js of its own | `pi-sse`: starts it and converts its JSON events; its extension `limits.ts` applies the optional call and cost limits |
+| `pi` | The pi coding agent, on a Node.js of its own | `pi-sse`: starts it and converts its JSON events; its extension `limits.ts` applies the optional call limit |
 | `opencode` | The OpenCode server that the entrypoint starts | `opencode-sse`: an HTTP client of that server |
 | `dummy` | `echo`; it changes nothing | none |
 | `reference` | Applies the task's known fix | `reference-sse`, the smallest wrapper that uses the SDK |
@@ -346,22 +346,23 @@ a provider key say, can reach the agent this way. Integers stop at 2^53 - 1, the
 largest JavaScript reads exactly. The run's summary records the values as
 `config.agent_settings`.
 
-A name is capitals, digits and underscores, starts with the agent's name in
-capitals and an underscore (`PI_` for `pi`, `CLAUDE_CODE_` for `claude-code`),
-and never starts with `LD_`, `DYLD_`, `SSE_`, `GIT_`, `BASH`, `NODE_`, `NPM_`,
-`PYTHON`, `PERL`, `RUBY`, `JAVA_`, `CARGO_`, `RUST`, `LC_` or `XDG_`: a setting
-cannot steer a loader, a language runtime, git or the shell.
+A name is capitals, digits and underscores, such as `PI_MAX_CALLS`.
 
-The agent's process gets each value as an environment variable named after the
-setting, and no other process does. The CLI writes them to
-`agent-settings.json` in the root-only results directory; the entrypoint reads
-and deletes it before it starts anything, and sets the variables inside the
-agent's command line, which the shell runs once `su` has dropped to `model`. So
-neither `su` nor any root process, the evaluator included, has them in its
-environment. Processes of the same user can read them, as they can read
-anything of the agent's: the [plugins](/concepts/plugins-and-hooks) that run as
-`model` during the agent phase, say. A setting is a bounded number, never a
-secret. The Kubernetes backend does not take settings yet.
+The agent reads its settings from `~/.ssebench/agent-settings.json`, a JSON
+object of names and values (decimal text, such as `{"PI_MAX_CALLS": "100"}`);
+without settings there is no file. No environment variable and no command line
+carries them. The CLI writes them to `agent-settings.json` in the root-only
+results directory; the entrypoint reads and deletes it before it starts
+anything, and writes the agent's file, owned by `model` and readable by it
+alone, before it starts the agent. Processes of the same user can read it, as
+they can read anything of the agent's: the
+[plugins](/concepts/plugins-and-hooks) that run as `model` during the agent
+phase, say. A setting is a bounded number, never a secret.
+
+The tool layer's entrypoint must know about settings: the bundled tool layers
+carry the label `ssebench.agent-settings=1`, and the CLI refuses settings for a
+run whose image lacks it, such as a prebuilt image from before settings. The
+Kubernetes backend does not take settings yet, and the CLI refuses them there.
 
 ## The Dockerfile contract
 

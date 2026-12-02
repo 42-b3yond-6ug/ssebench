@@ -46,12 +46,16 @@ func lookupAccount(name string) (account, error) {
 // environment, whose HOME is root's /root, a directory the agent cannot read, so git, uv and the
 // agents' own tools would fail on it. The home holds the git identity.
 func agentEnvironment(env []string) []string {
-	home := agentHome
-	if a, err := lookupAccount(agentUser); err == nil && a.home != "" {
-		home = a.home
-	}
 	// The last value of a repeated key is the one a child gets.
-	return append(slices.Clone(env), "HOME="+home, "USER="+agentUser, "LOGNAME="+agentUser)
+	return append(slices.Clone(env), "HOME="+agentHomeDir(), "USER="+agentUser, "LOGNAME="+agentUser)
+}
+
+// agentHomeDir returns the home of [agentUser]. Tests replace it.
+var agentHomeDir = func() string {
+	if a, err := lookupAccount(agentUser); err == nil && a.home != "" {
+		return a.home
+	}
+	return agentHome
 }
 
 // credential runs a process as the account, without the supplementary groups

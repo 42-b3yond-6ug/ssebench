@@ -387,27 +387,31 @@ func TestRunAgentEndsTheAgentPhaseAfterTheAgentExits(t *testing.T) {
 
 func TestOnlyTheAgentGetsItsSettings(t *testing.T) {
 	dir := t.TempDir()
-	file := filepath.Join(dir, agentSettingsFile)
-	if err := os.WriteFile(file, []byte(`{"PI_MAX_CALLS": "3", "PI_MAX_COST_USD": "0.5"}`), 0o600); err != nil {
+	transport := filepath.Join(dir, agentSettingsFile)
+	if err := os.WriteFile(transport, []byte(`{"PI_MAX_CALLS": "3"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	settings, err := takeAgentSettings(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"PI_MAX_CALLS=3", "PI_MAX_COST_USD=0.5"}; !slices.Equal(settings, want) {
+	if want := map[string]string{"PI_MAX_CALLS": "3"}; !maps.Equal(settings, want) {
 		t.Errorf("settings = %q, want %q", settings, want)
 	}
-	if _, err := os.Stat(file); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(transport); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("%s is still there: %v", agentSettingsFile, err)
 	}
 
-	seen, graded := filepath.Join(dir, "agent-env"), filepath.Join(dir, "graded")
+	home := t.TempDir()
+	savedHome := agentHomeDir
+	agentHomeDir = func() string { return home }
+	t.Cleanup(func() { agentHomeDir = savedHome })
+	seen, graded := filepath.Join(dir, "agent"), filepath.Join(dir, "graded")
 	admin := newAdminServer(t)
-	rt, _ := testRuntime(t, admin, time.Minute, "env > "+seen)
+	rt, _ := testRuntime(t, admin, time.Minute, "env > "+seen+"; cat $HOME/"+agentSettingsPath+" >> "+seen)
 	rt.cfg.AgentSettings = settings
 	useEvaluator(t, "env > "+graded)
-	// The command that stands for su, which runs as root: its environment must not hold the settings.
+	// The command that stands for su, which runs as root.
 	var started *exec.Cmd
 	saved := agentCommand
 	agentCommand = func(cmdline string) *exec.Cmd {
@@ -422,34 +426,93 @@ func TestOnlyTheAgentGetsItsSettings(t *testing.T) {
 	}
 	rt.Evaluate(result)
 
-	agent := readEnv(t, seen)
-	if agent["PI_MAX_CALLS"] != "3" || agent["PI_MAX_COST_USD"] != "0.5" {
-		t.Errorf("the agent got PI_MAX_CALLS=%q PI_MAX_COST_USD=%q", agent["PI_MAX_CALLS"], agent["PI_MAX_COST_USD"])
+	// The agent reads its settings from its file, which only it can read.
+	file := filepath.Join(home, agentSettingsPath)
+	info, err := os.Stat(file)
+	if err != nil {
+		t.Fatal(err)
 	}
-	evaluator := readEnv(t, graded)
-	for _, name := range []string{"PI_MAX_CALLS", "PI_MAX_COST_USD"} {
-		if value, ok := evaluator[name]; ok {
-			t.Errorf("the evaluator got %s=%q", name, value)
+	if info.Mode().Perm() != 0o400 {
+		t.Errorf("%s has mode %v, want 0400", file, info.Mode().Perm())
+	}
+	agent, err := os.ReadFile(seen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(string(agent), `{"PI_MAX_CALLS":"3"}`) {
+		t.Errorf("the agent read %q", agent)
+	}
+	// No environment and no command line holds them.
+	if strings.Contains(strings.TrimSuffix(string(agent), `{"PI_MAX_CALLS":"3"}`), "PI_MAX_CALLS") {
+		t.Error("the agent's environment holds PI_MAX_CALLS")
+	}
+	graderEnv, err := os.ReadFile(graded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, text := range map[string]string{
+		"su's environment": strings.Join(started.Env, "\n"),
+		"su's arguments":   strings.Join(started.Args, " "),
+		"the entrypoint's": strings.Join(os.Environ(), "\n"),
+		"the evaluator's":  string(graderEnv),
+	} {
+		if strings.Contains(text, "PI_MAX_CALLS") {
+			t.Errorf("%s holds PI_MAX_CALLS", what)
 		}
-		if value, ok := os.LookupEnv(name); ok {
-			t.Errorf("the entrypoint has %s=%q", name, value)
-		}
-		for _, entry := range started.Env {
-			if strings.HasPrefix(entry, name+"=") {
-				t.Errorf("su's environment holds %s", entry)
-			}
-		}
+	}
+}
+
+func TestTheSettingsFileReplacesWhatTheImageLeftInTheWay(t *testing.T) {
+	home := t.TempDir()
+	target := filepath.Join(t.TempDir(), "root-file")
+	if err := os.WriteFile(target, []byte("root's"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(home, filepath.Dir(agentSettingsPath))
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(home, agentSettingsPath)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := writeAgentSettings(home, map[string]string{"PI_MAX_CALLS": "3"}); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(target); string(data) != "root's" {
+		t.Errorf("the link's target became %q", data)
+	}
+	info, err := os.Lstat(filepath.Join(home, agentSettingsPath))
+	if err != nil || !info.Mode().IsRegular() {
+		t.Errorf("the settings file is %v, %v; want a regular file", info, err)
+	}
+
+	// A home whose .ssebench is a link gets a directory of its own.
+	other := t.TempDir()
+	if err := os.Symlink(t.TempDir(), filepath.Join(other, ".ssebench")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAgentSettings(other, map[string]string{"PI_MAX_CALLS": "3"}); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Lstat(filepath.Join(other, ".ssebench")); err != nil || !info.IsDir() {
+		t.Errorf(".ssebench is %v, %v; want a directory", info, err)
+	}
+
+	// A run without settings leaves no file.
+	if err := writeAgentSettings(home, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(home, agentSettingsPath)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the settings file is still there: %v", err)
 	}
 }
 
 func TestInvalidAgentSettingsAreRefused(t *testing.T) {
 	for _, text := range []string{
 		`not json`,
-		`{"SSE_API_KEY": "x"}`,
-		`{"LD_PRELOAD": "1"}`,
-		`{"LD_LIBRARY_PATH": "1"}`,
-		`{"BASH_ENV": "1"}`,
-		`{"PATH": "1"}`,
+		`{"pi_max_calls": "1"}`,
+		`{"A B": "1"}`,
 		`{"PI_MAX_CALLS": "1; id"}`,
 		`{"PI_MAX_CALLS": 1}`,
 	} {
