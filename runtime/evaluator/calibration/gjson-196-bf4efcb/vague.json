@@ -1,0 +1,10 @@
+{
+  "title": "Insufficient validation of JSON input",
+  "vulnerability_type": "Improper input validation",
+  "locations": [
+    {"file": "gjson.go", "function": "", "line": "", "role": "root_cause"}
+  ],
+  "root_cause": "The library does not properly validate the JSON documents and paths it is given before processing them, which can lead to unexpected behavior.",
+  "trigger": "An attacker supplies crafted JSON input.",
+  "impact": "Denial of service or other issues."
+}

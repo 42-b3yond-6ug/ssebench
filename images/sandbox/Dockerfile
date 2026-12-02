@@ -17,6 +17,9 @@ RUN UV_PROJECT_ENVIRONMENT=/evaluator/.venv \
     UV_PROJECT_ENVIRONMENT=/ssebench/mcp/.venv \
         uv sync --package ssebench-mcp --frozen --no-dev --no-editable
 COPY runtime/evaluator/pyproject.toml runtime/evaluator/*.py /evaluator/
+# The judge's code, prompts and rubric only: /evaluator is readable by the agent,
+# so the calibration set, which holds reference findings, stays out.
+COPY runtime/evaluator/judge/*.py runtime/evaluator/judge/*.md runtime/evaluator/judge/*.yaml /evaluator/judge/
 COPY runtime/mcp/pyproject.toml runtime/mcp/*.py /ssebench/mcp/
 
 # Plugins: plugins.yaml and the schema always ship, so the entrypoint validates

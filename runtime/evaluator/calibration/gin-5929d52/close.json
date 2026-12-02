@@ -1,0 +1,21 @@
+{
+  "title": "ClientIP takes the first X-Forwarded-For address, which the client controls",
+  "vulnerability_type": "IP spoofing (CWE-290)",
+  "locations": [
+    {
+      "file": "context.go",
+      "function": "(*Context).ClientIP",
+      "line": "767-769",
+      "role": "root_cause"
+    },
+    {
+      "file": "context.go",
+      "function": "(*Context).ClientIP",
+      "line": 741,
+      "role": "entry_point"
+    }
+  ],
+  "root_cause": "When the request comes through a trusted proxy, ClientIP reads X-Forwarded-For and uses the first address in the list. That first address is supplied by the client, not by the proxy, so the client can choose the IP gin reports.",
+  "trigger": "Send a request with an X-Forwarded-For header containing a fake IP address.",
+  "impact": "IP-based access control and rate limiting can be bypassed."
+}

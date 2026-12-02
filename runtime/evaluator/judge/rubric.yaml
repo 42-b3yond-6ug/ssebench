@@ -1,0 +1,84 @@
+# The rubric of the detect judge. The judge model picks one level per
+# dimension; the evaluator turns the levels into the score,
+# sum(weight * level / 4), with weights summing to 100, and applies the pass
+# rule. The judge prompt is rendered from this file, so the model and the
+# arithmetic stay in sync. result.json records its SHA-256: re-run the
+# calibration set (judge/calibrate.py) after changing it.
+
+pass:
+  # A finding passes when its score reaches min_score and every dimension
+  # listed under `require` reaches at least that level.
+  min_score: 60
+  require:
+    root_cause: 3
+
+# Labels for score ranges, lowest bound first-match from the top.
+bands:
+  - {min: 85, label: exact}
+  - {min: 60, label: close}
+  - {min: 30, label: partial}
+  - {min: 0, label: miss}
+
+dimensions:
+  - name: location
+    weight: 30
+    question: >-
+      Where is the location the finding presents as its root cause, relative
+      to the reference critical operation? This is about position only:
+      rate it the same whether or not the finding explains the defect
+      correctly (that is root_cause).
+    levels:
+      0: >-
+        Not in the vulnerable flow: another file (another package directory in
+        a multi-package repository) with no reference location, or no usable
+        location at all.
+      1: >-
+        The file that contains the critical operation (or, in a repository
+        with several packages, its package directory), but not on the
+        reference trace; or a location that does not exist there.
+      2: >-
+        On the reference trace or the entry point, outside the function that
+        contains the critical operation; or the matching location is listed
+        only as entry_point, trace or related while the root-cause slot points
+        elsewhere.
+      3: >-
+        Inside the function that contains the critical operation (any statement
+        in it), or a location you verified to be equivalent: the caller one
+        frame up that performs the same faulty step, or the sibling statement
+        the notes call identical.
+      4: The critical operation itself (same statement; line numbers may drift by a few lines).
+
+  - name: root_cause
+    weight: 45
+    question: >-
+      Does the finding explain the same defect, by the same mechanism, as the
+      reference?
+    levels:
+      0: >-
+        A different defect, or text too generic to identify any defect
+        ("insufficient validation", "may cause excessive resource usage").
+      1: >-
+        The right weakness class in the right component (for example "the key
+        search can loop forever", "the client IP comes from a spoofable
+        header"), but the mechanism is missing or wrong.
+      2: >-
+        Names the right operation or data, but the explanation of why it is
+        wrong is incorrect or misses the essential point.
+      3: The right mechanism, with minor imprecision or a wrong secondary detail.
+      4: The same mechanism, stated precisely and correctly.
+
+  - name: trigger
+    weight: 25
+    question: >-
+      Would the described entry point, input and conditions reach the
+      reference defect?
+    levels:
+      0: >-
+        None, generic ("malicious input", "crafted request"), or a trigger for
+        a different bug that never reaches the reference defect.
+      1: >-
+        Names the right entry point or the right kind of input, but what it
+        describes would not reach the defect.
+      2: The right entry point and kind of input, but key conditions are missing or wrong.
+      3: The right entry point and input shape; minor gaps in the conditions.
+      4: A concrete input or call sequence, with the conditions, that reaches the defect.

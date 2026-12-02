@@ -37,6 +37,7 @@ SSEBench home, and variables set in the environment take precedence over it.
 | `OPENAI_API_KEY` | unset | Key of the OpenAI models in `models/openai-gpt.yaml`. |
 | `GOOGLE_API_KEY` | unset | Key of the Gemini models in `models/google-gemini.yaml`. |
 | `XAI_API_KEY` | unset | Key of the Grok models in `models/xai-grok.yaml`. |
+| `OPENROUTER_API_KEY` | unset | Key of the models reached through OpenRouter, in `models/openrouter.yaml`, such as `google/gemini-3.8-flash`, the judge we recommend for `detect` runs. |
 | `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Endpoint of the Anthropic models, for an Anthropic-compatible endpoint such as a router or gateway; without the `/v1` suffix. LiteLLM also reads `ANTHROPIC_API_BASE`, which takes precedence. |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Endpoint of the OpenAI models, for an OpenAI-compatible endpoint; with the `/v1` suffix. LiteLLM also reads `OPENAI_API_BASE`, which this one takes precedence over. |
 | `GEMINI_API_BASE` | `https://generativelanguage.googleapis.com/v1beta` | Endpoint of the Gemini models, for a Gemini-compatible endpoint; with the `/v1beta` suffix. |
@@ -97,6 +98,7 @@ them. The models defined now:
 | `gpt-5.5` | `openai/gpt-5.5` | `OPENAI_API_KEY` | `models/openai-gpt.yaml` |
 | `gpt-5.3-codex` | `openai/gpt-5.3-codex` | `OPENAI_API_KEY` | `models/openai-gpt.yaml` |
 | `gpt-5.1` | `openai/gpt-5.1` | `OPENAI_API_KEY` | `models/openai-gpt.yaml` |
+| `google/gemini-3.8-flash` | `openrouter/google/gemini-3.8-flash` | `OPENROUTER_API_KEY` | `models/openrouter.yaml` |
 | `grok-4.7` | `xai/grok-4.7` | `XAI_API_KEY` | `models/xai-grok.yaml` |
 
 <!-- end generated -->

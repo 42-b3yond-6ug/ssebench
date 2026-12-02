@@ -27,6 +27,7 @@ MODULES = [
     "sse.tools.bash",
     "sse.grading",
     "sse.verdict",
+    "sse.finding",
     "sse.reference",
     "sse.helper",
     "sse.error",

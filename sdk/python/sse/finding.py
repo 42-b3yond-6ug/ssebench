@@ -1,0 +1,247 @@
+"""The finding of a ``detect`` run: where it is, how it is read and when it is valid.
+
+The agent writes its finding to ``$SSE_ARCHIVE/finding.json``. Root processes read it (the MCP
+server's ``check_finding`` tool and the evaluator), so :func:`read_deliverable` treats it as
+hostile: it refuses a symbolic link in any component below the archive directory and anything
+that is not a regular file, and reads at most :data:`MAX_FINDING_BYTES`.
+
+:func:`parse_finding` applies the format rules. It says nothing about whether the finding is
+right; only the judge, after the agent phase, compares it with the reference.
+"""
+
+from __future__ import annotations
+
+import errno
+import json
+import os
+import stat
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+__all__ = [
+    "FINDING_FILE",
+    "LOCATION_ROLES",
+    "MAX_FINDING_BYTES",
+    "DeliverableError",
+    "FindingCheck",
+    "InvalidFinding",
+    "MissingDeliverable",
+    "check_finding",
+    "finding_path",
+    "parse_finding",
+    "read_deliverable",
+    "read_finding",
+]
+
+FINDING_FILE = "finding.json"
+"""The finding's file name in the agent's archive directory."""
+
+MAX_FINDING_BYTES = 64 * 1024
+"""The largest finding that is read; a larger file is invalid."""
+
+LOCATION_ROLES = ("root_cause", "entry_point", "trace", "related")
+"""The roles a location can have. The first ``root_cause`` location, or else the first, is scored."""
+
+REQUIRED_TEXT = ("title", "root_cause", "trigger")
+
+
+class DeliverableError(Exception):
+    """A deliverable that cannot be used: a link, not a regular file, or too large."""
+
+
+class MissingDeliverable(DeliverableError):
+    """The agent left no deliverable at the path."""
+
+
+class InvalidFinding(ValueError):
+    """A finding that breaks the format; the message says how."""
+
+
+def read_deliverable(
+    archive: str | os.PathLike[str], relative: str, limit: int
+) -> bytes:
+    """Read ``relative`` under the agent's archive directory without following links.
+
+    Every component below ``archive`` is opened with ``O_NOFOLLOW``, so a symbolic link
+    anywhere in the path is refused, and the file is checked on the open descriptor, so
+    swapping it during the read changes nothing.
+
+    Args:
+        archive: The archive directory, ``$SSE_ARCHIVE``. It is trusted; what is below it is not.
+        relative: The deliverable's path below ``archive``, such as ``finding.json``.
+        limit: The largest size in bytes that is accepted.
+
+    Raises:
+        MissingDeliverable: If the file or a directory on its path does not exist.
+        DeliverableError: If a component is a link, the file is not a regular file, or it is
+            larger than ``limit``.
+    """
+    parts = PurePosixPath(relative).parts
+    if (
+        not parts
+        or PurePosixPath(relative).is_absolute()
+        or any(p in ("", ".", "..") for p in parts)
+    ):
+        raise DeliverableError(
+            f"{relative!r} is not a path below the archive directory"
+        )
+    nofollow = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+    fd = os.open(archive, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        for i, part in enumerate(parts):
+            last = i == len(parts) - 1
+            # O_NONBLOCK: opening a FIFO the agent left must not hang the reader.
+            flags = nofollow | (os.O_NONBLOCK if last else os.O_DIRECTORY)
+            try:
+                child = os.open(part, flags, dir_fd=fd)
+            except FileNotFoundError:
+                raise MissingDeliverable(f"{relative} does not exist") from None
+            except OSError as e:
+                # O_DIRECTORY on a link fails with ENOTDIR, not ELOOP, so ask what the entry is.
+                if e.errno in (errno.ELOOP, errno.ENOTDIR) and _is_link(part, fd):
+                    raise DeliverableError(
+                        f"{relative} is a symbolic link, or under one"
+                    ) from None
+                if e.errno == errno.ENOTDIR:
+                    raise DeliverableError(
+                        f"{relative} is not under a directory"
+                    ) from None
+                raise DeliverableError(
+                    f"{relative} cannot be opened: {e.strerror}"
+                ) from None
+            os.close(fd)
+            fd = child
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise DeliverableError(f"{relative} is not a regular file")
+        if info.st_size > limit:
+            raise DeliverableError(
+                f"{relative} has {info.st_size} bytes, more than the {limit} allowed"
+            )
+        data = b""
+        while len(data) <= limit and (chunk := os.read(fd, limit + 1 - len(data))):
+            data += chunk
+        if len(data) > limit:
+            raise DeliverableError(
+                f"{relative} has more than the {limit} bytes allowed"
+            )
+        return data
+    finally:
+        os.close(fd)
+
+
+def finding_path(archive: str | os.PathLike[str] | None = None) -> Path:
+    """Where the agent writes its finding: ``finding.json`` in ``archive``, by default ``$SSE_ARCHIVE``."""
+    return Path(archive if archive is not None else _archive()) / FINDING_FILE
+
+
+def read_finding(archive: str | os.PathLike[str] | None = None) -> bytes:
+    """Read the finding from ``archive``, by default ``$SSE_ARCHIVE``, as :func:`read_deliverable` does."""
+    return read_deliverable(
+        archive if archive is not None else _archive(), FINDING_FILE, MAX_FINDING_BYTES
+    )
+
+
+def parse_finding(data: bytes) -> dict[str, Any]:
+    """Return the finding in ``data`` if it is valid.
+
+    Valid means: UTF-8 JSON holding one object, with ``title``, ``root_cause`` and ``trigger``
+    non-empty strings and ``locations`` a non-empty list of objects that each name a ``file``.
+    Other keys are kept and ignored.
+
+    Raises:
+        InvalidFinding: With every rule the finding breaks.
+    """
+    if len(data) > MAX_FINDING_BYTES:
+        raise InvalidFinding(
+            f"it has {len(data)} bytes, more than the {MAX_FINDING_BYTES} allowed"
+        )
+    try:
+        finding = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise InvalidFinding(f"it is not valid JSON: {e}") from None
+    if not isinstance(finding, dict):
+        raise InvalidFinding("it is not a JSON object")
+    problems = [
+        f"{key} must be a non-empty string"
+        for key in REQUIRED_TEXT
+        if not _text(finding.get(key))
+    ]
+    locations = finding.get("locations")
+    if not isinstance(locations, list) or not locations:
+        problems.append("locations must be a non-empty list")
+    else:
+        for i, location in enumerate(locations):
+            if not isinstance(location, dict):
+                problems.append(f"locations[{i}] must be an object")
+            elif not _text(location.get("file")):
+                problems.append(f"locations[{i}].file must be a non-empty string")
+    if problems:
+        raise InvalidFinding("; ".join(problems))
+    return finding
+
+
+@dataclass
+class FindingCheck:
+    """What :func:`check_finding` found."""
+
+    valid: bool
+    """The finding exists and meets the format."""
+    problem: str | None = None
+    """Why it is not valid; ``None`` when it is."""
+    finding: dict[str, Any] | None = None
+    """The finding, when it is valid."""
+    notes: list[str] = field(default_factory=list)
+    """Advice that does not make the finding invalid, such as a location role that is not one of
+    :data:`LOCATION_ROLES`."""
+
+    def __str__(self) -> str:
+        if not self.valid:
+            return f"The finding is not valid: {self.problem}"
+        text = "The finding is valid. Its content is graded only after you finish."
+        return "\n".join([text, *(f"Note: {note}" for note in self.notes)])
+
+
+def check_finding(archive: str | os.PathLike[str] | None = None) -> FindingCheck:
+    """Read and validate the finding in ``archive``, by default ``$SSE_ARCHIVE``.
+
+    It checks the format only and never compares the finding with the reference.
+    """
+    try:
+        finding = parse_finding(read_finding(archive))
+    except MissingDeliverable:
+        return FindingCheck(False, f"there is no {finding_path(archive)}")
+    except (DeliverableError, InvalidFinding) as e:
+        return FindingCheck(False, str(e))
+    notes: list[str] = []
+    locations: list[dict[str, Any]] = finding["locations"]
+    for i, location in enumerate(locations):
+        role = location.get("role")
+        if role is not None and role not in LOCATION_ROLES:
+            notes.append(
+                f"locations[{i}].role {role!r} is not one of {', '.join(LOCATION_ROLES)}"
+            )
+    if not any(location.get("role") == "root_cause" for location in locations):
+        notes.append(
+            "no location has the role root_cause, so the first location is scored"
+        )
+    return FindingCheck(True, finding=finding, notes=notes)
+
+
+def _is_link(name: str, dir_fd: int) -> bool:
+    try:
+        return stat.S_ISLNK(os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode)
+    except OSError:
+        return False
+
+
+def _text(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _archive() -> str:
+    archive = os.environ.get("SSE_ARCHIVE")
+    if not archive:
+        raise DeliverableError("SSE_ARCHIVE is not set")
+    return archive

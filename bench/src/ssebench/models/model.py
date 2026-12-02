@@ -77,9 +77,13 @@ class UserInfoResult(BaseModel):
 
 @final
 class Model:
-    def __init__(self, model: str, proxy: ProxyEndpoint | None = None):
-        """`proxy` names the LiteLLM proxy of a backend that has its own; the default is the local Compose stack."""
+    def __init__(self, model: str, proxy: ProxyEndpoint | None = None, budget: float = MAX_BUDGET):
+        """`proxy` names the LiteLLM proxy of a backend that has its own; the default is the local Compose stack.
+
+        The proxy key is limited to `model` and to `budget` US dollars.
+        """
         self.model_name = model
+        self.budget = budget
         self.host_url = proxy.host_url if proxy else stack.host_url()
         self.service_url = proxy.service_url if proxy else stack.service_url()
 
@@ -104,9 +108,11 @@ class Model:
             raise ModelError(f"Cannot use the LiteLLM proxy at {self.host_url}: {e}") from e
 
     def check_existence(self) -> bool:
-        url = f"{self.host_url}/models/{self.model_name}"
-        response = self.client.get(url)
-        return response.status_code == 200
+        # The list, not /models/<name>: a name such as google/gemini-3.8-flash has a slash.
+        response = self.client.get(f"{self.host_url}/models")
+        if response.status_code != 200:
+            return False
+        return any(entry.get("id") == self.model_name for entry in response.json().get("data") or [])
 
     def create_user(self):
         """
@@ -117,7 +123,7 @@ class Model:
 
         data = {
             "models": [self.model_name],
-            "max_budget": MAX_BUDGET,
+            "max_budget": self.budget,
         }
         response = self.client.post(url, json=data).raise_for_status()
         user_result = UserCreateResult.model_validate_json(response.text)

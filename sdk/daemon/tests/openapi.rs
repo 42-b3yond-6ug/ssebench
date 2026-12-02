@@ -491,3 +491,54 @@ async fn the_project_reports_the_task_kind() {
         assert_eq!(body["kind"], kind.as_str());
     }
 }
+
+#[actix_web::test]
+async fn the_reference_finding_is_served_on_the_admin_socket_only() {
+    let spec = spec();
+    let op = operations(&spec)
+        .into_iter()
+        .find(|op| op.path == "/admin/reference/finding")
+        .expect("GET /admin/reference/finding is described");
+    let dir = TempDir::new().unwrap();
+    let source = dir.path().join("src");
+    fs::create_dir(&source).unwrap();
+    fs::create_dir(dir.path().join("reference")).unwrap();
+    fs::write(
+        dir.path().join("reference/finding.yaml"),
+        "cwe: CWE-783\nconfidence: high\nroot_cause: the guard\nentries: []\n",
+    )
+    .unwrap();
+    let config = format!(
+        "id: detect\nproject: detect\nlanguage: go\nsource: {}\n\
+         task_description:\n  bug_description: test\nscripts: {{}}\nfiles: {{}}\n\
+         kinds: [repair, detect]\ndetect:\n  reference: reference/finding.yaml\n",
+        source.display()
+    );
+    fs::write(dir.path().join("config.yaml"), config).unwrap();
+    let core = BenchCore::new(dir.path()).unwrap();
+    let (agent, admin) =
+        listeners(&app_state(&core, Difficulty::FullAssistance).with_task_kind(TaskKind::Detect));
+
+    let (status, body) = agent.call("get", "/admin/reference/finding").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(!body.to_string().contains("CWE-783"));
+
+    let (status, body) = admin.call("get", "/admin/reference/finding").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["finding"]["cwe"], "CWE-783");
+    let mut problems = Vec::new();
+    check_shape(
+        &spec,
+        response_schema(&op, status).unwrap(),
+        &body,
+        "GET /admin/reference/finding",
+        &mut problems,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+
+    // A task without one answers 404, on the admin socket too.
+    let (_dir, core) = bench();
+    let (_, admin) = listeners(&app_state(&core, Difficulty::FullAssistance));
+    let (status, _) = admin.call("get", "/admin/reference/finding").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

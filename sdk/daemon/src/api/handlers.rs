@@ -9,9 +9,10 @@ use serde_json::{Value, json};
 use super::diff::baseline;
 use super::error::AppError;
 use super::grading::prepare_grading;
+use super::source::{self, GrepQuery, SourceError};
 use super::state::{Access, AppState};
 use crate::isolation::{agent_account, is_root, kill_all_processes_of};
-use crate::util::{archive_dir, results_dir};
+use crate::util::{archive_dir, results_dir, ssebench_repo_path};
 
 #[derive(Serialize)]
 struct AppVersion {
@@ -437,6 +438,120 @@ async fn agent_exited(
     Ok(HttpResponse::Ok().json(json!({ "success": true })))
 }
 
+// =============================================================================
+// The detect judge's view of the task - privileged only
+// =============================================================================
+
+/// GET /admin/reference/finding - Returns the task's reference finding.
+///
+/// The hidden ground truth of a `detect` run, as JSON. Only the admin socket
+/// serves it, for the evaluator's judge.
+async fn reference_finding(
+    state: web::Data<AppState>,
+    access: web::Data<Access>,
+) -> Result<HttpResponse, AppError> {
+    debug!("Received request: GET /admin/reference/finding");
+
+    if !access.privileged {
+        return Ok(forbidden_privileged());
+    }
+    let Some(path) = state.project.reference_finding_file() else {
+        return Ok(HttpResponse::NotFound().json(json!({
+            "error": "the task has no reference finding"
+        })));
+    };
+    let finding = web::block(move || source::reference_finding(&path))
+        .await
+        .map_err(|e| anyhow!("reading the reference finding did not finish: {e}"))??;
+    Ok(HttpResponse::Ok().json(json!({ "finding": finding })))
+}
+
+#[derive(Deserialize)]
+struct SourceQuery {
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    recursive: bool,
+}
+
+#[derive(Deserialize)]
+struct GrepParams {
+    #[serde(default)]
+    pattern: String,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    include: Option<String>,
+    #[serde(default)]
+    ignore_case: bool,
+}
+
+/// Run a read of the pristine tree on the blocking pool and answer with its
+/// result, or with 400 or 404 for a request that cannot be answered.
+async fn source_response<T, F>(access: &Access, read: F) -> Result<HttpResponse, AppError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(&std::path::Path) -> Result<T, SourceError> + Send + 'static,
+{
+    if !access.privileged {
+        return Ok(forbidden_privileged());
+    }
+    let result = web::block(move || read(&ssebench_repo_path()))
+        .await
+        .map_err(|e| anyhow!("reading the source tree did not finish: {e}"))?;
+    Ok(match result {
+        Ok(value) => HttpResponse::Ok().json(value),
+        Err(SourceError::BadRequest(error)) => {
+            HttpResponse::BadRequest().json(json!({ "error": error }))
+        }
+        Err(SourceError::NotFound(error)) => {
+            HttpResponse::NotFound().json(json!({ "error": error }))
+        }
+        Err(SourceError::Other(e)) => return Err(e.into()),
+    })
+}
+
+/// GET /admin/source/file - Returns a file of the pristine source tree.
+async fn source_file(
+    access: web::Data<Access>,
+    query: web::Query<SourceQuery>,
+) -> Result<HttpResponse, AppError> {
+    debug!("Received request: GET /admin/source/file");
+    let path = query.into_inner().path;
+    source_response(&access, move |root| source::read_file(root, &path)).await
+}
+
+/// GET /admin/source/list - Lists a directory of the pristine source tree.
+async fn source_list(
+    access: web::Data<Access>,
+    query: web::Query<SourceQuery>,
+) -> Result<HttpResponse, AppError> {
+    debug!("Received request: GET /admin/source/list");
+    let SourceQuery { path, recursive } = query.into_inner();
+    source_response(&access, move |root| source::list(root, &path, recursive)).await
+}
+
+/// GET /admin/source/grep - Searches the pristine source tree.
+async fn source_grep(
+    access: web::Data<Access>,
+    query: web::Query<GrepParams>,
+) -> Result<HttpResponse, AppError> {
+    debug!("Received request: GET /admin/source/grep");
+    let q = query.into_inner();
+    source_response(&access, move |root| {
+        source::grep(
+            root,
+            &GrepQuery {
+                pattern: &q.pattern,
+                path: &q.path,
+                include: q.include.as_deref(),
+                ignore_case: q.ignore_case,
+            },
+        )
+    })
+    .await
+}
+
 /// Declares every route once: `configure_routes` registers them and `ROUTES`
 /// lists them, so the OpenAPI contract test sees exactly what is served.
 macro_rules! routes {
@@ -471,6 +586,11 @@ routes! {
     post "/admin/agent_exited" => agent_exited,
     // Reference patch (privileged admin socket only)
     get "/reference/patch" => reference_patch,
+    // The detect judge's view of the task (privileged admin socket only)
+    get "/admin/reference/finding" => reference_finding,
+    get "/admin/source/file" => source_file,
+    get "/admin/source/list" => source_list,
+    get "/admin/source/grep" => source_grep,
 }
 
 #[cfg(test)]

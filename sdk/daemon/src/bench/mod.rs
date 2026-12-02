@@ -180,6 +180,15 @@ impl BenchCore {
         self.ground_truth_patch_file.as_deref()
     }
 
+    /// The reference finding of a `detect` task, if the task has one. Like the
+    /// reference patch, it must never reach the agent.
+    pub fn reference_finding_file(&self) -> Option<PathBuf> {
+        self.metadata
+            .detect
+            .as_ref()
+            .map(|d| self.root.join(&d.reference))
+    }
+
     /// Build the public metadata view of a run of `kind`, including script and
     /// report file contents.
     pub fn public_metadata(&self, kind: TaskKind) -> PublicMetadata {

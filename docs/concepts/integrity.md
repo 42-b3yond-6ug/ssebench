@@ -252,7 +252,9 @@ summary records the policy as `config.egress`. See
 come with 1.2. They add material to keep from the agent, and these protections
 for it. Of the rows below, the daemon already refuses `run_poc` and
 `intent_test` in `exploit` and `detect` runs, and hides `files.upstream_test`
-and `detect.reference` from the runner like the other reference material.
+and `detect.reference` from the runner like the other reference material. The
+reference finding, the judge's key and the finding as a deliverable are
+protected as described below.
 :::
 
 ### What stays hidden
@@ -364,6 +366,16 @@ port 4263 during the agent phase and served after `POST /admin/agent_exited`.
 Another starts `exploit` and `detect` runs at level 0, where the difficulty
 level withholds nothing, and checks that `run_poc` and `intent_test` still
 return 403 on both listeners and that `GET /project` reports the run's kind.
+A third starts a `detect` run with a judge, as the CLI passes it, and checks as
+`model` that the judge's routes (`/admin/reference/finding` and
+`/admin/source/{file,list,grep}`) return 403 on both listeners; that the
+reference finding cannot be read in place, through the `bash` tool or as
+`sse-runner`; and that the judge's key is in no environment, file or process
+the agent, the `bash` tool or `sse-runner` can read, while
+`/run/ssebench/judge.json` exists, root-only. Its probe of the reference
+finding needs the images of the `detect-example` fixture
+(`tests/fixtures/datasets/detect-example`), which build under the same names
+as the pilot task's; with the pilot images it says so and skips that probe.
 The unit tests in `bench/tests/test_reference_run.py` build the container
 commands of every agent in `agents/`, in both modes, and check that only the
 `reference` agent gets the reference patch mount.
@@ -397,8 +409,6 @@ The pull requests that bring task kinds and hint levels add these checks to
   and the PoC paths only at level 5; `/ssebench/hints.yaml` and the report
   files cannot be read, by the agent or by a build script that the agent
   writes and `test_patch` runs as `sse-runner`.
-- **Reference finding.** `/ssebench/reference/` cannot be read by the agent or
-  by `sse-runner`, and no agent-facing route returns it.
 - **`run_exploit` per kind.** `run_exploit` returns 403 for the patched
   build at every level, and for any build at levels 3 and 4; in `repair` runs
   it returns 403.
@@ -406,8 +416,6 @@ The pull requests that bring task kinds and hint levels add these checks to
   reference PoC, and neither does the directory `test_exploit` stages: a PoC
   that lists and reads its directory finds only itself and the workspace's
   support files.
-- **Judge key.** `SSE_JUDGE` is not in the agent's environment, nor in that of
-  a script `test_patch` runs; `/run/ssebench/judge.json` cannot be read.
 - **Deliverable links.** A `finding.json` or PoC that is a symbolic link (to
   the reference finding, the reference PoC, the hints file), or sits under a
   linked directory, is refused by `check_finding`, `test_exploit` and the

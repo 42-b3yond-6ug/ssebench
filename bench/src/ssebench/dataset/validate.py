@@ -10,6 +10,7 @@ from pydantic_core import ErrorDetails
 
 from ssebench.tasks.manifest import DatasetInfo
 from ssebench.tasks.metadata import BASE_IMAGES, TaskMetadata, load_task_metadata
+from ssebench.tasks.reference_finding import ReferenceFinding
 
 from .dockerfile import REGISTRY_ARG, REGISTRY_PREFIX, Dockerfile, DockerfileError
 
@@ -155,7 +156,28 @@ def validate_task(path: Path) -> TaskReport:
             elif dockerfile.resolve(path, image_path, directory=is_dir) is None:
                 what = "directory" if is_dir else "file"
                 errors.append(f"{CONFIG}: {name}: the Dockerfile puts no {what} of the task folder at {image_path}")
+        if report.metadata.detect is not None:
+            errors += _reference_finding_errors(path, dockerfile, report.metadata.detect.reference)
     return report
+
+
+def reference_finding_file(path: Path, dockerfile: Dockerfile, reference: str) -> Path | None:
+    """The task folder's file that the Dockerfile puts at `detect.reference`, or None."""
+    return dockerfile.resolve(path, posixpath.normpath(posixpath.join(IMAGE_ROOT, reference)))
+
+
+def _reference_finding_errors(path: Path, dockerfile: Dockerfile, reference: str) -> list[str]:
+    source = reference_finding_file(path, dockerfile, reference)
+    if source is None:
+        return []
+    where = source.relative_to(path).as_posix() if source.is_relative_to(path) else str(source)
+    try:
+        _ = ReferenceFinding.read(source)
+    except (OSError, yaml.YAMLError) as e:
+        return [f"{where}: cannot read: {e}"]
+    except ValidationError as e:
+        return [f"{where}: {_describe(err)}" for err in e.errors()]
+    return []
 
 
 def has_check(m: TaskMetadata) -> bool:

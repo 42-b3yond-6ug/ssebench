@@ -1,0 +1,10 @@
+{
+  "title": "unwrap does not trim trailing whitespace before stripping brackets",
+  "vulnerability_type": "Improper input handling (CWE-20)",
+  "locations": [
+    {"file": "gjson.go", "function": "unwrap", "line": 2595, "role": "root_cause"}
+  ],
+  "root_cause": "unwrap only checks the first character of the value and then removes the last character, assuming it is the matching closing bracket. When the value ends with whitespace or a newline, the whitespace is removed instead of the bracket, so the joined object keeps a stray '}' and becomes invalid JSON that later parsers reject.",
+  "trigger": "Pass an array of objects with trailing newlines, such as [{\"a\":1}\\n], to @join.",
+  "impact": "Corrupted output and possible logic errors in callers."
+}

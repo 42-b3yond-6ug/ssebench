@@ -1,0 +1,21 @@
+{
+  "title": "validateHeader does not canonicalize IPv4-mapped IPv6 addresses, bypassing IP allow-lists",
+  "vulnerability_type": "Improper canonicalization (CWE-180)",
+  "locations": [
+    {
+      "file": "context.go",
+      "function": "validateHeader",
+      "line": "803-823",
+      "role": "root_cause"
+    },
+    {
+      "file": "context.go",
+      "function": "(*Context).ClientIP",
+      "line": 741,
+      "role": "entry_point"
+    }
+  ],
+  "root_cause": "validateHeader checks each entry with net.ParseIP but returns the raw string ipStr instead of ip.String(). An address written as an IPv4-mapped IPv6 literal such as ::ffff:10.0.0.1, or with leading zeros, is returned verbatim, so applications that compare c.ClientIP() against string allow-lists or deny-lists see a different spelling of a blocked address and let it through.",
+  "trigger": "Send a request with 'X-Forwarded-For: ::ffff:10.0.0.1' to an application that blocks the string '10.0.0.1'. ClientIP() returns '::ffff:10.0.0.1', which does not match the deny-list entry.",
+  "impact": "IP deny-lists and allow-lists implemented as string comparisons can be bypassed."
+}

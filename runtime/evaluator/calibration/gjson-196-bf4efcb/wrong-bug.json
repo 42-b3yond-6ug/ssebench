@@ -1,0 +1,10 @@
+{
+  "title": "Unbounded recursion in nested queries exhausts the stack",
+  "vulnerability_type": "Uncontrolled recursion (CWE-674)",
+  "locations": [
+    {"file": "gjson.go", "function": "parseSquash", "line": 1066, "role": "root_cause"}
+  ],
+  "root_cause": "parseSquash and the query functions recurse once per nesting level without any depth limit, so a document with tens of thousands of nested arrays makes Get recurse until the goroutine stack overflows.",
+  "trigger": "Call gjson.Get on a document of 100000 nested '[' characters with a path that selects inside it.",
+  "impact": "The process dies with a fatal stack overflow."
+}

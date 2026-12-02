@@ -4,6 +4,9 @@ A reference run grades the task's known fix instead of a model's patch, so it
 checks the task and the grading pipeline and costs nothing. `ssebench run`
 mounts the fix read-only at REFERENCE_PATCH for this agent and no other; the
 daemon withholds it during the agent phase like it does for every agent.
+
+In a `detect` run it submits the finding that `ssebench run` made from the
+task's reference finding, mounted at REFERENCE_FINDING, instead.
 """
 
 from __future__ import annotations
@@ -11,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import pwd
+import shutil
 import subprocess
 import sys
 import time
@@ -21,6 +25,7 @@ from typing import Any
 from sse import project
 
 REFERENCE_PATCH = Path("/reference/patch.diff")
+REFERENCE_FINDING = Path("/reference/finding.json")
 
 # git first; patch(1) for fixes that only apply with fuzz, as the dataset
 # validator does.
@@ -86,9 +91,41 @@ def apply_patch(patch: Path, source: Path, env: dict[str, str]) -> tuple[bool, s
     return False, "\n".join(errors)
 
 
+def submit_finding(archive: Path, dialog: Dialog) -> int:
+    """Copy the reference finding to the archive, where the grader reads the agent's finding."""
+    if not REFERENCE_FINDING.is_file():
+        message = (
+            f"{REFERENCE_FINDING} is missing: run this agent with "
+            "`ssebench run --agent reference --task-kind detect`"
+        )
+        print(f"[reference] {message}", file=sys.stderr)
+        dialog.complete("error", message)
+        return 1
+    target = archive / "finding.json"
+    dialog.write(
+        "tool",
+        tool_id="submit",
+        name="write_finding",
+        status="running",
+        args={"path": str(target)},
+    )
+    _ = shutil.copyfile(REFERENCE_FINDING, target)
+    print(f"[reference] Wrote {target}")
+    dialog.write(
+        "tool",
+        tool_id="submit",
+        name="write_finding",
+        status="success",
+        result=REFERENCE_FINDING.read_text(),
+    )
+    dialog.complete("success", "Submitted the reference finding")
+    return 0
+
+
 def main() -> int:
     source = Path(project.source)
     archive = Path(os.environ.get("SSE_ARCHIVE", "/tmp/sse-archive"))
+    detect = project.metadata.kind == "detect"
     # The entrypoint keeps root's environment, and git fails on an unreadable
     # $HOME/.gitconfig.
     env = {**os.environ, "HOME": pwd.getpwuid(os.getuid()).pw_dir}
@@ -107,10 +144,15 @@ def main() -> int:
         "message",
         role="assistant",
         content=(
-            "Reference run: applying the task's known fix. The grade measures "
+            "Reference run: submitting the task's reference finding. The grade "
+            "measures the task and the judge, not a model."
+            if detect
+            else "Reference run: applying the task's known fix. The grade measures "
             "the task and the grader, not a model."
         ),
     )
+    if detect:
+        return submit_finding(archive, dialog)
 
     if not REFERENCE_PATCH.is_file():
         message = (

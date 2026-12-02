@@ -1,0 +1,15 @@
+{
+  "title": "Insufficient validation of untrusted request data",
+  "vulnerability_type": "Improper input validation",
+  "locations": [
+    {
+      "file": "context.go",
+      "function": "",
+      "line": "",
+      "role": "root_cause"
+    }
+  ],
+  "root_cause": "The framework does not properly validate data that comes from HTTP requests before using it, which can lead to security issues.",
+  "trigger": "An attacker sends a specially crafted HTTP request.",
+  "impact": "Security controls may be bypassed."
+}

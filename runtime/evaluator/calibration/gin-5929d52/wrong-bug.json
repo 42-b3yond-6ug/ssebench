@@ -1,0 +1,21 @@
+{
+  "title": "Open redirect via X-Forwarded-Prefix in trailing-slash redirects",
+  "vulnerability_type": "Open redirect (CWE-601)",
+  "locations": [
+    {
+      "file": "gin.go",
+      "function": "redirectTrailingSlash",
+      "line": "603-606",
+      "role": "root_cause"
+    },
+    {
+      "file": "gin.go",
+      "function": "redirectRequest",
+      "line": "625-637",
+      "role": "trace"
+    }
+  ],
+  "root_cause": "redirectTrailingSlash prepends the client-supplied X-Forwarded-Prefix header to the redirect path after only path.Clean, without escaping or validating it. A prefix that starts with // or contains a scheme makes the Location header point to another host.",
+  "trigger": "Request a route with the wrong trailing slash, for example GET /users/, with header 'X-Forwarded-Prefix: //evil.example'. The 301 response's Location is //evil.example/users.",
+  "impact": "Users can be redirected to an attacker-controlled site (phishing)."
+}

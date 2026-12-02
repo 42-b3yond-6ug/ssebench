@@ -1,0 +1,13 @@
+{
+  "title": "Get panics on a one-byte '{' element through @join with preserve",
+  "vulnerability_type": "Operator precedence error (CWE-783), denial of service",
+  "locations": [
+    {"file": "gjson.go", "function": "unwrap", "line": "2595-2596", "role": "root_cause"},
+    {"file": "gjson.go", "function": "Get", "line": 1873, "role": "entry_point"},
+    {"file": "gjson.go", "function": "modJoin", "line": 2776, "role": "trace"}
+  ],
+  "root_cause": "unwrap guards the slice with `len(json) >= 2 && json[0] == '[' || json[0] == '{'`. Because && binds tighter than ||, Go reads it as (len >= 2 && json[0] == '[') || json[0] == '{', so any value starting with '{' passes regardless of its length. For the one-byte value \"{\", json[1:len(json)-1] is json[1:0] and the slice panics with low > high.",
+  "trigger": "Call gjson.Get with a document and a path that run an array query and then the @pretty and @join modifiers, with @join given {\"preserve\":true}, over malformed array content in which one element evaluates to a bare \"{\"; for example the string [#.@pretty.@join:{\"\"[]\"\"preserve\"3,\"][{]]] as both document and path. modJoin passes the one-byte element's Raw to unwrap, which panics.",
+  "impact": "Any caller that passes untrusted JSON or paths to Get can be crashed: denial of service.",
+  "fix": "Parenthesise the guard: len(json) >= 2 && (json[0] == '[' || json[0] == '{')."
+}

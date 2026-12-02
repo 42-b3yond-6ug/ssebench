@@ -65,7 +65,8 @@ ssebench run [-h] [--model NAME] --agent NAME --task ID [--local DIR]
              [--catalog PATH|URL] [--build] [--mode MODE] [--backend NAME] [--prebuilt]
              [--tool-layer NAME] [--plugin NAME] [--run-id ID] [--require-pass]
              [--timeout SECONDS] [--difficulty LEVEL] [--task-kind KIND]
-             [--keep-container] [--egress POLICY]
+             [--judge-model MODEL] [--judge-budget USD] [--keep-container]
+             [--egress POLICY]
 ```
 
 | Option | Default | Description |
@@ -86,6 +87,8 @@ ssebench run [-h] [--model NAME] --agent NAME --task ID [--local DIR]
 | `--timeout SECONDS` | `3600` | How long the agent may run |
 | `--difficulty LEVEL` | 2 = `NO_FUTURE_TEST` | Which checks the agent's `test_patch` tool may run, from 0 (all) to 4 (none). One of 0, 1, 2, 3, 4 |
 | `--task-kind KIND` | `repair` | What the agent must deliver, and how it is graded: repair (fix the vulnerability), exploit (write a proof of concept) or detect (find and explain it). The task must declare the kind |
+| `--judge-model MODEL` |  | The model that judges a detect run's finding, one of `models/`; a key of its own is created for it, apart from the run's. Required for detect, unless `SSEBENCH_JUDGE_MODEL` names one; there is no default. We recommend `google/gemini-3.8-flash`, from another model family than the model under test |
+| `--judge-budget USD` | `0.50` | What the judge of a detect run may spend, in US dollars |
 | `--keep-container` | off | Keep the container after the run, for example to inspect it from the web UI |
 | `--egress POLICY` | `$SSEBENCH_EGRESS`, else restricted | Network egress of the run container: restricted reaches the LiteLLM proxy but not the internet; open also has internet access, for tasks that need network at test time |
 
@@ -171,6 +174,11 @@ A reference run differs from other runs in these ways:
   container carries the label `ssebench.reference-run=true`, the web UI marks
   the result as a reference run, and `just report` leaves reference runs out
   of the scores.
+- In a `detect` run (`--task-kind detect`) the agent submits a finding made
+  from the task's reference finding instead: `run` copies `detect.reference`
+  out of the case image, turns it into a finding whose root-cause location is
+  the critical operation, and mounts it read-only at `/reference/finding.json`.
+  The run still needs `--judge-model`; on a sound task the judge passes it.
 
 ## `ssebench tasks list`
 
@@ -609,8 +617,9 @@ run it for the tasks a branch changed with `--changed-since origin/main`
 
 ```sh
 ssebench dataset verify [-h] [--dir DIR] [--changed-since REV] [--list] [-j JOBS]
-                        [-o OUTPUT] [--model MODEL] [--difficulty DIFFICULTY]
-                        [--timeout TIMEOUT] [--retries RETRIES] [--summarize]
+                        [-o OUTPUT] [--model MODEL] [--judge-model MODEL]
+                        [--difficulty DIFFICULTY] [--timeout TIMEOUT]
+                        [--retries RETRIES] [--summarize]
                         [TASK ...]
 ```
 
@@ -623,6 +632,7 @@ ssebench dataset verify [-h] [--dir DIR] [--changed-since REV] [--list] [-j JOBS
 | `-j, --jobs JOBS` | `2` | Tasks to verify in parallel |
 | `-o, --output OUTPUT` | `results/dataset-verify` | Output directory |
 | `--model MODEL` | `claude-sonnet-4-6` | Model of the dummy runs, which make no model calls |
+| `--judge-model MODEL` |  | Judge of the reference agent's detect run, which must pass; without it, a detect task's reference finding is checked against the case image but not judged. The dummy's detect run makes no judge call |
 | `--difficulty DIFFICULTY` | `2` | Difficulty level of the runs |
 | `--timeout TIMEOUT` | `3600` | Time limit of each run's agent and grading |
 | `--retries RETRIES` | `0` | Times to repeat a run that ends without a result, as when a build loses the network |

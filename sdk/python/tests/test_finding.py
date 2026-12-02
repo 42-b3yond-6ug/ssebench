@@ -1,0 +1,150 @@
+"""Tests for sse.finding: reading the agent's finding without following links, and its format."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from sse.finding import (
+    MAX_FINDING_BYTES,
+    DeliverableError,
+    InvalidFinding,
+    MissingDeliverable,
+    check_finding,
+    parse_finding,
+    read_deliverable,
+    read_finding,
+)
+
+VALID = {
+    "title": "Get panics on a one-byte '{' element",
+    "locations": [{"file": "gjson.go", "line": "2595-2596", "role": "root_cause"}],
+    "root_cause": "The guard groups as (len >= 2 && '[') || '{'.",
+    "trigger": "gjson.Get with @join over a truncated element.",
+}
+
+
+def write(archive: Path, finding: object) -> None:
+    _ = (archive / "finding.json").write_text(json.dumps(finding))
+
+
+def test_a_valid_finding_is_read_and_kept_whole(tmp_path: Path) -> None:
+    write(tmp_path, VALID | {"impact": "crash", "extra": 1})
+    check = check_finding(tmp_path)
+    assert check.valid and check.problem is None
+    assert check.finding is not None and check.finding["extra"] == 1
+    assert str(check).startswith("The finding is valid.")
+
+
+def test_the_archive_comes_from_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SSE_ARCHIVE", str(tmp_path))
+    write(tmp_path, VALID)
+    assert check_finding().valid
+
+
+def test_a_missing_finding_is_not_valid(tmp_path: Path) -> None:
+    check = check_finding(tmp_path)
+    assert not check.valid
+    assert check.problem == f"there is no {tmp_path / 'finding.json'}"
+    with pytest.raises(MissingDeliverable):
+        _ = read_finding(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("finding", "problem"),
+    [
+        ([], "it is not a JSON object"),
+        (VALID | {"title": " "}, "title must be a non-empty string"),
+        (VALID | {"root_cause": None}, "root_cause must be a non-empty string"),
+        (
+            {k: v for k, v in VALID.items() if k != "trigger"},
+            "trigger must be a non-empty string",
+        ),
+        (VALID | {"locations": []}, "locations must be a non-empty list"),
+        (VALID | {"locations": "gjson.go"}, "locations must be a non-empty list"),
+        (VALID | {"locations": ["gjson.go"]}, "locations[0] must be an object"),
+        (
+            VALID | {"locations": [{"line": 3}]},
+            "locations[0].file must be a non-empty string",
+        ),
+    ],
+)
+def test_format_rules(finding: object, problem: str) -> None:
+    with pytest.raises(
+        InvalidFinding, match=problem.replace("[", r"\[").replace("]", r"\]")
+    ):
+        _ = parse_finding(json.dumps(finding).encode())
+
+
+def test_every_broken_rule_is_reported() -> None:
+    with pytest.raises(InvalidFinding) as e:
+        _ = parse_finding(b'{"locations": []}')
+    assert str(e.value).count(";") == 3
+
+
+def test_not_json() -> None:
+    with pytest.raises(InvalidFinding, match="not valid JSON"):
+        _ = parse_finding(b"\xff{")
+
+
+def test_a_finding_over_the_limit_is_refused(tmp_path: Path) -> None:
+    write(tmp_path, VALID | {"impact": "x" * MAX_FINDING_BYTES})
+    check = check_finding(tmp_path)
+    assert (
+        not check.valid and check.problem is not None and "more than" in check.problem
+    )
+
+
+def test_a_link_to_another_file_is_refused(tmp_path: Path) -> None:
+    secret = tmp_path / "reference.yaml"
+    _ = secret.write_text(json.dumps(VALID))
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    (archive / "finding.json").symlink_to(secret)
+    check = check_finding(archive)
+    assert (
+        not check.valid
+        and check.problem is not None
+        and "symbolic link" in check.problem
+    )
+
+
+def test_a_file_under_a_linked_directory_is_refused(tmp_path: Path) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    _ = (elsewhere / "poc.go").write_text("package main\n")
+    archive = tmp_path / "archive"
+    archive.mkdir()
+    (archive / "exploit").symlink_to(elsewhere)
+    with pytest.raises(DeliverableError, match="symbolic link"):
+        _ = read_deliverable(archive, "exploit/poc.go", 1024)
+
+
+def test_a_directory_or_a_fifo_is_not_a_finding(tmp_path: Path) -> None:
+    (tmp_path / "finding.json").mkdir()
+    assert "not a regular file" in str(check_finding(tmp_path).problem)
+    other = tmp_path / "other"
+    other.mkdir()
+    os.mkfifo(other / "finding.json")
+    assert "not a regular file" in str(check_finding(other).problem)
+
+
+@pytest.mark.parametrize(
+    "relative", ["", "/etc/passwd", "../finding.json", "a/../finding.json"]
+)
+def test_only_paths_below_the_archive(tmp_path: Path, relative: str) -> None:
+    with pytest.raises(DeliverableError, match="not a path below"):
+        _ = read_deliverable(tmp_path, relative, 1024)
+
+
+def test_notes_do_not_make_a_finding_invalid(tmp_path: Path) -> None:
+    write(tmp_path, VALID | {"locations": [{"file": "gjson.go", "role": "cause"}]})
+    check = check_finding(tmp_path)
+    assert check.valid
+    assert any("'cause' is not one of" in note for note in check.notes)
+    assert any("first location is scored" in note for note in check.notes)

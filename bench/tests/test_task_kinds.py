@@ -266,13 +266,19 @@ def test_a_kind_the_task_does_not_declare_is_refused(task_config: TaskConfig) ->
     check_task_kind(m, "repair")
 
 
-@pytest.mark.parametrize("kind", ["exploit", "detect"])
+@pytest.mark.parametrize("kind", ["exploit"])
 def test_a_kind_this_build_cannot_grade_is_refused(task_config: TaskConfig, kind: str) -> None:
-    material = EXPLOIT if kind == "exploit" else {"detect": {"reference": "reports/crash.txt"}}
-    m = TaskMetadata.model_validate(config(task_config, kinds=["repair", kind], **material))
+    m = TaskMetadata.model_validate(config(task_config, kinds=["repair", kind], **EXPLOIT))
 
     with pytest.raises(UserError, match=f"^task kind {kind} is not implemented in this build$"):
         check_task_kind(m, kind)  # pyright: ignore[reportArgumentType]
+
+
+def test_a_detect_run_of_a_task_that_declares_it_is_accepted(task_config: TaskConfig) -> None:
+    m = TaskMetadata.model_validate(
+        config(task_config, kinds=["repair", "detect"], detect={"reference": "reports/crash.txt"})
+    )
+    check_task_kind(m, "detect")
 
 
 @pytest.mark.parametrize(

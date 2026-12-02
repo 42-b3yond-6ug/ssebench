@@ -238,10 +238,10 @@ for this check to work.
 ::: info Status: planned in 1.2
 Everything above describes `repair` runs. The envelope below, `config.task_kind`
 and the rules for reading 1.1 results are in place, and the tools read
-`exploit_result` and `detect_result`; the graders that write them, and the
-files and fields that only they produce (`finding.json`, `judge.json`,
-`judge.jsonl`, `exploit/<name>`, `config.hint_level`, `config.judge_model`,
-`judge_spend`), are still planned.
+`exploit_result` and `detect_result`. The `detect` grader and what it writes
+(`detect_result`, `finding.json`, `judge.json`, `judge.jsonl`,
+`config.judge_model` and `judge_spend`) are in place; the `exploit` grader,
+`exploit/<name>` and `config.hint_level` are still planned.
 :::
 
 `result.json` and the summary hold exactly one grade object, named after the
@@ -406,8 +406,9 @@ agent, hint level and difficulty level.
 ::: info Status: planned in 1.2
 The `repair` section will also show, apart, the tasks that have a
 `repair.interface`. The `reference` agent will work in every kind: it writes
-the task's reference PoC, or a finding made from the reference finding, as its
-deliverable. Its runs stay out of the scores.
+the task's reference PoC as its deliverable, as it already writes a finding
+made from the reference finding in `detect` runs. Its runs stay out of the
+scores.
 :::
 
 The report reads only `<task>/<model>/<agent>/<run-id>/summary.json`, and only

@@ -215,7 +215,10 @@ preview of the grade:
 
 ::: info Status: planned in 1.2
 The [task kinds](/concepts/task-kinds) `exploit` and `detect` come with 1.2.
-Everything above is the `repair` grader, which 1.2 keeps as it is.
+Everything above is the `repair` grader, which 1.2 keeps as it is. Grading a
+finding works as described below, except that the judge sees the hint text
+only once [hint levels](/concepts/hint-levels) land; grading an exploit is
+still planned.
 :::
 
 The evaluator grades the kind the run was started with, `SSE_TASK_KIND`, still
@@ -317,13 +320,24 @@ can read the vulnerable tree and nothing else. The calibration set that every
 change to the judge runs against includes a finding that tries to instruct the
 judge, and it must fail.
 
+The calibration set is `runtime/evaluator/calibration/`: fixed findings of
+each kind (perfect, close, wrong mechanism, wrong bug, vague, empty and an
+injection) for a few tasks, and the score range each must land in.
+`calibrate.py` judges them against the case images' trees and exits 1 when one
+lands outside its range:
+
+```sh
+OPENROUTER_API_KEY=... uv run python runtime/evaluator/calibration/calibrate.py \
+  --base-url https://openrouter.ai/api/v1 --model google/gemini-3.8-flash
+```
+
 ## The verdict of each kind
 
 ::: info Status: planned in 1.2
 `sse.verdict` holds the rule of every row, and the evaluator writes the grade
-object of the run's kind. It grades `repair` runs only so far: for `exploit` and
-`detect`, which the CLI refuses for now, it writes `status` `error` with
-`Task kind <kind> is not implemented in this build`.
+object of the run's kind. It grades `repair` and `detect` runs so far: for
+`exploit`, which the CLI refuses for now, it writes `status` `error` with
+`Task kind exploit is not implemented in this build`.
 :::
 
 This is the one definition of `status`. The evaluator computes it with

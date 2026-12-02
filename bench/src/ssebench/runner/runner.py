@@ -33,12 +33,14 @@ from ssebench.backends import (
 from ssebench.errors import UserError
 from ssebench.extensions import DEFAULT_BACKEND, DEFAULT_TOOL_LAYER, get_backend, get_tool_layer
 from ssebench.models import Model, NoModel
+from ssebench.runner.judge import Judge
 from ssebench.runner.layout import SUMMARY_FILE, mark_latest, new_run_id, run_dir
 from ssebench.runner.lifecycle import execute
 from ssebench.runner.plugin_report import read_plugin_report
 from ssebench.runner.reference import (
     is_reference_run,
     reference_artifacts,
+    reference_finding,
     reference_patch,
     reference_run_labels,
 )
@@ -129,12 +131,14 @@ def record_results(
     run_id: str | None = None,
     started_at: datetime | None = None,
     settled_spend: Callable[[], float] | None = None,
+    judge: Judge | None = None,
 ) -> PerTaskEvaluationResult:
     """Complete the run's result.json with the run settings, write the summary beside it, and return it.
 
     When the agent failed and the proxy has booked no spend, `settled_spend` is asked once more, after the
     proxy's delay in booking it, before the run is recorded as an error for which the model is not to blame.
-    A run with no `settled_spend` uses no model.
+    A run with no `settled_spend` uses no model. `judge` is the judge of a detect run, whose spend is recorded
+    apart from the agent's.
     """
     content = evaluator_file.read_text().strip()
     if content:
@@ -170,10 +174,14 @@ def record_results(
     container_result.config = run_config
     replace_file(evaluator_file, container_result.model_dump_json())
 
+    judge_spend = 0.0
+    if judge is not None:
+        judged = container_result.detect_result
+        judge_spend = judge.spend(made_calls=bool(judged and judged.judge and judged.judge.calls))
     per_task_result = PerTaskEvaluationResult.build(
         tm=task.get_task_metadata(),
         rc=run_config,
-        frs=FrameworkResult(spend=spend),
+        frs=FrameworkResult(spend=spend, judge_spend=judge_spend),
         crs=container_result,
         run_id=run_id,
         started_at=started_at,
@@ -206,6 +214,7 @@ class BenchmarkRunner(ABC):
         backend: Backend | None = None,
         prebuilt: bool = False,
         task_kind: TaskKind = DEFAULT_TASK_KIND,
+        judge: Judge | None = None,
     ):
         self.model = model
         self.agent = agent
@@ -220,6 +229,9 @@ class BenchmarkRunner(ABC):
         # The runners are public API, so they refuse a kind themselves rather than trust the CLI to.
         check_task_kind(task.get_task_metadata(), task_kind)
         self.task_kind: TaskKind = task_kind
+        if (task_kind == "detect") != (judge is not None):
+            raise UserError("a detect run needs a judge, and no other run has one")
+        self.judge = judge
         self.images: Images | None = None
 
     def build(self):
@@ -232,7 +244,7 @@ class BenchmarkRunner(ABC):
     def image_request(self) -> ImageRequest: ...
 
     @abstractmethod
-    def run_spec(self, results_path: Path, reference: Path | None) -> RunSpec: ...
+    def run_spec(self, results_path: Path, reference: Path | None, finding: Path | None = None) -> RunSpec: ...
 
     @abstractmethod
     def _run_config(self) -> RunConfig: ...
@@ -251,6 +263,10 @@ class BenchmarkRunner(ABC):
             RUN_ID_LABEL: self.run_id,
         }
 
+    def _judge_env(self) -> dict[str, str]:
+        """`SSE_JUDGE`, which goes to the container that runs the evaluator and to no other."""
+        return self.judge.env() if self.judge is not None else {}
+
     def _mounts(self, results_path: Path) -> tuple[Mount, Mount]:
         return (
             Mount(source=str(results_path), target=RESULTS_PATH),
@@ -267,8 +283,12 @@ class BenchmarkRunner(ABC):
 
         # A prebuilt run has no case image; the image it runs holds the same task files.
         source_image = self.images.task_image() if self.prebuilt else None
-        with reference_patch(self.backend, self.agent.agent_name, self.task, source_image) as patch:
-            spec = self.run_spec(results_path, patch)
+        agent_name, kind = self.agent.agent_name, self.task_kind
+        with (
+            reference_patch(self.backend, agent_name, self.task, source_image, kind) as patch,
+            reference_finding(self.backend, agent_name, self.task, source_image, kind) as finding,
+        ):
+            spec = self.run_spec(results_path, patch, finding)
             logger.info(f"{self.running_message}: {self.task.name}")
             try:
                 status = execute(self.backend, spec, results_path)
@@ -286,6 +306,7 @@ class BenchmarkRunner(ABC):
             self.run_id,
             started_at,
             settled_spend=None if isinstance(self.model, NoModel) else self.model.settled_spend,
+            judge=self.judge,
         )
         return RunOutcome(results_path, summary)
 
@@ -311,9 +332,10 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
         backend: Backend | None = None,
         prebuilt: bool = False,
         task_kind: TaskKind = DEFAULT_TASK_KIND,
+        judge: Judge | None = None,
     ):
         super().__init__(
-            model, agent, task, timeout, difficulty, keep_container, egress, run_id, backend, prebuilt, task_kind
+            model, agent, task, timeout, difficulty, keep_container, egress, run_id, backend, prebuilt, task_kind, judge
         )
         if prebuilt and (tool_layer != DEFAULT_TOOL_LAYER or select_plugins):
             raise UserError(
@@ -341,7 +363,7 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
         )
 
     @override
-    def run_spec(self, results_path: Path, reference: Path | None) -> RunSpec:
+    def run_spec(self, results_path: Path, reference: Path | None, finding: Path | None = None) -> RunSpec:
         assert self.images is not None
         results, archive = self._mounts(results_path)
         return RunSpec(
@@ -359,10 +381,11 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
                 "TIMEOUT": str(self.timeout),
                 "SSE_KEEP_ALIVE": "1" if self.keep_container else "0",
                 **({"SSE_PLUGINS": ",".join(self.plugins)} if self.select_plugins else {}),
+                **self._judge_env(),
             },
             results=results,
             archive=archive,
-            artifacts=reference_artifacts(self.agent.agent_name, reference),
+            artifacts=reference_artifacts(self.agent.agent_name, reference, finding),
             network=NetworkPolicy(egress=self.egress),
             platform=self.task.platform,
             labels=self._labels(results_path),
@@ -392,6 +415,7 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
             egress="open" if self.egress == "open" else "restricted",
             reference_run=is_reference_run(self.agent.agent_name),
             plugins=self.plugins,
+            judge_model=self.judge.model_name if self.judge else None,
         )
 
 
@@ -405,7 +429,7 @@ class BenchmarkSidecarRunner(BenchmarkRunner):
         return ImageRequest(mode="sidecar", task=self.task, agent=self.agent, tool_layer=None, prebuilt=self.prebuilt)
 
     @override
-    def run_spec(self, results_path: Path, reference: Path | None) -> RunSpec:
+    def run_spec(self, results_path: Path, reference: Path | None, finding: Path | None = None) -> RunSpec:
         assert self.images is not None and self.images.environment is not None
         results, archive = self._mounts(results_path)
         return RunSpec(
@@ -418,10 +442,12 @@ class BenchmarkSidecarRunner(BenchmarkRunner):
                 "SSE_BASE_URL": self.model.service_url,
                 "SSE_MODEL_NAME": self.model.model_name,
                 "TIMEOUT": str(self.timeout),
+                # The agent container runs the evaluator; the environment container never gets the judge.
+                **self._judge_env(),
             },
             results=results,
             archive=archive,
-            artifacts=reference_artifacts(self.agent.agent_name, reference),
+            artifacts=reference_artifacts(self.agent.agent_name, reference, finding),
             network=NetworkPolicy(egress=self.egress),
             platform=self.task.platform,
             labels=self._labels(results_path),
@@ -453,4 +479,5 @@ class BenchmarkSidecarRunner(BenchmarkRunner):
             task_kind=self.task_kind,
             egress="open" if self.egress == "open" else "restricted",
             reference_run=is_reference_run(self.agent.agent_name),
+            judge_model=self.judge.model_name if self.judge else None,
         )

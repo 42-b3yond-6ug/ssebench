@@ -187,6 +187,8 @@ class RunConfig(BaseModel):
     # The reference agent applied the task's known fix: the grade measures the task, not a model.
     reference_run: bool = False
     plugins: list[str] = []  # plugins enabled for the run, in plugins.yaml order
+    # The model that judged a detect run's finding; None in the other kinds.
+    judge_model: str | None = None
 
 
 class EvaluationResult(_OneGrade):
@@ -217,6 +219,7 @@ def model_never_answered(result: EvaluationResult, spend: float) -> str | None:
 
 class FrameworkResult(BaseModel):
     spend: float  # the spend of LLM
+    judge_spend: float = 0.0  # what the detect judge's calls cost, apart from the agent's spend
 
 
 class PerTaskEvaluationResult(_OneGrade):
@@ -232,6 +235,8 @@ class PerTaskEvaluationResult(_OneGrade):
     detect_result: DetectResult | None = None
     runtime_result: RuntimeResult
     spend: float
+    # What the detect judge's calls cost, in US dollars; `spend` stays the agent's.
+    judge_spend: float = 0.0
     # The name of the run's directory under results/<task>/<model>/<agent>/, and when its container
     # was started, in UTC: what orders the runs of one task, model and agent.
     run_id: str | None = None
@@ -257,6 +262,7 @@ class PerTaskEvaluationResult(_OneGrade):
             detect_result=crs.detect_result,
             runtime_result=crs.runtime_result,
             spend=frs.spend,
+            judge_spend=frs.judge_spend,
             run_id=run_id,
             started_at=started_at,
         )

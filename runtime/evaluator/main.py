@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel
+from sse.daemon import Daemon
 from sse.grading import PatchResult as SDKPatchResult
 from sse.grading import grade
 from sse.verdict import RESULT_KEYS, GradeStatus, TaskKind, task_kind_from_env
@@ -46,6 +47,25 @@ class PatchResult(BaseModel):
         )
 
 
+class JudgeInfo(BaseModel):
+    model: str
+    calls: int
+    rubric: str
+
+
+class DetectResult(BaseModel):
+    """The grade of a `detect` run."""
+
+    status: GradeStatus
+    finding_valid: bool = False
+    score: float | None = None
+    band: Literal["exact", "close", "partial", "miss"] | None = None
+    levels: dict[str, int] | None = None
+    judge: JudgeInfo | None = None
+    error_msg: str | None = None
+    error_log: str | None = None
+
+
 class NotGraded(BaseModel):
     """The grade object of a run that was not graded, for a kind whose full grade this evaluator cannot make."""
 
@@ -54,7 +74,7 @@ class NotGraded(BaseModel):
     error_log: str | None = None
 
 
-Grade = PatchResult | NotGraded
+Grade = PatchResult | DetectResult | NotGraded
 Grader = Callable[[], Grade]
 
 
@@ -66,6 +86,23 @@ def repair_grader(grade_patch: Callable[[], SDKPatchResult] = grade) -> Grader:
     return lambda: PatchResult.from_sdk(grade_patch())
 
 
+def detect_grader() -> Grader:
+    """Grade the finding in the archive with the judge, after the agent phase."""
+    from judge.grade import grade_detect, load_judge_settings
+
+    def grade_finding() -> Grade:
+        grade = grade_detect(
+            archive=Path(os.environ["SSE_ARCHIVE"]),
+            results=result_path().parent,
+            settings=load_judge_settings(),
+            admin=lambda: Daemon(os.environ.get("SSE_ADMIN_SOCKET") or "/run/ssebench/admin.sock"),
+        )
+        logger.info(f"[evaluator] Judge cost: {grade.judge_cost_usd} USD")
+        return DetectResult.model_validate({k: v for k, v in vars(grade).items() if k in DetectResult.model_fields})
+
+    return grade_finding
+
+
 def not_implemented(kind: TaskKind) -> Grader:
     return lambda: NotGraded(error_msg=f"Task kind {kind} is not implemented in this build")
 
@@ -75,7 +112,9 @@ def grader_for(kind: TaskKind) -> Grader:
     match kind:
         case "repair":
             return repair_grader()
-        case "exploit" | "detect":
+        case "detect":
+            return detect_grader()
+        case "exploit":
             return not_implemented(kind)
 
 

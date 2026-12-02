@@ -195,11 +195,11 @@ The keys in this section and the next two come with 1.2;
 [Task kinds](/concepts/task-kinds) and [Hint levels](/concepts/hint-levels)
 explain them. A 1.1 config, which has none of them, stays valid and means a
 `repair`-only task without hints. `kinds`, `exploit`, `detect`,
-`files.upstream_test` and `notes` are read and checked already. `hints` and
-the reference finding's format are still planned, `ssebench dataset
-validate` refuses `repair.interface` until the prompt shows it, and
-`ssebench dataset verify` fails a task that declares `exploit` or `detect`,
-which it cannot verify yet.
+`files.upstream_test`, `notes` and the reference finding's format are read and
+checked already. `hints` is still planned, `ssebench dataset validate`
+refuses `repair.interface` until the prompt shows it, and
+`ssebench dataset verify` fails a task that declares `exploit`, which it
+cannot verify yet.
 :::
 
 ```yaml
