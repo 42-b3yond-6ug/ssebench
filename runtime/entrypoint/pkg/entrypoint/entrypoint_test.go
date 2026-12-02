@@ -384,6 +384,20 @@ func TestRunAgentEndsTheAgentPhaseAfterTheAgentExits(t *testing.T) {
 	}
 }
 
+func TestAnAgentThatExitsWith124TimedOut(t *testing.T) {
+	admin := newAdminServer(t)
+	rt, _ := testRuntime(t, admin, time.Minute, "exit 124")
+	useEvaluator(t, "true")
+
+	result, err := rt.RunAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ExitStatus != 124 || !result.TimedOut {
+		t.Errorf("result = %+v, want exit status 124 with a timeout", result)
+	}
+}
+
 func TestRunAgentKillsTheAgentAtItsTimeLimit(t *testing.T) {
 	dir := t.TempDir()
 	graded := filepath.Join(dir, "graded")
