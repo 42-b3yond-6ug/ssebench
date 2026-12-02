@@ -35,11 +35,20 @@ commands() {
 		done
 }
 
+# The source directory itself or anything in it, as a whole path: not
+# /src/app2 or /opt/src/app for /src/app.
+named() {
+	escaped=$(printf '%s\n' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g')
+	printf '(^|[^A-Za-z0-9._/-])%s(/|[^A-Za-z0-9._-]|$)\n' "$escaped"
+}
+pattern_source=$(named "$source")
+pattern_physical=$(named "$physical")
+
 commands | sort -u |
 	while IFS= read -r command; do
 		file=$(realpath -e -- "$command" 2>/dev/null) || continue
 		inside "$file" && [ -f "$file" ] || continue
-		if grep -q -F -e "$source/" -e "$physical/" -- "$file" && grep -q 'NODE_PATH' -- "$file"; then
+		if grep -q -E -e "$pattern_source" -e "$pattern_physical" -- "$file" && grep -q 'NODE_PATH' -- "$file"; then
 			echo "$command"
 		fi
 	done
