@@ -35,11 +35,14 @@ commands() {
 		done
 }
 
-# The source directory itself or anything in it, as a whole path: not
-# /src/app2 or /opt/src/app for /src/app.
+# The source directory as a whole NODE_PATH entry, or a path in it. An entry
+# ends at ":", a quote, or the end of the value, so /src/app@1.0.0 and
+# /opt/src/app are other directories than /src/app.
+before="(^|[=:\"'\`[:space:]])"
+after="(/|[:;\"'\`[:space:]]|\$)"
 named() {
 	escaped=$(printf '%s\n' "$1" | sed 's/[][\.*^$+?(){}|]/\\&/g')
-	printf '(^|[^A-Za-z0-9._/-])%s(/|[^A-Za-z0-9._-]|$)\n' "$escaped"
+	printf '%s%s%s\n' "$before" "$escaped" "$after"
 }
 pattern_source=$(named "$source")
 pattern_physical=$(named "$physical")
