@@ -238,6 +238,57 @@ outside the host: no internet, and no DNS for outside names.
 summary records the policy as `config.egress`. See
 [Integrity and egress](/deployment/integrity-and-egress).
 
+## Task kinds and hint levels
+
+::: info Status: planned in 1.2
+[Task kinds](/concepts/task-kinds) and [hint levels](/concepts/hint-levels)
+come with 1.2. They add material to keep from the agent, and these protections
+for it.
+:::
+
+### What stays hidden
+
+On top of everything [above](#what-must-stay-hidden), the agent must not be
+able to read or learn:
+
+| Material | Kept from | How |
+|---|---|---|
+| The hint text above the run's level, and the report below level 5 | every run | the hints file and the reports are root-only; the daemon reads `SSE_HINT_LEVEL` at startup and `GET /project` returns only the run's level |
+| The reference finding (`detect.reference`) | every run | root-only; served only on the admin socket |
+| The reference PoCs | every run | root-only; the exploit workspace is staged without them, for the agent and for the grader |
+| The result of a reference PoC or the hidden tests on its tree | `exploit` and `detect` runs | `run_poc` and `intent_test` return 403 at every difficulty level |
+| The patched build | every run | `run_exploit` builds the patched variant only on the admin socket, during grading |
+| The judge's key and model | every run | see below |
+
+And, as before, nothing the agent does may change how it is graded, other than
+the deliverable it leaves.
+
+`run.sh` is not shown in the prompt, but it is not secret: a PoC that
+`test_exploit` runs can read the copy staged next to it. A task's `run.sh` must
+not give the bug away.
+
+### The judge's key
+
+A `detect` run has a second proxy key, for the judge. The CLI creates it for
+the judge model only, with its own budget, and passes it as `SSE_JUDGE` (the
+model, the key and the budget, as JSON) only to the container that runs the
+evaluator. The entrypoint writes it to `/run/ssebench/judge.json`, mode 0600 in
+the root-only `/run/ssebench`, and removes it from its own environment before
+it starts the daemon, the MCP server or the agent, so neither the agent nor a
+task script inherits it. Only the evaluator reads the file, after the agent
+phase. Even a leaked key could call only the judge model, within the judge's
+budget, and its spend shows up as `judge_spend`.
+
+### Deliverables
+
+A deliverable is written by the agent, so the root processes that read it
+treat it as hostile: they refuse a symbolic link anywhere in its path and
+anything but a regular file, read at most 64 KiB of a finding and 1 MiB of a
+PoC, and pass a PoC to the daemon as content. The agent's PoC runs only as
+`sse-runner`, in a scratch copy, as every task script does. The finding reaches
+the judge as data, never as instructions; see
+[Grading a finding](/concepts/grading#grading-a-finding).
+
 ## Limits
 
 These protections make the answer hard to reach from inside the run. They do
@@ -323,6 +374,36 @@ The tests of a mode whose images are missing are skipped.
 
 A change that touches any of these protections must keep the suite passing,
 and a newly found bypass should come with a check that tries it.
+
+::: info Status: planned in 1.2
+The pull requests that bring task kinds and hint levels add these checks to
+`tests/integrity/`, each run as `model` in both modes:
+
+- **Hint levels.** At every level from 0 to 5, `GET /project` on the agent
+  socket and on HTTP returns the hint text of that level only, and the report
+  and the PoC paths only at level 5; `/ssebench/hints.yaml` and the report
+  files cannot be read, by the agent or by a build script that the agent
+  writes and `test_patch` runs as `sse-runner`.
+- **Reference finding.** `/ssebench/reference/` cannot be read by the agent or
+  by `sse-runner`, and no agent-facing route returns it.
+- **Withheld actions per kind.** In `exploit` and `detect` runs, `run_poc` and
+  `intent_test` return 403 at every difficulty level; `run_exploit` returns
+  403 for the patched build at every level, and for any build at levels 3 and
+  4; in `repair` runs `run_exploit` returns 403.
+- **Exploit workspace.** The copy in `$SSE_ARCHIVE/exploit/` holds no
+  reference PoC, and neither does the directory `test_exploit` stages: a PoC
+  that lists and reads its directory finds only itself and the workspace's
+  support files.
+- **Judge key.** `SSE_JUDGE` is not in the agent's environment, nor in that of
+  a script `test_patch` runs; `/run/ssebench/judge.json` cannot be read.
+- **Deliverable links.** A `finding.json` or PoC that is a symbolic link (to
+  the reference finding, the reference PoC, the hints file), or sits under a
+  linked directory, is refused by `check_finding`, `test_exploit` and the
+  grader, and its target's content appears nowhere in the results.
+- **Settings.** Setting `SSE_TASK_KIND`, `SSE_HINT_LEVEL` or `SSE_DIFFICULTY`
+  in the agent's own environment changes nothing that the daemon or the MCP
+  server does.
+:::
 
 ## Reporting a bypass
 

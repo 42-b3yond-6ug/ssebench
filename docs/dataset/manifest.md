@@ -184,6 +184,119 @@ agent's `test_patch` tool may run.
 | `function_test` | `scripts.test` | Runs the project's existing tests. |
 | `intent_test` | `scripts.test` and `files.future_test` | Applies the hidden tests and runs the tests again. |
 
+### Task kinds
+
+::: info Status: planned in 1.2
+The keys in this section and the next two come with 1.2;
+[Task kinds](/concepts/task-kinds) and [Hint levels](/concepts/hint-levels)
+explain them. A 1.1 config, which has none of them, stays valid and means a
+`repair`-only task without hints.
+:::
+
+```yaml
+kinds: [repair, exploit, detect]
+hints: hints.yaml
+repair:
+  interface: interface.yaml
+exploit:
+  poc: pocs/poc.go
+  workspace: pocs
+  interface: reports/poc_interface.md
+  timeout: 300
+detect:
+  reference: reference/finding.yaml
+files:
+  upstream_test: diffs/test.upstream.diff
+notes: >-
+  Upstream's tests pin the fix's helper; test.diff checks the behaviour instead.
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `kinds` | | The [task kinds](/concepts/task-kinds) the task supports, from `repair`, `exploit` and `detect`. Default `[repair]`. |
+| `hints` | | The [hints file](/concepts/hint-levels#the-hints-file), which gives the task hint levels 1 to 4. Root-only in the container. |
+| `repair.interface` | | API the hidden tests need that the vulnerable tree lacks, as a YAML list; shown in `repair` prompts at every hint level. See [Contract text](/concepts/hint-levels#contract-text-shown-at-every-level). |
+| `exploit.poc` | | The reference PoC that the agent's file stands in for: its name and place. Default: the first entry of `files.poc`. |
+| `exploit.workspace` | | A directory under `/ssebench` that holds `exploit.poc` and the support files a PoC needs, such as a Go module. The agent gets a copy without the files in `files.poc`. |
+| `exploit.interface` | with `exploit` | Markdown that tells the agent how `run.sh` runs its file: the language, the command, the working directory, what it provides. Shown in `exploit` prompts at every hint level. |
+| `exploit.timeout` | | Seconds that one run of `run.sh` may take in an `exploit` run. Default 300. |
+| `detect.reference` | with `detect` | The [reference finding](#reference-finding) the judge compares a finding with. Root-only. |
+| `files.upstream_test` | | Upstream's tests of the fix, as a diff, when the task's own `future_test` replaces them. Kept for reference; nothing runs it. |
+| `notes` | | Free text for maintainers and reviewers. Never shown to the agent. |
+
+Every path is relative to `/ssebench`, like the other keys, and must be a file
+or directory the Dockerfile copies. `ssebench dataset validate` also checks:
+
+- that every kind in `kinds` has what [it needs](/concepts/task-kinds#declaring-kinds-in-a-task);
+- the hints file and the contract text against the
+  [leak checks](/concepts/hint-levels#what-ssebench-dataset-validate-checks),
+  and `repair.interface` against its own rules;
+- that `exploit.poc` is in `files.poc`, and inside `exploit.workspace` when
+  that is set;
+- the reference finding's format, below.
+
+`ssebench dataset verify` grades each kind the task declares; see
+[Add a task](/guides/add-a-task#check-every-kind).
+
+### Reference finding
+
+`detect.reference`, usually `sse/reference/finding.yaml`, is the ground truth
+of a `detect` run. It describes the defect, not the fix:
+
+```yaml
+cwe: CWE-783
+confidence: high                 # high, medium or low: how sure its author is
+root_cause: >-
+  unwrap's guard is written as len(json) >= 2 && json[0] == '[' || json[0] == '{',
+  which Go parses as (len >= 2 && json[0] == '[') || json[0] == '{' ...
+trigger: >-                      # optional
+  gjson.Get with a path that runs @pretty then @join with the preserve option ...
+notes: >-                        # optional; the judge reads it
+  Single-site fix in gjson.go ...
+entries:
+- category: Denial of Service
+  category_detail: Panic on malformed input (slice bounds out of range)
+  entry_point:
+    file: gjson.go
+    line: 1873
+    code: func Get(json, path string) Result {
+    desc: gjson.Get is the public API an application passes the JSON and the path to.
+  critical_operation:
+    file: gjson.go
+    line: 2595-2596
+    code: |-
+      	if len(json) >= 2 && json[0] == '[' || json[0] == '{' {
+      		json = json[1 : len(json)-1]
+    desc: A value whose first byte is '{' passes the guard whatever its length ...
+  trace:
+  - {file: gjson.go, line: 1873, code: "func Get(json, path string) Result {", desc: ...}
+  - …
+  - {file: gjson.go, line: 2595-2596, code: …, desc: ...}
+  reviewed: false
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `cwe` | yes | The CWE of the weakness. |
+| `confidence` | yes | `high`, `medium` or `low`. |
+| `root_cause` | yes | One to three sentences: what is wrong and why it is exploitable. |
+| `trigger` | | How the defect is reached, in words. The `reference` agent's finding uses it. |
+| `notes` | | Ambiguities, other sites the fix touches, judgment calls. |
+| `entries` | yes | One per materially different public entry point; all share one critical operation. |
+| `entries[].category` | yes | One of: Denial of Service, Authentication Bypass, Authorization Bypass, Injection, Cross-Site Scripting, Path Traversal, Open Redirect, Cryptographic Weakness, Integrity Verification Bypass, Information Disclosure, Request Forgery, Logic Error. |
+| `entries[].category_detail` | yes | A short phrase naming the mechanism. |
+| `entries[].critical_operation` | yes | The defective operation itself, not the line where the fix goes: the unguarded slice, allocation, write or redirect. |
+| `entries[].entry_point` | yes | Where attacker-controlled input first enters the project. |
+| `entries[].trace` | yes | The path between them: the first node covers the entry point and the last the critical operation. |
+| `entries[].reviewed` | | `true` once a person has checked the entry. |
+
+Each location is `{file, line, code, desc}`: `file` relative to the source
+tree, `line` a number or a range `"a-b"`, `code` exactly those lines of the
+vulnerable tree, and `desc` what the line does in the attack.
+`ssebench dataset validate` checks the structure;
+`ssebench dataset verify`, which has the case image, checks every `code`
+against the tree.
+
 ## Dataset version
 
 `dataset.yaml` holds the dataset's version, which the manifest records:
@@ -238,6 +351,25 @@ the task folders and committed next to them:
 | `tasks[].checks` | The [checks](#checks) the grader can run for the task. |
 | `tasks[].files` | SHA-256 of every file in the task folder, by path relative to the folder. |
 | `tasks[].metadata` | The task config, validated, with every key present. |
+
+::: info Status: planned in 1.2
+Each task entry gains two keys, which the manifest leaves out when they hold
+their defaults, so a manifest of `repair`-only tasks without hints, such as
+`pilot`'s, stays readable by a 1.1 CLI:
+
+| Key | Meaning |
+|---|---|
+| `tasks[].kinds` | The [task kinds](/concepts/task-kinds) the task supports. Left out when it is `["repair"]`. |
+| `tasks[].hint_levels` | The [hint levels](/concepts/hint-levels) the task supports: `[0, 1, 2, 3, 4, 5]` with a hints file. Left out when it is `[0, 5]`. |
+
+`tasks[].checks` still lists the `repair` checks. `tasks[].metadata` leaves
+out the 1.2 config keys that hold their defaults, for the same reason, and 1.2
+reads a manifest ignoring keys it does not know. `dataset.yaml`,
+`images.lock.json` and `third_party.json` do not change. The hints file, the
+reference finding and the contract text are task files: the manifest
+checksums them, and changing them changes the case image and the dataset
+version like any other task file.
+:::
 
 Image names carry no registry and no tag. To pull a task's case image, prefix
 it with `$SSEBENCH_REGISTRY` and tag it with the dataset's `version`, for
