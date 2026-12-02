@@ -6,10 +6,10 @@ outline: deep
 
 ::: info Status: planned in 1.2
 `--task-kind`, `SSE_TASK_KIND` and the `kinds`, `exploit` and `detect` keys of
-the task config work as this page describes. Grading `exploit` and `detect`
-runs, their prompts and their MCP tools are still planned: until they land,
-`ssebench run` refuses those kinds with
-`task kind exploit is not implemented in this build`.
+the task config work as this page describes, and so do `detect` runs: their
+grading, their prompt and `check_finding`. Grading `exploit` runs, their
+prompt and `test_exploit` are still planned: until they land, `ssebench run`
+refuses that kind with `task kind exploit is not implemented in this build`.
 [The plan](/contributing/plan-1-2) maps each part to the pull request that
 implements it.
 :::

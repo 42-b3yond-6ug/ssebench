@@ -52,6 +52,9 @@ type Config struct {
 	MCPHealthURL string
 	// EvaluatorPath is the directory of the evaluator.
 	EvaluatorPath string
+	// JudgePath is where the detect judge's settings, from SSE_JUDGE, are
+	// kept for the evaluator; see [JudgeEnv].
+	JudgePath string
 	// PluginsDir holds the installed plugins and plugins.yaml. A directory
 	// without plugins.yaml simply has no plugins.
 	PluginsDir string
@@ -125,6 +128,7 @@ func defaultConfig() Config {
 		MCPServerPath:      "/ssebench/mcp",
 		MCPHealthURL:       "http://localhost:3000/mcp",
 		EvaluatorPath:      "/evaluator",
+		JudgePath:          DefaultJudgePath,
 		PluginsDir:         "/plugins",
 		AgentTimeout:       4 * time.Hour,
 		DaemonTimeout:      5 * time.Minute,

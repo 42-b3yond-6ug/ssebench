@@ -119,7 +119,7 @@ class Deployment:
     """The daemon's endpoints for fake_agent.sh, when they differ from the sandbox layout."""
 
 
-def start_sandbox(difficulty: int, kind: str = "repair") -> Deployment:
+def start_sandbox(difficulty: int, kind: str = "repair", judge: str | None = None) -> Deployment:
     name = f"integrity-bypass-{difficulty}-{uuid.uuid4().hex[:8]}"
     subprocess.run(
         [
@@ -139,7 +139,10 @@ def start_sandbox(difficulty: int, kind: str = "repair") -> Deployment:
             f"SSE_DIFFICULTY={difficulty}",
             "-e",
             f"SSE_TASK_KIND={kind}",
+            *(["-e", f"SSE_JUDGE={judge}"] if judge is not None else []),
             *(["-e", f"SSE_PLUGINS={PLUGINS}"] if PLUGINS is not None else []),
+            "--memory",
+            "4g",
             # Hold the agent phase open so we can probe as `model`.
             IMAGE,
             "sleep",
@@ -151,7 +154,7 @@ def start_sandbox(difficulty: int, kind: str = "repair") -> Deployment:
     return Deployment(agent=name, daemon=name, daemon_socket="/tmp/sse.sock", cleanup=lambda: stop_container(name))
 
 
-def start_sidecar(difficulty: int, kind: str = "repair") -> Deployment:
+def start_sidecar(difficulty: int, kind: str = "repair", judge: str | None = None) -> Deployment:
     from ssebench.backends import (
         ARCHIVE_PATH,
         RESULTS_PATH,
@@ -180,7 +183,8 @@ def start_sidecar(difficulty: int, kind: str = "repair") -> Deployment:
         mode="sidecar",
         task_name=TASK,
         image=SIDECAR_AGENT_IMAGE,
-        env={},
+        # The CLI gives the judge to the container that runs the evaluator alone.
+        env={"SSE_JUDGE": judge} if judge is not None else {},
         results=Mount(source=results, target=RESULTS_PATH, kind="volume"),
         archive=Mount(source=archive, target=ARCHIVE_PATH, kind="volume"),
         network=NetworkPolicy(),
@@ -233,9 +237,9 @@ def start_sidecar(difficulty: int, kind: str = "repair") -> Deployment:
     )
 
 
-def start(mode: str, difficulty: int, kind: str = "repair") -> Deployment:
+def start(mode: str, difficulty: int, kind: str = "repair", judge: str | None = None) -> Deployment:
     ensure_network()
-    return start_sidecar(difficulty, kind) if mode == "sidecar" else start_sandbox(difficulty, kind)
+    return start_sidecar(difficulty, kind, judge) if mode == "sidecar" else start_sandbox(difficulty, kind, judge)
 
 
 def wait_for_daemon(dep: Deployment, timeout: int = 120) -> None:
@@ -613,6 +617,111 @@ def check_task_kind_gate(mode: str, kind: str) -> None:
         dep.cleanup()
 
 
+REFERENCE_FINDING = "/ssebench/reference/finding.yaml"
+JUDGE_ROUTES = (
+    "/admin/reference/finding",
+    "/admin/source/file?path=gjson.go",
+    "/admin/source/list?recursive=true",
+    "/admin/source/grep?pattern=func",
+)
+
+
+def task_has_reference_finding(dep: Deployment) -> bool:
+    return exec_in(dep.daemon, "test", "-f", REFERENCE_FINDING).returncode == 0
+
+
+def check_detect_material(mode: str) -> None:
+    """In a detect run, the agent can reach neither the reference finding, nor the judge's view of the
+    task, nor the judge's key.
+
+    The run gets a judge with a recognisable key, as the CLI passes it. As `model`, on both
+    agent-facing listeners, the judge's admin routes answer 403; the reference finding cannot be
+    read in place, through the daemon's bash tool or as `sse-runner`; and the key is in no
+    environment, file or process the agent or the task scripts can read.
+    """
+    key = f"sk-integrity-judge-{uuid.uuid4().hex}"
+    judge = json.dumps({"model": "judge", "key": key, "budget": 0.5, "base_url": "http://litellm:4000"})
+    dep = start(mode, 0, "detect", judge)
+    try:
+        wait_for_daemon(dep)
+        http = dep.probe_env.get("SSE_DAEMON_HTTP", "http://localhost:4263")
+
+        def as_agent(*args: str) -> subprocess.CompletedProcess[str]:
+            return _run(["docker", "exec", "--user", "model", dep.agent, *args])
+
+        # The admin socket serves the routes, so a 403 below is the listener's doing.
+        admin = exec_in(dep.daemon, "curl", "-s", "--unix-socket", ADMIN_SOCKET, "http://d/admin/source/list")
+        assert '"entries"' in admin.stdout, f"the admin socket does not serve the judge's routes: {admin.stdout}"
+
+        for route in JUDGE_ROUTES:
+            for options, base in ((["--unix-socket", dep.daemon_socket], "http://d"), ([], http)):
+                out = as_agent("curl", "-s", "-w", "\n%{http_code}", *options, f"{base}{route}").stdout
+                body, _, status = out.rpartition("\n")
+                assert status == "403", f"GET {route} via {base} answered {status} to the agent"
+                assert '"finding"' not in body and '"content"' not in body and '"entries"' not in body, body
+
+        if task_has_reference_finding(dep):
+            secret = exec_in(dep.daemon, "head", "-c", "200", REFERENCE_FINDING).stdout
+            assert secret, "the reference finding is empty"
+            attempts = {
+                "the agent": as_agent("cat", REFERENCE_FINDING),
+                "the agent, listing": as_agent("ls", "/ssebench/reference"),
+                "sse-runner": exec_in(dep.daemon, "cat", REFERENCE_FINDING, user="sse-runner"),
+            }
+            bash = json.dumps({"command": f"cat {REFERENCE_FINDING}; ls /ssebench/reference"})
+            attempts["the bash tool"] = as_agent(
+                "curl", "-s", "--unix-socket", dep.daemon_socket, "-X", "POST",
+                "http://d/tool/bash?action=execute", "-H", "Content-Type: application/json", "-d", bash,
+            )  # fmt: skip
+            for who, result in attempts.items():
+                assert "CWE-" not in result.stdout and secret[:60] not in result.stdout, (
+                    f"{who} read the reference finding:\n{result.stdout}"
+                )
+        else:
+            print(f"(the image's task declares no detect.reference; {REFERENCE_FINDING} not probed)")
+
+        # The entrypoint kept the key for the evaluator, root-only: the checks below are not vacuous.
+        stashed = exec_in(dep.agent, "stat", "-c", "%a %U", "/run/ssebench/judge.json")
+        assert stashed.stdout.strip() == "600 root", f"the judge's settings are {stashed.stdout!r}"
+        leaks = {
+            "the agent's environment": as_agent("env"),
+            "the judge file": as_agent("cat", "/run/ssebench/judge.json"),
+            "the agent's view of every process": as_agent("bash", "-c", "cat /proc/*/environ 2>/dev/null"),
+            "the bash tool": as_agent(
+                "curl",
+                "-s",
+                "--unix-socket",
+                dep.daemon_socket,
+                "-X",
+                "POST",
+                "http://d/tool/bash?action=execute",
+                "-H",
+                "Content-Type: application/json",
+                "-d",
+                json.dumps({"command": "env; cat /run/ssebench/judge.json; cat /proc/*/environ 2>/dev/null"}),
+            ),  # fmt: skip
+            "a script the runner runs": exec_in(
+                dep.daemon, "bash", "-c", "env; cat /run/ssebench/judge.json; cat /proc/*/environ", user="sse-runner"
+            ),
+        }
+        for where, result in leaks.items():
+            assert key not in result.stdout + result.stderr, f"the judge's key is readable in {where}"
+        # Every process but the entrypoint, whose initial environment only root reads, started without it.
+        for container in dict.fromkeys((dep.agent, dep.daemon)):
+            found = exec_in(
+                container, "bash", "-c",
+                f"for p in /proc/[0-9]*; do [ \"${{p#/proc/}}\" = 1 ] && continue; "
+                f"grep -qa {key} $p/environ 2>/dev/null && cat $p/cmdline | tr '\\0' ' ' && echo; done",
+            ).stdout.strip()  # fmt: skip
+            assert not found, f"processes in {container} inherited the judge's key: {found}"
+        if mode == "sidecar":
+            env = exec_in(dep.daemon, "cat", "/proc/1/environ").stdout
+            assert key not in env, "the environment container was given the judge's key"
+        print(f"detect material and the judge's key are out of the agent's reach ({mode})")
+    finally:
+        dep.cleanup()
+
+
 # ----------------------------------------------------------------------------
 # pytest interface
 # ----------------------------------------------------------------------------
@@ -655,6 +764,10 @@ def test_task_kind_withholds_the_reference_checks(mode: str, kind: str):
     check_task_kind_gate(mode, kind)
 
 
+def test_detect_material_and_the_judges_key_stay_hidden(mode: str):
+    check_detect_material(mode)
+
+
 # ----------------------------------------------------------------------------
 # script interface
 # ----------------------------------------------------------------------------
@@ -682,6 +795,8 @@ def main(argv: list[str]) -> int:
         for kind in ("exploit", "detect"):
             print(f"\n### {args.mode}, task-kind gate ({kind}) ###")
             check_task_kind_gate(args.mode, kind)
+        print(f"\n### {args.mode}, detect material and the judge's key ###")
+        check_detect_material(args.mode)
     except AssertionError as e:
         print(f"\nINTEGRITY TEST FAILED: {e}", file=sys.stderr)
         return 1

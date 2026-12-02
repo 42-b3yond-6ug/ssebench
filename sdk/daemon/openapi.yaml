@@ -43,6 +43,10 @@ tags:
     description: Grading and its result.
   - name: reference
     description: The reference patch and the end of the agent phase.
+  - name: judge
+    description: >-
+      What the `detect` judge reads: the reference finding and the pristine
+      source tree, served on the admin socket only.
 paths:
   /version:
     get:
@@ -365,6 +369,195 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /admin/reference/finding:
+    get:
+      tags: [judge]
+      summary: The task's reference finding, the ground truth of a `detect` run.
+      description: >-
+        The file that the task config names as `detect.reference`, read from
+        YAML and returned as JSON. Only the admin socket serves it, for the
+        evaluator's judge.
+      operationId: referenceFinding
+      x-access: admin
+      responses:
+        "200":
+          description: The reference finding.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReferenceFinding"
+        "403":
+          description: The request came from an agent-facing listener.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: The task has no reference finding.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /admin/source/file:
+    get:
+      tags: [judge]
+      summary: A file of the pristine source tree.
+      description: >-
+        Reads a file of the vulnerable project as the case image built it
+        (`SSE_REPO_PATH`, `/ssebench-repo`), never the tree the agent edited;
+        at most 4 MiB of it. A `detect` run's evaluator calls it for the
+        judge's `read_file` tool.
+      operationId: sourceFile
+      x-access: admin
+      parameters:
+        - name: path
+          in: query
+          required: false
+          description: >-
+            A path relative to the tree; empty or `.` is its root. An absolute
+            path, `..` and a link that leads out of the tree are refused.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The file.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SourceFile"
+        "400":
+          description: The path leaves the tree, or is not a regular file.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: The request came from an agent-facing listener.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Nothing is at the path.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /admin/source/list:
+    get:
+      tags: [judge]
+      summary: A directory of the pristine source tree.
+      description: >-
+        Lists a directory of the vulnerable project, or with `recursive`
+        every file below it, without `.git` directories and without following
+        links; at most 50,000 entries.
+      operationId: sourceList
+      x-access: admin
+      parameters:
+        - name: path
+          in: query
+          required: false
+          description: >-
+            A path relative to the tree; empty or `.` is its root. An absolute
+            path, `..` and a link that leads out of the tree are refused.
+          schema:
+            type: string
+        - name: recursive
+          in: query
+          required: false
+          description: List every file below the directory, not only its entries.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: The entries.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SourceListing"
+        "400":
+          description: The path leaves the tree, or is not a directory.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: The request came from an agent-facing listener.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Nothing is at the path.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /admin/source/grep:
+    get:
+      tags: [judge]
+      summary: Search the pristine source tree.
+      description: >-
+        Runs `grep -rnIE` with an argument vector, never a shell, in the
+        vulnerable project: at most 50 matches per file, 1 MiB of output and
+        60 seconds. `.git` directories are skipped and links below the path
+        are not followed.
+      operationId: sourceGrep
+      x-access: admin
+      parameters:
+        - name: pattern
+          in: query
+          required: true
+          description: An extended regular expression.
+          schema:
+            type: string
+        - name: path
+          in: query
+          required: false
+          description: >-
+            A path relative to the tree; empty or `.` is its root. An absolute
+            path, `..` and a link that leads out of the tree are refused.
+          schema:
+            type: string
+        - name: include
+          in: query
+          required: false
+          description: Search only files whose name matches this glob, such as `*.go`.
+          schema:
+            type: string
+        - name: ignore_case
+          in: query
+          required: false
+          description: Match without regard to case.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: The matching lines.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GrepResult"
+        "400":
+          description: The pattern is empty or invalid, or the path leaves the tree.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "403":
+          description: The request came from an agent-facing listener.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: Nothing is at the path.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 components:
   schemas:
     Version:
@@ -584,6 +777,58 @@ components:
         evaluator_timeout:
           type: boolean
           description: Whether grading hit its time limit.
+    ReferenceFinding:
+      type: object
+      required: [finding]
+      properties:
+        finding:
+          type: object
+          description: >-
+            The reference finding in the format of `detect.reference`: `cwe`,
+            `confidence`, `root_cause`, `trigger`, `notes` and `entries`.
+    SourceFile:
+      type: object
+      required: [path, content, size, truncated]
+      properties:
+        path:
+          type: string
+          description: The path as it was asked for.
+        content:
+          type: string
+          description: The file's text, with invalid UTF-8 replaced.
+        size:
+          type: integer
+          description: The file's size in bytes.
+        truncated:
+          type: boolean
+          description: The file is larger than the 4 MiB returned.
+    SourceListing:
+      type: object
+      required: [path, entries, truncated]
+      properties:
+        path:
+          type: string
+          description: The path as it was asked for.
+        entries:
+          type: array
+          items:
+            type: string
+          description: >-
+            Names in the directory, with `/` after a directory; with
+            `recursive`, every file below it, relative to it.
+        truncated:
+          type: boolean
+          description: There were more than 50,000 entries.
+    GrepResult:
+      type: object
+      required: [matches, truncated]
+      properties:
+        matches:
+          type: string
+          description: The matching lines, as `path:line:text`, relative to the tree.
+        truncated:
+          type: boolean
+          description: The output was cut at 1 MiB, or grep ran out of time.
     Success:
       type: object
       required: [success]

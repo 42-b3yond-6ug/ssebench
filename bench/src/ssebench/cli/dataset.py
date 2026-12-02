@@ -81,6 +81,13 @@ def add_parser(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]"
         default=verify.DEFAULT_DUMMY_MODEL,
         help=f"Model of the dummy runs, which make no model calls (default: {verify.DEFAULT_DUMMY_MODEL})",
     )
+    _ = check.add_argument(
+        "--judge-model",
+        default=None,
+        metavar="MODEL",
+        help="Judge of the reference agent's detect run, which must pass; without it, a detect task's reference "
+        "finding is checked against the case image but not judged. The dummy's detect run makes no judge call",
+    )
     _ = check.add_argument("--difficulty", type=int, default=2, help="Difficulty level of the runs (default: 2)")
     _ = check.add_argument("--timeout", type=int, default=3600, help="Time limit of each run's agent and grading")
     _ = check.add_argument(
@@ -248,6 +255,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         difficulty=args.difficulty,
         timeout=args.timeout,
         retries=args.retries,
+        judge_model=args.judge_model,
     )
     if not args.summarize:
         if not tasks:

@@ -83,6 +83,10 @@ patch with [`sse.reference.get_reference_patch()`](/reference/python-sdk#sse-ref
 | [`GET /final_diff`](#get-final-diff) | every listener | The agent's diff that `POST /prepare_grading` saved. |
 | [`POST /admin/agent_exited`](#post-admin-agent-exited) | admin socket only | End the agent phase. |
 | [`GET /reference/patch`](#get-reference-patch) | admin socket only | The reference patch, the answer to the task. |
+| [`GET /admin/reference/finding`](#get-admin-reference-finding) | admin socket only | The task's reference finding, the ground truth of a `detect` run. |
+| [`GET /admin/source/file`](#get-admin-source-file) | admin socket only | A file of the pristine source tree. |
+| [`GET /admin/source/list`](#get-admin-source-list) | admin socket only | A directory of the pristine source tree. |
+| [`GET /admin/source/grep`](#get-admin-source-grep) | admin socket only | Search the pristine source tree. |
 
 <!-- end generated -->
 
@@ -290,6 +294,81 @@ Served on: admin socket only.
 | `200` | [Diff](#diff) | The patch; empty when the task has none or it cannot be read. |
 | `403` | [Error](#error) | The request came from an agent-facing listener. |
 
+### `GET /admin/reference/finding`
+
+The task's reference finding, the ground truth of a `detect` run.
+
+The file that the task config names as `detect.reference`, read from YAML and returned as JSON. Only the admin socket serves it, for the evaluator's judge.
+
+Served on: admin socket only.
+
+| Status | Body | Description |
+|---|---|---|
+| `200` | [ReferenceFinding](#referencefinding) | The reference finding. |
+| `403` | [Error](#error) | The request came from an agent-facing listener. |
+| `404` | [Error](#error) | The task has no reference finding. |
+
+### `GET /admin/source/file`
+
+A file of the pristine source tree.
+
+Reads a file of the vulnerable project as the case image built it (`SSE_REPO_PATH`, `/ssebench-repo`), never the tree the agent edited; at most 4 MiB of it. A `detect` run's evaluator calls it for the judge's `read_file` tool.
+
+Served on: admin socket only.
+
+| Parameter | In | Type | Required | Description |
+|---|---|---|---|---|
+| `path` | query | `string` | no | A path relative to the tree; empty or `.` is its root. An absolute path, `..` and a link that leads out of the tree are refused. |
+
+| Status | Body | Description |
+|---|---|---|
+| `200` | [SourceFile](#sourcefile) | The file. |
+| `400` | [Error](#error) | The path leaves the tree, or is not a regular file. |
+| `403` | [Error](#error) | The request came from an agent-facing listener. |
+| `404` | [Error](#error) | Nothing is at the path. |
+
+### `GET /admin/source/list`
+
+A directory of the pristine source tree.
+
+Lists a directory of the vulnerable project, or with `recursive` every file below it, without `.git` directories and without following links; at most 50,000 entries.
+
+Served on: admin socket only.
+
+| Parameter | In | Type | Required | Description |
+|---|---|---|---|---|
+| `path` | query | `string` | no | A path relative to the tree; empty or `.` is its root. An absolute path, `..` and a link that leads out of the tree are refused. |
+| `recursive` | query | `boolean` | no | List every file below the directory, not only its entries. |
+
+| Status | Body | Description |
+|---|---|---|
+| `200` | [SourceListing](#sourcelisting) | The entries. |
+| `400` | [Error](#error) | The path leaves the tree, or is not a directory. |
+| `403` | [Error](#error) | The request came from an agent-facing listener. |
+| `404` | [Error](#error) | Nothing is at the path. |
+
+### `GET /admin/source/grep`
+
+Search the pristine source tree.
+
+Runs `grep -rnIE` with an argument vector, never a shell, in the vulnerable project: at most 50 matches per file, 1 MiB of output and 60 seconds. `.git` directories are skipped and links below the path are not followed.
+
+Served on: admin socket only.
+
+| Parameter | In | Type | Required | Description |
+|---|---|---|---|---|
+| `pattern` | query | `string` | yes | An extended regular expression. |
+| `path` | query | `string` | no | A path relative to the tree; empty or `.` is its root. An absolute path, `..` and a link that leads out of the tree are refused. |
+| `include` | query | `string` | no | Search only files whose name matches this glob, such as `\*.go`. |
+| `ignore_case` | query | `boolean` | no | Match without regard to case. |
+
+| Status | Body | Description |
+|---|---|---|
+| `200` | [GrepResult](#grepresult) | The matching lines. |
+| `400` | [Error](#error) | The pattern is empty or invalid, or the path leaves the tree. |
+| `403` | [Error](#error) | The request came from an agent-facing listener. |
+| `404` | [Error](#error) | Nothing is at the path. |
+
 <!-- end generated -->
 
 ## Schemas
@@ -423,6 +502,36 @@ The grade; a check the task does not have is `null`.
 | `agent_duration` | `integer` | yes | How long the agent ran, in seconds. |
 | `agent_timeout` | `boolean` | yes | Whether the agent hit its time limit. |
 | `evaluator_timeout` | `boolean` | yes | Whether grading hit its time limit. |
+
+### ReferenceFinding
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `finding` | `object` | yes | The reference finding in the format of `detect.reference`: `cwe`, `confidence`, `root_cause`, `trigger`, `notes` and `entries`. |
+
+### SourceFile
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `path` | `string` | yes | The path as it was asked for. |
+| `content` | `string` | yes | The file's text, with invalid UTF-8 replaced. |
+| `size` | `integer` | yes | The file's size in bytes. |
+| `truncated` | `boolean` | yes | The file is larger than the 4 MiB returned. |
+
+### SourceListing
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `path` | `string` | yes | The path as it was asked for. |
+| `entries` | array of `string` | yes | Names in the directory, with `/` after a directory; with `recursive`, every file below it, relative to it. |
+| `truncated` | `boolean` | yes | There were more than 50,000 entries. |
+
+### GrepResult
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `matches` | `string` | yes | The matching lines, as `path:line:text`, relative to the tree. |
+| `truncated` | `boolean` | yes | The output was cut at 1 MiB, or grep ran out of time. |
 
 ### Success
 

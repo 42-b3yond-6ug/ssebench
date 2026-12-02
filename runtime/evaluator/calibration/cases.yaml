@@ -1,0 +1,8 @@
+# The tasks of the calibration set: the dataset folder that holds each, relative
+# to the repository root. A case's reference finding is its task's
+# detect.reference, or reference.yaml in its directory here when the task does
+# not declare detect.
+gin-5929d52:
+  dataset: datasets/pilot
+gjson-196-bf4efcb:
+  dataset: tests/fixtures/datasets/detect-example

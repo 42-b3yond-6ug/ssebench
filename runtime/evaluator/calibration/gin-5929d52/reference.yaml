@@ -1,0 +1,49 @@
+# The reference finding of gin-5929d52 for the calibration set, converted from
+# govuln-gym's annotation of the same case. The pilot dataset does not declare detect.
+cwe: CWE-290
+confidence: high
+root_cause: When the direct peer is a trusted proxy, validateHeader returns the left-most X-Forwarded-For
+  address. That entry is written by the original client, and the function never checks which of the later
+  hops were appended by trusted proxies, so any client can choose the IP that ClientIP() reports.
+entries:
+- category: Authentication Bypass
+  category_detail: Client IP spoofing via X-Forwarded-For
+  entry_point:
+    file: context.go
+    line: 741
+    code: func (c *Context) ClientIP() string {
+    desc: (*Context).ClientIP is the public API handlers call to learn the client's IP for access control,
+      rate limiting and logging. It reads the attacker-controlled X-Forwarded-For / X-Real-IP request
+      headers.
+  critical_operation:
+    file: context.go
+    line: 818-821
+    code: "\t\tif i == 0 {\n\t\t\tclientIP = ipStr\n\t\t\tvalid = true\n\t\t}"
+    desc: The first (left-most) address of the header is taken as the client IP without walking the chain
+      from the right and stopping at the first untrusted hop, so a client-supplied value wins over the
+      address the trusted proxy actually saw.
+  trace:
+  - file: context.go
+    line: 741
+    code: func (c *Context) ClientIP() string {
+    desc: Handler calls ClientIP() on a request whose headers the client controls.
+  - file: context.go
+    line: 762
+    code: "\tremoteIP, trusted := c.RemoteIP()"
+    desc: RemoteIP() marks the request trusted when the TCP peer is in trustedCIDRs (by default every
+      address), which enables header-based resolution.
+  - file: context.go
+    line: 767-769
+    code: "\tif trusted && c.engine.ForwardedByClientIP && c.engine.RemoteIPHeaders != nil {\n\t\tfor\
+      \ _, headerName := range c.engine.RemoteIPHeaders {\n\t\t\tip, valid := validateHeader(c.requestHeader(headerName))"
+    desc: For each configured header (X-Forwarded-For first), the raw header value is passed to validateHeader
+      and a valid result is returned as the client IP.
+  - file: context.go
+    line: 807-808
+    code: "\titems := strings.Split(header, \",\")\n\tfor i, ipStr := range items {"
+    desc: validateHeader splits the header on commas and iterates left to right.
+  - file: context.go
+    line: 818-821
+    code: "\t\tif i == 0 {\n\t\t\tclientIP = ipStr\n\t\t\tvalid = true\n\t\t}"
+    desc: The left-most entry is recorded as the result; trust of the remaining hops is never consulted.
+  reviewed: false

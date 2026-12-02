@@ -119,9 +119,10 @@ prompt shows up there. Regenerate it with
 ::: info Status: planned in 1.2
 The prompt is built per [task kind](/concepts/task-kinds), from the `kind` that
 `GET /project` reports, and the `repair` prompt is the one above, byte for
-byte. The `exploit` and `detect` prompts and the
-[hint levels](/concepts/hint-levels) are still planned: `build_prompt` raises
-`NotImplementedError` for those kinds.
+byte. The `detect` prompt is in place, as the snapshot
+`sdk/python/tests/snapshots/gjson-196-bf4efcb.detect.L5.prompt.md` shows. The
+`exploit` prompt and the [hint levels](/concepts/hint-levels) are still
+planned: `build_prompt` raises `NotImplementedError` for `exploit`.
 :::
 
 `GET /project` tells the prompt builder the run's kind and hint level and gives

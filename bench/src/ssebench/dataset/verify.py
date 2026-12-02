@@ -9,10 +9,12 @@ layer and the grader as well as the task.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
 import sys
+import tarfile
 import time
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -20,15 +22,18 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+import yaml
 from pydantic import ValidationError
+from sse.finding import InvalidFinding, parse_finding
 
 from ssebench import paths
 from ssebench.models import NO_MODEL
 from ssebench.pipe import REGISTRY
 from ssebench.runner.layout import new_run_id, summary_path
-from ssebench.runner.result import PatchResult, PerTaskEvaluationResult
+from ssebench.runner.result import DetectResult, PatchResult, PerTaskEvaluationResult
 from ssebench.tasks.kinds import GRADED_KINDS
 from ssebench.tasks.manifest import Check, case_image_name, task_files
+from ssebench.tasks.reference_finding import ReferenceFinding, code_problems, finding_from_reference
 
 from .generate import MANIFEST, checks
 from .validate import DatasetReport, TaskReport, validate_dataset
@@ -36,6 +41,11 @@ from .validate import DatasetReport, TaskReport, validate_dataset
 REFERENCE = "reference"
 DUMMY = "dummy"
 AGENTS = (REFERENCE, DUMMY)
+# The detect checks, by the name their report has in a task's runs.
+REFERENCE_FINDING = "reference-finding"
+"""The reference finding against the case image's tree, and the finding the reference agent makes from it."""
+REFERENCE_DETECT = "reference-detect"
+DUMMY_DETECT = "dummy-detect"
 
 # The dummy agent makes no model calls, but a run needs a model that the proxy serves.
 DEFAULT_DUMMY_MODEL = "claude-sonnet-4-6"
@@ -84,7 +94,9 @@ class TaskVerdict:
             for kind in self.kinds
             if kind not in GRADED_KINDS
         ]
-        expected = AGENTS if "repair" in self.kinds else ()
+        expected = (AGENTS if "repair" in self.kinds else ()) + (
+            (REFERENCE_FINDING, DUMMY_DETECT) if "detect" in self.kinds else ()
+        )
         missing = [
             f"{agent}: no result, the verification did not finish" for agent in expected if agent not in self.runs
         ]
@@ -202,9 +214,11 @@ class Options:
     egress: str = "restricted"
     # Runs that end without a result, such as a case image build that lost the network, are retried.
     retries: int = 0
+    # The judge of the reference agent's detect run; without one, that run is left out.
+    judge_model: str | None = None
 
 
-def run_command(opts: Options, task: str, agent: str, run_id: str) -> list[str]:
+def run_command(opts: Options, task: str, agent: str, run_id: str, kind: str = "repair") -> list[str]:
     cmd = [
         sys.executable,
         "-m",
@@ -227,6 +241,11 @@ def run_command(opts: Options, task: str, agent: str, run_id: str) -> list[str]:
     ]
     if agent != REFERENCE:
         cmd += ["--model", opts.model]
+    if kind != "repair":
+        cmd += ["--task-kind", kind]
+    if kind == "detect":
+        # The dummy leaves no finding, so its judge is never called; a detect run still needs one named.
+        cmd += ["--judge-model", opts.judge_model or opts.model]
     return cmd
 
 
@@ -240,7 +259,7 @@ def runs_dir(output: Path) -> Path:
     return output / "runs"
 
 
-def read_result(path: Path) -> PatchResult | None:
+def read_summary(path: Path) -> PerTaskEvaluationResult | None:
     try:
         text = path.read_text().strip()
     except OSError:
@@ -248,9 +267,14 @@ def read_result(path: Path) -> PatchResult | None:
     if not text:
         return None
     try:
-        return PerTaskEvaluationResult.model_validate_json(text).patch_result
+        return PerTaskEvaluationResult.model_validate_json(text)
     except ValidationError:
         return None
+
+
+def read_result(path: Path) -> PatchResult | None:
+    summary = read_summary(path)
+    return summary.patch_result if summary else None
 
 
 def case_image(dataset: Path, task: str) -> str:
@@ -265,7 +289,23 @@ def image_id(image: str) -> str | None:
 
 
 def run_agent(opts: Options, task: TaskReport, agent: str) -> RunReport:
-    log = opts.output / "logs" / f"{task.id}.{agent}.log"
+    summary, report = _run(opts, task, agent, "repair")
+    result = summary.patch_result if summary else None
+    assert task.metadata is not None
+    judged = judge(agent, result, checks(task.metadata), len(task.metadata.files.poc or []))
+    return _with_run(judged, report)
+
+
+def _with_run(judged: RunReport, run: RunReport) -> RunReport:
+    judged.attempts, judged.image, judged.exit_code = run.attempts, run.image, run.exit_code
+    judged.seconds, judged.log = run.seconds, run.log
+    return judged
+
+
+def _run(opts: Options, task: TaskReport, agent: str, kind: str) -> tuple[PerTaskEvaluationResult | None, RunReport]:
+    """Run `agent` on the task as a run of `kind`; return its summary and a report with how the run went."""
+    name = agent if kind == "repair" else f"{agent}-{kind}"
+    log = opts.output / "logs" / f"{task.id}.{name}.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     runs = runs_dir(opts.output)
     runs.mkdir(parents=True, exist_ok=True)
@@ -278,29 +318,102 @@ def run_agent(opts: Options, task: TaskReport, agent: str) -> RunReport:
             attempts += 1
             # Every attempt is a run of its own, so a retry never reads the summary of an earlier one.
             run_id = new_run_id()
-            _ = out.write(f"=== {agent} run of {task.id}, attempt {attempts}\n")
+            _ = out.write(f"=== {name} run of {task.id}, attempt {attempts}\n")
             out.flush()
             proc = subprocess.run(
-                run_command(opts, task.id, agent, run_id),
+                run_command(opts, task.id, agent, run_id, kind),
                 cwd=runs,
                 env=env,
                 stdout=out,
                 stderr=subprocess.STDOUT,
                 check=False,
             )
-            result = read_result(result_path(opts, task.id, agent, run_id))
-            if result is not None or attempts > opts.retries:
+            summary = read_summary(result_path(opts, task.id, agent, run_id))
+            if summary is not None or attempts > opts.retries:
                 break
-    seconds = time.monotonic() - start
+    report = RunReport(
+        agent=name,
+        exit_code=proc.returncode,
+        seconds=round(time.monotonic() - start, 1),
+        log=log.relative_to(opts.output).as_posix(),
+        attempts=attempts,
+        image=image_id(case_image(opts.dataset, task.id)),
+    )
+    return summary, report
 
-    assert task.metadata is not None
-    report = judge(agent, result, checks(task.metadata), len(task.metadata.files.poc or []))
-    report.attempts = attempts
-    report.image = image_id(case_image(opts.dataset, task.id))
-    report.exit_code = proc.returncode
-    report.seconds = round(seconds, 1)
-    report.log = log.relative_to(opts.output).as_posix()
+
+def judge_detect(agent: str, summary: PerTaskEvaluationResult | None) -> RunReport:
+    """Compare a detect run's grade with what a sound task gives: the reference finding passes, the dummy's
+    missing finding fails without a judge call."""
+    name = f"{agent}-detect"
+    report = RunReport(agent=name, exit_code=0, seconds=0.0, log="")
+    result: DetectResult | None = summary.detect_result if summary else None
+    if summary is None or result is None:
+        report.failures.append("the run wrote no result; see its log")
+        report.cells = {"detect": "error"}
+        return report
+    report.result = result.model_dump(mode="json")
+    if agent == REFERENCE:
+        ok = result.status == "passed"
+        problem = f"the reference finding is {result.status}: {result.error_msg or 'no reason given'}"
+    else:
+        ok = result.status == "failed" and not result.finding_valid and result.judge is None
+        ok = ok and summary.judge_spend == 0
+        problem = f"expected failed without a finding and without a judge call, got {result.status}"
+    report.cells = {"detect": "ok" if ok else "FAIL"}
+    if not ok:
+        report.failures.append(problem)
     return report
+
+
+def check_reference_finding(opts: Options, task: TaskReport) -> RunReport:
+    """The reference finding's `code` against the vulnerable tree of the case image, and the validity of the
+    finding the reference agent submits."""
+    start = time.monotonic()
+    report = RunReport(agent=REFERENCE_FINDING, exit_code=0, seconds=0.0, log="")
+    assert task.metadata is not None and task.metadata.detect is not None and task.dockerfile is not None
+    source = task.dockerfile.resolve(task.path, f"/ssebench/{task.metadata.detect.reference}")
+    try:
+        reference = ReferenceFinding.read(source) if source is not None else None
+    except (OSError, yaml.YAMLError, ValidationError) as e:
+        reference, report.failures = None, [f"the reference finding cannot be read: {e}"]
+    if reference is None:
+        report.failures = report.failures or ["the Dockerfile puts no reference finding in the image"]
+    else:
+        try:
+            _ = parse_finding(json.dumps(finding_from_reference(reference)).encode())
+        except InvalidFinding as e:
+            report.failures.append(f"the finding made from the reference is not valid: {e}")
+        image = case_image(opts.dataset, task.id)
+        report.image = image_id(image)
+        if report.image is None:
+            report.failures.append(f"there is no case image {image} to check the reference's code against")
+        else:
+            source_dir = task.metadata.source
+            report.failures += code_problems(reference, lambda f: read_image_file(image, source_dir, f))
+    report.cells = {"finding": "FAIL" if report.failures else "ok"}
+    report.seconds = round(time.monotonic() - start, 1)
+    return report
+
+
+def read_image_file(image: str, source_dir: str, path: str) -> str | None:
+    """A file of the project's tree in `image`, by its path relative to the tree; None if it has none."""
+    create = subprocess.run(["docker", "create", image, "true"], capture_output=True, text=True)
+    if create.returncode != 0:
+        return None
+    container = create.stdout.strip()
+    try:
+        proc = subprocess.run(
+            ["docker", "cp", f"{container}:{source_dir.rstrip('/')}/{path}", "-"], capture_output=True, check=False
+        )
+        if proc.returncode != 0:
+            return None
+        with tarfile.open(fileobj=io.BytesIO(proc.stdout)) as tar:
+            member = next((m for m in tar.getmembers() if m.isfile()), None)
+            data = tar.extractfile(member) if member else None
+            return data.read().decode(errors="replace") if data else None
+    finally:
+        _ = subprocess.run(["docker", "rm", container], capture_output=True)
 
 
 def verify_task(opts: Options, task: TaskReport) -> TaskVerdict:
@@ -315,6 +428,13 @@ def verify_task(opts: Options, task: TaskReport) -> TaskVerdict:
     if "repair" in verdict.kinds:
         for agent in AGENTS:
             verdict.runs[agent] = run_agent(opts, task, agent)
+    if "detect" in verdict.kinds:
+        detect_agents = (DUMMY, REFERENCE) if opts.judge_model else (DUMMY,)
+        for agent in detect_agents:
+            summary, run = _run(opts, task, agent, "detect")
+            verdict.runs[f"{agent}-detect"] = _with_run(judge_detect(agent, summary), run)
+        # After a run, which builds the case image the reference's code is checked against.
+        verdict.runs[REFERENCE_FINDING] = check_reference_finding(opts, task)
     write_verdict(opts.output, verdict)
     return verdict
 

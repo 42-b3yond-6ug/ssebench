@@ -28,6 +28,14 @@ from ssebench.extensions import (
 from ssebench.models import NO_MODEL, Model, NoModel, require_defined
 from ssebench.plugins import PluginError, selected_plugins
 from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner, RunOutcome
+from ssebench.runner.judge import (
+    DEFAULT_JUDGE_BUDGET,
+    JUDGE_MODEL_ENV,
+    RECOMMENDED_JUDGE,
+    Judge,
+    judge_budget,
+    judge_model,
+)
 from ssebench.runner.layout import new_run_id, run_dir
 from ssebench.runner.lifecycle import RUN_ID_LABEL, RunGuard, check_run_id
 from ssebench.runner.reference import REFERENCE_AGENT, is_reference_run, reference_patch_path
@@ -65,6 +73,8 @@ class RunArgs(argparse.Namespace):
         self.timeout: int
         self.difficulty: int
         self.task_kind: TaskKind
+        self.judge_model: str | None
+        self.judge_budget: float
         self.keep_container: bool
         self.egress: Egress | None
         self.plugin: list[str]
@@ -94,6 +104,10 @@ def report_outcome(outcome: RunOutcome) -> None:
     """Print the grade and where the run's files are, on standard output for a script to read."""
     grade = outcome.summary.grade
     print(f"Result: {describe_grade(grade)}")
+    judged = outcome.summary.detect_result
+    if judged is not None and judged.judge is not None:
+        judge = judged.judge
+        print(f"Judge: {judge.model}, {judge.calls} calls, spend {outcome.summary.judge_spend:g} USD")
     print(f"Grade: {grade.status}" + (f" ({grade.error_msg})" if grade.status == "error" and grade.error_msg else ""))
     print(f"Run directory: {outcome.directory}")
 
@@ -167,12 +181,19 @@ def cmd_run(args: argparse.Namespace) -> int:
     except UserError as e:
         logger.error(e)
         return 1
-    if reference_run:
+    # A detect run grades the reference finding, not the patch.
+    if reference_run and task_kind != "detect":
         try:
             _ = reference_patch_path(task)
         except ValueError as e:
             logger.error(e)
             return 1
+    try:
+        judge_name = judge_model(task_kind, getattr(args, "judge_model", None))
+        budget = judge_budget(getattr(args, "judge_budget", DEFAULT_JUDGE_BUDGET))
+    except UserError as e:
+        logger.error(e)
+        return 1
 
     # Reject an unknown or broken agent, an unknown model and a missing provider key before the
     # proxy starts or anything is built.
@@ -205,6 +226,8 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     # Run the experiment
     model = NoModel() if reference_run or args.model is None else Model(args.model, proxy)
+    # A key of its own, created apart from the run's, so the agent's key can never call the judge.
+    judge = Judge(judge_name, budget, proxy) if judge_name is not None else None
     timeout = args.timeout
     difficulty = args.difficulty
     keep_container = args.keep_container
@@ -226,6 +249,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 backend=backend,
                 prebuilt=prebuilt,
                 task_kind=task_kind,
+                judge=judge,
             )
         case "sidecar":
             runner = BenchmarkSidecarRunner(
@@ -240,6 +264,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 backend=backend,
                 prebuilt=prebuilt,
                 task_kind=task_kind,
+                judge=judge,
             )
         case _:
             logger.error(f"Unknown mode: {args.mode}")
@@ -453,6 +478,21 @@ def build_parser(commands: Sequence[Command] = ()) -> tuple[argparse.ArgumentPar
         help="What the agent must deliver, and how it is graded: repair (fix the vulnerability), exploit (write a "
         "proof of concept) or detect (find and explain it). The task must declare the kind "
         f"(default: {DEFAULT_TASK_KIND})",
+    )
+    run_parser.add_argument(
+        "--judge-model",
+        default=None,
+        metavar="MODEL",
+        help="The model that judges a detect run's finding, one of models/; a key of its own is created for it, "
+        f"apart from the run's. Required for detect, unless {JUDGE_MODEL_ENV} names one; there is no default. "
+        f"We recommend {RECOMMENDED_JUDGE}, from another model family than the model under test",
+    )
+    run_parser.add_argument(
+        "--judge-budget",
+        type=float,
+        default=DEFAULT_JUDGE_BUDGET,
+        metavar="USD",
+        help=f"What the judge of a detect run may spend, in US dollars (default: {DEFAULT_JUDGE_BUDGET:.2f})",
     )
     run_parser.add_argument(
         "--keep-container",

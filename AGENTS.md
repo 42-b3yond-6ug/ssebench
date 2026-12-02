@@ -275,6 +275,7 @@ and report unrelated problems you find instead of fixing them in passing.
   | `SSE_BASE_URL`, `SSE_API_KEY`, `SSE_MODEL_NAME` | LiteLLM proxy endpoint, key and model name for the agent |
   | `SSE_DIFFICULTY` | difficulty level, 0 to 4 |
   | `SSE_TASK_KIND` | task kind: `repair` (default), `exploit` or `detect` |
+  | `SSE_JUDGE` | `detect` runs: the judge's model, key and budget, for the root evaluator only |
   | `SSE_ARCHIVE` | the agent's writable archive directory inside the container |
   | `SSE_RESULTS` | root-only results directory (grade, graded patch, logs) |
   | `TIMEOUT` | agent time limit in seconds |
@@ -286,6 +287,8 @@ and report unrelated problems you find instead of fixing them in passing.
   | OpenCode server | port 4096, when the agent image includes OpenCode |
   | `dialog.jsonl` | the agent dialog in the archive directory, read by the web UI |
   | `/reference/patch.diff` | the task's reference patch, mounted read-only for the `reference` agent only |
+  | `$SSE_ARCHIVE/finding.json`, MCP tool `check_finding` | the `detect` deliverable, and its format check |
+  | `/reference/finding.json` | `detect` runs: the finding made from the reference finding, for the `reference` agent only |
 
 - **The extension API is stable.** Other packages register tool layers and
   CLI commands under the `ssebench.tool_layers` and `ssebench.commands`

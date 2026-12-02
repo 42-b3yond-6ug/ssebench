@@ -2,3 +2,4 @@
 # Task material is kept byte for byte: diffs, proofs of concept, reports and
 # vendored sources reproduce upstream files, line endings included.
 datasets/** -text
+tests/fixtures/datasets/** -text

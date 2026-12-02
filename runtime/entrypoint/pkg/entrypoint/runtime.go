@@ -32,6 +32,9 @@ type Runtime struct {
 
 	endPhase sync.Once
 
+	// hasJudge is whether the CLI gave a judge, now kept in [Config.JudgePath].
+	hasJudge bool
+
 	// keptAlive is set once the run is graded and the container waits to be
 	// stopped, so a stop signal is the expected end of the run.
 	keptAlive atomic.Bool
@@ -559,6 +562,11 @@ func (rt *Runtime) Evaluate(result AgentResult) {
 	)
 	if result.TimedOut {
 		env = append(env, "SSE_METRIC_AGENT_TIMEOUT=true")
+	}
+	if rt.hasJudge {
+		env = append(env, JudgeFileEnv+"="+rt.cfg.JudgePath)
+		// Only this evaluator run needs it; a kept container does not keep the key.
+		defer os.Remove(rt.cfg.JudgePath)
 	}
 	cmd.Env = env
 

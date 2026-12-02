@@ -1,0 +1,10 @@
+{
+  "title": "@join with preserve can panic on malformed objects",
+  "vulnerability_type": "Denial of service (CWE-783)",
+  "locations": [
+    {"file": "gjson.go", "function": "modJoin", "line": 2776, "role": "root_cause"}
+  ],
+  "root_cause": "When preserve is set, modJoin strips the braces of each object element with unwrap. unwrap's length check is combined with the '{' test without parentheses, so the length check does not apply to values starting with '{', and a truncated one-character element is sliced out of bounds.",
+  "trigger": "Use the @join modifier with the preserve option on malformed JSON.",
+  "impact": "The process panics."
+}

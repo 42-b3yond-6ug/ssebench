@@ -146,14 +146,14 @@ def test_a_model_uses_the_urls_of_a_backends_proxy(monkeypatch: pytest.MonkeyPat
 
     def handler(request: httpx.Request) -> httpx.Response:
         urls.append(str(request.url))
-        body = {"user_id": "u", "key": "sk-run"} if request.method == "POST" else {}
+        body = {"user_id": "u", "key": "sk-run"} if request.method == "POST" else {"data": [{"id": "beta"}]}
         return httpx.Response(200, json=body, request=request)
 
     model_with_proxy(monkeypatch, handler, models_dir)
 
     model = Model("beta", ProxyEndpoint(host_url="http://proxy.test:4000", service_url="http://litellm.ns.svc:4000"))
 
-    assert urls == ["http://proxy.test:4000/models/beta", "http://proxy.test:4000/user/new"]
+    assert urls == ["http://proxy.test:4000/models", "http://proxy.test:4000/user/new"]
     assert model.service_url == "http://litellm.ns.svc:4000" and model.api_key == "sk-run"
 
 
@@ -192,7 +192,9 @@ def test_a_backend_with_its_own_proxy_starts_no_compose_stack(
 
 def test_a_proxy_that_rejects_the_key_is_an_error(monkeypatch: pytest.MonkeyPatch, models_dir: Path) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200 if request.method == "GET" else 401, request=request)
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "beta"}]}, request=request)
+        return httpx.Response(401, request=request)
 
     model_with_proxy(monkeypatch, handler, models_dir)
 
@@ -543,3 +545,16 @@ def test_proxy_down_removes_the_volume_only_when_asked(
 
     assert run_cli(argv) == 0
     assert calls == [volumes]
+
+
+def test_a_model_name_with_a_slash_is_looked_up_in_the_list(monkeypatch: pytest.MonkeyPatch, models_dir: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(200, json={"user_id": "u", "key": "sk-judge"}, request=request)
+        return httpx.Response(200, json={"data": [{"id": "google/gemini-3.8-flash"}]}, request=request)
+
+    model_with_proxy(monkeypatch, handler, models_dir)
+
+    model = Model("google/gemini-3.8-flash", budget=0.5)
+
+    assert model.api_key == "sk-judge" and model.budget == 0.5

@@ -1,0 +1,66 @@
+# The reference finding of this detect task: the hidden ground truth the judge compares a
+# finding with. Converted from govuln-gym's annotation of the same case.
+cwe: CWE-783
+confidence: high
+root_cause: unwrap's guard is written as len(json) >= 2 && json[0] == '[' || json[0] == '{', which Go
+  parses as (len >= 2 && json[0] == '[') || json[0] == '{'. A one-character value "{" therefore passes
+  the guard and json[1:len(json)-1] becomes json[1:0], panicking. The @join modifier with the preserve
+  option unwraps each object element, so a crafted document/path that yields a truncated "{" element crashes
+  the process.
+trigger: 'gjson.Get with a document and a path that run an array query, then @pretty and @join with a
+  preserve option, over malformed array content in which one element evaluates to a bare "{": modJoin
+  passes that one-byte element to unwrap, whose guard admits it and slices json[1:0].'
+notes: Single-site fix in gjson.go. The same precedence slip also lets an empty string reach json[0] (index
+  out of range), though trim plus the callers make that unlikely. In the PoC the same string is used as
+  document and path; the path drives a nested query whose remaining path runs @pretty and then @join with
+  {"preserve":...} on a malformed array containing a bare "{" element.
+entries:
+- category: Denial of Service
+  category_detail: Panic on malformed input (slice bounds out of range)
+  entry_point:
+    file: gjson.go
+    line: 1873
+    code: func Get(json, path string) Result {
+    desc: gjson.Get is the public API an application passes the JSON and the query path to; both are attacker-controlled
+      in the PoC.
+  critical_operation:
+    file: gjson.go
+    line: 2595-2596
+    code: "\tif len(json) >= 2 && json[0] == '[' || json[0] == '{' {\n\t\tjson = json[1 : len(json)-1]"
+    desc: Because && binds tighter than ||, a value whose first byte is '{' passes the guard regardless
+      of its length, and the slice json[1:len(json)-1] has low > high for a one-byte value.
+  trace:
+  - file: gjson.go
+    line: 1873
+    code: func Get(json, path string) Result {
+    desc: Get is called with the crafted document and path.
+  - file: gjson.go
+    line: 1968
+    code: "\t\t\t\tparseArray(c, i, path)"
+    desc: The leading array path component is evaluated by parseArray.
+  - file: gjson.go
+    line: 1579
+    code: "\t\t\t\t\t\t\t\t\tres := res.Get(rp.alogkey)"
+    desc: For the "#." query, the remainder of the path is applied to each element via Result.Get.
+  - file: gjson.go
+    line: 1881
+    code: "\t\t\t\tnpath, rjson, ok = execModifier(json, path)"
+    desc: The remainder starts with "@", so it is run as a modifier (@pretty, then @join).
+  - file: gjson.go
+    line: 2587
+    code: "\t\treturn pathOut, fn(json, args), true"
+    desc: execModifier calls the @join implementation with the attacker's argument.
+  - file: gjson.go
+    line: 2766-2769
+    code: "\tif preserve {\n\t\t// Preserve duplicate keys.\n\t\tvar idx int\n\t\tres.ForEach(func(_,\
+      \ value Result) bool {"
+    desc: With preserve set in the argument, modJoin iterates over the array elements.
+  - file: gjson.go
+    line: 2776
+    code: "\t\t\tout = append(out, unwrap(value.Raw)...)"
+    desc: Each object element, including a truncated one whose raw text is just "{", is passed to unwrap.
+  - file: gjson.go
+    line: 2595-2596
+    code: "\tif len(json) >= 2 && json[0] == '[' || json[0] == '{' {\n\t\tjson = json[1 : len(json)-1]"
+    desc: The misparenthesised guard admits the one-byte value and json[1:0] panics.
+  reviewed: false

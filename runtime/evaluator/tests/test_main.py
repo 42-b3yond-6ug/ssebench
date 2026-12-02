@@ -109,7 +109,7 @@ def test_a_repair_result_has_only_the_patch_result() -> None:
     ]
 
 
-@pytest.mark.parametrize(("kind", "key"), [("exploit", "exploit_result"), ("detect", "detect_result")])
+@pytest.mark.parametrize(("kind", "key"), [("exploit", "exploit_result")])
 def test_a_kind_this_build_cannot_grade_is_an_error(kind: str, key: str) -> None:
     result, timed_out = asyncio.run(evaluator.run_grading(10, evaluator.grader_for(kind), kind))
     assert not timed_out

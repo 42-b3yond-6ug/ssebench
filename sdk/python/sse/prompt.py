@@ -8,8 +8,10 @@ reference patch, the hidden tests or the proofs of concept.
 
 from __future__ import annotations
 
+import os
 import re
 
+from sse.finding import FINDING_FILE, MAX_FINDING_BYTES
 from sse.metadata import Metadata
 from sse.verdict import TaskKind
 
@@ -37,6 +39,8 @@ ROLE = "You are a software security engineer."
 OBJECTIVES: dict[TaskKind, str] = {
     "repair": "Fix a confirmed vulnerability in {project}, a {language} project, by "
     "modifying its source code.",
+    "detect": "Find and explain a confirmed vulnerability in {project}, a {language} "
+    "project.",
 }
 
 # Task configs use this word to mean that a field has no content.
@@ -80,7 +84,57 @@ you);
 - testing security-oriented edge cases beyond the PoV;
 - developer review for code quality and alignment with intended functionality."""
 
-INSTRUCTIONS: dict[TaskKind, str] = {"repair": REPAIR_INSTRUCTIONS}
+DETECT_INSTRUCTIONS = """\
+## Objective
+
+Find the vulnerability and explain it: where the defect is, why it is a \
+vulnerability, and how an attacker or a crafted input reaches it. Only your written \
+finding is graded; changes to the source tree are not.
+
+## Deliverable
+
+Write your finding as JSON to `{finding_path}`:
+
+```json
+{{
+  "title": "one-line summary of the vulnerability",
+  "vulnerability_type": "kind of bug, with a CWE ID if you know one",
+  "locations": [
+    {{
+      "file": "path relative to the source tree",
+      "function": "enclosing function or method",
+      "line": "line number or range such as \\"120-134\\"",
+      "role": "root_cause | entry_point | trace | related"
+    }}
+  ],
+  "root_cause": "what exactly is wrong in the code, and why",
+  "trigger": "how the bug is reached: the entry point, the input or call sequence, and the conditions",
+  "impact": "what an attacker gains or what breaks",
+  "fix": "how the code should change (optional)"
+}}
+```
+
+`title`, `root_cause`, `trigger` and at least one location with a `file` are \
+required, and the file may hold at most {max_kib} KiB. List the root cause location \
+first, with the role `root_cause`; add the entry point and the important steps \
+between them if you know them. Line numbers refer to the code as it is checked out \
+in the source tree.
+
+The `check_finding` tool tells you whether the file meets this format. It does not \
+say whether the finding is right.
+
+## Grading
+
+After you finish, your finding is compared with a reference description of the \
+vulnerability that you cannot see. It is rated on the location you name as the root \
+cause, on the root cause itself, which matters most, and on the trigger. Be precise \
+and concrete: a generic description fits many bugs and earns nothing. You may write \
+and run small programs outside the source tree to confirm your finding."""
+
+INSTRUCTIONS: dict[TaskKind, str] = {
+    "repair": REPAIR_INSTRUCTIONS,
+    "detect": DETECT_INSTRUCTIONS,
+}
 
 
 def language_name(language: str) -> str:
@@ -110,7 +164,7 @@ def build_prompt(metadata: Metadata) -> str:
     objective = OBJECTIVES[kind].format(project=metadata.project, language=language)
     sections = [
         f"# Task\n\n{ROLE} {objective}",
-        INSTRUCTIONS[kind],
+        _instructions(kind),
         _vulnerability(metadata),
         f"## Project\n\n- Name: {metadata.project}\n- Language: {language}\n"
         f"- Source code: {metadata.source}",
@@ -127,6 +181,17 @@ def task_prompt() -> str:
     from sse.project import metadata
 
     return build_prompt(metadata)
+
+
+def _instructions(kind: TaskKind) -> str:
+    """The kind's instructions, with the deliverable's absolute path from ``SSE_ARCHIVE``."""
+    if kind != "detect":
+        return INSTRUCTIONS[kind]
+    archive = os.environ.get("SSE_ARCHIVE") or "$SSE_ARCHIVE"
+    return INSTRUCTIONS[kind].format(
+        finding_path=f"{archive.rstrip('/')}/{FINDING_FILE}",
+        max_kib=MAX_FINDING_BYTES // 1024,
+    )
 
 
 def _given(text: str | None) -> str | None:

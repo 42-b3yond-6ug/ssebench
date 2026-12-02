@@ -3,6 +3,7 @@ import logging
 
 from fastmcp import Context, FastMCP
 from fastmcp.utilities.logging import get_logger
+from sse.finding import check_finding as check_finding_format
 
 from config import McpConfig, load_mcp_config
 from evaluator import test_patch_internal
@@ -23,6 +24,16 @@ def build_mcp(config: McpConfig):
                 result = await test_patch_internal(config.test_tool_config)
                 await ctx.debug(f"[mcp] Checks that ran passed={result.ok()}")
                 return str(result)
+            except Exception:
+                return INTERNAL_ERROR_PROMPT
+
+    if config.task_kind == "detect":
+
+        @mcp.tool
+        async def check_finding() -> str:  # pyright: ignore[reportUnusedFunction]
+            """Check that your finding.json meets the required format. It never says whether the finding is right."""
+            try:
+                return str(await asyncio.to_thread(check_finding_format))
             except Exception:
                 return INTERNAL_ERROR_PROMPT
 

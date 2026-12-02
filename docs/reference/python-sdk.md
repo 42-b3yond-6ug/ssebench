@@ -70,6 +70,7 @@ by tools/docs/reference.py; edit the docstrings, then run `just docs-gen`. -->
 - [`sse.tools.bash`](#sse-tools-bash)
 - [`sse.grading`](#sse-grading)
 - [`sse.verdict`](#sse-verdict)
+- [`sse.finding`](#sse-finding)
 - [`sse.reference`](#sse-reference)
 - [`sse.helper`](#sse-helper)
 - [`sse.error`](#sse-error)
@@ -86,9 +87,9 @@ SSEBench SDK: the task, and the build, test and grading actions of the daemon, f
 
 Agents, plugins and the evaluator run inside the task container and import this package as
 `sse`. It talks to `ssebench-daemon` over the Unix socket in `SSE_DAEMON_SOCKET`; see
-`sse.daemon`. `import sse` loads `sse.ai`, `sse.grading`, `sse.reference`,
-`sse.tools` and `sse.verdict` without contacting the daemon; `sse.project` and
-`sse.prompt` ask the daemon for the task when they are imported.
+`sse.daemon`. `import sse` loads `sse.ai`, `sse.finding`, `sse.grading`,
+`sse.reference`, `sse.tools` and `sse.verdict` without contacting the daemon;
+`sse.project` and `sse.prompt` ask the daemon for the task when they are imported.
 
 ## `sse.project`
 
@@ -660,6 +661,162 @@ Return the status of a `detect` grade.
 
 `failed` without a valid finding; `error` when the judge returned no
 judgment; `passed` when the score and the levels reach the pass rule; else `failed`.
+
+## `sse.finding`
+
+The finding of a `detect` run: where it is, how it is read and when it is valid.
+
+The agent writes its finding to `$SSE_ARCHIVE/finding.json`. Root processes read it (the MCP
+server's `check_finding` tool and the evaluator), so `read_deliverable` treats it as
+hostile: it refuses a symbolic link in any component below the archive directory and anything
+that is not a regular file, and reads at most `MAX_FINDING_BYTES`.
+
+`parse_finding` applies the format rules. It says nothing about whether the finding is
+right; only the judge, after the agent phase, compares it with the reference.
+
+### `FINDING_FILE`
+
+```python
+FINDING_FILE
+```
+
+The finding's file name in the agent's archive directory.
+
+### `MAX_FINDING_BYTES`
+
+```python
+MAX_FINDING_BYTES
+```
+
+The largest finding that is read; a larger file is invalid.
+
+### `LOCATION_ROLES`
+
+```python
+LOCATION_ROLES
+```
+
+The roles a location can have. The first `root_cause` location, or else the first, is scored.
+
+### `class DeliverableError`
+
+```python
+class DeliverableError()
+```
+
+Subclass of `Exception`.
+
+A deliverable that cannot be used: a link, not a regular file, or too large.
+
+### `class MissingDeliverable`
+
+```python
+class MissingDeliverable()
+```
+
+Subclass of `DeliverableError`.
+
+The agent left no deliverable at the path.
+
+### `class InvalidFinding`
+
+```python
+class InvalidFinding()
+```
+
+Subclass of `ValueError`.
+
+A finding that breaks the format; the message says how.
+
+### `read_deliverable()`
+
+```python
+def read_deliverable(
+    archive: str | os.PathLike[str],
+    relative: str,
+    limit: int,
+) -> bytes
+```
+
+Read `relative` under the agent's archive directory without following links.
+
+Every component below `archive` is opened with `O_NOFOLLOW`, so a symbolic link
+anywhere in the path is refused, and the file is checked on the open descriptor, so
+swapping it during the read changes nothing.
+
+**Arguments:**
+
+- `archive`: The archive directory, `$SSE_ARCHIVE`. It is trusted; what is below it is not.
+- `relative`: The deliverable's path below `archive`, such as `finding.json`.
+- `limit`: The largest size in bytes that is accepted.
+
+**Raises:**
+
+- `MissingDeliverable`: If the file or a directory on its path does not exist.
+- `DeliverableError`: If a component is a link, the file is not a regular file, or it is larger than `limit`.
+
+### `finding_path()`
+
+```python
+def finding_path(archive: str | os.PathLike[str] | None = None) -> Path
+```
+
+Where the agent writes its finding: `finding.json` in `archive`, by default `$SSE_ARCHIVE`.
+
+### `read_finding()`
+
+```python
+def read_finding(archive: str | os.PathLike[str] | None = None) -> bytes
+```
+
+Read the finding from `archive`, by default `$SSE_ARCHIVE`, as `read_deliverable` does.
+
+### `parse_finding()`
+
+```python
+def parse_finding(data: bytes) -> dict[str, Any]
+```
+
+Return the finding in `data` if it is valid.
+
+Valid means: UTF-8 JSON holding one object, with `title`, `root_cause` and `trigger`
+non-empty strings and `locations` a non-empty list of objects that each name a `file`.
+Other keys are kept and ignored.
+
+**Raises:**
+
+- `InvalidFinding`: With every rule the finding breaks.
+
+### `class FindingCheck`
+
+```python
+@dataclass
+class FindingCheck(
+    valid: bool,
+    problem: str | None = None,
+    finding: dict[str, Any] | None = None,
+    notes: list[str] = field(default_factory=list),
+)
+```
+
+What `check_finding` found.
+
+| Field | Type | Description |
+|---|---|---|
+| `valid` | `bool` | The finding exists and meets the format. |
+| `problem` | `str \| None` | Why it is not valid; `None` when it is. |
+| `finding` | `dict[str, Any] \| None` | The finding, when it is valid. |
+| `notes` | `list[str]` | Advice that does not make the finding invalid, such as a location role that is not one of `LOCATION_ROLES`. |
+
+### `check_finding()`
+
+```python
+def check_finding(archive: str | os.PathLike[str] | None = None) -> FindingCheck
+```
+
+Read and validate the finding in `archive`, by default `$SSE_ARCHIVE`.
+
+It checks the format only and never compares the finding with the reference.
 
 ## `sse.reference`
 

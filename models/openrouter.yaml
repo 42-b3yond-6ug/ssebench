@@ -1,0 +1,12 @@
+# Models reached through OpenRouter, an OpenAI-compatible router, with one key.
+# google/gemini-3.8-flash is the judge we recommend for detect runs: it was
+# calibrated against the judge's rubric (runtime/evaluator/calibration).
+# List price, as for gemini-3.8-flash in google-gemini.yaml.
+- model_name: google/gemini-3.8-flash
+  litellm_params:
+    model: openrouter/google/gemini-3.8-flash
+    api_key: os.environ/OPENROUTER_API_KEY
+  model_info:
+    input_cost_per_token: 1.5e-06
+    cache_read_input_token_cost: 1.5e-07
+    output_cost_per_token: 7.5e-06

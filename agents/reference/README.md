@@ -26,6 +26,22 @@ integrity rules of every run: the agent runs as `model`, `/ssebench` is out of
 its reach, and the daemon withholds `GET /reference/patch` until the agent
 phase ends.
 
+## In a detect run
+
+With `--task-kind detect` the agent submits a finding instead of a patch.
+`ssebench run` copies the task's reference finding (`detect.reference`) out
+of the case image, turns it into a finding in the format agents write, with
+the critical operation as its root-cause location, and mounts it read-only at
+`/reference/finding.json` for this agent only. The agent copies it to
+`$SSE_ARCHIVE/finding.json`, and the judge grades it like any finding, so a
+detect reference run checks the reference and the judge. It needs a judge
+model like every detect run:
+
+```sh
+uv run ssebench run --local tests/fixtures/datasets/detect-example --task gjson-196-bf4efcb \
+  --agent reference --task-kind detect --judge-model google/gemini-3.8-flash
+```
+
 ## How the results are labelled
 
 A reference run grades the task, not a model, so it is never counted as a
