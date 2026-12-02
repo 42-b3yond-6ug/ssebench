@@ -43,13 +43,15 @@ def build(*, grading: bool = False):
 
 @wrap_result(ScriptResult)
 def run_poc(poc, *, grading: bool = False):
-    """Run the proof of concept ``poc`` against the last :func:`build`.
+    """Run the proof of concept ``poc``, a path or an index into the task's list, against the last
+    :func:`build`.
 
     Exit code 0 means that the vulnerability no longer triggers; without a build the exit code is
     -1. ``grading`` has no effect: the proof of concept runs in whatever the last build built.
     """
     _check("can_run_poc", "run_poc")
-    return Daemon().tool("bencher", "run_poc", {"poc": str(poc)})
+    argument = {"index": poc} if isinstance(poc, int) else {"poc": str(poc)}
+    return Daemon().tool("bencher", "run_poc", argument)
 
 
 @wrap_result(ScriptResult)

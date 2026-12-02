@@ -5,7 +5,7 @@ import importlib.util
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 import sse
@@ -40,7 +40,9 @@ class StubProject:
     """Stands in for `sse.project`, which asks the daemon for the task when it is imported."""
 
     def __init__(self, **failing: str) -> None:
-        self.all_poc = [Path("poc1"), Path("poc2")]
+        # Below hint level 5 the daemon gives no PoC paths; test_patch runs the PoCs by index.
+        self.all_poc: list[Path] = []
+        self.capabilities = SimpleNamespace(poc_count=2)
         self.failing = failing
         self.calls: list[str] = []
 
@@ -53,8 +55,8 @@ class StubProject:
     def build(self) -> Script:
         return self._script("build")
 
-    def run_poc(self, poc: Path) -> Script:
-        return self._script(poc.name)
+    def run_poc(self, poc: int) -> Script:
+        return self._script(f"poc{poc + 1}")
 
     def function_test(self) -> Script:
         return self._script("functional")

@@ -52,8 +52,9 @@ def build() -> ScriptResult:
     return tools.bencher.build()
 
 
-def run_poc(poc: Path) -> ScriptResult:
-    """Run one proof of concept, one of :data:`all_poc`, against the last :func:`build`.
+def run_poc(poc: Path | int) -> ScriptResult:
+    """Run one proof of concept against the last :func:`build`: one of :data:`all_poc`, or its
+    index from 0 to ``capabilities.poc_count - 1``, which works at every hint level.
 
     Exit code 0 means that the vulnerability no longer triggers. Without a build the result has
     exit code -1. Raises :class:`~sse.error.SDKError` as :func:`build` does.

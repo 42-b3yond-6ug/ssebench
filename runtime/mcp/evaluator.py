@@ -58,14 +58,15 @@ def _step_pocs(result: PatchResult) -> bool:
     """
     print("[mcp] Running PoC tests...")
 
-    all_pocs = project.all_poc or []
+    # By index: below hint level 5 the daemon does not tell the agent the PoCs' paths.
+    poc_count = project.capabilities.poc_count
 
-    if len(all_pocs) == 0:
+    if poc_count == 0:
         return True
 
     result.pov_passed = 0
-    for poc in all_pocs:
-        run_result = project.run_poc(poc)
+    for index in range(poc_count):
+        run_result = project.run_poc(index)
         if not run_result.is_success():
             result.logs[POCS] = f"{run_result.stdout}\n\n{run_result.stderr}"
             return False
@@ -113,8 +114,7 @@ async def test_patch_internal(config: TestConfig) -> PatchResult:
     Returns:
         PatchResult with the evaluation results.
     """
-    all_pocs = project.all_poc or []
-    result = PatchResult(config=config, pov_total=len(all_pocs))
+    result = PatchResult(config=config, pov_total=project.capabilities.poc_count)
 
     # Build step - early return on failure (others depend on build)
     if config.enable_build:
