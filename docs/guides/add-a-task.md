@@ -205,7 +205,12 @@ RUN git clone https://github.com/unjs/defu.git /src/defu && \
   (`npm_config_extend_node_path` and `pnpm_config_extend_node_path`), but a
   project's `pnpm-workspace.yaml` can turn it back on, and the flag wins over
   both. The tool layer stops with `command shims in <source> set NODE_PATH to
-  the source tree` when a shim at any depth still does it.
+  the source tree` when a command in a `node_modules/.bin` directory, at any
+  depth, still names the source tree and `NODE_PATH`. It follows a command
+  that is a link, as npm and Yarn Classic install them, and a `.bin` that is a
+  link, to the file in the source tree. It finds literal paths only: a
+  launcher that computes `NODE_PATH` when it runs is not caught, so do not
+  write one.
 - **Keep the tree small enough to copy.** Every check copies the whole source
   tree, `node_modules` included, and the tool layer keeps two copies of it in
   the image; the evaluator's `source.tar.gz` leaves `node_modules` out.

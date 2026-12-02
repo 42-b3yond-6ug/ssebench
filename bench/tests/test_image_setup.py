@@ -133,10 +133,18 @@ def test_tracked_node_modules_are_found_at_any_depth_and_as_links(tmp_path: Path
     ]
 
 
-def test_shims_that_set_node_path_to_the_source_are_found_at_any_depth(tmp_path: Path) -> None:
+def node_path_shims(source: str) -> list[str]:
+    out = subprocess.run(["sh", str(COMMON / "node-path-shims.sh"), source], check=True, capture_output=True, text=True)
+    return sorted(out.stdout.splitlines())
+
+
+@pytest.fixture
+def node_tree(tmp_path: Path) -> Path:
+    """A source tree with every kind of command in node_modules/.bin, and launchers outside it."""
     source = tmp_path / "src" / "app"
-    shims = {
-        # pnpm's shim with extend-node-path on
+    outside = tmp_path / "opt"
+    files = {
+        # pnpm's shims with extend-node-path on, at the top and in a workspace package
         "node_modules/.bin/vitest": f'export NODE_PATH="{source}/node_modules/.pnpm/node_modules"\nexec node x\n',
         "packages/a/node_modules/.bin/tsc": f'NODE_PATH="{source}/node_modules/.pnpm/node_modules:$NODE_PATH"\n',
         # with it off
@@ -144,21 +152,33 @@ def test_shims_that_set_node_path_to_the_source_are_found_at_any_depth(tmp_path:
         # NODE_PATH elsewhere, and the source path without NODE_PATH
         "node_modules/.bin/other": 'export NODE_PATH="/opt/lib"\n',
         "node_modules/.bin/named": f"# installed in {source}/\n",
-        # not a shim
-        "node_modules/dep/index.js": f'process.env.NODE_PATH = "{source}/lib"\n',
+        # launchers that npm and Yarn Classic link to from .bin
+        "node_modules/dep/cli.js": f'process.env.NODE_PATH = "{source}/lib";\n',
+        "node_modules/clean/cli.js": "require('./main');\n",
+        "tools/bin/tool": f'export NODE_PATH="{source}/tools/lib"\n',
+        "tools/bin/plain": "exec node main.js\n",
     }
-    for path, text in shims.items():
+    for path, text in {**files, "../../opt/cli.js": f'process.env.NODE_PATH = "{source}/lib";\n'}.items():
         (source / path).parent.mkdir(parents=True, exist_ok=True)
         _ = (source / path).write_text(text)
-    (source / "node_modules" / ".bin" / "linked").symlink_to("../dep/index.js")
+    bin_dir = source / "node_modules" / ".bin"
+    (bin_dir / "dep").symlink_to("../dep/cli.js")
+    (bin_dir / "clean").symlink_to("../clean/cli.js")
+    (bin_dir / "outside").symlink_to(outside / "cli.js")
+    (source / "packages" / "b" / "node_modules").mkdir(parents=True)
+    (source / "packages" / "b" / "node_modules" / ".bin").symlink_to("../../../tools/bin")
+    (source / "packages" / "c" / "node_modules").mkdir(parents=True)
+    (source / "packages" / "c" / "node_modules" / ".bin").symlink_to(outside)
+    return source
 
-    out = subprocess.run(
-        ["sh", str(COMMON / "node-path-shims.sh"), str(source)], check=True, capture_output=True, text=True
-    ).stdout
 
-    assert sorted(out.splitlines()) == [
-        str(source / "node_modules/.bin/vitest"),
-        str(source / "packages/a/node_modules/.bin/tsc"),
+@pytest.mark.parametrize("form", ["{}", "{}/", "{}//", "{}/.", "{}/../app"])
+def test_commands_that_set_node_path_to_the_source_are_found(node_tree: Path, form: str) -> None:
+    assert node_path_shims(form.format(node_tree)) == [
+        str(node_tree / "node_modules/.bin/dep"),
+        str(node_tree / "node_modules/.bin/vitest"),
+        str(node_tree / "packages/a/node_modules/.bin/tsc"),
+        str(node_tree / "tools/bin/tool"),
     ]
 
 
