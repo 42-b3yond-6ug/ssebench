@@ -35,9 +35,11 @@ mod bencher {
     use std::fs;
     use std::sync::Arc;
 
+    use serde_json::json;
+
     use crate::bench::BenchCore;
     use crate::isolation::TaskRunner;
-    use crate::tools::Bencher;
+    use crate::tools::{Bencher, Tool, ToolRequest, ToolResult};
 
     /// A task whose run script prints where it runs and what it was given.
     fn bencher() -> (tempfile::TempDir, Bencher) {
@@ -107,6 +109,39 @@ mod bencher {
         ] {
             let err = bencher.run_poc(poc).unwrap_err();
             assert!(err.to_string().contains("not a PoC"), "{poc}: {err}");
+        }
+    }
+
+    fn run_poc_request(bencher: &mut Bencher, argument: serde_json::Value) -> anyhow::Result<i32> {
+        let request = ToolRequest {
+            action: "run_poc".into(),
+            argument,
+        };
+        match bencher.handle(request)? {
+            ToolResult::Script(out) => Ok(out.code),
+            ToolResult::Empty => panic!("run_poc returned no script result"),
+        }
+    }
+
+    #[test]
+    fn run_poc_takes_a_poc_by_path_or_by_index() {
+        let (_dir, mut bencher) = bencher();
+        assert!(bencher.build(false).unwrap().success());
+        let by_path = json!({"poc": "pocs/data/poc.bin"});
+        assert_eq!(run_poc_request(&mut bencher, by_path).unwrap(), 0);
+        assert_eq!(
+            run_poc_request(&mut bencher, json!({"index": 0})).unwrap(),
+            0
+        );
+        for wrong in [
+            json!({"index": 1}),
+            json!({}),
+            json!({"poc": "pocs/data/poc.bin", "index": 0}),
+        ] {
+            assert!(
+                run_poc_request(&mut bencher, wrong.clone()).is_err(),
+                "{wrong}"
+            );
         }
     }
 

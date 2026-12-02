@@ -1,0 +1,17 @@
+# a hints file and a repair interface
+id: demo-1
+project: demo
+repository: https://example.org/demo
+language: go
+source: /src/demo
+task_description:
+  bug_description: A crash.
+scripts:
+  build: scripts/build.sh
+  test: scripts/test.sh
+files:
+  patch: diffs/patch.diff
+  future_test: diffs/test.diff
+hints: hints.yaml
+repair:
+  interface: interface.yaml

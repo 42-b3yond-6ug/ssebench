@@ -27,10 +27,16 @@ async fn version() -> web::Json<AppVersion> {
     })
 }
 
-/// GET /project - Returns project metadata.
-async fn project(state: web::Data<AppState>) -> HttpResponse {
+/// GET /project - Returns project metadata, as much as the run's hint level
+/// allows on the agent-facing listeners. The admin socket also gets the
+/// report, the PoC paths and the real task ID, which grading needs.
+async fn project(state: web::Data<AppState>, access: web::Data<Access>) -> HttpResponse {
     debug!("Received request: GET /project");
-    HttpResponse::Ok().json(state.project.public_metadata(state.kind))
+    HttpResponse::Ok().json(
+        state
+            .project
+            .public_metadata(state.project_view(access.privileged)),
+    )
 }
 
 /// GET /capabilities - Returns what operations are available for this case.

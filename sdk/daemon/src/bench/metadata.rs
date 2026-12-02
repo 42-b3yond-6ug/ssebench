@@ -60,6 +60,113 @@ impl TaskKind {
     }
 }
 
+/// How much of the vulnerability the agent is told, read once from
+/// `SSE_HINT_LEVEL` at startup: 0 says nothing, 1 to 4 add the hints file's
+/// levels one by one, and 5 adds the task's report.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(transparent)]
+pub struct HintLevel(u8);
+
+impl HintLevel {
+    pub const NONE: HintLevel = HintLevel(0);
+    pub const REPORT: HintLevel = HintLevel(5);
+    /// The levels a task without a hints file supports.
+    pub const WITHOUT_HINTS: [HintLevel; 2] = [HintLevel::NONE, HintLevel::REPORT];
+
+    /// Read `SSE_HINT_LEVEL`: unset means 5, the task's report.
+    pub fn from_env() -> anyhow::Result<Self> {
+        Self::parse(std::env::var("SSE_HINT_LEVEL").ok().as_deref())
+    }
+
+    /// Parse a level from 0 to 5. Any other value is an error rather than the
+    /// default, so a run never tells the agent more than was asked for.
+    pub fn parse(value: Option<&str>) -> anyhow::Result<Self> {
+        let Some(value) = value else {
+            return Ok(HintLevel::REPORT);
+        };
+        match value.trim().parse::<u8>() {
+            Ok(level) if level <= HintLevel::REPORT.0 => Ok(HintLevel(level)),
+            _ => anyhow::bail!("SSE_HINT_LEVEL must be an integer from 0 to 5, got {value:?}"),
+        }
+    }
+
+    pub fn get(self) -> u8 {
+        self.0
+    }
+
+    /// Whether the task's report, its PoC paths and its real ID may be shown.
+    pub fn shows_report(self) -> bool {
+        self == HintLevel::REPORT
+    }
+}
+
+/// A task's hints file: what each of the levels 1 to 4 adds to the one below.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hints {
+    pub class: String,
+    pub file: String,
+    pub function: String,
+    pub issue: String,
+}
+
+impl Hints {
+    /// The hint text of `level`: the texts of levels 1 to `level`, joined by
+    /// a blank line; `None` at level 0.
+    pub fn text(&self, level: HintLevel) -> Option<String> {
+        let levels = [&self.class, &self.file, &self.function, &self.issue];
+        let shown = usize::from(level.get().min(4));
+        (shown > 0).then(|| {
+            levels[..shown]
+                .iter()
+                .map(|t| t.trim())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        })
+    }
+
+    fn check(&self) -> anyhow::Result<()> {
+        for (key, text) in [
+            ("class", &self.class),
+            ("file", &self.file),
+            ("function", &self.function),
+            ("issue", &self.issue),
+        ] {
+            if text.trim().is_empty() {
+                bail!("{key}: must not be empty");
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Parse and check a hints file.
+pub fn load_hints(yaml_content: &str) -> anyhow::Result<Hints> {
+    let hints: Hints = serde_yaml::from_str(yaml_content)?;
+    hints.check()?;
+    Ok(hints)
+}
+
+/// One declaration of `repair.interface`: API that the hidden tests use and
+/// the vulnerable tree lacks.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct InterfaceItem {
+    pub package: String,
+    pub name: String,
+    pub signature: String,
+    pub meaning: String,
+}
+
+/// Parse and check a `repair.interface` file: a non-empty list of items.
+pub fn load_interface(yaml_content: &str) -> anyhow::Result<Vec<InterfaceItem>> {
+    let items: Vec<InterfaceItem> = serde_yaml::from_str(yaml_content)?;
+    if items.is_empty() {
+        bail!("lists no declaration");
+    }
+    Ok(items)
+}
+
 fn default_kinds() -> Vec<TaskKind> {
     vec![TaskKind::Repair]
 }
@@ -162,6 +269,9 @@ pub struct Metadata {
     pub patch_commit: Option<String>,
     #[serde(default)]
     pub reference: Option<Vec<String>>,
+
+    #[serde(default)]
+    pub hints: Option<PathBuf>,
 
     // Task kinds
     #[serde(default = "default_kinds")]
@@ -361,16 +471,25 @@ pub fn check_plain_strings(yaml_content: &str) -> anyhow::Result<()> {
 
 #[derive(Serialize)]
 pub struct PublicMetadata {
+    /// The task ID, or below hint level 5 the run's opaque ID.
     pub id: String,
     pub project: String,
     pub language: String,
     pub source: PathBuf,
-    pub task_description: PublicTaskDescription,
+    /// The task's report: only at hint level 5.
+    pub task_description: Option<PublicTaskDescription>,
+    /// The PoC paths: only at hint level 5, since a name can name the bug.
     pub poc: Vec<PathBuf>,
     pub build_script: Option<String>,
     pub test_script: Option<String>,
     /// The run's task kind, which decides what the agent must deliver.
     pub kind: TaskKind,
+    pub hint_level: HintLevel,
+    /// The hint text of levels 1 to the run's level, `None` at level 0 and
+    /// for a task without hints.
+    pub hints: Option<String>,
+    /// `repair.interface`, in `repair` runs of a task that has one.
+    pub interface: Option<Vec<InterfaceItem>>,
 }
 
 pub fn load_metadata(yaml_content: &str) -> Result<Metadata, serde_yaml::Error> {

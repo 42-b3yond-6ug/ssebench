@@ -42,9 +42,15 @@ struct GradingArg {
     grading: bool,
 }
 
+/// The PoC to run: by its path, or by its place in the task's list. Below
+/// hint level 5 `GET /project` leaves the paths out, since a file name can
+/// name the bug, so a caller there runs the PoCs by index.
 #[derive(Debug, Deserialize)]
 struct RunArgument {
-    poc: String,
+    #[serde(default)]
+    poc: Option<String>,
+    #[serde(default)]
+    index: Option<usize>,
 }
 
 impl Tool for Bencher {
@@ -65,7 +71,20 @@ impl Tool for Bencher {
             }),
 
             "run_poc" => parse_and_run::<RunArgument, _>(&request, |argument| {
-                self.run_poc(&argument.poc)
+                let poc = match (argument.poc, argument.index) {
+                    (Some(poc), None) => poc,
+                    (None, Some(index)) => self
+                        .bench
+                        .metadata()
+                        .files
+                        .poc
+                        .get(index)
+                        .ok_or_else(|| anyhow!("the task has no PoC at index {index}"))?
+                        .to_string_lossy()
+                        .into_owned(),
+                    _ => bail!("run_poc needs exactly one of poc and index"),
+                };
+                self.run_poc(&poc)
                     .map(ToolResult::Script)
                     .map_err(|e| anyhow!("{}", e))
             }),
