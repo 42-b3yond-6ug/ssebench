@@ -30,6 +30,8 @@ FROM case-image AS case-image-builder
 
 FROM case-image
 ARG SOURCE_DIR
+# The task's language, from its validated config: setup-source.sh checks Node tasks.
+ARG LANGUAGE=""
 
 # Stash original source as a root-only snapshot, re-populate owned by model (uid 1000).
 # /ssebench holds the reference patch and hidden tests, so it is root-only too.
@@ -38,7 +40,7 @@ COPY --from=case-image-builder --chown=1000:1000 ${SOURCE_DIR}/ ${SOURCE_DIR}/
 
 # Create model user, init clean git repo
 COPY --chmod=755 images/common/ /tmp/image-setup/
-RUN /tmp/image-setup/setup-source.sh "${SOURCE_DIR}" && rm -r /tmp/image-setup
+RUN /tmp/image-setup/setup-source.sh "${SOURCE_DIR}" "${LANGUAGE}" && rm -r /tmp/image-setup
 
 COPY --from=runtime /ssebench/ssebench-daemon /ssebench/ssebench-daemon
 

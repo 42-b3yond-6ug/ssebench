@@ -163,7 +163,7 @@ RUN git clone https://github.com/unjs/defu.git /src/defu && \
     git config --global user.name "tmp" && \
     git config --global user.email "tmp@example.com" && \
     rm -rf .git && git init && git add --all && git commit -m "buggy commit" && \
-    pnpm install --frozen-lockfile
+    pnpm install --frozen-lockfile --config.extend-node-path=false
 ```
 
 - **`install-node <node-version> [<package>@<version> ...]`** downloads the
@@ -176,7 +176,8 @@ RUN git clone https://github.com/unjs/defu.git /src/defu && \
   installed version instead of fetching another, and nothing can be fetched at
   run time.
 - **Install every dependency into the source tree** in the case image, from
-  the lockfile: `pnpm install --frozen-lockfile`, `npm ci` or
+  the lockfile: `pnpm install --frozen-lockfile --config.extend-node-path=false`,
+  `npm ci` or
   `yarn install --frozen-lockfile`. At run time there is no network, and the
   package caches in `/var/cache/node` are read-only, so a script cannot install
   packages. For a monorepo, install the whole workspace: a filtered install
@@ -195,11 +196,16 @@ RUN git clone https://github.com/unjs/defu.git /src/defu && \
   `node /src/n8n/packages/cli/bin/n8n start`, and never set `NODE_PATH` to a
   directory under the `source` path. The copy that a check runs on is not at
   the `source` path, which is the agent's own tree.
-- **Keep pnpm's `extend-node-path` off**, as the base image sets it
-  (`npm_config_extend_node_path=false`). pnpm otherwise writes the absolute
-  `node_modules` paths of the tree it installs into the `NODE_PATH` of every
-  command in `node_modules/.bin`, so a check that runs one from its copy would
-  load modules from the agent's tree that the copy does not have.
+- **Install with pnpm's `extend-node-path` off**:
+  `pnpm install --config.extend-node-path=false`. pnpm otherwise writes the
+  absolute `node_modules` paths of the tree it installs into the `NODE_PATH`
+  of every command in `node_modules/.bin`, so a check that runs one from its
+  copy would load modules from the agent's tree that the copy does not have.
+  The base image turns it off for pnpm 10 and 11
+  (`npm_config_extend_node_path` and `pnpm_config_extend_node_path`), but a
+  project's `pnpm-workspace.yaml` can turn it back on, and the flag wins over
+  both. The tool layer stops with `command shims in <source> set NODE_PATH to
+  the source tree` when a shim at any depth still does it.
 - **Keep the tree small enough to copy.** Every check copies the whole source
   tree, `node_modules` included, and the tool layer keeps two copies of it in
   the image; the evaluator's `source.tar.gz` leaves `node_modules` out.

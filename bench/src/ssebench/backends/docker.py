@@ -90,9 +90,11 @@ class DockerBackend(Backend):
 
     def _build(self, request: ImageRequest) -> Images:
         task, agent = request.task, request.agent
+        metadata = task.get_task_metadata()
         context = ToolLayerContext(
             task_name=task.name,
-            source_dir=task.get_task_metadata().source,
+            source_dir=metadata.source,
+            language=metadata.language,
             plugins=request.plugins,
             platform=task.platform,
         )

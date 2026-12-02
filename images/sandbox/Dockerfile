@@ -101,6 +101,8 @@ FROM case-image AS case-image-builder
 
 FROM case-image
 ARG SOURCE_DIR
+# The task's language, from its validated config: setup-source.sh checks Node tasks.
+ARG LANGUAGE=""
 
 # Stash original source as a root-only snapshot, re-populate owned by model (uid 1000)
 RUN mv "${SOURCE_DIR}" /ssebench-repo && chmod 700 /ssebench-repo && chmod 700 /ssebench
@@ -110,7 +112,7 @@ COPY --from=case-image-builder --chown=1000:1000 ${SOURCE_DIR}/ ${SOURCE_DIR}/
 # before it starts
 COPY --from=opencode-downloader /usr/local/bin/opencode /usr/local/bin/opencode
 COPY --chmod=755 images/common/ /tmp/image-setup/
-RUN /tmp/image-setup/setup-source.sh "${SOURCE_DIR}" && \
+RUN /tmp/image-setup/setup-source.sh "${SOURCE_DIR}" "${LANGUAGE}" && \
     /tmp/image-setup/seed-opencode.sh && \
     rm -r /tmp/image-setup
 

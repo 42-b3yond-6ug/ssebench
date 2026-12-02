@@ -8,6 +8,7 @@ import signal
 import subprocess
 import threading
 from collections.abc import Callable, Iterator, Mapping
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 from typing import override
 
@@ -31,6 +32,7 @@ from ssebench.backends import (
 )
 from ssebench.backends import docker as docker_module
 from ssebench.errors import UserError
+from ssebench.middleware import SandboxToolLayer, ToolLayer
 from ssebench.models import NoModel
 from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner
 from ssebench.runner.lifecycle import RunGuard
@@ -323,6 +325,24 @@ def test_a_backend_that_cannot_build_needs_prebuilt_images(task: LocalTask) -> N
 def test_prebuilt_images_come_with_their_tool_layer_and_plugins(task: LocalTask, extra: dict[str, object]) -> None:
     with pytest.raises(UserError):
         _ = sandbox(task, FakeBackend(), prebuilt=True, **extra)  # pyright: ignore[reportArgumentType]
+
+
+@pytest.mark.parametrize("mode", ["sandbox", "sidecar"])
+def test_the_tool_layers_get_the_validated_language(
+    mode: str, tmp_path: Path, make_task: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task_dir = make_task(tmp_path / "node", TASK, {"language": "typescript"})
+    config = task_dir / "sse" / "config.yaml"
+    _ = config.write_text(config.read_text().replace("language: typescript", "language: typescript # Node task"))
+    task = LocalTask(TASK, tmp_path / "node")
+    layers: list[object] = []
+    monkeypatch.setattr(docker_module, "build_pipe", lambda pipe: layers.extend(pipe) or "image")
+
+    request = ImageRequest(mode=mode, task=task, agent=Agent("dummy", task_name=task.name))  # pyright: ignore[reportArgumentType]
+    _ = DockerBackend()._build(replace(request, tool_layer=SandboxToolLayer) if mode == "sandbox" else request)
+
+    contexts = [layer.context for layer in layers if isinstance(layer, ToolLayer)]
+    assert contexts and {c.language for c in contexts} == {"typescript"}
 
 
 def test_prebuilt_sandbox_images_are_named_by_agent_and_task(task: LocalTask) -> None:

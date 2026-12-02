@@ -33,21 +33,30 @@ ENV PATH="/opt/node/current/bin:$PATH"
 # install packages: the case image installs every dependency into the source
 # tree. npm writes its logs to the home directory of whoever runs it, and
 # makes no audit, funding or update requests; pnpm runs the version installed
-# here instead of fetching the one that packageManager names.
+# here instead of fetching the one that packageManager names. pnpm 10 reads
+# its settings from npm_config_ variables and pnpm 11 only from pnpm_config_
+# ones, so each pnpm setting is set in both forms; pnpm 11 calls
+# managePackageManagerVersions=false pmOnFail=ignore.
 ENV NODE_CACHE_DIR=/var/cache/node
 ENV npm_config_cache=/var/cache/node/npm \
     npm_config_logs_dir=\${HOME}/.npm/_logs \
     npm_config_store_dir=/var/cache/node/pnpm-store \
+    pnpm_config_store_dir=/var/cache/node/pnpm-store \
     YARN_CACHE_FOLDER=/var/cache/node/yarn \
     npm_config_audit=false \
     npm_config_fund=false \
     npm_config_update_notifier=false \
-    npm_config_manage_package_manager_versions=false
+    npm_config_manage_package_manager_versions=false \
+    pnpm_config_pm_on_fail=ignore
 
 # By default pnpm writes the absolute path of the tree it installs into the
 # NODE_PATH of every command shim in node_modules/.bin. The checks run on
-# copies of the tree, where that path names the agent's own tree.
-ENV npm_config_extend_node_path=false
+# copies of the tree, where that path names the agent's own tree. A project's
+# pnpm-workspace.yaml overrides these variables, so case images also pass
+# --config.extend-node-path=false to pnpm install, and the tool layer refuses
+# a tree whose shims still do it.
+ENV npm_config_extend_node_path=false \
+    pnpm_config_extend_node_path=false
 
 # SSE-Bench Shared Assets (ver 1.0)
 ENV PATH="/opt/venv/bin:$PATH"
