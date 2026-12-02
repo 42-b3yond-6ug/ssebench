@@ -8,6 +8,7 @@ for example as a Job on Kubernetes. The contract is documented in docs/concepts/
 This module imports nothing from the runner, so an extension can depend on it alone.
 """
 
+import json
 import logging
 import os
 import shlex
@@ -44,6 +45,9 @@ ARCHIVE_PATH: Final = "/tmp/sse-archive"
 """Where a task container has the agent's archive (`SSE_ARCHIVE`): the run directory's `archive/`."""
 RESULTS_PATH: Final = "/var/lib/ssebench/results"
 """Where a task container has the run directory: root-only, for the grade, the graded patch and the logs."""
+AGENT_SETTINGS_FILE: Final = "agent-settings.json"
+"""The agent's settings, as a JSON object, in the run directory. The entrypoint reads and deletes it before it
+starts anything, and gives the settings to the agent's process alone."""
 SIDECAR_SOCKET_DIR: Final = "/run/ssebench"
 """Where both containers of a sidecar run mount the volume that holds the daemon's sockets."""
 SIDECAR_DAEMON_SOCKET: Final = f"{SIDECAR_SOCKET_DIR}/sse.sock"
@@ -246,6 +250,8 @@ class RunSpec:
     judge_settings: str | None = field(default=None, repr=False)
     """In a detect run, the judge's settings, which hold its key; the backend puts them in
     `JUDGE_SETTINGS_FILE` of the run directory, for the container the run waits for."""
+    agent_settings: Mapping[str, str] = field(default_factory=dict)
+    """The agent's settings, canonical; the backend puts them in `AGENT_SETTINGS_FILE` of the run directory."""
 
     def __post_init__(self) -> None:
         if (self.mode == "sidecar") != (self.sidecar is not None):
@@ -441,3 +447,13 @@ def write_judge_settings(spec: RunSpec, run_directory: Path) -> None:
 def describe_command(command: list[str]) -> str:
     """The first words of a command, for an error message; the rest can hold a secret."""
     return shlex.join(command[:3])
+
+
+def write_agent_settings(spec: RunSpec, run_directory: Path) -> None:
+    """Put the run's agent settings where the entrypoint reads them: a file only its owner can read."""
+    if not spec.agent_settings:
+        return
+    path = run_directory / AGENT_SETTINGS_FILE
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as file:
+        json.dump(dict(spec.agent_settings), file)

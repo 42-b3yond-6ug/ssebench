@@ -444,7 +444,7 @@ func (rt *Runtime) startAgent() (*exec.Cmd, time.Time, error) {
 	logger.Info("Agent timeout", "seconds", int(rt.cfg.AgentTimeout.Seconds()))
 	logger.Info("Agent command", "cmd", strings.Join(rt.agentCmd, " "))
 
-	cmd := agentCommand(strings.Join(rt.agentCmd, " "))
+	cmd := agentCommand(settingsPrefix(rt.cfg.AgentSettings) + strings.Join(rt.agentCmd, " "))
 
 	logFile, _, err := openLog(rt.logFiles["agent"])
 	if err != nil {
@@ -453,7 +453,7 @@ func (rt *Runtime) startAgent() (*exec.Cmd, time.Time, error) {
 
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
-	cmd.Env = append(agentEnvironment(os.Environ()), rt.cfg.AgentSettings...)
+	cmd.Env = agentEnvironment(os.Environ())
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 
 	if err := cmd.Start(); err != nil {

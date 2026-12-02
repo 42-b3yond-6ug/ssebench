@@ -343,11 +343,25 @@ A setting is an `integer` or a `number` (a finite decimal), with optional
 bounds `minimum`, `exclusive_minimum` and `maximum`. The CLI refuses a name the
 agent does not declare and a value outside its type or bounds, so nothing else,
 a provider key say, can reach the agent this way. Integers stop at 2^53 - 1, the
-largest JavaScript reads exactly. The agent's process gets each value as an
-environment variable named after the setting; the entrypoint keeps them from
-every other process, the evaluator included. The run's summary records them as
-`config.agent_settings`. A name may not start with `SSE_` or be one the run
-sets, such as `TIMEOUT` or `HOME`.
+largest JavaScript reads exactly. The run's summary records the values as
+`config.agent_settings`.
+
+A name is capitals, digits and underscores, starts with the agent's name in
+capitals and an underscore (`PI_` for `pi`, `CLAUDE_CODE_` for `claude-code`),
+and never starts with `LD_`, `DYLD_`, `SSE_`, `GIT_`, `BASH`, `NODE_`, `NPM_`,
+`PYTHON`, `PERL`, `RUBY`, `JAVA_`, `CARGO_`, `RUST`, `LC_` or `XDG_`: a setting
+cannot steer a loader, a language runtime, git or the shell.
+
+The agent's process gets each value as an environment variable named after the
+setting, and no other process does. The CLI writes them to
+`agent-settings.json` in the root-only results directory; the entrypoint reads
+and deletes it before it starts anything, and sets the variables inside the
+agent's command line, which the shell runs once `su` has dropped to `model`. So
+neither `su` nor any root process, the evaluator included, has them in its
+environment. Processes of the same user can read them, as they can read
+anything of the agent's: the [plugins](/concepts/plugins-and-hooks) that run as
+`model` during the agent phase, say. A setting is a bounded number, never a
+secret. The Kubernetes backend does not take settings yet.
 
 ## The Dockerfile contract
 

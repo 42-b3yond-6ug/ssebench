@@ -383,6 +383,13 @@ def test_sidecar_mode_is_refused_with_a_reason(tmp_path: Path, backend: Kubernet
         _ = backend.prepare_images(request)
 
 
+def test_agent_settings_are_refused_with_a_reason(tmp_path: Path, backend: KubernetesBackend) -> None:
+    spec = make_spec(tmp_path, agent_settings={"PI_MAX_CALLS": "100"})
+
+    with pytest.raises(BackendError, match="does not support agent settings"):
+        _ = backend.start(spec)
+
+
 def test_the_backend_cannot_build_images(backend: KubernetesBackend, task: LocalTask) -> None:
     request = ImageRequest(mode="sandbox", task=task, agent=Agent("dummy", task_name=task.name))
 

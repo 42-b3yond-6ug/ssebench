@@ -230,6 +230,9 @@ class KubernetesBackend(Backend):
         if spec.judge_settings is not None:
             # The pod's results volume starts empty, so the judge's settings have no way in that avoids its env.
             raise BackendError("The Kubernetes backend does not support detect runs yet")
+        if spec.agent_settings:
+            # The pod's results volume starts empty, so the settings file has no way in yet.
+            raise BackendError("The Kubernetes backend does not support agent settings (--agent-setting) yet")
         api = self.api
         name = manifests.object_name(spec.run_id)
         try:

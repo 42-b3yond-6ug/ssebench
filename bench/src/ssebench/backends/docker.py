@@ -34,6 +34,7 @@ from ssebench.backends.base import (
     SidecarPair,
     describe_command,
     write_judge_settings,
+    write_agent_settings,
 )
 from ssebench.backends.images import prebuilt_images
 from ssebench.middleware import SidecarToolLayerAgentRuntime, SidecarToolLayerEnvironment, ToolLayerContext
@@ -223,6 +224,10 @@ class DockerBackend(Backend):
             write_judge_settings(spec, Path(spec.results.source))
         except OSError as e:
             raise BackendError(f"Cannot write the judge's settings: {e}") from e
+        try:
+            write_agent_settings(spec, Path(spec.results.source))
+        except OSError as e:
+            raise BackendError(f"Cannot write the agent's settings: {e}") from e
         pair = spec.sidecar
         if pair is not None:
             try:

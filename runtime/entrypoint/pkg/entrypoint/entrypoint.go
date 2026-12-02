@@ -94,10 +94,7 @@ func runMode(name string, agentCmd []string) int {
 		return 1
 	}
 
-	// Before anything starts, so that no other process inherits the settings.
-	agentSettings, settingsErr := takeAgentSettings()
 	cfg := defaultConfig()
-	cfg.AgentSettings = agentSettings
 	if c, ok := m.(Configurer); ok {
 		c.Configure(&cfg)
 	}
@@ -112,10 +109,13 @@ func runMode(name string, agentCmd []string) int {
 	}
 	initLogger("ssebench", out, debugLogging())
 
-	if settingsErr != nil {
-		logger.Error("Invalid agent settings", "err", settingsErr)
+	// Before anything starts.
+	agentSettings, err := takeAgentSettings(cfg.ResultsPath)
+	if err != nil {
+		logger.Error("Invalid agent settings", "err", err)
 		return 1
 	}
+	cfg.AgentSettings = agentSettings
 	if cfg.ArchivePath == "" {
 		logger.Error("SSE_ARCHIVE environment variable is required")
 		return 1

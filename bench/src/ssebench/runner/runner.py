@@ -393,7 +393,6 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
             task_name=self.task.name,
             image=self.images.agent,
             env={
-                **self.agent.settings_env(),
                 "SSE_API_KEY": self.model.api_key,
                 "SSE_BASE_URL": self.model.service_url,
                 "SSE_MODEL_NAME": self.model.model_name,
@@ -413,6 +412,7 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
             labels=self._labels(results_path),
             timeout=self.timeout,
             keep=self.keep_container,
+            agent_settings=self.agent.settings_text(),
         )
 
     @override
@@ -461,7 +461,6 @@ class BenchmarkSidecarRunner(BenchmarkRunner):
             task_name=self.task.name,
             image=self.images.agent,
             env={
-                **self.agent.settings_env(),
                 "SSE_API_KEY": self.model.api_key,
                 "SSE_BASE_URL": self.model.service_url,
                 "SSE_MODEL_NAME": self.model.model_name,
@@ -477,6 +476,7 @@ class BenchmarkSidecarRunner(BenchmarkRunner):
             labels=self._labels(results_path),
             timeout=self.timeout,
             keep=self.keep_container,
+            agent_settings=self.agent.settings_text(),
             sidecar=SidecarPair(
                 task_name=self.task.name,
                 source_dir=self.task.get_task_metadata().source,

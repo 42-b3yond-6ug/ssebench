@@ -469,7 +469,6 @@ gets `SSE_ARCHIVE`, `SSE_RESULTS`, `SSE_DAEMON_SOCKET`, `SSE_DIFFICULTY`,
 | `TIMEOUT` | The agent's time limit in seconds (`--timeout`); the evaluator uses the same limit |
 | `SSE_KEEP_ALIVE` | `1` keeps the container running after the run (`--keep-container`), otherwise `0` |
 | `SSE_DAEMON_SOCKET` | The daemon's agent-facing Unix socket: `/tmp/sse.sock`, or `/run/ssebench/sse.sock` in sidecar mode |
-| `SSE_AGENT_SETTINGS` | The agent's settings from `--agent-setting`, as JSON, when there are any (the agent container only). The entrypoint gives each to the agent's process alone, as a variable named after the setting |
 
 A [reference run](/reference/cli#reference-runs) uses no model:
 `SSE_MODEL_NAME` is `none`, and `SSE_API_KEY` and `SSE_BASE_URL` are empty.
@@ -489,7 +488,6 @@ generated from the [environment variable registry](/reference/environment).
 | `SSE_DIFFICULTY` | `2` | daemon, MCP server | The [difficulty level](/concepts/difficulty-levels), from 0 to 4. The MCP server decides from it which checks `test_patch` runs, and the daemon refuses the withheld `bencher` actions on its agent-facing listeners. |
 | `SSE_TASK_KIND` | `repair` | daemon, MCP server, evaluator | The [task kind](/concepts/task-kinds) (`--task-kind`): `repair`, `exploit` or `detect`. The daemon reports it in `GET /project`, which the prompt is built from, and refuses `run_poc` and `intent_test` on its agent-facing listeners in `exploit` and `detect` runs; the MCP server offers `test_patch` in `repair` runs only; the evaluator grades the kind. Any other value, an empty one included, stops the daemon and the MCP server from starting. |
 | `TIMEOUT` | `14400` in the entrypoint, `1800` in the evaluator | entrypoint, evaluator, agents | How long the agent may run, in seconds (`--timeout`). The evaluator uses the same limit for grading. |
-| `SSE_AGENT_SETTINGS` | `unset` | entrypoint | The agent's settings from `ssebench run --agent-setting`, as a JSON object of names and values. The entrypoint removes it from its environment before it starts anything and gives each setting to the agent's process alone, as a variable of that name; the daemon, the MCP server, the plugins and the evaluator get neither. |
 | `SSE_KEEP_ALIVE` | `0` | entrypoint | `1` keeps the container running after grading (`--keep-container`), for the web UI. |
 | `SSE_PLUGINS` | the plugins `plugins.yaml` enables | entrypoint | Comma-separated plugins to run, set by `ssebench run --plugin`; when it is set, it replaces the `enabled` field of `plugins.yaml`, and an empty value runs none. See [Plugins and hooks](/concepts/plugins-and-hooks). |
 | `SSE_DAEMON_SOCKET` | `/tmp/sse.sock` | entrypoint, daemon, SDK | The daemon's agent-facing Unix socket, mode `0666`. The entrypoint sets it for every process it starts; in sidecar mode `ssebench run` sets it to `/run/ssebench/sse.sock`, on a root-owned volume the two containers share. Without it, the daemon serves HTTP only. |
