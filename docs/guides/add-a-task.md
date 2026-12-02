@@ -185,14 +185,21 @@ RUN git clone https://github.com/unjs/defu.git /src/defu && \
   diff, and the patch that grading applies, are taken against the commit of
   the source tree, so an installed package that is not ignored would be part of
   them. Projects ignore `node_modules` already; the tool layer stops with
-  `node_modules in <source> is not git-ignored` when one does not.
+  `node_modules in <source> is not git-ignored` when one at any depth, or a
+  link of that name, is in the commit.
 - **Build in the case image** when a build takes long, as a monorepo's does,
   and let `build.sh` rebuild what changed: the scripts run on a copy of the
   built tree.
 - **Refer to the project through the working directory**, as the scripts of
   every task must: `node packages/cli/bin/n8n start`, not
-  `node /src/n8n/packages/cli/bin/n8n start`. The copy that a check runs on is
-  not at the `source` path.
+  `node /src/n8n/packages/cli/bin/n8n start`, and never set `NODE_PATH` to a
+  directory under the `source` path. The copy that a check runs on is not at
+  the `source` path, which is the agent's own tree.
+- **Keep pnpm's `extend-node-path` off**, as the base image sets it
+  (`npm_config_extend_node_path=false`). pnpm otherwise writes the absolute
+  `node_modules` paths of the tree it installs into the `NODE_PATH` of every
+  command in `node_modules/.bin`, so a check that runs one from its copy would
+  load modules from the agent's tree that the copy does not have.
 - **Keep the tree small enough to copy.** Every check copies the whole source
   tree, `node_modules` included, and the tool layer keeps two copies of it in
   the image; the evaluator's `source.tar.gz` leaves `node_modules` out.

@@ -53,8 +53,14 @@ su model -c "
 # patch that grading applies are taken against it, and a check copies the
 # whole tree. A Node project's .gitignore lists node_modules, unless the case
 # image's Dockerfile installed into a tree whose .gitignore does not.
-if [ -f "${SOURCE_DIR}/package.json" ] &&
-	su model -c "git -C '${SOURCE_DIR}' ls-files" | grep -Eq '(^|/)node_modules/'; then
-	echo "setup-source.sh: node_modules in ${SOURCE_DIR} is not git-ignored; add it to .gitignore in the case image" >&2
-	exit 1
-fi
+language=$(sed -n 's/^language:[[:space:]]*//p' /ssebench/config.yaml 2>/dev/null | tr -d "\"' \r" | head -n 1)
+case "${language}" in
+typescript | javascript)
+	tracked=$(su model -c "'$(dirname "$0")/tracked-node-modules.sh' '${SOURCE_DIR}'")
+	if [ -n "${tracked}" ]; then
+		echo "setup-source.sh: node_modules in ${SOURCE_DIR} is not git-ignored; add it to .gitignore in the case image:" >&2
+		echo "${tracked}" | head -n 3 >&2
+		exit 1
+	fi
+	;;
+esac

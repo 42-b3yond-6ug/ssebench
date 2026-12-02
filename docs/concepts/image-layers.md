@@ -98,8 +98,9 @@ on top of the case image:
    every user (`share-build-caches.sh`), because the runner cannot read a crate
    file that was unpacked as mode 0640; deletes every `.git` directory in the
    source and commits the tree again as a single commit, `buggy commit`, and
-   stops if a Node project's `node_modules` is in that commit, because it is
-   not git-ignored;
+   stops if that commit of a TypeScript or JavaScript task holds a
+   `node_modules` directory or link, at any depth, because it is not
+   git-ignored;
 4. adds the runtime:
 
 | Path | Component |
