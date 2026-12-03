@@ -124,9 +124,9 @@ rec {
       outputHashMode = "recursive";
       outputHash =
         {
-          x86_64-linux = "sha256-R1Q8bATPiSwezTL8yPseL9/xj8SNoyLWUOxzckEPsNA=";
-          aarch64-linux = "sha256-DI9BU74uyihzpDNJcQ5hPad4EVcmJzeUJksWH3k0510=";
-          aarch64-darwin = "sha256-yekYmU4V4W9aA5leYRPQLFJaetAXDCYi+gzBbqig2Ow=";
+          x86_64-linux = "sha256-KTh/76tu4neBJdJerWG0fyKbAqTCx+vp51mbKidmyVk=";
+          aarch64-linux = "sha256-BV+5Mp7KrIi2HC694hxAIu13trbP2eXPMXp60sN053c=";
+          aarch64-darwin = "sha256-sdKuqpEvv8EN4r4cATJWuwF/wAqLR/DpGtxrsWABYns=";
         }
         .${target};
     };

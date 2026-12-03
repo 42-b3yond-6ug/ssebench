@@ -16,7 +16,7 @@ pkgs.buildGo126Module {
     ];
   };
   modRoot = "catalog";
-  vendorHash = "sha256-RAURCAbJwHV9TsJU1hXY3/HoT9k90fhogfkiQJN60bU=";
+  vendorHash = "sha256-S5xpdHewJF2LJKsj6R+8FRFhbuIVZT3afLOzjACH9Bc=";
   env.CGO_ENABLED = 0;
   ldflags = [
     "-s"
