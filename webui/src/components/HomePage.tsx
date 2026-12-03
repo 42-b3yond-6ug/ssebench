@@ -130,63 +130,65 @@ export function HomePage() {
                 </button>
               )}
             </div>
-            <div className="border-border divide-border-subtle bg-bg-1/60 surface-raised divide-y overflow-hidden rounded-xl border">
-              {recentContainers.map((container) => (
-                <button
-                  key={container.id}
-                  onClick={() => attachContainer(container.id)}
-                  className="hover:bg-bg-2/60 grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-3 text-left transition-colors md:flex md:gap-6"
-                >
-                  {/* Task ID */}
-                  <span className="text-gruvbox-yellow min-w-0 truncate font-mono text-sm font-medium md:w-56 md:flex-shrink-0">
-                    {container.taskId}
-                  </span>
-
-                  {/* Kind, hint level, difficulty */}
-                  <span className="text-fg-4 hidden w-36 flex-shrink-0 truncate text-xs lg:block">
-                    {runSettings(container)
-                      .filter((setting) => !setting.isDefault)
-                      .map((setting) => setting.short)
-                      .join(" · ")}
-                  </span>
-
-                  {/* Model and agent */}
-                  <span className="text-fg col-start-1 row-start-2 flex min-w-0 flex-1 text-sm">
-                    {runActor(container).model && (
-                      <>
-                        <span className="truncate">
-                          {runActor(container).model}
-                        </span>
-                        <span className="text-fg-4 px-1">·</span>
-                      </>
-                    )}
-                    <span className="text-fg-3 flex-shrink-0">
-                      {container.agent}
-                    </span>
-                    {/* The settings column is gone on narrow screens; they follow the agent */}
-                    <span className="text-fg-4 ml-2 truncate text-xs leading-5 lg:hidden">
-                      {runSettings(container)
-                        .filter((setting) => !setting.isDefault)
-                        .map((setting) => setting.short)
-                        .join(" · ")}
-                    </span>
-                  </span>
-
-                  {/* Grade, or state while it has none */}
-                  <span
-                    className={`col-start-2 row-start-1 w-[68px] flex-shrink-0 rounded-full py-0.5 text-center text-xs font-medium ${
-                      OUTCOME_STYLE[runOutcome(container).tone].badge
-                    }`}
+            {/* One grid for every row, so the columns line up while the task
+                column is only as wide as the longest task ID */}
+            <div className="border-border divide-border-subtle bg-bg-1/60 surface-raised divide-y overflow-hidden rounded-xl border md:grid md:grid-cols-[fit-content(16rem)_auto_minmax(0,1fr)_auto_auto] md:gap-x-6">
+              {recentContainers.map((container) => {
+                const settings = runSettings(container)
+                  .filter((setting) => !setting.isDefault)
+                  .map((setting) => setting.short)
+                  .join(" · ")
+                const { model } = runActor(container)
+                return (
+                  <button
+                    key={container.id}
+                    onClick={() => attachContainer(container.id)}
+                    className="hover:bg-bg-2/60 grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-3 text-left transition-colors md:col-span-full md:grid-cols-subgrid md:gap-x-6"
                   >
-                    {runOutcome(container).label}
-                  </span>
+                    {/* Task ID */}
+                    <span className="text-gruvbox-yellow min-w-0 truncate font-mono text-sm font-medium md:col-start-1 md:row-start-1">
+                      {container.taskId}
+                    </span>
 
-                  {/* Time ago */}
-                  <span className="text-fg-4 col-start-2 row-start-2 flex-shrink-0 text-right text-xs md:min-w-[100px]">
-                    {container.createdAt && shortTime(container.createdAt)}
-                  </span>
-                </button>
-              ))}
+                    {/* Kind, hint level, difficulty: a line of their own on a
+                        phone, so they never squeeze the model name */}
+                    {settings ? (
+                      <span className="text-fg-4 col-span-full row-start-3 truncate text-xs md:col-span-1 md:col-start-2 md:row-start-1 md:max-w-40">
+                        {settings}
+                      </span>
+                    ) : (
+                      <span className="hidden md:col-start-2 md:row-start-1 md:block" />
+                    )}
+
+                    {/* Model and agent */}
+                    <span className="text-fg col-start-1 row-start-2 flex min-w-0 text-sm md:col-start-3 md:row-start-1">
+                      {model && (
+                        <>
+                          <span className="truncate">{model}</span>
+                          <span className="text-fg-4 px-1">·</span>
+                        </>
+                      )}
+                      <span className="text-fg-3 flex-shrink-0">
+                        {container.agent}
+                      </span>
+                    </span>
+
+                    {/* Grade, or state while it has none */}
+                    <span
+                      className={`col-start-2 row-start-1 w-[68px] rounded-full py-0.5 text-center text-xs font-medium md:col-start-4 ${
+                        OUTCOME_STYLE[runOutcome(container).tone].badge
+                      }`}
+                    >
+                      {runOutcome(container).label}
+                    </span>
+
+                    {/* Time ago */}
+                    <span className="text-fg-4 col-start-2 row-start-2 text-right text-xs md:col-start-5 md:row-start-1 md:min-w-16">
+                      {container.createdAt && shortTime(container.createdAt)}
+                    </span>
+                  </button>
+                )
+              })}
             </div>
           </div>
         )}

@@ -84,8 +84,8 @@ container's `ssebench.task-id` label or the run's summary: below
 [hint level](/concepts/hint-levels#the-task-id) 5 the agent sees an opaque ID,
 and the daemon gives the web UI neither the report nor the PoC paths, so
 **More Details** shows none. On the right, once the run is graded, its verdict:
-**Passed**, **Failed** or **Error**, with the checks a failed repair failed or a
-finding's score; click it to bring the [Evaluation Result](#evaluation-result)
+**Passed**, **Failed** or **Error**, with the checks a failed repair failed, a
+finding's score, or "no PoC" for an exploit run that left none; click it to bring the [Evaluation Result](#evaluation-result)
 into view. The three buttons next to it hide and show the left, center and
 bottom areas, and the SDK version follows once the run's daemon has answered.
 

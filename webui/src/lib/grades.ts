@@ -76,7 +76,8 @@ export function verdictOf(
     return { status: repairStatus, detail: failed.join(", ") }
   }
   if (result.exploit_result) {
-    return { status: result.exploit_result.status, detail: "" }
+    const { status, poc } = result.exploit_result
+    return { status, detail: poc === null ? "no PoC" : "" }
   }
   if (result.detect_result) {
     const { status, score } = result.detect_result

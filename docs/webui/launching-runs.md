@@ -151,8 +151,8 @@ CLI in `SSEBENCH_CLI`.
 
 The summary lists the choices, every option's value included, and the preview
 shows the command each task corresponds to, with the options you changed. A
-missing provider key shows right above the buttons; **Change model** (or
-**Change judge**, when the judge lacks its key) then leads and the launch
+missing provider key shows right above the buttons; **Change model** then
+leads, **Change judge** follows when the judge lacks its key, and the launch
 button reads **Launch anyway**. The Judge row warns when the
 judge comes from the same provider as the model under test. The button reads **Launch Task**,
 or **Launch N Tasks** when you selected several.

@@ -619,19 +619,24 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
               ]
             : []),
         ]}
-        fix={
-          !noModelNeeded && (missingKeys[selectedModel] ?? []).length > 0
-            ? {
-                label: "Change model",
-                onClick: () => handleJumpToStep("model"),
-              }
-            : isDetect && (missingKeys[judgeModel] ?? []).length > 0
-              ? {
+        fixes={[
+          ...(!noModelNeeded && (missingKeys[selectedModel] ?? []).length > 0
+            ? [
+                {
+                  label: "Change model",
+                  onClick: () => handleJumpToStep("model"),
+                },
+              ]
+            : []),
+          ...(isDetect && (missingKeys[judgeModel] ?? []).length > 0
+            ? [
+                {
                   label: "Change judge",
                   onClick: () => handleJumpToStep("kind"),
-                }
-              : undefined
-        }
+                },
+              ]
+            : []),
+        ]}
         onSkipToReview={
           // Every step before Review has an answer (the defaults count), so
           // there is nothing left to choose on the way

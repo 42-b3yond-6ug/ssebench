@@ -16,8 +16,8 @@ interface WizardNavigationProps {
   launchLabel?: string
   /** Jump to the last step, when every step on the way already has an answer */
   onSkipToReview?: () => void
-  /** What fixes a launch known to fail, which then leads instead of Launch */
-  fix?: { label: string; onClick: () => void }
+  /** What fixes a launch known to fail, the first leading instead of Launch */
+  fixes?: { label: string; onClick: () => void }[]
   /** The choices so far, each a way back to the step that made it */
   summary?: { label: string; title: string; onClick: () => void }[]
   /** What the current step still needs before Next works */
@@ -36,12 +36,13 @@ export function WizardNavigation({
   nextLabel,
   launchLabel = "Launch Task",
   onSkipToReview,
-  fix,
+  fixes = [],
   summary = [],
   waitingFor,
 }: WizardNavigationProps) {
   const isFirstStep = currentStep === 0
   const isLastStep = currentStep === totalSteps - 1
+  const fix = isLastStep && fixes.length > 0
 
   return (
     <div className="border-border-subtle bg-bg-hard/60 flex items-center justify-between border-t px-6 py-3">
@@ -97,14 +98,20 @@ export function WizardNavigation({
             Skip to review
           </button>
         )}
-        {isLastStep && fix && (
-          <button
-            onClick={fix.onClick}
-            className="bg-gruvbox-orange text-bg-hard hover:bg-gruvbox-orange/90 flex h-9 items-center gap-2 rounded-lg px-4 text-sm font-semibold shadow-[0_1px_0_rgb(255_255_255/0.25)_inset,0_6px_16px_-6px_rgb(254_128_25/0.55)] transition-colors active:scale-[0.98]"
-          >
-            {fix.label}
-          </button>
-        )}
+        {fix &&
+          fixes.map((f, i) => (
+            <button
+              key={f.label}
+              onClick={f.onClick}
+              className={`flex h-9 items-center gap-2 rounded-lg px-4 text-sm font-semibold transition-colors active:scale-[0.98] ${
+                i === 0
+                  ? "bg-gruvbox-orange text-bg-hard hover:bg-gruvbox-orange/90 shadow-[0_1px_0_rgb(255_255_255/0.25)_inset,0_6px_16px_-6px_rgb(254_128_25/0.55)]"
+                  : "text-gruvbox-orange ring-gruvbox-orange/50 hover:bg-gruvbox-orange/10 ring-1"
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
         {/* Next/Launch button */}
         {isLastStep && onLaunch ? (
           <button

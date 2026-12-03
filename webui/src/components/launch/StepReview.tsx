@@ -214,16 +214,18 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
                 onEdit={() => onEdit("kind")}
                 // The missing key first, the provider advice after it: both
                 // are fixed on the Kind step
-                warning={
-                  [
-                    judgeMissingKeys.length > 0 &&
-                      `Key missing: ${judgeMissingKeys.join(", ")}; the judge cannot score the finding without it.`,
-                    sameVendor(options.judgeModel, model) &&
-                      "The judge comes from the same provider as the model under test; use another model family.",
-                  ]
-                    .filter(Boolean)
-                    .join(" ") || undefined
-                }
+                warnings={[
+                  ...(judgeMissingKeys.length > 0
+                    ? [
+                        `Key missing: ${judgeMissingKeys.join(", ")}; the judge cannot score the finding without it.`,
+                      ]
+                    : []),
+                  ...(sameVendor(options.judgeModel, model)
+                    ? [
+                        "The judge comes from the same provider as the model under test; use another model family.",
+                      ]
+                    : []),
+                ]}
               />
             )}
             <SummaryRow
@@ -315,11 +317,11 @@ interface SummaryRowProps {
   label: string
   value: string
   onEdit: () => void
-  /** What is wrong with the value, shown under it */
-  warning?: React.ReactNode
+  /** What is wrong with the value, one line per issue, shown under it */
+  warnings?: string[]
 }
 
-function SummaryRow({ label, value, onEdit, warning }: SummaryRowProps) {
+function SummaryRow({ label, value, onEdit, warnings = [] }: SummaryRowProps) {
   return (
     <div className="px-4 py-3">
       <div className="flex items-center justify-between">
@@ -335,10 +337,14 @@ function SummaryRow({ label, value, onEdit, warning }: SummaryRowProps) {
           Edit
         </button>
       </div>
-      {warning && (
-        <p role="alert" className="text-gruvbox-yellow mt-1 ml-23 text-xs">
-          {warning}
-        </p>
+      {warnings.length > 0 && (
+        <div role="alert" className="mt-1 ml-23 space-y-0.5">
+          {warnings.map((w) => (
+            <p key={w} className="text-gruvbox-yellow text-xs">
+              {w}
+            </p>
+          ))}
+        </div>
       )}
     </div>
   )

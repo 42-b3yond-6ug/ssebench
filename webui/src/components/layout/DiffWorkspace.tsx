@@ -1535,6 +1535,7 @@ export function DiffWorkspace() {
                     language={language}
                     isExpanded={expandedFiles.has(fileIdx)}
                     onToggle={() => toggleFile(fileIdx)}
+                    compact={narrow}
                   />
                 )
               })}
