@@ -111,8 +111,9 @@ jobs:
               - bunfig.toml
               - docs/package.json
               - webui/**
-              # The image carries the ssebench CLI, built from these.
+              # The image carries the ssebench CLI and its SDK, built from these.
               - bench/**
+              - sdk/python/**
               - pyproject.toml
               - uv.lock
       - name: Plan the builds
