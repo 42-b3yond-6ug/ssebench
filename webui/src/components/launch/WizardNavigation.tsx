@@ -16,6 +16,10 @@ interface WizardNavigationProps {
   launchLabel?: string
   /** Jump to the last step, when every step on the way already has an answer */
   onSkipToReview?: () => void
+  /** What fixes a launch known to fail, which then leads instead of Launch */
+  fix?: { label: string; onClick: () => void }
+  /** The choices so far, each a way back to the step that made it */
+  summary?: { label: string; title: string; onClick: () => void }[]
 }
 
 export function WizardNavigation({
@@ -30,6 +34,8 @@ export function WizardNavigation({
   nextLabel,
   launchLabel = "Launch Task",
   onSkipToReview,
+  fix,
+  summary = [],
 }: WizardNavigationProps) {
   const isFirstStep = currentStep === 0
   const isLastStep = currentStep === totalSteps - 1
@@ -62,6 +68,22 @@ export function WizardNavigation({
         {backLabel || "Back"}
       </button>
 
+      {/* The choices so far; on the last step the summary above lists them */}
+      {!isLastStep && summary.length > 0 && (
+        <div className="mx-4 hidden min-w-0 flex-1 items-center gap-1.5 overflow-hidden lg:flex">
+          {summary.map((item) => (
+            <button
+              key={item.title}
+              onClick={item.onClick}
+              title={`${item.title}: change`}
+              className="bg-bg-1 text-fg-3 ring-border-subtle hover:text-fg-0 hover:ring-gruvbox-orange/40 min-w-0 truncate rounded-full px-2.5 py-0.5 text-xs ring-1 transition-colors"
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="flex items-center gap-2">
         {onSkipToReview && (
           <button
@@ -71,6 +93,14 @@ export function WizardNavigation({
             Skip to review
           </button>
         )}
+        {isLastStep && fix && (
+          <button
+            onClick={fix.onClick}
+            className="bg-gruvbox-orange text-bg-hard hover:bg-gruvbox-orange/90 flex h-9 items-center gap-2 rounded-lg px-4 text-sm font-semibold shadow-[0_1px_0_rgb(255_255_255/0.25)_inset,0_6px_16px_-6px_rgb(254_128_25/0.55)] transition-colors active:scale-[0.98]"
+          >
+            {fix.label}
+          </button>
+        )}
         {/* Next/Launch button */}
         {isLastStep && onLaunch ? (
           <button
@@ -78,7 +108,9 @@ export function WizardNavigation({
             disabled={!isCurrentStepValid || isLaunching}
             className={`flex h-9 items-center gap-2 rounded-lg px-5 text-sm font-semibold transition-colors ${
               isCurrentStepValid && !isLaunching
-                ? "bg-gruvbox-orange text-bg-hard hover:bg-gruvbox-orange/90 shadow-[0_1px_0_rgb(255_255_255/0.25)_inset,0_6px_16px_-6px_rgb(254_128_25/0.55)] active:scale-[0.98]"
+                ? fix
+                  ? "bg-bg-2 text-fg-2 hover:bg-bg-3"
+                  : "bg-gruvbox-orange text-bg-hard hover:bg-gruvbox-orange/90 shadow-[0_1px_0_rgb(255_255_255/0.25)_inset,0_6px_16px_-6px_rgb(254_128_25/0.55)] active:scale-[0.98]"
                 : "bg-bg-2 text-fg-4 cursor-not-allowed"
             }`}
           >
@@ -106,7 +138,7 @@ export function WizardNavigation({
                 Launching...
               </>
             ) : (
-              <>{launchLabel}</>
+              <>{fix ? "Launch anyway" : launchLabel}</>
             )}
           </button>
         ) : (

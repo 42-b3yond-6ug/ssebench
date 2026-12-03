@@ -286,12 +286,6 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
               <code className="font-mono">.env</code>. Add it, then run{" "}
               <code className="font-mono">ssebench proxy up</code>.
             </span>
-            <button
-              onClick={() => onEdit("model")}
-              className="bg-gruvbox-orange text-bg-hard hover:bg-gruvbox-orange/90 flex-shrink-0 rounded-md px-2.5 py-1 text-xs font-semibold"
-            >
-              Change model
-            </button>
           </div>
         )}
       </div>

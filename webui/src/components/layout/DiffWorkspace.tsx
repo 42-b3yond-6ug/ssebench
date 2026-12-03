@@ -9,7 +9,7 @@ import { useState, useMemo } from "react"
 import { useSDKDataContext } from "../../context/useSDKDataContext"
 import { useNarrow } from "../../hooks/useNarrow"
 import { useDeliverable } from "../../hooks/useDeliverable"
-import type { DeliverableResponse } from "../../types/container"
+import type { DeliverableResponse, Finding } from "../../types/container"
 import { useContainers } from "../../context/useContainers"
 import hljs from "highlight.js/lib/core"
 import "../../styles/hljs-gruvbox.css"
@@ -929,6 +929,8 @@ function PatchViewToggle({
         ]
       : []),
   ]
+  // One option is no choice: the header's title already names the view
+  if (segments.length <= 1 && similarityScore === null) return null
   return (
     <div className="flex items-center gap-2">
       {/* Similarity: a hint for reading the diff, not part of the grade, so it is not coloured like one */}
@@ -949,25 +951,66 @@ function PatchViewToggle({
       )}
 
       {/* View toggle buttons */}
-      <div className="border-border-subtle flex overflow-hidden rounded-md border">
-        {segments.map((segment, i) => (
-          <button
-            key={segment.view}
-            onClick={() => onViewChange(segment.view)}
-            aria-pressed={view === segment.view}
-            className={`px-2.5 py-1 text-xs font-medium transition-colors ${
-              i > 0 ? "border-border-subtle border-l" : ""
-            } ${
-              view === segment.view
-                ? "bg-gruvbox-orange text-bg-hard"
-                : "text-fg-4 hover:bg-bg-1 hover:text-fg"
-            }`}
-          >
-            {segment.label}
-          </button>
-        ))}
-      </div>
+      {segments.length > 1 && (
+        <div className="border-border-subtle flex overflow-hidden rounded-md border">
+          {segments.map((segment, i) => (
+            <button
+              key={segment.view}
+              onClick={() => onViewChange(segment.view)}
+              aria-pressed={view === segment.view}
+              className={`px-2.5 py-1 text-xs font-medium transition-colors ${
+                i > 0 ? "border-border-subtle border-l" : ""
+              } ${
+                view === segment.view
+                  ? "bg-gruvbox-orange text-bg-hard"
+                  : "text-fg-4 hover:bg-bg-1 hover:text-fg"
+              }`}
+            >
+              {segment.label}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
+  )
+}
+
+/** Copies text, and says so for a moment */
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <button
+      onClick={() => {
+        navigator.clipboard
+          ?.writeText(text)
+          .then(() => {
+            setCopied(true)
+            setTimeout(() => setCopied(false), 1500)
+          })
+          .catch(() => {})
+      }}
+      className="text-fg-4 hover:text-fg-0 hover:bg-bg-2 rounded-md px-2 py-0.5 text-xs transition-colors"
+    >
+      {copied ? "Copied" : "Copy"}
+    </button>
+  )
+}
+
+/** Where a finding points: file, function and line, its role on hover */
+function LocationChip({
+  location,
+}: {
+  location: NonNullable<Finding["locations"]>[number]
+}) {
+  return (
+    <span
+      title={location.role}
+      className="bg-bg-hard text-fg-2 ring-border-subtle inline-block rounded-full px-2 py-0.5 font-mono ring-1"
+    >
+      {[location.file, location.function, location.line]
+        .filter((part) => part !== undefined && part !== "")
+        .join(":")}
+    </span>
   )
 }
 
@@ -981,37 +1024,42 @@ function DeliverableView({
 }) {
   if (deliverable.kind === "detect" && deliverable.finding) {
     const f = deliverable.finding
+    const locations = f.locations ?? []
     const sections = [
       ["Root cause", f.root_cause],
       ["Trigger", f.trigger],
       ["Impact", f.impact],
     ] as const
     return (
-      <article className="border-border bg-bg-1 surface-raised max-w-3xl rounded-xl border p-5 shadow-md">
-        <div className="text-fg-4 mb-1 text-xs">
-          The agent&apos;s finding, as the judge read it
-        </div>
-        <h3 className="text-fg-0 text-lg font-semibold">
-          {f.title ?? "Untitled finding"}
-        </h3>
-        <div className="mt-2 flex flex-wrap gap-1.5">
+      <article className="border-border bg-bg-1 surface-raised rounded-xl border p-5 shadow-md">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h3 className="text-fg-0 text-lg font-semibold">
+            {f.title ?? "Untitled finding"}
+          </h3>
           {f.vulnerability_type && (
-            <span className="bg-gruvbox-purple/12 text-gruvbox-purple ring-gruvbox-purple/25 rounded-full px-2 py-0.5 text-xs ring-1">
+            <span className="bg-bg-hard text-fg-2 ring-border rounded-full px-2 py-0.5 text-xs ring-1">
               {f.vulnerability_type}
             </span>
           )}
-          {(f.locations ?? []).map((loc, i) => (
-            <span
-              key={i}
-              title={loc.role}
-              className="bg-bg-hard text-fg-2 ring-border-subtle rounded-full px-2 py-0.5 font-mono text-xs ring-1"
-            >
-              {[loc.file, loc.function, loc.line]
-                .filter((v) => v !== undefined && v !== "")
-                .join(":")}
-            </span>
-          ))}
         </div>
+        {locations.length > 0 && (
+          <div className="mt-2 text-xs">
+            <LocationChip location={locations[0]} />
+            {locations.length > 1 && (
+              <details className="mt-1.5">
+                <summary className="text-fg-4 hover:text-fg-2 cursor-pointer select-none">
+                  +{locations.length - 1} location
+                  {locations.length > 2 ? "s" : ""}
+                </summary>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {locations.slice(1).map((location, i) => (
+                    <LocationChip key={i} location={location} />
+                  ))}
+                </div>
+              </details>
+            )}
+          </div>
+        )}
         <dl className="mt-4 space-y-3 text-sm">
           {sections.map(([label, text]) =>
             text ? (
@@ -1026,6 +1074,7 @@ function DeliverableView({
     )
   }
   // A PoC, or a finding that is not the JSON the judge expects
+  const lineCount = deliverable.text.replace(/\n$/, "").split("\n").length
   const language =
     deliverable.kind === "exploit" ? getLanguage(deliverable.file) : "json"
   return (
@@ -1036,11 +1085,15 @@ function DeliverableView({
       <div className="border-border-subtle bg-bg-1 flex items-center gap-2 border-b px-3 py-2">
         <FileIcon filename={deliverable.file} />
         <span className="text-fg font-mono text-sm">{deliverable.file}</span>
-        <span className="text-fg-4 ml-auto text-xs">
+        <span className="text-fg-4 text-xs tabular-nums">
+          {lineCount} line{lineCount === 1 ? "" : "s"}
+        </span>
+        <span className="text-fg-4 ml-auto hidden text-xs sm:inline">
           {deliverable.kind === "exploit"
             ? "the copy the grader ran"
             : "the copy the judge read"}
         </span>
+        <CopyButton text={deliverable.text} />
       </div>
       <div className="min-w-0 overflow-x-auto py-1">
         {deliverable.text
@@ -1146,6 +1199,8 @@ export function DiffWorkspace() {
     resultAvailable
   )
   const hideAgent = kind !== "repair" && !diff.trim()
+  // A graded exploit or detect run has a deliverable to show, or its absence
+  const hasDeliverableView = kind !== "repair" && resultAvailable
 
   // Without a reference patch there is nothing to compare with. A finished
   // run that changed nothing, as exploit and detect runs mostly do, would
@@ -1160,7 +1215,7 @@ export function DiffWorkspace() {
   )
   // Two identical panes say nothing a single one does not
   const matchesTruth = !!diff.trim() && similarityScore === 100
-  const defaultView: PatchView = deliverable
+  const defaultView: PatchView = hasDeliverableView
     ? "deliverable"
     : finished && !diff.trim()
       ? "truth"
@@ -1169,7 +1224,7 @@ export function DiffWorkspace() {
         : "split"
   const chosenView = requestedPatchView ?? defaultView
   const patchView: PatchView =
-    chosenView === "deliverable" && !deliverable
+    chosenView === "deliverable" && !hasDeliverableView
       ? "agent"
       : groundTruthPatch || chosenView === "deliverable"
         ? chosenView
@@ -1276,7 +1331,7 @@ export function DiffWorkspace() {
               {patchView === "truth"
                 ? "Ground Truth"
                 : patchView === "deliverable"
-                  ? deliverable?.kind === "exploit"
+                  ? kind === "exploit"
                     ? "Proof of concept"
                     : "Finding"
                   : "Agent Patch"}
@@ -1300,14 +1355,14 @@ export function DiffWorkspace() {
           )}
         </div>
         <div className="flex items-center gap-2">
-          {(groundTruthPatch || deliverable) && (
+          {(groundTruthPatch || hasDeliverableView) && (
             <PatchViewToggle
               view={patchView}
               onViewChange={setPatchView}
               similarityScore={diff.trim() ? similarityScore : null}
               deliverableLabel={
-                deliverable
-                  ? deliverable.kind === "exploit"
+                hasDeliverableView
+                  ? kind === "exploit"
                     ? "PoC"
                     : "Finding"
                   : null
@@ -1332,18 +1387,21 @@ export function DiffWorkspace() {
               )}
             </span>
           )}
-          <button
-            onClick={() => setWrap(!wrap)}
-            aria-pressed={wrap}
-            title="Wrap long lines"
-            className={`rounded-md border px-2 py-1 text-xs transition-colors ${
-              wrap
-                ? "border-gruvbox-orange/50 text-gruvbox-orange bg-gruvbox-orange/10"
-                : "border-border-subtle text-fg-4 hover:text-fg"
-            }`}
-          >
-            Wrap
-          </button>
+          {/* A finding card has prose, not lines of code to wrap */}
+          {!(patchView === "deliverable" && kind === "detect") && (
+            <button
+              onClick={() => setWrap(!wrap)}
+              aria-pressed={wrap}
+              title="Wrap long lines"
+              className={`rounded-md border px-2 py-1 text-xs transition-colors ${
+                wrap
+                  ? "border-border bg-bg-2 text-fg-0"
+                  : "border-border-subtle text-fg-4 hover:text-fg"
+              }`}
+            >
+              Wrap
+            </button>
+          )}
           <RefreshButton onClick={refresh} isRefreshing={isRefreshing} />
         </div>
       </header>
@@ -1365,9 +1423,34 @@ export function DiffWorkspace() {
           <div className="flex h-full items-center justify-center">
             <ErrorState message={error} />
           </div>
-        ) : patchView === "deliverable" && deliverable ? (
+        ) : patchView === "deliverable" ? (
           <div className="h-full overflow-auto p-4">
-            <DeliverableView deliverable={deliverable} wrap={wrap} />
+            {deliverable ? (
+              <DeliverableView deliverable={deliverable} wrap={wrap} />
+            ) : deliverable === null ? (
+              // The run graded without one: say so where it would be
+              <div className="border-border bg-bg-1 surface-raised max-w-xl rounded-xl border p-5">
+                <h3 className="text-fg-0 font-semibold">
+                  {kind === "exploit"
+                    ? "No proof of concept submitted"
+                    : "No finding submitted"}
+                </h3>
+                <p className="text-fg-3 mt-1 text-sm">
+                  The agent left nothing for the{" "}
+                  {kind === "exploit" ? "grader to run" : "judge to read"}.
+                </p>
+                {groundTruthPatch && (
+                  <button
+                    onClick={() => setPatchView("truth")}
+                    className="bg-bg-2 text-fg-1 hover:bg-bg-3 mt-4 rounded-lg px-3 py-1.5 text-sm font-medium"
+                  >
+                    View the reference fix
+                  </button>
+                )}
+              </div>
+            ) : (
+              <LoadingState />
+            )}
           </div>
         ) : patchView === "split" ? (
           <SplitDiffView

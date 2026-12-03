@@ -41,6 +41,8 @@ export function LogsContent({
         .map((line) => line.slice(4, -4)),
     [logs]
   )
+  const [activeSection, setActiveSection] = useState<string | null>(null)
+  // Scrolling to it marks it current, through the scroll handler
   const showSection = useCallback((name: string) => {
     logsContainerRef.current
       ?.querySelector<HTMLElement>(`[data-log-section="${CSS.escape(name)}"]`)
@@ -71,6 +73,15 @@ export function LogsContent({
     const threshold = 50
     const atBottom = scrollHeight - scrollTop - clientHeight < threshold
     setIsAtBottom(atBottom)
+    // The file being read: the last section whose header is above the top
+    const box = e.currentTarget
+    let current: string | null = null
+    for (const el of box.querySelectorAll<HTMLElement>("[data-log-section]")) {
+      if (el.offsetTop - box.offsetTop <= scrollTop + 16) {
+        current = el.dataset.logSection ?? null
+      }
+    }
+    setActiveSection(current)
   }, [])
 
   // Jump to bottom
@@ -102,8 +113,26 @@ export function LogsContent({
             </>
           )}
         </div>
+      </div>
 
-        <div className="pointer-events-auto flex items-center gap-2">
+      {/* The files a finished run kept, to jump between, and the way back down */}
+      {(sections.length > 0 || (!isAtBottom && logs.length > 0)) && (
+        <div className="border-border-subtle bg-bg-hard flex flex-shrink-0 items-center gap-1.5 border-b px-3 py-1.5">
+          {sections.map((name) => (
+            <button
+              key={name}
+              onClick={() => showSection(name)}
+              aria-current={activeSection === name ? "true" : undefined}
+              className={`rounded-full px-2.5 py-0.5 text-xs ring-1 transition-colors ${
+                activeSection === name
+                  ? "bg-gruvbox-orange/12 text-gruvbox-orange ring-gruvbox-orange/40"
+                  : "bg-bg-1 text-fg-3 ring-border-subtle hover:text-fg-0 hover:ring-gruvbox-orange/40"
+              }`}
+            >
+              {name}
+            </button>
+          ))}
+          <span className="ml-auto" />
           {!isAtBottom && logs.length > 0 && (
             <button
               onClick={jumpToBottom}
@@ -127,13 +156,13 @@ export function LogsContent({
             </button>
           )}
         </div>
-      </div>
+      )}
 
       {/* Logs container */}
       <div
         ref={logsContainerRef}
         onScroll={handleScroll}
-        className="bg-bg-hard flex-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent,#000_14px)] p-3 font-mono text-xs"
+        className="bg-bg-hard flex-1 overflow-y-auto p-3 font-mono text-xs"
       >
         {!containerId ? (
           <div className="text-fg-4 flex h-full flex-col items-center justify-center">
@@ -183,20 +212,6 @@ export function LogsContent({
           </div>
         ) : (
           <div className="space-y-0.5">
-            {sections.length > 1 && (
-              // The files a finished run kept, to jump between
-              <div className="bg-bg-hard/90 sticky top-0 z-10 -mx-3 -mt-3 mb-2 flex flex-wrap gap-1.5 px-3 py-2 font-sans backdrop-blur">
-                {sections.map((name) => (
-                  <button
-                    key={name}
-                    onClick={() => showSection(name)}
-                    className="bg-bg-1 text-fg-3 ring-border-subtle hover:text-fg-0 hover:ring-gruvbox-orange/40 rounded-full px-2.5 py-0.5 text-xs ring-1 transition-colors"
-                  >
-                    {name}
-                  </button>
-                ))}
-              </div>
-            )}
             {logs.map((line, i) => (
               <LogLine key={i} line={line} />
             ))}
@@ -223,7 +238,7 @@ function LogLine({ line }: { line: string }) {
     return (
       <div
         data-log-section={line.slice(4, -4)}
-        className="text-gruvbox-orange/80 border-border-subtle mt-2 scroll-mt-12 border-t pt-2 font-semibold first:mt-0 first:border-t-0 first:pt-0"
+        className="text-gruvbox-orange/80 border-border-subtle mt-2 scroll-mt-2 border-t pt-2 font-semibold first:mt-0 first:border-t-0 first:pt-0"
       >
         {line}
       </div>

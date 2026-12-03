@@ -429,14 +429,9 @@ function RepairChecks({ result }: { result: PatchResult }) {
         <div
           className={`text-xs leading-none font-semibold tabular-nums ${povTotal > 0 ? (isPovSuccess ? "text-gruvbox-green" : isPovPartial ? "text-gruvbox-yellow" : "text-gruvbox-red") : "text-fg-4"}`}
         >
-          {/* The count only says something when some PoCs got through */}
           {povTotal === 0
             ? "–"
-            : isPovSuccess
-              ? "✓ Pass"
-              : isPovPartial
-                ? `${povPassed}/${povTotal}`
-                : "✗ Fail"}
+            : `${isPovSuccess ? "✓" : isPovPartial ? "" : "✗"} ${povPassed}/${povTotal}`.trim()}
         </div>
       </div>
       <MetricBadge
@@ -591,9 +586,10 @@ function DetectJudgment({
           </span>
         )}
         <span
-          className={`ml-auto ${result.finding_valid ? "text-gruvbox-green" : "text-gruvbox-red"}`}
+          className={`ml-auto ${result.finding_valid ? "text-fg-4" : "text-gruvbox-red"}`}
+          title="Whether finding.json had the fields the judge needs"
         >
-          {result.finding_valid ? "finding valid" : "finding invalid"}
+          {result.finding_valid ? "Valid format" : "Invalid format"}
         </span>
       </div>
 

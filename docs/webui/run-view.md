@@ -157,7 +157,8 @@ Changes tab opens on a fourth button, **PoC** or **Finding**, once the run is
 graded: the proof of concept the grader ran, highlighted, or the finding the
 judge read, with its title, type, locations, root cause, trigger and impact.
 Both come from the grader's copies in the run directory (`exploit/<poc>` and
-`finding.json`).
+`finding.json`); a run that handed in neither says so there, with a link to the
+reference fix.
 
 Next to them, **Similarity** is the share of changed lines that the two diffs
 have in common, after normalizing whitespace, shown when the agent changed

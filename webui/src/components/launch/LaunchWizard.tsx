@@ -319,6 +319,7 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
   }, [currentStep])
 
   const reviewIndex = WIZARD_STEPS.findIndex((s) => s.id === "review")
+  const stepIndex = (id: StepId) => WIZARD_STEPS.findIndex((s) => s.id === id)
 
   const handleStepClick = useCallback((index: number) => {
     setCurrentStep(index)
@@ -568,6 +569,60 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
           selectedTasks.length === 1
             ? "Launch Task"
             : `Launch ${selectedTasks.length} Tasks`
+        }
+        summary={[
+          ...(selectedTasks.length > 0 && currentStep > 0
+            ? [
+                {
+                  title: "Task",
+                  label:
+                    selectedTasks.length === 1
+                      ? selectedTasks[0]
+                      : `${selectedTasks.length} tasks`,
+                  onClick: () => handleJumpToStep("task"),
+                },
+              ]
+            : []),
+          ...(taskKind && completedSteps.has(stepIndex("kind"))
+            ? [
+                {
+                  title: "Kind",
+                  label:
+                    hintLevel === DEFAULT_HINT_LEVEL
+                      ? taskKind
+                      : `${taskKind} · hint ${hintLevel}`,
+                  onClick: () => handleJumpToStep("kind"),
+                },
+              ]
+            : []),
+          ...(selectedAgent && completedSteps.has(stepIndex("agent"))
+            ? [
+                {
+                  title: "Agent",
+                  label: selectedAgent,
+                  onClick: () => handleJumpToStep("agent"),
+                },
+              ]
+            : []),
+          ...(selectedModel &&
+          !noModelNeeded &&
+          completedSteps.has(stepIndex("model"))
+            ? [
+                {
+                  title: "Model",
+                  label: selectedModel,
+                  onClick: () => handleJumpToStep("model"),
+                },
+              ]
+            : []),
+        ]}
+        fix={
+          !noModelNeeded && (missingKeys[selectedModel] ?? []).length > 0
+            ? {
+                label: "Change model",
+                onClick: () => handleJumpToStep("model"),
+              }
+            : undefined
         }
         onSkipToReview={
           // Every step before Review has an answer (the defaults count), so
