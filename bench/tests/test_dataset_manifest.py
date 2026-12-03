@@ -58,7 +58,7 @@ def test_pilot_manifest() -> None:
     manifest = Manifest.model_validate_json((PILOT / "manifest.json").read_text())
     folders = sorted(p.name for p in PILOT.iterdir() if p.is_dir())
 
-    assert (manifest.dataset, manifest.version) == ("pilot", "pilot-v1")
+    assert (manifest.dataset, manifest.version) == ("pilot", "pilot-v2")
     assert [t.id for t in manifest.tasks] == folders
     base_tags: set[str] = set()
     for task in manifest.tasks:

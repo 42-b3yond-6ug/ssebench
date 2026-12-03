@@ -10,7 +10,7 @@ project's tests and the tests that came with the upstream fix.
 
 | | |
 |---|---|
-| Version | `pilot-v1` (`dataset.yaml`) |
+| Version | `pilot-v2` (`dataset.yaml`) |
 | Tasks | 55: 20 C, 27 Go, 8 Rust |
 | Base images | `base-generic-c:1.0.0`, `base-generic-go:1.0.0`, `base-generic-rust:1.0.0` |
 | Platform | `amd64` (every task) |
@@ -142,7 +142,7 @@ and a `status`. See [Grading pipeline](../../docs/concepts/grading.md).
 Every published task is graded end to end by `ssebench dataset verify`: the
 upstream fix must pass the build, every PoC, the functional tests and the intent
 tests, and the unmodified project must build and pass its functional tests while
-every PoC still triggers the bug and the intent tests fail. `pilot-v1` publishes
+every PoC still triggers the bug and the intent tests fail. `pilot-v2` publishes
 **55 tasks (20 C, 27 Go, 8 Rust); no task was excluded.** All 55 passed at
 difficulty level 2 under the default `restricted` egress policy, on an amd64
 Linux host.
@@ -220,11 +220,14 @@ tasks you changed with `just verify dataset`. See
 
 ## Versioning
 
-The dataset version is `pilot-v1`, set in [`dataset.yaml`](dataset.yaml) and
+The dataset version is `pilot-v2`, set in [`dataset.yaml`](dataset.yaml) and
 recorded in [`manifest.json`](manifest.json). It changes whenever tasks are
 added, removed or changed in a way that can change their results. Dataset
 versions are separate from the SSEBench release version; report both when you
-publish results.
+publish results. `pilot-v2` differs from `pilot-v1` in one task:
+`submariner-operator-b27a04c`'s `run.sh` points its proof of concept at the tree
+being graded instead of the agent's working tree, which grading can no longer
+read, so its results under the two versions are not comparable.
 
 Every task builds on a pinned base image, `base-generic-<language>:1.0.0`, and
 its Dockerfile checks out the upstream project at the pinned commit
@@ -232,7 +235,7 @@ its Dockerfile checks out the upstream project at the pinned commit
 pinned by version, so a rebuilt image can differ from an older one in them.
 `manifest.json` records the SHA-256 of every task file, so a change to a task
 shows up as a change to the manifest, and CI fails when the manifest is stale.
-Each task has a prebuilt case image, tagged `pilot-v1`, and
+Each task has a prebuilt case image, tagged `pilot-v2`, and
 [`images.lock.json`](images.lock.json) pins it by digest. See
 [Releasing and versioning](../../docs/contributing/releasing.md).
 
@@ -254,7 +257,7 @@ Each task has a prebuilt case image, tagged `pilot-v1`, and
 ## Citation
 
 If you use the pilot dataset, cite SSEBench and name the dataset version
-(`pilot-v1`):
+(`pilot-v2`):
 
 ```bibtex
 @misc{ssebench,

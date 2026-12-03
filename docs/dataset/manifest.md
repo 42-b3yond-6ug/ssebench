@@ -317,7 +317,7 @@ against the tree.
 `dataset.yaml` holds the dataset's version, which the manifest records:
 
 ```yaml
-version: pilot-v1
+version: pilot-v2
 ```
 
 Change it whenever tasks are added, removed or changed in a way that can change
@@ -331,7 +331,7 @@ the task folders and committed next to them:
 ```json
 {
   "dataset": "pilot",
-  "version": "pilot-v1",
+  "version": "pilot-v2",
   "tasks": [
     {
       "id": "gjson-196-bf4efcb",
@@ -389,7 +389,7 @@ version like any other task file.
 
 Image names carry no registry and no tag. To pull a task's case image, prefix
 it with `$SSEBENCH_REGISTRY` and tag it with the dataset's `version`, for
-example `ghcr.io/42-b3yond-6ug/ssebench/case/pilot/gjson-196-bf4efcb:pilot-v1`.
+example `ghcr.io/42-b3yond-6ug/ssebench/case/pilot/gjson-196-bf4efcb:pilot-v2`.
 The [pilot dataset page](/dataset/pilot#prebuilt-images) describes the
 published images.
 
@@ -402,7 +402,7 @@ each task by digest. `ssebench dataset lock` writes it, and
 ```json
 {
   "dataset": "pilot",
-  "version": "pilot-v1",
+  "version": "pilot-v2",
   "images": {
     "gjson-196-bf4efcb": {
       "digest": "sha256:9c4f…",

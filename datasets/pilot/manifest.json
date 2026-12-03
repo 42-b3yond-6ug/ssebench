@@ -1,6 +1,6 @@
 {
   "dataset": "pilot",
-  "version": "pilot-v1",
+  "version": "pilot-v2",
   "tasks": [
     {
       "id": "RUSTSEC-2019-0009",

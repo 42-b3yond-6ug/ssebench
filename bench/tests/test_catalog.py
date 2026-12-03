@@ -123,9 +123,9 @@ def test_path_to_a_dataset_directory(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_manifest_url(serve: Serve) -> None:
-    base = serve({"/datasets/pilot-v1.json": BUNDLED.read_bytes()})
+    base = serve({"/datasets/pilot-v2.json": BUNDLED.read_bytes()})
 
-    c = load_catalog(f"{base}/datasets/pilot-v1.json")
+    c = load_catalog(f"{base}/datasets/pilot-v2.json")
 
     assert c.task(TASK).image == f"case/pilot/{TASK}"
 
@@ -160,7 +160,7 @@ def test_missing_manifest_file(tmp_path: Path) -> None:
 def test_catalog_task(serve: Serve) -> None:
     task = CatalogTask(load_catalog(serve({"/manifest.json": BUNDLED.read_bytes()})), TASK)
 
-    assert task.docker_image_name == f"{REGISTRY}/case/pilot/{TASK}:pilot-v1"
+    assert task.docker_image_name == f"{REGISTRY}/case/pilot/{TASK}:pilot-v2"
     assert task.get_task_metadata().id == TASK
 
 
@@ -191,7 +191,7 @@ def test_pulls_the_case_image(monkeypatch: pytest.MonkeyPatch) -> None:
     docker = Docker(monkeypatch, pull_ok=True)
     task = CatalogTask(load_catalog(), TASK)
 
-    assert task.docker_image(None) == f"{REGISTRY}/case/pilot/{TASK}:pilot-v1"
+    assert task.docker_image(None) == f"{REGISTRY}/case/pilot/{TASK}:pilot-v2"
     assert docker.pulled == [task.docker_image_name]
     assert docker.tagged == []
     assert docker.built == []
@@ -406,7 +406,7 @@ def test_tasks_list_json(serve: Serve, capsys: pytest.CaptureFixture[str]) -> No
     assert run_cli("tasks", "list", "--json", "--catalog", serve({"/manifest.json": BUNDLED.read_bytes()})) == 0
 
     tasks = {t["id"]: t for t in json.loads(capsys.readouterr().out)}
-    assert tasks[TASK]["image"] == f"{REGISTRY}/case/pilot/{TASK}:pilot-v1"
+    assert tasks[TASK]["image"] == f"{REGISTRY}/case/pilot/{TASK}:pilot-v2"
     assert "metadata" not in tasks[TASK] and "files" not in tasks[TASK]
 
 
