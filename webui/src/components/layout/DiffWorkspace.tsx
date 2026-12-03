@@ -405,7 +405,7 @@ function DiffFileHeader({
   return (
     <button
       onClick={onToggle}
-      className="border-border-subtle bg-bg-1 hover:bg-bg-2 flex w-full items-center gap-3 border-b px-4 py-2.5 text-left transition-colors"
+      className="border-border-subtle bg-bg-1 hover:bg-bg-2 flex w-full items-center gap-3 border-b px-3 py-2 text-left transition-colors"
     >
       {/* Chevron */}
       <span className="text-fg-4">
@@ -464,7 +464,7 @@ function DiffFileCard({
   return (
     <div
       data-diff-file={file.newPath || file.oldPath}
-      className="border-border-subtle bg-bg mb-4 min-w-0 scroll-mt-4 overflow-hidden rounded-lg border"
+      className="border-border bg-bg-hard mb-3 min-w-0 scroll-mt-4 overflow-hidden rounded-xl border shadow-md"
     >
       <DiffFileHeader
         file={file}
@@ -789,12 +789,16 @@ function DiffPane({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {/* Pane header */}
-      <div
-        className={`border-border-subtle flex h-10 items-center justify-between border-b px-3 ${titleColor}`}
-      >
-        <span className="text-sm font-medium">{title}</span>
+      <div className="border-border-subtle bg-bg-hard/40 flex h-10 items-center justify-between border-b px-3">
+        <span className="text-fg-1 flex items-center gap-2 text-sm font-medium">
+          <span
+            aria-hidden="true"
+            className={`h-2 w-2 rounded-full ${titleColor}`}
+          />
+          {title}
+        </span>
         {files.length > 0 && (
-          <span className="text-xs opacity-70">
+          <span className="text-fg-4 text-xs tabular-nums">
             {files.length} {files.length === 1 ? "file" : "files"}
             {totalStats.additions > 0 && (
               <span className="text-gruvbox-green ml-2">
@@ -857,7 +861,7 @@ function SplitDiffView({
       {/* Agent pane (left) */}
       <DiffPane
         title="Agent Patch"
-        titleColor="bg-gruvbox-aqua/10 text-gruvbox-aqua"
+        titleColor="bg-gruvbox-aqua"
         files={agentFiles}
         getFileStats={getFileStats}
         getLanguage={getLanguage}
@@ -870,7 +874,7 @@ function SplitDiffView({
       {/* Ground truth pane (right) */}
       <DiffPane
         title="Ground Truth"
-        titleColor="bg-gruvbox-purple/10 text-gruvbox-purple"
+        titleColor="bg-gruvbox-purple"
         files={truthFiles}
         getFileStats={getFileStats}
         getLanguage={getLanguage}

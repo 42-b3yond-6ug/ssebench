@@ -2,7 +2,7 @@
  * Dock Tab Bar - Renders tab buttons in horizontal or vertical orientation
  *
  * Horizontal (for bottom dock): tabs in a row with bottom border highlight
- * Vertical (for right/left dock): tabs stacked with active dot indicator
+ * Vertical (for right/left dock): tabs stacked with an accent edge on the active one
  */
 
 import type { ReactNode } from "react"
@@ -50,29 +50,35 @@ function HorizontalTabBar({
 }) {
   return (
     <header
-      className="border-gruvbox-orange-dim/30 flex items-center border-b"
-      style={{ backgroundColor: "#12151a" }}
+      role="tablist"
+      className="border-border-subtle bg-bg-hard flex h-10 flex-shrink-0 items-stretch gap-1 border-b px-2"
     >
-      <div className="flex">
-        {tabs.map((tab) => {
-          const isActive = tab.id === activeId
-          return (
-            <button
-              key={tab.id}
-              onClick={() => onSelect(tab.id)}
-              className={`flex items-center gap-2 border-b-2 px-4 py-2 text-sm transition-colors ${
-                isActive
-                  ? "text-gruvbox-orange border-gruvbox-orange bg-bg-hard"
-                  : "text-fg-4 hover:text-fg hover:text-gruvbox-orange bg-bg-1 border-transparent"
-              }`}
-            >
-              {tab.icon && <span className="h-4 w-4">{tab.icon}</span>}
-              <span className="font-medium">{tab.name}</span>
-              {tab.badge}
-            </button>
-          )
-        })}
-      </div>
+      {tabs.map((tab) => {
+        const isActive = tab.id === activeId
+        return (
+          <button
+            key={tab.id}
+            role="tab"
+            aria-selected={isActive}
+            onClick={() => onSelect(tab.id)}
+            className={`-mb-px flex items-center gap-2 border-b-2 px-3 text-sm font-medium transition-colors ${
+              isActive
+                ? "text-fg-0 border-gruvbox-orange"
+                : "text-fg-4 hover:text-fg-1 border-transparent"
+            }`}
+          >
+            {tab.icon && (
+              <span
+                className={`h-4 w-4 ${isActive ? "text-gruvbox-orange" : ""}`}
+              >
+                {tab.icon}
+              </span>
+            )}
+            <span>{tab.name}</span>
+            {tab.badge}
+          </button>
+        )
+      })}
     </header>
   )
 }

@@ -57,7 +57,7 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
     <>
       {/* Backdrop */}
       <div
-        className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm"
+        className="fade-in fixed inset-0 z-40 bg-black/55 backdrop-blur-[3px]"
         onClick={onClose}
       />
 
@@ -67,7 +67,7 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
           role="dialog"
           aria-modal="true"
           aria-label="Settings"
-          className="bg-bg border-border relative w-full max-w-2xl rounded-lg border shadow-2xl"
+          className="animate-in bg-bg-soft border-border relative w-full max-w-2xl overflow-hidden rounded-2xl border shadow-2xl"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header */}
@@ -303,10 +303,10 @@ function ThemeOption({ name, colors, isSelected, onSelect }: ThemeOptionProps) {
   return (
     <button
       onClick={onSelect}
-      className={`border-border hover:border-gruvbox-orange/50 group relative flex flex-col gap-3 rounded-lg border-2 p-4 text-left transition-all ${
+      className={`group relative flex flex-col gap-3 rounded-xl border p-4 text-left transition-[border-color,background-color,box-shadow] ${
         isSelected
-          ? "border-gruvbox-orange bg-gruvbox-orange/5"
-          : "bg-bg-1 hover:bg-bg-2"
+          ? "border-gruvbox-orange/70 bg-gruvbox-orange/[0.07] ring-gruvbox-orange/30 ring-1"
+          : "border-border bg-bg-1 surface-raised hover:border-fg-4/40 hover:bg-bg-2 hover:shadow-md"
       }`}
     >
       {/* Selected indicator */}

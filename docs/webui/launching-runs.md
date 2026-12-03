@@ -40,7 +40,7 @@ ready first:
 
 ## The wizard
 
-Click **Launch New Test** in the sidebar or on the home page. The **Launch**
+Click **Launch New Test** in the sidebar or on the home page, or press <kbd>N</kbd>. The **Launch**
 tab of the dialog has seven steps, and a step needs a choice before **Next**
 works. **Back**, the step tabs and the **Edit** links on the last step return to
 an earlier step.

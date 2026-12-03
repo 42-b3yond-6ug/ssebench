@@ -51,28 +51,33 @@ export function runOutcome(container: DockerContainer): {
   return { label: statusLabel(container, "Stopped"), tone: "neutral" }
 }
 
-/** Tailwind classes of each tone: a small badge, and the edge of a list card */
+/** Tailwind classes of each tone: a small badge, and the dot that marks a list item */
 export const OUTCOME_STYLE: Record<
   OutcomeTone,
-  { badge: string; edge: string }
+  { badge: string; dot: string }
 > = {
   passed: {
-    badge: "bg-gruvbox-green/15 text-gruvbox-green",
-    edge: "border-l-gruvbox-green",
+    badge:
+      "bg-gruvbox-green/12 text-gruvbox-green ring-1 ring-gruvbox-green/25",
+    dot: "bg-gruvbox-green",
   },
   failed: {
-    badge: "bg-gruvbox-red/15 text-gruvbox-red",
-    edge: "border-l-gruvbox-red",
+    badge: "bg-gruvbox-red/12 text-gruvbox-red ring-1 ring-gruvbox-red/25",
+    dot: "bg-gruvbox-red",
   },
   error: {
-    badge: "bg-gruvbox-orange/15 text-gruvbox-orange",
-    edge: "border-l-gruvbox-orange",
+    badge:
+      "bg-gruvbox-orange/12 text-gruvbox-orange ring-1 ring-gruvbox-orange/25",
+    dot: "bg-gruvbox-orange",
   },
   live: {
-    badge: "bg-gruvbox-aqua/15 text-gruvbox-aqua",
-    edge: "border-l-gruvbox-aqua",
+    badge: "bg-gruvbox-aqua/12 text-gruvbox-aqua ring-1 ring-gruvbox-aqua/25",
+    dot: "bg-gruvbox-aqua animate-pulse",
   },
-  neutral: { badge: "bg-bg-2 text-fg-3", edge: "border-l-bg-3" },
+  neutral: {
+    badge: "bg-bg-2 text-fg-3 ring-1 ring-border-subtle",
+    dot: "bg-bg-4",
+  },
 }
 
 /**
@@ -85,7 +90,11 @@ export function runActor(container: DockerContainer): {
 } {
   const model = container.model
   return {
-    model: !model || model === "none" || model === "unknown" ? null : model,
+    // A router prefix such as "google/" is the provider, which lists do not need
+    model:
+      !model || model === "none" || model === "unknown"
+        ? null
+        : model.slice(model.lastIndexOf("/") + 1),
     agent: container.agent,
   }
 }
@@ -113,7 +122,7 @@ export function runSettings(
   }
   if (container.difficulty !== undefined) {
     settings.push({
-      short: `diff ${container.difficulty}`,
+      short: `difficulty ${container.difficulty}`,
       isDefault: container.difficulty === DEFAULT_DIFFICULTY,
       long: `Difficulty ${container.difficulty} (${DIFFICULTY_NAMES[container.difficulty] ?? "unknown"})`,
     })

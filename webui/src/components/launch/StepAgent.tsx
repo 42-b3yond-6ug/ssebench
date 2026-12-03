@@ -86,10 +86,10 @@ export function StepAgent({
               role="radio"
               aria-checked={selected}
               onClick={() => onAgentSelect(agent)}
-              className={`focus-visible:ring-gruvbox-orange/60 relative flex items-center gap-4 rounded-lg border-2 px-4 py-3 text-left transition-colors outline-none focus-visible:ring-2 ${
+              className={`focus-visible:ring-gruvbox-orange/60 relative flex items-center gap-4 rounded-xl border px-4 py-3 text-left transition-colors outline-none focus-visible:ring-2 ${
                 selected
-                  ? "border-gruvbox-orange bg-gruvbox-orange/5"
-                  : "border-border bg-bg-1 hover:border-gruvbox-orange/50 hover:bg-bg-2"
+                  ? "border-gruvbox-orange/70 bg-gruvbox-orange/[0.07] ring-gruvbox-orange/30 ring-1"
+                  : "border-border bg-bg-1 surface-raised hover:border-fg-4/40 hover:bg-bg-2 hover:shadow-md"
               }`}
             >
               <span className="text-fg-3 flex h-10 w-10 flex-shrink-0 items-center justify-center">

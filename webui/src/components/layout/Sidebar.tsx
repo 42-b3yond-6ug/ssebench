@@ -105,6 +105,51 @@ export function Sidebar({ width, onResizeStart, isResizing }: SidebarProps) {
     clearLaunch,
   ])
 
+  // Keyboard shortcuts: N launches, A attaches, J and K step through the
+  // runs in the order the list shows them. Not while typing, nor under a
+  // dialog, which has keys of its own.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return
+      const target = e.target as HTMLElement | null
+      if (
+        target?.closest("input, textarea, select, [contenteditable=true]") ||
+        document.querySelector('[aria-modal="true"]')
+      ) {
+        return
+      }
+      const key = e.key.toLowerCase()
+      if (key === "n" && !readOnly && !offline) {
+        e.preventDefault()
+        openNewPanel("launch")
+      } else if (key === "a" && !STATIC_SITE && !offline) {
+        e.preventDefault()
+        openNewPanel("attach")
+      } else if (key === "j" || key === "k") {
+        const order = groupByTask(attachedContainers).flatMap(
+          ([, runs]) => runs
+        )
+        if (order.length === 0) return
+        const at = order.findIndex((c) => c.id === activeContainerId)
+        const next =
+          at < 0
+            ? 0
+            : (at + (key === "j" ? 1 : -1) + order.length) % order.length
+        e.preventDefault()
+        setActiveContainer(order[next].id)
+      }
+    }
+    document.addEventListener("keydown", onKey)
+    return () => document.removeEventListener("keydown", onKey)
+  }, [
+    readOnly,
+    offline,
+    openNewPanel,
+    attachedContainers,
+    activeContainerId,
+    setActiveContainer,
+  ])
+
   const handleDetachClick = (container: DockerContainer) => {
     setContainerToDetach(container)
   }
@@ -146,23 +191,75 @@ export function Sidebar({ width, onResizeStart, isResizing }: SidebarProps) {
           isResizing={isResizing}
         />
 
-        <div className="border-border-subtle border-b px-4 py-3">
-          <div className="flex items-center justify-between gap-2">
-            <h1 className="text-gruvbox-orange text-lg font-bold">SSEBench</h1>
+        {/* Brand and server state */}
+        <div className="flex h-14 flex-shrink-0 items-center gap-2.5 px-4">
+          <LogoMark />
+          <h1 className="text-gruvbox-orange text-[15px] font-semibold tracking-tight">
+            SSEBench
+          </h1>
+          <span className="ml-auto">
             <HealthIndicator
               isHealthy={isHealthy}
               runner={runner}
               backend={backend}
               error={error}
             />
-          </div>
-          {terminalHint && (
-            <p className="text-gruvbox-yellow mt-2 text-xs">{terminalHint}</p>
+          </span>
+        </div>
+        {terminalHint && (
+          <p className="text-gruvbox-yellow px-4 pb-2 text-xs">
+            {terminalHint}
+          </p>
+        )}
+
+        {/* The two ways in: launch a run, or open one */}
+        <div className="flex flex-col gap-1.5 px-3 pb-3">
+          {!readOnly && (
+            <button
+              onClick={() => openNewPanel("launch")}
+              disabled={offline}
+              aria-keyshortcuts="N"
+              title={
+                offline ? "The server cannot be reached" : "Launch New Test (N)"
+              }
+              className="bg-gruvbox-orange text-bg-hard hover:bg-gruvbox-orange/90 flex h-9 w-full items-center gap-2 rounded-lg px-3 text-sm font-semibold shadow-[0_1px_0_rgb(255_255_255/0.25)_inset,0_6px_16px_-6px_rgb(254_128_25/0.55)] transition-colors active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40"
+            >
+              <RocketIcon />
+              <span>Launch New Test</span>
+              <kbd
+                aria-hidden="true"
+                className="ml-auto rounded bg-black/15 px-1.5 font-sans text-[11px] font-medium"
+              >
+                N
+              </kbd>
+            </button>
+          )}
+          {!STATIC_SITE && (
+            <button
+              onClick={() => openNewPanel("attach")}
+              disabled={offline}
+              aria-keyshortcuts="A"
+              title={
+                offline
+                  ? "The server cannot be reached"
+                  : `${readOnly ? "Browse Runs" : "Attach to Container"} (A)`
+              }
+              className="bg-bg-1 text-fg-2 hover:bg-bg-2 hover:text-fg-0 ring-border-subtle flex h-9 w-full items-center gap-2 rounded-lg px-3 text-sm font-medium ring-1 transition-colors active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40"
+            >
+              <ContainerIcon />
+              <span>{readOnly ? "Browse Runs" : "Attach to Container"}</span>
+              <kbd
+                aria-hidden="true"
+                className="text-fg-4 bg-bg-hard/60 ml-auto rounded px-1.5 font-sans text-[11px] font-medium"
+              >
+                A
+              </kbd>
+            </button>
           )}
         </div>
 
         {/* Container list */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="border-border-subtle flex-1 overflow-y-auto border-t pt-1">
           {/* Show launching cards — one per active launch */}
           {allLaunches.length > 0 && (
             <div className="py-2">
@@ -187,14 +284,19 @@ export function Sidebar({ width, onResizeStart, isResizing }: SidebarProps) {
               No containers attached
             </p>
           ) : attachedContainers.length > 0 ? (
-            <div className={allLaunches.length > 0 ? "" : "py-2"}>
+            <div className="py-1">
               {groupByTask(attachedContainers).map(([taskId, runs]) => (
-                <div key={taskId} className="mb-1">
+                <div key={taskId} className="mb-2">
                   <div
-                    className="text-gruvbox-yellow truncate px-4 pt-1.5 pb-0.5 font-mono text-xs"
+                    className="text-gruvbox-yellow/90 flex items-center gap-2 truncate px-4 pt-2 pb-1 font-mono text-[11px]"
                     title={taskId}
                   >
-                    {taskId}
+                    <span className="truncate">{taskId}</span>
+                    {runs.length > 1 && (
+                      <span className="text-fg-4 font-sans tabular-nums">
+                        {runs.length}
+                      </span>
+                    )}
                   </div>
                   {runs.map((container) => (
                     <ContainerCard
@@ -211,52 +313,20 @@ export function Sidebar({ width, onResizeStart, isResizing }: SidebarProps) {
           ) : null}
         </div>
 
-        {/* Bottom section */}
-        <div className="border-border-subtle mt-auto border-t">
-          {/* Home button */}
+        {/* Home and settings */}
+        <div className="border-border-subtle flex gap-1 border-t p-2">
           <button
             onClick={showHome}
-            className={`flex w-full items-center gap-2 px-4 py-3 text-sm transition-colors ${
+            aria-current={currentView === "home" ? "page" : undefined}
+            className={`flex h-8 flex-1 items-center gap-2 rounded-md px-2.5 text-sm font-medium transition-colors ${
               currentView === "home"
-                ? "bg-bg-1 text-fg-0"
-                : "text-fg-4 hover:bg-bg-1 hover:text-fg"
+                ? "bg-bg-2 text-fg-0"
+                : "text-fg-4 hover:bg-bg-1 hover:text-fg-1"
             }`}
           >
             <HomeIcon />
-            <span className="font-medium">Home</span>
+            <span>Home</span>
           </button>
-
-          {/* Launch button - Opens New Panel (Primary action) */}
-          {!readOnly && (
-            <button
-              onClick={() => openNewPanel("launch")}
-              disabled={offline}
-              title={offline ? "The server cannot be reached" : undefined}
-              className="text-fg-4 hover:bg-bg-1 hover:text-gruvbox-orange flex w-full items-center gap-2 px-4 py-3 text-sm transition-colors disabled:pointer-events-none disabled:opacity-40"
-            >
-              <RocketIcon />
-              <span className="font-medium">Launch New Test</span>
-            </button>
-          )}
-
-          {/* Attach button - Opens New Panel (Secondary action) */}
-          {!STATIC_SITE && (
-            <button
-              onClick={() => openNewPanel("attach")}
-              disabled={offline}
-              title={offline ? "The server cannot be reached" : undefined}
-              className="text-fg-4 hover:bg-bg-1 hover:text-fg flex w-full items-center gap-2 px-4 py-3 text-sm transition-colors disabled:pointer-events-none disabled:opacity-40"
-            >
-              <ContainerIcon />
-              <span className="font-medium">
-                {readOnly ? "Browse Runs" : "Attach to Container"}
-              </span>
-            </button>
-          )}
-
-          {/* Divider */}
-          <div className="border-border-subtle border-t" />
-
           <SettingsButton />
         </div>
       </aside>
@@ -299,8 +369,8 @@ function ContainerCard({
       role="button"
       tabIndex={0}
       aria-current={isActive ? "true" : undefined}
-      className={`group focus-visible:ring-gruvbox-orange/60 relative mx-2 my-0.5 cursor-pointer rounded-r border-l-2 transition-colors outline-none focus-visible:ring-2 ${style.edge} ${
-        isActive ? "bg-bg-2" : "hover:bg-bg-1"
+      className={`group focus-visible:ring-gruvbox-orange/60 relative mx-2 my-px cursor-pointer rounded-lg transition-colors outline-none focus-visible:ring-2 ${
+        isActive ? "bg-bg-2 ring-border ring-1" : "hover:bg-bg-1"
       }`}
       onClick={onClick}
       onKeyDown={(e) => {
@@ -320,15 +390,22 @@ function ContainerCard({
         .filter(Boolean)
         .join("\n")}
     >
-      <div className="py-2 pr-2 pl-3">
+      {/* The outcome as a bar at the card's edge */}
+      <span
+        aria-hidden="true"
+        className={`absolute top-2 bottom-2 left-0 w-[3px] rounded-full ${style.dot} ${
+          isActive ? "opacity-100" : "opacity-70"
+        }`}
+      />
+      <div className="py-2 pr-2 pl-3.5">
         <div className="flex items-center justify-between gap-2">
           <span
-            className={`min-w-0 truncate text-sm ${isActive ? "text-fg-0" : "text-fg-2"}`}
+            className={`min-w-0 truncate text-[13px] font-medium ${isActive ? "text-fg-0" : "text-fg-1"}`}
           >
             {model ?? agent}
           </span>
           <span
-            className={`flex-shrink-0 rounded px-1.5 py-0.5 text-[11px] leading-none font-medium transition-opacity ${style.badge} ${
+            className={`flex-shrink-0 rounded-full px-2 py-0.5 text-[11px] leading-none font-medium transition-opacity ${style.badge} ${
               STATIC_SITE
                 ? ""
                 : "group-focus-within:opacity-0 group-hover:opacity-0"
@@ -339,7 +416,9 @@ function ContainerCard({
         </div>
         {(model || settings.length > 0) && (
           // The default difficulty is left out for room; the tooltip has it
-          <div className="text-fg-4 mt-1 truncate text-xs">
+          <div
+            className={`mt-0.5 truncate text-xs ${isActive ? "text-fg-3" : "text-fg-4"}`}
+          >
             {[
               ...(model ? [agent] : []),
               ...settings
@@ -357,7 +436,7 @@ function ContainerCard({
             e.stopPropagation()
             onDetachClick()
           }}
-          className="text-fg-4 hover:bg-gruvbox-red/20 hover:text-gruvbox-red focus-visible:ring-gruvbox-orange/60 absolute top-1.5 right-1.5 rounded p-1 opacity-0 transition-opacity outline-none group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:ring-2"
+          className="text-fg-4 hover:bg-gruvbox-red/20 hover:text-gruvbox-red focus-visible:ring-gruvbox-orange/60 absolute top-1.5 right-1.5 rounded-md p-1 opacity-0 transition-opacity outline-none group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:ring-2"
           title="Detach"
           aria-label={`Detach ${container.taskId} ${agent}`}
         >
@@ -507,11 +586,32 @@ function SettingsButton() {
   return (
     <button
       onClick={openSettings}
-      className="text-fg-4 hover:bg-bg-1 hover:text-fg flex w-full items-center gap-2 px-4 py-3 text-sm transition-colors"
+      className="text-fg-4 hover:bg-bg-1 hover:text-fg-1 flex h-8 flex-1 items-center gap-2 rounded-md px-2.5 text-sm font-medium transition-colors"
     >
       <SettingsIcon />
-      <span className="font-medium">Settings</span>
+      <span>Settings</span>
     </button>
+  )
+}
+
+/** The brand's mark: a shield, for a security benchmark */
+function LogoMark() {
+  return (
+    <span className="from-gruvbox-orange to-gruvbox-orange-dim flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br shadow-[0_1px_0_rgb(255_255_255/0.3)_inset,0_4px_12px_-4px_rgb(254_128_25/0.6)]">
+      <svg
+        className="text-bg-hard h-4 w-4"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={2.4}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z" />
+        <path d="M9 12l2 2 4-4" />
+      </svg>
+    </span>
   )
 }
 

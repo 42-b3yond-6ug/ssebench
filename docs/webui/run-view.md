@@ -19,6 +19,11 @@ runs](#finished-runs).
 
 ## Getting to a run
 
+**Launch New Test** and **Attach to Container** sit at the top of the sidebar;
+the keys <kbd>N</kbd> and <kbd>A</kbd> open them from anywhere, and <kbd>J</kbd>
+and <kbd>K</kbd> step to the next and previous run in the sidebar (not while
+typing in a field or with a dialog open).
+
 The sidebar has one tab per attached container, grouped under the task ID, since
 the runs of one task can ask different things of it. Each tab shows the run's
 [task kind](/concepts/task-kinds), [hint level](/concepts/hint-levels) and
@@ -117,8 +122,9 @@ The footer reads `Waiting for agent...`, then `Live` while entries arrive, and
 goes away once the agent has finished or a grade exists. The download button saves the entries as
 `dialog.jsonl`, and the refresh button reconnects.
 
-An agent that writes no dialog leaves the panel at `No dialog yet`, and at
-`No agent dialog recorded` once the run is over. The `dummy`
+An agent that writes no dialog leaves the panel at `No dialog yet`; once the
+run is graded, the panel shows the grade card with `No agent dialog recorded`
+under it. The `dummy`
 agent writes none.
 
 ## Changes and files
@@ -181,7 +187,7 @@ red when not, `not run` for a build that did not run.
 A `detect` run shows the judge's score out of 100 and its band, whether the
 finding was valid, the level from 0 to 4 of each dimension (location, root
 cause, trigger), the judge's summary, and the judge's model, calls and spend;
-**Judge reasoning** opens the judge's reason for each level. The reasons and the summary come from
+**Reasoning per dimension** opens the judge's reason for each level. The reasons and the summary come from
 `judge.json` in the run directory, and the spend from `judge_spend` in the
 summary, which the CLI writes when the container stops.
 

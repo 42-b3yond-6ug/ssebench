@@ -93,8 +93,12 @@ export function ProjectInfoBar() {
     <button
       onClick={showGrade}
       title="Show the evaluation result"
-      className={`flex flex-shrink-0 items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-80 ${OUTCOME_STYLE[verdict.status].badge}`}
+      className={`flex h-7 flex-shrink-0 items-center gap-2 rounded-full px-3 text-xs font-semibold whitespace-nowrap transition-[filter] hover:brightness-125 ${OUTCOME_STYLE[verdict.status].badge}`}
     >
+      <span
+        aria-hidden="true"
+        className={`h-1.5 w-1.5 rounded-full ${OUTCOME_STYLE[verdict.status].dot}`}
+      />
       {VERDICT_LABEL[verdict.status]}
       {verdict.detail && (
         <span className="font-normal opacity-80">{verdict.detail}</span>
@@ -107,7 +111,7 @@ export function ProjectInfoBar() {
 
   return (
     <>
-      <div className="border-border-subtle bg-bg-1 flex h-10 items-center gap-3 overflow-hidden border-b px-4 text-sm whitespace-nowrap">
+      <div className="border-border-subtle bg-bg-hard flex h-12 items-center gap-3 overflow-hidden border-b px-4 text-sm whitespace-nowrap">
         <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
           {/* Language Icon + Task ID */}
           <div className="flex min-w-0 items-center gap-2">
@@ -118,7 +122,7 @@ export function ProjectInfoBar() {
               <LanguageIcon language={project.language} />
             </div>
             <span
-              className="text-gruvbox-yellow truncate font-mono font-medium"
+              className="text-gruvbox-yellow truncate font-mono text-[13px] font-semibold"
               title={taskId}
             >
               {taskId}
@@ -152,9 +156,9 @@ export function ProjectInfoBar() {
                   />
                   <span
                     className="text-fg-3 truncate font-mono text-xs"
-                    title={actor.model}
+                    title={activeContainer.model}
                   >
-                    {actor.model}
+                    {activeContainer.model}
                   </span>
                 </div>
               )}
@@ -180,7 +184,7 @@ export function ProjectInfoBar() {
                     <span
                       key={setting.short}
                       title={setting.long}
-                      className="bg-bg-2 text-fg-3 rounded px-1.5 py-0.5 font-mono text-[11px]"
+                      className="bg-bg-1 text-fg-3 ring-border-subtle rounded-full px-2 py-0.5 text-[11px] font-medium ring-1"
                     >
                       {setting.short}
                     </span>
@@ -204,10 +208,12 @@ export function ProjectInfoBar() {
         {/* The grade, which opens the full card */}
         <div className="hidden flex-shrink-0 md:block">{verdictButton}</div>
 
-        {/* Layout toggle buttons; a narrow screen shows one area, so it picks which */}
-        <div className="flex-shrink-0">
-          {narrow ? <NarrowAreaSwitch /> : <LayoutToggles />}
-        </div>
+        {/* Layout toggle buttons; a narrow screen picks its one area on a row below */}
+        {!narrow && (
+          <div className="flex-shrink-0">
+            <LayoutToggles />
+          </div>
+        )}
 
         {/* SDK Version, once the run's daemon has answered */}
         {sdkVersion && (
@@ -219,6 +225,7 @@ export function ProjectInfoBar() {
           </span>
         )}
       </div>
+      {narrow && <NarrowAreaSwitch />}
 
       {/* Modal */}
       <ProjectInfoModal
@@ -281,7 +288,7 @@ function NarrowAreaSwitch() {
     <div
       role="group"
       aria-label="Area"
-      className="border-border-subtle flex overflow-hidden rounded-md border text-xs"
+      className="border-border-subtle bg-bg-hard flex border-b px-3 pb-2"
     >
       {[
         { label: "Dialog", active: dialog, onClick: () => show(true) },
@@ -291,8 +298,10 @@ function NarrowAreaSwitch() {
           key={item.label}
           onClick={item.onClick}
           aria-pressed={item.active}
-          className={`px-2 py-0.5 font-medium ${
-            item.active ? "bg-gruvbox-orange text-bg-hard" : "text-fg-4"
+          className={`border-border-subtle flex-1 border py-1.5 text-sm font-medium first:rounded-l-md last:rounded-r-md ${
+            item.active
+              ? "bg-gruvbox-orange text-bg-hard border-gruvbox-orange"
+              : "text-fg-3"
           }`}
         >
           {item.label}

@@ -48,15 +48,15 @@ export function HomePage() {
   ).slice(0, 5)
 
   return (
-    <div className="bg-bg flex h-full w-full flex-col items-center overflow-auto">
+    <div className="bg-bg flex h-full w-full flex-col items-center overflow-auto bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgb(254_128_25/0.09),transparent_70%)]">
       {/* Main content - centered vertically */}
-      <div className="flex flex-1 flex-col items-center justify-center py-12">
+      <div className="flex w-full min-w-0 flex-1 flex-col items-center justify-center py-12">
         {/* Logo Section */}
         <div className="mb-10 flex flex-col items-center">
           {/* ASCII Art Logo */}
           <pre
             aria-label="SSEBench"
-            className="text-gruvbox-aqua text-[7px] leading-tight select-none sm:text-xs md:text-sm lg:text-base"
+            className="from-gruvbox-yellow to-gruvbox-orange bg-gradient-to-b bg-clip-text text-[7px] leading-tight text-transparent drop-shadow-[0_0_28px_rgb(254_128_25/0.25)] select-none sm:text-xs md:text-sm lg:text-base"
           >
             {`
 ███████╗███████╗███████╗██████╗ ███████╗███╗   ██╗ ██████╗██╗  ██╗
@@ -94,6 +94,7 @@ export function HomePage() {
               icon={<LaunchIcon />}
               title="Launch New Test"
               primary
+              shortcut="N"
               disabled={offline}
               onClick={() => openNewPanel("launch")}
             />
@@ -110,6 +111,7 @@ export function HomePage() {
             <ActionCard
               icon={<AttachIcon />}
               title={readOnly ? "Browse Runs" : "Attach to Container"}
+              shortcut="A"
               detail={
                 containers.length > 0
                   ? `${containers.length} run${containers.length === 1 ? "" : "s"}`
@@ -123,43 +125,48 @@ export function HomePage() {
 
         {/* Recent Activity Section */}
         {recentContainers.length > 0 && (
-          <div className="mt-12 w-full max-w-4xl px-4 md:px-8">
+          <div className="mt-12 w-full max-w-4xl min-w-0 px-4 md:px-8">
             <h3 className="text-fg-3 mb-3 text-sm font-medium">
               {opened.length > 0 ? "Recent" : "Latest runs"}
             </h3>
-            <div className="border-border-subtle divide-border-subtle divide-y rounded-lg border">
+            <div className="border-border divide-border-subtle bg-bg-1/60 surface-raised divide-y overflow-hidden rounded-xl border">
               {recentContainers.map((container) => (
                 <button
                   key={container.id}
                   onClick={() => attachContainer(container.id)}
-                  className="hover:bg-bg-1 flex w-full items-center gap-3 px-4 py-3 text-left transition-colors md:gap-6"
+                  className="hover:bg-bg-2/60 grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-3 text-left transition-colors md:flex md:gap-6"
                 >
                   {/* Task ID */}
-                  <span className="text-gruvbox-yellow w-32 flex-shrink-0 truncate font-mono text-sm font-medium md:w-[200px]">
+                  <span className="text-gruvbox-yellow min-w-0 truncate font-mono text-sm font-medium md:w-44 md:flex-shrink-0">
                     {container.taskId}
                   </span>
 
                   {/* Kind, hint level, difficulty */}
-                  <span className="text-fg-4 hidden w-[184px] flex-shrink-0 truncate font-mono text-xs lg:block">
+                  <span className="text-fg-4 hidden w-36 flex-shrink-0 truncate text-xs lg:block">
                     {runSettings(container)
+                      .filter((setting) => !setting.isDefault)
                       .map((setting) => setting.short)
                       .join(" · ")}
                   </span>
 
                   {/* Model and agent */}
-                  <span className="text-fg min-w-0 flex-1 truncate text-sm">
+                  <span className="text-fg col-start-1 row-start-2 flex min-w-0 flex-1 text-sm">
                     {runActor(container).model && (
                       <>
-                        {runActor(container).model}
-                        <span className="text-fg-4"> · </span>
+                        <span className="truncate">
+                          {runActor(container).model}
+                        </span>
+                        <span className="text-fg-4 px-1">·</span>
                       </>
                     )}
-                    <span className="text-fg-3">{container.agent}</span>
+                    <span className="text-fg-3 flex-shrink-0">
+                      {container.agent}
+                    </span>
                   </span>
 
                   {/* Grade, or state while it has none */}
                   <span
-                    className={`w-[68px] flex-shrink-0 rounded px-2 py-1 text-center text-xs font-medium ${
+                    className={`col-start-2 row-start-1 w-[68px] flex-shrink-0 rounded-full py-0.5 text-center text-xs font-medium ${
                       OUTCOME_STYLE[runOutcome(container).tone].badge
                     }`}
                   >
@@ -167,7 +174,7 @@ export function HomePage() {
                   </span>
 
                   {/* Time ago */}
-                  <span className="text-fg-4 hidden min-w-[100px] flex-shrink-0 text-right text-xs sm:block">
+                  <span className="text-fg-4 col-start-2 row-start-2 flex-shrink-0 text-right text-xs md:min-w-[100px]">
                     {container.createdAt && shortTime(container.createdAt)}
                   </span>
                 </button>
@@ -187,6 +194,7 @@ function ActionCard({
   detail,
   primary = false,
   disabled = false,
+  shortcut,
   onClick,
 }: {
   icon: React.ReactNode
@@ -195,25 +203,45 @@ function ActionCard({
   detail?: string
   primary?: boolean
   disabled?: boolean
+  /** The key that does the same from anywhere */
+  shortcut?: string
   onClick: () => void
 }) {
-  const accent = primary ? "text-gruvbox-orange" : "text-fg-3"
   return (
     <button
       onClick={onClick}
       disabled={disabled}
-      className={`group bg-bg-hard/40 flex h-44 w-64 flex-col items-center justify-center gap-4 rounded-xl border p-6 transition-colors outline-none focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-40 ${
+      aria-keyshortcuts={shortcut}
+      className={`group surface-raised flex h-40 w-60 flex-col items-start justify-between rounded-2xl border p-5 text-left transition-[border-color,box-shadow,translate] outline-none hover:-translate-y-0.5 hover:shadow-lg focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40 ${
         primary
-          ? "border-gruvbox-orange/40 hover:border-gruvbox-orange hover:bg-gruvbox-orange/5 focus-visible:ring-gruvbox-orange/60"
-          : "border-border hover:border-fg-4 hover:bg-bg-1 focus-visible:ring-gruvbox-orange/60"
+          ? "border-gruvbox-orange/35 bg-gruvbox-orange/[0.06] hover:border-gruvbox-orange/70 focus-visible:ring-gruvbox-orange/60"
+          : "border-border bg-bg-1/70 hover:border-fg-4/40 focus-visible:ring-gruvbox-orange/60"
       }`}
     >
-      <div className={accent}>{icon}</div>
-      <div className="text-center">
-        <h2 className="text-fg-0 text-lg font-semibold">{title}</h2>
+      <span className="flex w-full items-start justify-between">
+        <span
+          className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+            primary
+              ? "bg-gruvbox-orange text-bg-hard shadow-[0_6px_16px_-6px_rgb(254_128_25/0.6)]"
+              : "bg-bg-2 text-fg-2"
+          }`}
+        >
+          {icon}
+        </span>
+        {shortcut && (
+          <kbd
+            aria-hidden="true"
+            className="text-fg-4 bg-bg-hard/60 ring-border-subtle rounded px-1.5 font-sans text-[11px] ring-1"
+          >
+            {shortcut}
+          </kbd>
+        )}
+      </span>
+      <span>
+        <span className="text-fg-0 block text-base font-semibold">{title}</span>
         {/* The line is kept when empty, so cards side by side stay aligned */}
-        <p className="text-fg-4 mt-1 h-5 text-sm">{detail}</p>
-      </div>
+        <span className="text-fg-4 mt-0.5 block h-5 text-sm">{detail}</span>
+      </span>
     </button>
   )
 }
@@ -222,7 +250,7 @@ function ActionCard({
 function AttachIcon() {
   return (
     <svg
-      className="h-12 w-12"
+      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       viewBox="0 0 24 24"
@@ -230,7 +258,7 @@ function AttachIcon() {
       <path
         strokeLinecap="round"
         strokeLinejoin="round"
-        strokeWidth={1.5}
+        strokeWidth={2}
         d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"
       />
     </svg>
@@ -240,7 +268,7 @@ function AttachIcon() {
 function LaunchIcon() {
   return (
     <svg
-      className="h-12 w-12"
+      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       viewBox="0 0 24 24"
@@ -248,7 +276,7 @@ function LaunchIcon() {
       <path
         strokeLinecap="round"
         strokeLinejoin="round"
-        strokeWidth={1.5}
+        strokeWidth={2}
         d="M13 10V3L4 14h7v7l9-11h-7z"
       />
     </svg>

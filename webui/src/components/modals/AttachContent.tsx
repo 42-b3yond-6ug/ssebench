@@ -4,6 +4,7 @@
  * Shows filterable list of containers with tab-based filtering by status.
  */
 
+import { useNarrow } from "../../hooks/useNarrow"
 import { useState, useMemo, useCallback } from "react"
 import { useContainers } from "../../context/useContainers"
 import type { DockerContainer } from "../../types/container"
@@ -39,6 +40,8 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
 
   // A read-only server has runs to browse, not to watch; nor does one that
   // runs nothing right now. Null until the user picks a tab.
+  // The full hint fits a desktop field; a phone gets the short one
+  const narrow = useNarrow()
   const [requestedTab, setActiveTab] = useState<FilterTab | null>(
     readOnly ? "all" : null
   )
@@ -166,7 +169,9 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter runs"
+            placeholder={
+              narrow ? "Filter runs" : "Filter by task, model, agent or run ID"
+            }
             aria-label="Filter runs by task, model, agent or run ID"
             title="Filter by task, model, agent or run ID"
             className="bg-bg-hard text-fg placeholder:text-fg-4 focus:ring-gruvbox-orange w-full rounded-lg py-2 pr-10 pl-10 text-sm focus:ring-1 focus:outline-none"
@@ -396,29 +401,9 @@ function ContainerRow({
           : "hover:bg-bg-1"
       }`}
     >
-      {/* Attached mark */}
-      <span className="flex w-4 flex-shrink-0 justify-center">
-        {isAttached && (
-          <svg
-            className="text-fg-3 h-4 w-4"
-            fill="currentColor"
-            viewBox="0 0 20 20"
-            role="img"
-            aria-label="Attached"
-          >
-            <title>Attached</title>
-            <path
-              fillRule="evenodd"
-              d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
-              clipRule="evenodd"
-            />
-          </svg>
-        )}
-      </span>
-
       {/* Kind, hint level, difficulty */}
       <span
-        className="text-fg-3 w-[184px] flex-shrink-0 truncate font-mono text-xs"
+        className="text-fg-3 w-[232px] flex-shrink-0 truncate font-mono text-xs"
         title={runSettings(container)
           .map((setting) => setting.long)
           .join("\n")}
@@ -429,16 +414,26 @@ function ContainerRow({
       </span>
 
       {/* Model and agent */}
-      <span className="min-w-0 flex-1 truncate text-sm">
+      <span className="flex min-w-0 flex-1 items-baseline text-sm">
         {model && (
-          <span className="text-fg">
-            <HighlightMatch text={model} search={searchTerm} />
-            <span className="text-fg-4"> · </span>
-          </span>
+          <>
+            <span className="text-fg truncate">
+              <HighlightMatch text={model} search={searchTerm} />
+            </span>
+            <span className="text-fg-4 px-1">·</span>
+          </>
         )}
-        <span className={model ? "text-fg-3" : "text-fg"}>
+        <span className={`flex-shrink-0 ${model ? "text-fg-3" : "text-fg"}`}>
           <HighlightMatch text={agent} search={searchTerm} />
         </span>
+        {isAttached && (
+          <span
+            className="bg-bg-2 text-fg-3 ml-2 flex-shrink-0 rounded-full px-2 text-[11px]"
+            title="Open in the sidebar"
+          >
+            attached
+          </span>
+        )}
       </span>
 
       {/* When it started */}
@@ -455,7 +450,7 @@ function ContainerRow({
 
       {/* Grade, or state while it has none */}
       <span
-        className={`w-[68px] flex-shrink-0 rounded px-2 py-1 text-center text-xs font-medium ${OUTCOME_STYLE[outcome.tone].badge}`}
+        className={`w-[68px] flex-shrink-0 rounded-full py-0.5 text-center text-xs font-medium ${OUTCOME_STYLE[outcome.tone].badge}`}
       >
         {outcome.label}
       </span>

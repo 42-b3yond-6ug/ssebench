@@ -12,9 +12,14 @@ import { useContainers } from "../../context/useContainers"
 interface LogsContentProps {
   /** Container ID to show logs for */
   containerId: string | null
+  /** Told the number of lines, which the Logs tab shows */
+  onLogCountChange?: (count: number) => void
 }
 
-export function LogsContent({ containerId }: LogsContentProps) {
+export function LogsContent({
+  containerId,
+  onLogCountChange,
+}: LogsContentProps) {
   const [isAtBottom, setIsAtBottom] = useState(true)
   const logsEndRef = useRef<HTMLDivElement>(null)
   const logsContainerRef = useRef<HTMLDivElement>(null)
@@ -23,6 +28,10 @@ export function LogsContent({ containerId }: LogsContentProps) {
   // A run that is not running has all the logs it will have: nothing streams
   const isLive =
     containers.find((c) => c.id === containerId)?.status === "running"
+
+  useEffect(() => {
+    onLogCountChange?.(logs.length)
+  }, [logs.length, onLogCountChange])
 
   // Auto-scroll to bottom when logs update ONLY if user is at bottom
   useEffect(() => {
@@ -48,10 +57,10 @@ export function LogsContent({ containerId }: LogsContentProps) {
   }, [])
 
   return (
-    <div className="bg-bg-hard flex h-full flex-col">
-      {/* Action bar */}
-      <div className="border-border-subtle bg-bg-1 flex items-center justify-between border-b px-3 py-2">
-        <div className="flex items-center gap-2">
+    <div className="bg-bg-hard relative flex h-full flex-col">
+      {/* State and actions float over the log, which keeps every row for lines */}
+      <div className="pointer-events-none absolute top-2 right-4 z-10 flex items-center gap-2">
+        <div className="pointer-events-auto flex items-center gap-2">
           {containerId && (
             <>
               {isConnected && !isLive ? (
@@ -75,18 +84,13 @@ export function LogsContent({ containerId }: LogsContentProps) {
               )}
             </>
           )}
-          {logs.length > 0 && (
-            <span className="text-fg-4 text-xs">
-              {logs.length} line{logs.length !== 1 ? "s" : ""}
-            </span>
-          )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="pointer-events-auto flex items-center gap-2">
           {!isAtBottom && logs.length > 0 && (
             <button
               onClick={jumpToBottom}
-              className="text-fg-4 hover:text-fg flex items-center gap-1 text-xs transition-colors"
+              className="text-fg-3 hover:text-fg bg-bg-1 border-border-subtle flex items-center gap-1 rounded border px-2 py-0.5 text-xs transition-colors"
               title="Jump to bottom"
             >
               <svg
