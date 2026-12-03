@@ -67,7 +67,9 @@ COPY --from=python-builder /evaluator /evaluator
 COPY --from=python-builder /mcp /mcp
 
 COPY --from=runtime /usr/local/bin/entrypoint /usr/local/bin/entrypoint
-# This entrypoint gives the agent its settings (--agent-setting); the CLI refuses
-# settings for an image without the label, whose entrypoint would ignore them.
-LABEL ssebench.agent-settings="1"
+# Whether the entrypoint gives the agent its settings (--agent-setting); the CLI
+# refuses settings for an image without the label, whose entrypoint would ignore
+# them. A runtime image without the label passes AGENT_SETTINGS=0.
+ARG AGENT_SETTINGS=1
+LABEL ssebench.agent-settings="${AGENT_SETTINGS}"
 ENTRYPOINT [ "/usr/local/bin/entrypoint", "--mode", "sidecar", "--" ]

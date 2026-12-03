@@ -40,5 +40,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 
 
 FROM scratch
+# This entrypoint gives the agent its settings; tool layers built on this image say so.
+LABEL ssebench.agent-settings="1"
 COPY --from=daemon-builder /ssebench-daemon /ssebench/ssebench-daemon
 COPY --from=entrypoint-builder /entrypoint /usr/local/bin/entrypoint

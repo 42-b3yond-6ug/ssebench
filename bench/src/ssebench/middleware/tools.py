@@ -16,6 +16,9 @@ DOCKER_IMAGE_PREFIX_SIDECAR_ENVIRON = f"{REGISTRY}/tool-sidecar"
 
 RUNTIME_IMAGE_ENV = "SSEBENCH_RUNTIME_IMAGE"
 
+AGENT_SETTINGS_LABEL = "ssebench.agent-settings"
+"""Set to `1` on a runtime image and a tool layer whose entrypoint gives the agent its settings."""
+
 
 def sandbox_image_name(task_name: str) -> str:
     """The tool image of a sandbox run: the case image with the runtime, before the agent is added."""
@@ -43,12 +46,41 @@ def runtime_build_args(build_root: Path) -> list[str]:
     and uses the published image of this version. `SSEBENCH_RUNTIME_IMAGE` names another image to use in
     either case, which also saves compiling in a checkout.
     """
-    configured = settings.get(RUNTIME_IMAGE_ENV)
-    if configured:
-        return ["--build-context", f"runtime=docker-image://{configured}"]
-    if (build_root / "sdk" / "daemon").is_dir() and (build_root / "runtime" / "entrypoint").is_dir():
-        return []
-    return ["--build-context", f"runtime=docker-image://{runtime_image()}"]
+    image = settings.get(RUNTIME_IMAGE_ENV)
+    if not image:
+        if (build_root / "sdk" / "daemon").is_dir() and (build_root / "runtime" / "entrypoint").is_dir():
+            return []
+        image = runtime_image()
+    args = ["--build-context", f"runtime=docker-image://{image}"]
+    if not runtime_takes_agent_settings(image):
+        # The tool layer labels itself as giving the agent its settings; an older entrypoint does not.
+        args += ["--build-arg", "AGENT_SETTINGS=0"]
+    return args
+
+
+def runtime_takes_agent_settings(image: str) -> bool:
+    """Whether the entrypoint of a runtime image gives the agent its settings: the image has the label."""
+
+    def label() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                "docker",
+                "image",
+                "inspect",
+                "--format",
+                f'{{{{ index .Config.Labels "{AGENT_SETTINGS_LABEL}" }}}}',
+                image,
+            ],
+            capture_output=True,
+            text=True,
+        )
+
+    found = label()
+    if found.returncode != 0:
+        # The build would pull it anyway.
+        _ = subprocess.run(["docker", "pull", "--quiet", image], capture_output=True, text=True)
+        found = label()
+    return found.returncode == 0 and found.stdout.strip() == "1"
 
 
 @dataclass(frozen=True, kw_only=True)

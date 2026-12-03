@@ -18,7 +18,6 @@ from typing import get_args, override
 from ssebench import stack
 from ssebench.arch import platform_args
 from ssebench.backends.base import (
-    AGENT_SETTINGS_LABEL,
     PAIR_LABEL,
     RUN_ID_LABEL,
     STOP_GRACE_SECONDS,
@@ -39,6 +38,7 @@ from ssebench.backends.base import (
 )
 from ssebench.backends.images import prebuilt_images
 from ssebench.middleware import SidecarToolLayerAgentRuntime, SidecarToolLayerEnvironment, ToolLayerContext
+from ssebench.middleware.tools import AGENT_SETTINGS_LABEL
 from ssebench.pipe import build_pipe
 
 logger = logging.getLogger(__name__)
