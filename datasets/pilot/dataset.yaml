@@ -1,3 +1,5 @@
 # Recorded in manifest.json. Change it whenever tasks are added, removed or changed
 # in a way that can change their results.
 version: pilot-v2
+# Of the material written for SSEBench; THIRD_PARTY.md says what keeps its own license.
+license: CC-BY-4.0
