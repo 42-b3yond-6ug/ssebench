@@ -1030,7 +1030,8 @@ function LocationChip({
       className="bg-bg-hard text-fg-2 ring-border-subtle inline-block rounded-full px-2 py-0.5 font-mono ring-1"
     >
       {[location.file, location.function, location.line]
-        .filter((part) => part !== undefined && part !== "")
+        // A finding may give null for a part it does not know
+        .filter((part) => part !== undefined && part !== null && part !== "")
         .join(":")}
     </span>
   )

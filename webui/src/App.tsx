@@ -21,6 +21,7 @@ import { SDKDataProvider } from "./context/SDKDataContext"
 import { SettingsProvider } from "./context/SettingsContext"
 import { useSettings } from "./context/useSettings"
 import { LaunchProvider } from "./context/LaunchContext"
+import { useLaunchAutoAttach } from "./hooks/useLaunchAutoAttach"
 import { useLaunchContext } from "./context/useLaunchContext"
 import { NewPanelContext, SettingsPanelContext } from "./context/usePanels"
 import { Dock, DockProvider, useDock } from "./components/dock"
@@ -447,6 +448,7 @@ function SidebarDrawer({ onClose }: { onClose: () => void }) {
 
 function AppContent() {
   const { activeContainerId, activeLaunchId, currentView } = useContainers()
+  useLaunchAutoAttach()
   const [showNewPanel, setShowNewPanel] = useState(false)
   const [newPanelTab, setNewPanelTab] = useState<NewPanelTab>("attach")
   const [showSettings, setShowSettings] = useState(false)
