@@ -146,8 +146,9 @@ class Deployment:
     """The run directory on the host, named after the task as `ssebench run` names it; hint-level runs only."""
 
 
-# Bounds each container the suite starts, on a host other work shares.
-MEMORY = ["--memory", "4g", "--cpus", "8"]
+# Bounds each container the suite starts, on a host other work shares. Docker refuses a CPU limit
+# above the host's CPU count, which is 4 on a GitHub-hosted runner.
+MEMORY = ["--memory", "4g", "--cpus", str(min(8, os.cpu_count() or 1))]
 
 
 def staged_run_dir(image: str) -> tuple[Path, tuple[Mount, Mount], Callable[[], None]]:
