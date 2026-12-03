@@ -189,7 +189,38 @@ export function toContainer(run: RunnerRun): DockerContainer {
     image: run.image,
     createdAt: run.created_at ?? "",
     source: "container",
+    ...runSettings(
+      run.labels?.[TASK_KIND_LABEL],
+      labelNumber(run.labels?.[HINT_LEVEL_LABEL]),
+      labelNumber(run.labels?.[DIFFICULTY_LABEL])
+    ),
   }
+}
+
+/** The labels with the run's settings, which `ssebench run` puts on the container */
+export const TASK_KIND_LABEL = "ssebench.task-kind"
+export const HINT_LEVEL_LABEL = "ssebench.hint-level"
+export const DIFFICULTY_LABEL = "ssebench.difficulty"
+
+/** The task kind, hint level and difficulty level of a run, those it records */
+export function runSettings(
+  taskKind: unknown,
+  hintLevel: unknown,
+  difficulty: unknown
+): Pick<DockerContainer, "taskKind" | "hintLevel" | "difficulty"> {
+  const level = (value: unknown) =>
+    typeof value === "number" && Number.isInteger(value) ? value : undefined
+  return {
+    ...(typeof taskKind === "string" && taskKind ? { taskKind } : {}),
+    ...(level(hintLevel) !== undefined ? { hintLevel: level(hintLevel) } : {}),
+    ...(level(difficulty) !== undefined
+      ? { difficulty: level(difficulty) }
+      : {}),
+  }
+}
+
+function labelNumber(value: string | undefined): number | undefined {
+  return value !== undefined && /^\d+$/.test(value) ? Number(value) : undefined
 }
 
 /**

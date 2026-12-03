@@ -305,3 +305,135 @@ describe("listing", () => {
     })
   })
 })
+
+describe("readGrade across task kinds", () => {
+  const runtime = { agent_duration: 3, agent_timeout: false }
+
+  test("reads an exploit run's verdict for each build", () => {
+    const dir = runDir("exploit")
+    const exploit = {
+      status: "passed",
+      poc: "poc.go",
+      vulnerable: { build_success: true, verdict: "triggered", exit_code: 1 },
+      patched: { build_success: true, verdict: "not_triggered", exit_code: 0 },
+      decoy: { build_success: true, verdict: "triggered", exit_code: 1 },
+      error_msg: null,
+      error_log: null,
+    }
+    writeFileSync(
+      join(dir, "result.json"),
+      JSON.stringify({ exploit_result: exploit, runtime_result: runtime })
+    )
+    expect(readGrade(dir)).toEqual({
+      available: true,
+      exploit_result: exploit,
+      runtime_result: runtime,
+    } as never)
+  })
+
+  test("reads a detect run's grade with the judge's reasons and spend", () => {
+    const dir = runDir("detect")
+    const detect = {
+      status: "failed",
+      finding_valid: true,
+      score: 7.5,
+      band: "miss",
+      levels: { location: 1, root_cause: 0, trigger: 0 },
+      judge: { model: "judge-model", calls: 1, rubric: "sha256:x" },
+      error_msg: "Below the pass rule: score < 60, root_cause < 3",
+      error_log: "Unrelated finding.",
+    }
+    writeFileSync(
+      join(dir, "result.json"),
+      JSON.stringify({ detect_result: detect, runtime_result: runtime })
+    )
+    // Without judge.json and before the summary, the grade alone
+    expect(readGrade(dir)).toEqual({
+      available: true,
+      detect_result: detect,
+      runtime_result: runtime,
+    } as never)
+
+    writeFileSync(
+      join(dir, "judge.json"),
+      JSON.stringify({
+        summary: "Unrelated finding.",
+        unmet: ["score < 60", 3],
+        dimensions: {
+          location: { level: 1, max: 4, weight: 30, reasoning: "Same file." },
+          root_cause: { level: 0, max: 4, reasoning: "Another bug." },
+          trigger: "not an object",
+          extra: { level: 4, reasoning: "ignored" },
+        },
+        usage: { cost_usd: 0.01 },
+      })
+    )
+    writeFileSync(
+      join(dir, "summary.json"),
+      JSON.stringify({ detect_result: detect, judge_spend: 0.0076 })
+    )
+    expect(readGrade(dir)).toEqual({
+      available: true,
+      detect_result: detect,
+      runtime_result: runtime,
+      judgment: {
+        summary: "Unrelated finding.",
+        unmet: ["score < 60"],
+        dimensions: {
+          location: { level: 1, max: 4, reasoning: "Same file." },
+          root_cause: { level: 0, max: 4, reasoning: "Another bug." },
+        },
+      },
+      judge_spend: 0.0076,
+    } as never)
+  })
+
+  test("needs a grade object of some kind and the runtime result", () => {
+    const dir = runDir("no-grade")
+    for (const grade of [
+      { runtime_result: runtime },
+      { exploit_result: null, runtime_result: runtime },
+      { detect_result: [], runtime_result: runtime },
+      { detect_result: { status: "passed" } },
+    ]) {
+      writeFileSync(join(dir, "result.json"), JSON.stringify(grade))
+      expect(readGrade(dir)).toBeNull()
+    }
+  })
+
+  test("does not follow a link to judge.json", () => {
+    const dir = runDir("judge-link")
+    writeFileSync(
+      join(dir, "result.json"),
+      JSON.stringify({
+        detect_result: { status: "passed" },
+        runtime_result: runtime,
+      })
+    )
+    writeFileSync(join(root, "elsewhere.json"), '{"summary": "secret"}')
+    symlinkSync(join(root, "elsewhere.json"), join(dir, "judge.json"))
+    expect(readGrade(dir)?.judgment).toBeUndefined()
+  })
+})
+
+describe("run settings", () => {
+  test("a finished run shows the task kind, hint level and difficulty the CLI lists", () => {
+    const run = pastJson("r2", "/r/r2", {
+      task_kind: "exploit",
+      hint_level: 0,
+      difficulty: 3,
+    }) as never
+    expect(pastToContainer(run)).toMatchObject({
+      taskKind: "exploit",
+      hintLevel: 0,
+      difficulty: 3,
+    })
+  })
+
+  test("a CLI that lists none of them leaves them out", () => {
+    const container = pastToContainer(pastJson("r3", "/r/r3") as never)
+    expect("taskKind" in container).toBe(false)
+    expect("hintLevel" in container).toBe(false)
+    expect("difficulty" in container).toBe(false)
+  })
+})

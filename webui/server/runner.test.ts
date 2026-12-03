@@ -229,6 +229,29 @@ describe("listing", () => {
     expect(toContainer({ ...run, state: "unknown" }).status).toBe("unknown")
     expect(toContainer({ ...run, task: null }).taskId).toBe("unknown")
   })
+
+  test("a run's labels give its task kind, hint level and difficulty", () => {
+    const run = runJson("r1") as unknown as RunnerRun
+    const labelled = {
+      ...run,
+      labels: {
+        ...run.labels,
+        "ssebench.task-kind": "detect",
+        "ssebench.hint-level": "0",
+        "ssebench.difficulty": "4",
+      },
+    }
+    expect(toContainer(labelled)).toMatchObject({
+      taskKind: "detect",
+      hintLevel: 0,
+      difficulty: 4,
+    })
+    const container = toContainer({
+      ...run,
+      labels: { ...run.labels, "ssebench.difficulty": "two" },
+    })
+    expect("taskKind" in container || "difficulty" in container).toBe(false)
+  })
 })
 
 describe("reaching a run", () => {

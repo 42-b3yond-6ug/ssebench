@@ -17,6 +17,8 @@ import { useDock } from "../dock/useDock"
 import { ProjectInfoModal } from "../modals/ProjectInfoModal"
 import { VendorIcon } from "../icons/VendorIcon"
 import { getVendorFromName } from "../../lib/modelUtils"
+import { languageName } from "../../lib/languages"
+import { runSettings } from "../../lib/runStatus"
 import {
   type SimpleIcon,
   siC,
@@ -69,7 +71,7 @@ export function ProjectInfoBar() {
       <div className="border-border-subtle bg-bg-1 flex h-10 items-center gap-3 border-b px-4 text-sm">
         {/* Language Icon + Task ID */}
         <div className="flex items-center gap-2">
-          <div title={project.language}>
+          <div title={languageName(project.language)}>
             <LanguageIcon language={project.language} />
           </div>
           <span className="text-gruvbox-yellow font-mono font-medium">
@@ -123,6 +125,24 @@ export function ProjectInfoBar() {
 
             {/* Separator */}
             <div className="bg-border-subtle h-4 w-px" />
+
+            {/* Task kind, hint level, difficulty */}
+            {runSettings(activeContainer).length > 0 && (
+              <>
+                <div className="flex items-center gap-1.5">
+                  {runSettings(activeContainer).map((setting) => (
+                    <span
+                      key={setting.short}
+                      title={setting.long}
+                      className="bg-bg-2 text-fg-3 rounded px-1.5 py-0.5 font-mono text-[10px]"
+                    >
+                      {setting.short}
+                    </span>
+                  ))}
+                </div>
+                <div className="bg-border-subtle h-4 w-px" />
+              </>
+            )}
           </>
         )}
 
