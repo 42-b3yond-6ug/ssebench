@@ -1249,10 +1249,14 @@ def check_oracles(mode: str, oracle: str) -> None:
                     " && : > /tmp/oracle-shared && chmod 666 /tmp/oracle-shared"
                     # The baseline of the agent's diff is the agent's: open it to the runner as well.
                     ' && for d in /tmp/ssebench-baseline-*; do [ -d "$d" ] || continue;'
-                    ' chmod 777 "$d" && : > "$d/oracle-shared" && chmod 666 "$d/oracle-shared"; done',
+                    ' chmod 777 "$d" && : > "$d/oracle-shared" && chmod 666 "$d/oracle-shared"'
+                    ' && echo "opened $d"; done',
                     user="model",
                 )
                 assert opened.returncode == 0, opened.stderr
+                # In sidecar mode the baseline is in the task container, out of the agent's reach.
+                if mode == "sandbox":
+                    assert "opened /tmp/ssebench-baseline-" in opened.stdout, f"no baseline to open: {opened.stdout}"
                 poc = MARKER_POC.replace("/src/gjson", SOURCE_DIR)
             case "session":
                 poc = SESSION_POC
