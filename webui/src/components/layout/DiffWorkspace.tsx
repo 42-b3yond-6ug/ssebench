@@ -267,14 +267,14 @@ function DiffLineRow({
 
   return (
     <div className={`flex min-w-fit font-mono text-sm ${styles[line.type]}`}>
-      <span className="text-fg-4 w-12 flex-shrink-0 px-2 text-right select-none">
+      <span className="text-fg-4 w-10 flex-shrink-0 px-1.5 text-right select-none">
         {line.oldLineNo || ""}
       </span>
-      <span className="text-fg-4 w-12 flex-shrink-0 px-2 text-right select-none">
+      <span className="text-fg-4 w-10 flex-shrink-0 px-1.5 text-right select-none">
         {line.newLineNo || ""}
       </span>
       <span
-        className={`w-6 flex-shrink-0 text-center select-none ${prefixColors[line.type]}`}
+        className={`w-4 flex-shrink-0 text-center select-none ${prefixColors[line.type]}`}
       >
         {prefix[line.type]}
       </span>
@@ -695,7 +695,7 @@ function RawDiffView({
         <div className="absolute right-6 bottom-6">
           <button
             onClick={onExport}
-            className="bg-gruvbox-aqua hover:bg-gruvbox-aqua/80 text-bg-hard flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium shadow-lg transition-colors"
+            className="bg-gruvbox-orange hover:bg-gruvbox-orange/80 text-bg-hard flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium shadow-lg transition-colors"
           >
             <svg
               className="h-4 w-4"
@@ -884,7 +884,7 @@ function PatchViewToggle({
           onClick={() => onViewChange("agent")}
           className={`px-2.5 py-1 text-xs font-medium transition-colors ${
             view === "agent"
-              ? "bg-gruvbox-aqua text-bg-hard"
+              ? "bg-gruvbox-orange text-bg-hard"
               : "text-fg-4 hover:bg-bg-1 hover:text-fg"
           }`}
         >
@@ -894,7 +894,7 @@ function PatchViewToggle({
           onClick={() => onViewChange("truth")}
           className={`border-border-subtle border-l px-2.5 py-1 text-xs font-medium transition-colors ${
             view === "truth"
-              ? "bg-gruvbox-purple text-bg-hard"
+              ? "bg-gruvbox-orange text-bg-hard"
               : "text-fg-4 hover:bg-bg-1 hover:text-fg"
           }`}
         >
@@ -1171,9 +1171,9 @@ export function DiffWorkspace() {
           <RawDiffView diff={displayDiff} onExport={exportDiff} />
         ) : (
           <div className="h-full overflow-auto p-4">
-            {/* Ground truth banner */}
-            {patchView === "truth" && (
-              <div className="bg-gruvbox-purple/20 border-gruvbox-purple/50 text-gruvbox-purple mb-4 flex items-center gap-2 rounded-lg border px-4 py-2 text-sm">
+            {/* The one fact the Truth view hides: the agent left no patch */}
+            {patchView === "truth" && !diff.trim() && (
+              <div className="bg-bg-1 border-border-subtle text-fg-3 mb-4 flex items-center gap-2 rounded-lg border px-4 py-2 text-sm">
                 <svg
                   className="h-4 w-4 flex-shrink-0"
                   fill="none"
@@ -1188,8 +1188,10 @@ export function DiffWorkspace() {
                   />
                 </svg>
                 <span>
-                  Viewing <strong>ground truth patch</strong> - this is the
-                  expected solution from the benchmark
+                  <strong className="text-fg-1">
+                    The agent changed no file.
+                  </strong>{" "}
+                  Showing the ground truth, the task&apos;s known fix.
                 </span>
               </div>
             )}

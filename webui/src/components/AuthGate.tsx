@@ -115,13 +115,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
             autoFocus
             value={tokenInput}
             onChange={(e) => setTokenInput(e.target.value)}
-            className="bg-bg-2 border-border text-fg placeholder:text-fg-4 focus:border-gruvbox-aqua focus:ring-gruvbox-aqua w-full rounded border px-3 py-2 font-mono text-sm focus:ring-1 focus:outline-none"
+            className="bg-bg-2 border-border text-fg placeholder:text-fg-4 focus:border-gruvbox-orange focus:ring-gruvbox-orange w-full rounded border px-3 py-2 font-mono text-sm focus:ring-1 focus:outline-none"
           />
           {error && <p className="text-gruvbox-red mt-2 text-xs">{error}</p>}
           <button
             type="submit"
             disabled={!tokenInput.trim() || submitting}
-            className="bg-gruvbox-aqua hover:bg-gruvbox-aqua/80 text-bg mt-4 w-full rounded px-4 py-2 text-sm font-medium transition-colors disabled:opacity-50"
+            className="bg-gruvbox-orange hover:bg-gruvbox-orange/80 text-bg-hard mt-4 w-full rounded px-4 py-2 text-sm font-medium transition-colors disabled:opacity-50"
           >
             {submitting ? "Checking..." : "Continue"}
           </button>

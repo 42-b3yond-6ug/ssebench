@@ -14,6 +14,7 @@ import { useState } from "react"
 import { useSDKDataContext } from "../../context/useSDKDataContext"
 import { useContainers } from "../../context/useContainers"
 import { useDock } from "../dock/useDock"
+import { useNarrow } from "../../hooks/useNarrow"
 import { ProjectInfoModal } from "../modals/ProjectInfoModal"
 import { VendorIcon } from "../icons/VendorIcon"
 import { getVendorFromName } from "../../lib/modelUtils"
@@ -51,6 +52,7 @@ export function ProjectInfoBar() {
   const { activeContainer } = useContainers()
   const { isDockVisible, toggleDock } = useDock()
   const verdict = verdictOf(evaluationResult)
+  const narrow = useNarrow()
   const actor = activeContainer ? runActor(activeContainer) : null
 
   // The grade card is the last thing in the dialog panel
@@ -87,73 +89,93 @@ export function ProjectInfoBar() {
 
   // The daemon gives the agent an opaque ID below hint level 5; the label has the real one.
   const taskId = activeContainer?.taskId || project.id
+  const verdictButton = verdict && (
+    <button
+      onClick={showGrade}
+      title="Show the evaluation result"
+      className={`flex flex-shrink-0 items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-80 ${OUTCOME_STYLE[verdict.status].badge}`}
+    >
+      {VERDICT_LABEL[verdict.status]}
+      {verdict.detail && (
+        <span className="font-normal opacity-80">{verdict.detail}</span>
+      )}
+    </button>
+  )
+  const separator = (
+    <div className="bg-border-subtle hidden h-4 w-px flex-shrink-0 md:block" />
+  )
 
   return (
     <>
-      <div className="border-border-subtle bg-bg-1 flex h-10 items-center gap-3 border-b px-4 text-sm">
-        {/* Language Icon + Task ID */}
-        <div className="flex items-center gap-2">
-          <div title={languageName(project.language)}>
-            <LanguageIcon language={project.language} />
+      <div className="border-border-subtle bg-bg-1 flex h-10 items-center gap-3 overflow-hidden border-b px-4 text-sm whitespace-nowrap">
+        <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
+          {/* Language Icon + Task ID */}
+          <div className="flex min-w-0 items-center gap-2">
+            <div
+              title={languageName(project.language)}
+              className="flex-shrink-0"
+            >
+              <LanguageIcon language={project.language} />
+            </div>
+            <span
+              className="text-gruvbox-yellow truncate font-mono font-medium"
+              title={taskId}
+            >
+              {taskId}
+            </span>
           </div>
-          <span className="text-gruvbox-yellow font-mono font-medium">
-            {taskId}
-          </span>
-        </div>
 
-        {/* Separator */}
-        <div className="bg-border-subtle h-4 w-px" />
+          {/* On a narrow screen the verdict follows the task, before anything is cut */}
+          <div className="md:hidden">{verdictButton}</div>
 
-        {/* Source code folder */}
-        <div className="flex items-center gap-2">
-          <FolderIcon />
-          <span
-            className="text-fg-3 max-w-md truncate font-mono text-xs"
-            title={project.source}
-          >
-            {project.source}
-          </span>
-        </div>
+          {separator}
 
-        {/* Separator */}
-        <div className="bg-border-subtle h-4 w-px" />
+          {/* Source code folder */}
+          <div className="hidden min-w-0 items-center gap-2 lg:flex">
+            <FolderIcon />
+            <span
+              className="text-fg-3 truncate font-mono text-xs"
+              title={project.source}
+            >
+              {project.source}
+            </span>
+          </div>
 
-        {activeContainer && actor && (
-          <>
-            {/* Model name; a run without one, such as the reference agent's, has none to show */}
-            {actor.model && (
-              <>
-                <div className="flex items-center gap-2">
+          {activeContainer && actor && (
+            <>
+              {/* Model name; a run without one, such as the reference agent's, has none to show */}
+              {actor.model && (
+                <div className="hidden min-w-0 items-center gap-2 md:flex">
                   <VendorIcon
                     vendor={getVendorFromName(actor.model)}
                     size="sm"
                   />
-                  <span className="text-fg-3 font-mono text-xs">
+                  <span
+                    className="text-fg-3 truncate font-mono text-xs"
+                    title={actor.model}
+                  >
                     {actor.model}
                   </span>
                 </div>
-                <div className="bg-border-subtle h-4 w-px" />
-              </>
-            )}
+              )}
 
-            {/* Agent name */}
-            <div className="flex items-center gap-2">
-              <VendorIcon
-                vendor={getVendorFromName(activeContainer.agent)}
-                size="sm"
-              />
-              <span className="text-fg-3 font-mono text-xs">
-                {activeContainer.agent}
-              </span>
-            </div>
+              {/* Agent name */}
+              <div className="hidden min-w-0 items-center gap-2 md:flex">
+                <VendorIcon
+                  vendor={getVendorFromName(activeContainer.agent)}
+                  size="sm"
+                />
+                <span
+                  className="text-fg-3 truncate font-mono text-xs"
+                  title={activeContainer.agent}
+                >
+                  {activeContainer.agent}
+                </span>
+              </div>
 
-            {/* Separator */}
-            <div className="bg-border-subtle h-4 w-px" />
-
-            {/* Task kind, hint level, difficulty */}
-            {runSettings(activeContainer).length > 0 && (
-              <>
-                <div className="flex items-center gap-1.5">
+              {/* Task kind, hint level, difficulty */}
+              {runSettings(activeContainer).length > 0 && (
+                <div className="hidden flex-shrink-0 items-center gap-1.5 md:flex">
                   {runSettings(activeContainer).map((setting) => (
                     <span
                       key={setting.short}
@@ -164,50 +186,37 @@ export function ProjectInfoBar() {
                     </span>
                   ))}
                 </div>
-                <div className="bg-border-subtle h-4 w-px" />
-              </>
-            )}
-          </>
-        )}
+              )}
+            </>
+          )}
 
-        {/* More Details button */}
-        <button
-          onClick={() => setIsModalOpen(true)}
-          className="text-fg-4 hover:bg-bg-2 hover:text-gruvbox-aqua flex items-center gap-1.5 rounded px-2 py-1 text-xs transition-colors"
-          title="View full project details"
-        >
-          <InfoIcon />
-          <span>More Details</span>
-        </button>
-
-        {/* Spacer */}
-        <div className="flex-1" />
+          {/* More Details button */}
+          <button
+            onClick={() => setIsModalOpen(true)}
+            className="text-fg-4 hover:bg-bg-2 hover:text-gruvbox-aqua flex-shrink-0 rounded p-1 transition-colors"
+            title="More details: the task's description, crash reports and PoC files"
+            aria-label="More details"
+          >
+            <InfoIcon />
+          </button>
+        </div>
 
         {/* The grade, which opens the full card */}
-        {verdict && (
-          <button
-            onClick={showGrade}
-            title="Show the evaluation result"
-            className={`flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold transition-opacity hover:opacity-80 ${OUTCOME_STYLE[verdict.status].badge}`}
-          >
-            {VERDICT_LABEL[verdict.status]}
-            {verdict.detail && (
-              <span className="font-normal opacity-80">{verdict.detail}</span>
-            )}
-          </button>
-        )}
+        <div className="hidden flex-shrink-0 md:block">{verdictButton}</div>
 
-        {/* Layout toggle buttons */}
-        <LayoutToggles />
+        {/* Layout toggle buttons; a narrow screen shows one area, so it picks which */}
+        <div className="flex-shrink-0">
+          {narrow ? <NarrowAreaSwitch /> : <LayoutToggles />}
+        </div>
 
         {/* SDK Version, once the run's daemon has answered */}
         {sdkVersion && (
-          <>
-            <div className="bg-border-subtle h-4 w-px" />
-            <span className="text-fg-4 font-mono text-xs" title="SSEBench SDK">
-              SDK v{sdkVersion}
-            </span>
-          </>
+          <span
+            className="text-fg-4 hidden flex-shrink-0 font-mono text-xs xl:inline"
+            title="SSEBench SDK"
+          >
+            SDK v{sdkVersion}
+          </span>
         )}
       </div>
 
@@ -257,6 +266,39 @@ function InfoIcon() {
         d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
       />
     </svg>
+  )
+}
+
+/** Dialog or the center area, for a screen that shows only one of them */
+function NarrowAreaSwitch() {
+  const { isDockVisible, toggleDock } = useDock()
+  const dialog = isDockVisible("left")
+  const show = (wantDialog: boolean) => {
+    if (dialog !== wantDialog) toggleDock("left")
+    if (!wantDialog && !isDockVisible("center")) toggleDock("center")
+  }
+  return (
+    <div
+      role="group"
+      aria-label="Area"
+      className="border-border-subtle flex overflow-hidden rounded-md border text-xs"
+    >
+      {[
+        { label: "Dialog", active: dialog, onClick: () => show(true) },
+        { label: "Changes", active: !dialog, onClick: () => show(false) },
+      ].map((item) => (
+        <button
+          key={item.label}
+          onClick={item.onClick}
+          aria-pressed={item.active}
+          className={`px-2 py-0.5 font-medium ${
+            item.active ? "bg-gruvbox-orange text-bg-hard" : "text-fg-4"
+          }`}
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
   )
 }
 

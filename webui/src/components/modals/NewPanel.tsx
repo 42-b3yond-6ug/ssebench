@@ -160,7 +160,7 @@ function TabButton({
       onClick={onClick}
       className={`flex flex-1 items-center justify-center gap-2 border-b-2 px-4 py-2.5 transition-colors md:flex-none md:flex-col md:border-b-0 md:border-l-4 md:py-6 ${
         active
-          ? "text-gruvbox-aqua bg-gruvbox-aqua/10 border-gruvbox-aqua"
+          ? "text-gruvbox-orange bg-gruvbox-orange/10 border-gruvbox-orange"
           : "text-fg-4 hover:text-fg hover:bg-bg-1 border-transparent"
       }`}
     >

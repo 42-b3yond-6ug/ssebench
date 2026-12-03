@@ -96,15 +96,12 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
           </header>
 
           {/* Content */}
-          <div className="max-h-[600px] overflow-y-auto p-6">
+          <div className="max-h-[calc(100vh-10rem)] overflow-y-auto p-6">
             {/* API Configuration Section */}
             <section className="mb-8">
               <h3 className="text-fg mb-3 text-base font-medium">
-                API Configuration
+                AI assistant key
               </h3>
-              <p className="text-fg-4 mb-4 text-sm">
-                Configure your Anthropic API key for OpenCode
-              </p>
 
               <div className="bg-bg-1 border-border rounded-lg border p-4">
                 <label
@@ -121,7 +118,7 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                       value={apiKeyInput}
                       onChange={(e) => setApiKeyInput(e.target.value)}
                       placeholder="sk-ant-..."
-                      className="bg-bg-2 border-border text-fg placeholder:text-fg-4 focus:border-gruvbox-aqua focus:ring-gruvbox-aqua w-full rounded border px-3 py-2 font-mono text-sm focus:ring-1 focus:outline-none"
+                      className="bg-bg-2 border-border text-fg placeholder:text-fg-4 focus:border-gruvbox-orange focus:ring-gruvbox-orange w-full rounded border px-3 py-2 font-mono text-sm focus:ring-1 focus:outline-none"
                     />
                     <button
                       onClick={() => setShowApiKey(!showApiKey)}
@@ -171,18 +168,14 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                       setAnthropicApiKey(key || null)
                       setApiKeyInput(key)
                     }}
-                    className="bg-gruvbox-aqua hover:bg-gruvbox-aqua/80 text-bg rounded px-4 py-2 text-sm font-medium transition-colors"
+                    className="bg-gruvbox-orange hover:bg-gruvbox-orange/80 text-bg-hard rounded px-4 py-2 text-sm font-medium transition-colors"
                   >
                     Save
                   </button>
                 </div>
                 <p className="text-fg-4 mt-2 text-xs">
-                  The key is saved in this browser&apos;s localStorage. When you
-                  start an AI session, the web UI server passes it to OpenCode
-                  inside the run container, which keeps it there; remove the
-                  container when you are done.
-                  <br />
-                  Get your key from{" "}
+                  Kept in this browser; an AI session passes it to OpenCode in
+                  the run container, which keeps it there. Get one from the{" "}
                   <a
                     href="https://console.anthropic.com/settings/keys"
                     target="_blank"
@@ -200,15 +193,11 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
               <h3 className="text-fg mb-3 text-base font-medium">
                 Terminal Theme
               </h3>
-              <p className="text-fg-4 mb-4 text-sm">
-                Choose a color scheme for the terminal
-              </p>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <ThemeOption
                   name="Gruvbox"
                   value="gruvbox"
-                  description="Retro groove dark theme"
                   colors={[
                     "#282828",
                     "#cc241d",
@@ -225,7 +214,6 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                 <ThemeOption
                   name="Dracula"
                   value="dracula"
-                  description="Dark theme with vibrant colors"
                   colors={[
                     "#282a36",
                     "#ff5555",
@@ -242,7 +230,6 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                 <ThemeOption
                   name="Solarized"
                   value="solarized"
-                  description="Precision colors for readability"
                   colors={[
                     "#002b36",
                     "#dc322f",
@@ -262,9 +249,6 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
             {/* Layout Section */}
             <section className="mb-8">
               <h3 className="text-fg mb-3 text-base font-medium">Layout</h3>
-              <p className="text-fg-4 mb-4 text-sm">
-                Configure tab bar positions for dock panels
-              </p>
 
               <div className="space-y-4">
                 {/* Center dock tab position */}
@@ -272,10 +256,6 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                   <label className="text-fg-3 mb-2 block text-sm font-medium">
                     Center Dock Tabs
                   </label>
-                  <p className="text-fg-4 mb-3 text-xs">
-                    Position of the tab bar for Changes, Files, AI, Terminal,
-                    and Evaluation panels
-                  </p>
                   <TabPositionPicker
                     value={centerTabPosition}
                     onChange={setCenterTabPosition}
@@ -287,9 +267,6 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                   <label className="text-fg-3 mb-2 block text-sm font-medium">
                     Bottom Dock Tabs
                   </label>
-                  <p className="text-fg-4 mb-3 text-xs">
-                    Position of the tab bar for Terminal and Logs panels
-                  </p>
                   <TabPositionPicker
                     value={bottomTabPosition}
                     onChange={setBottomTabPosition}
@@ -317,19 +294,12 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
 interface ThemeOptionProps {
   name: string
   value: TerminalThemeName
-  description: string
   colors: string[]
   isSelected: boolean
   onSelect: () => void
 }
 
-function ThemeOption({
-  name,
-  description,
-  colors,
-  isSelected,
-  onSelect,
-}: ThemeOptionProps) {
+function ThemeOption({ name, colors, isSelected, onSelect }: ThemeOptionProps) {
   return (
     <button
       onClick={onSelect}
@@ -363,7 +333,6 @@ function ThemeOption({
         >
           {name}
         </h4>
-        <p className="text-fg-4 text-xs">{description}</p>
       </div>
 
       {/* Color palette preview */}
@@ -406,7 +375,7 @@ function TabPositionPicker({
             onClick={() => onChange(pos)}
             className={`rounded px-4 py-2 text-sm font-medium transition-colors ${
               isActive
-                ? "bg-gruvbox-aqua text-bg"
+                ? "bg-gruvbox-orange text-bg-hard"
                 : "bg-bg-2 text-fg-4 hover:text-fg hover:bg-bg-3"
             }`}
           >

@@ -47,7 +47,10 @@ export function HomePage() {
         {/* Logo Section */}
         <div className="mb-10 flex flex-col items-center">
           {/* ASCII Art Logo */}
-          <pre className="text-gruvbox-aqua text-xs leading-tight select-none sm:text-sm md:text-base">
+          <pre
+            aria-label="SSEBench"
+            className="text-gruvbox-aqua text-[7px] leading-tight select-none sm:text-xs md:text-sm lg:text-base"
+          >
             {`
 ███████╗███████╗███████╗██████╗ ███████╗███╗   ██╗ ██████╗██╗  ██╗
 ██╔════╝██╔════╝██╔════╝██╔══██╗██╔════╝████╗  ██║██╔════╝██║  ██║
@@ -185,7 +188,7 @@ function ActionCard({
   disabled?: boolean
   onClick: () => void
 }) {
-  const accent = primary ? "text-gruvbox-orange" : "text-gruvbox-aqua"
+  const accent = primary ? "text-gruvbox-orange" : "text-fg-3"
   return (
     <button
       onClick={onClick}
@@ -193,13 +196,14 @@ function ActionCard({
       className={`group bg-bg-hard/40 flex h-44 w-64 flex-col items-center justify-center gap-4 rounded-xl border p-6 transition-colors outline-none focus-visible:ring-2 disabled:cursor-not-allowed disabled:opacity-40 ${
         primary
           ? "border-gruvbox-orange/40 hover:border-gruvbox-orange hover:bg-gruvbox-orange/5 focus-visible:ring-gruvbox-orange/60"
-          : "border-border hover:border-gruvbox-aqua/70 hover:bg-gruvbox-aqua/5 focus-visible:ring-gruvbox-aqua/60"
+          : "border-border hover:border-fg-4 hover:bg-bg-1 focus-visible:ring-gruvbox-orange/60"
       }`}
     >
       <div className={accent}>{icon}</div>
       <div className="text-center">
         <h2 className="text-fg-0 text-lg font-semibold">{title}</h2>
-        {detail && <p className="text-fg-4 mt-1 text-sm">{detail}</p>}
+        {/* The line is kept when empty, so cards side by side stay aligned */}
+        <p className="text-fg-4 mt-1 h-5 text-sm">{detail}</p>
       </div>
     </button>
   )

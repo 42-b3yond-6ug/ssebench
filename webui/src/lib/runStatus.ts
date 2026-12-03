@@ -89,26 +89,33 @@ export function runActor(container: DockerContainer): {
   }
 }
 
-/** A run's task kind, hint level and difficulty level, short and long, for those it records */
+/**
+ * A run's task kind, hint level and difficulty level, for those it records:
+ * `short` for labels, `tiny` where space is tight (a sidebar card), `long`
+ * for tooltips
+ */
 export function runSettings(
   container: DockerContainer
-): { short: string; long: string }[] {
-  const settings: { short: string; long: string }[] = []
+): { short: string; tiny: string; long: string }[] {
+  const settings: { short: string; tiny: string; long: string }[] = []
   if (container.taskKind) {
     settings.push({
       short: container.taskKind,
+      tiny: container.taskKind,
       long: `Task kind: ${kindName(container.taskKind)}`,
     })
   }
   if (container.hintLevel !== undefined) {
     settings.push({
       short: `hint ${container.hintLevel}`,
+      tiny: `h${container.hintLevel}`,
       long: `Hint level ${container.hintLevel} (${HINT_LEVEL_NAMES[container.hintLevel] ?? "unknown"})`,
     })
   }
   if (container.difficulty !== undefined) {
     settings.push({
       short: `diff ${container.difficulty}`,
+      tiny: `d${container.difficulty}`,
       long: `Difficulty ${container.difficulty} (${DIFFICULTY_NAMES[container.difficulty] ?? "unknown"})`,
     })
   }

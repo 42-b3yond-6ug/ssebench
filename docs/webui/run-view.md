@@ -22,9 +22,10 @@ runs](#finished-runs).
 The sidebar has one tab per attached container, grouped under the task ID, since
 the runs of one task can ask different things of it. Each tab shows the run's
 [task kind](/concepts/task-kinds), [hint level](/concepts/hint-levels) and
-[difficulty level](/concepts/difficulty-levels), such as
-`detect · hint 0 · diff 2`, the model and the agent (the agent alone for a run
-without a model, such as the reference agent's), and the run's outcome: its
+[difficulty level](/concepts/difficulty-levels), such as `detect · h0 · d2`
+(`hint 0`, `diff 2` in full where there is room), the model and the agent (the
+agent alone for a run without a model, such as the reference agent's), and the
+run's outcome: its
 grade (**Passed**, **Failed** or **Error**, with an edge of the same color) once
 it has one, else **Running**, **Stopped** or **Finished**. Hover a tab for its run
 ID and start time. Within a task the tabs are ordered by kind, then hint level, then
@@ -88,8 +89,8 @@ bottom areas, and the SDK version follows once the run's daemon has answered.
 | Bottom | [Terminal](#terminal), [Review](#review) and [Logs](#logs); Review only for a run with a reviewer's note, and the bottom area then opens on it |
 
 The dividers between the areas can be dragged. On a screen narrower than 768
-pixels the sidebar becomes a drawer behind the menu button, and the left area
-takes the whole width; hide it to see the center area. **Settings** in the sidebar moves
+pixels the sidebar becomes a drawer behind the menu button, and the run shows
+one area at a time: **Dialog** or **Changes**, chosen in the bar above it. **Settings** in the sidebar moves
 the tab bars and changes the terminal colors.
 
 While the container starts, the panels read `Initializing SDK...`. The web UI
@@ -124,13 +125,15 @@ agent writes none.
 vulnerable commit, with the files collapsible, the added and removed lines
 counted, and syntax highlighting. **Parsed** and **Raw** switch between the
 cards and the plain diff, which you can download as `patch.diff`. **Files** lists
-the changed files with `A`, `M`, `D` or `R` and their line counts.
+the changed files with `A`, `M`, `D` or `R`, their paths and their line counts,
+with the totals in its header.
 
 ### The reference patch
 
 Once the agent's phase is over, the daemon serves the task's reference patch, and
 the header gains three buttons. The tab opens on **Split**, or on **Truth** for a
-finished run that changed no file, as exploit and detect runs mostly do:
+finished run that changed no file, as exploit and detect runs mostly do; the
+view then says that the agent changed no file:
 
 | Button | Shows |
 |---|---|

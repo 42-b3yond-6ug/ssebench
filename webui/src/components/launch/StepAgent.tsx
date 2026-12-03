@@ -86,7 +86,7 @@ export function StepAgent({
               role="radio"
               aria-checked={selected}
               onClick={() => onAgentSelect(agent)}
-              className={`focus-visible:ring-gruvbox-orange/60 flex items-center gap-4 rounded-lg border-2 px-4 py-3 text-left transition-colors outline-none focus-visible:ring-2 ${
+              className={`focus-visible:ring-gruvbox-orange/60 relative flex items-center gap-4 rounded-lg border-2 px-4 py-3 text-left transition-colors outline-none focus-visible:ring-2 ${
                 selected
                   ? "border-gruvbox-orange bg-gruvbox-orange/5"
                   : "border-border bg-bg-1 hover:border-gruvbox-orange/50 hover:bg-bg-2"
@@ -112,6 +112,20 @@ export function StepAgent({
                   </span>
                 )}
               </span>
+              {selected && (
+                <svg
+                  className="text-gruvbox-orange absolute top-2 right-2 h-5 w-5"
+                  fill="currentColor"
+                  viewBox="0 0 20 20"
+                  aria-hidden="true"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              )}
             </button>
           )
         })}
