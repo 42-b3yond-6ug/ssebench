@@ -592,6 +592,32 @@ describe("readDeliverable", () => {
     })
   })
 
+  test("shows a finding whose fields have the wrong types as text", () => {
+    const dir = runDir("deliverable-malformed")
+    writeFileSync(
+      join(dir, "result.json"),
+      JSON.stringify({
+        detect_result: { status: "failed" },
+        runtime_result: runtime,
+      })
+    )
+    for (const malformed of [
+      { title: { text: "invalid" } },
+      { locations: "src/a.c" },
+      { locations: [{ file: "src/a.c", line: "12" }] },
+    ]) {
+      const text = JSON.stringify(malformed)
+      writeFileSync(join(dir, "finding.json"), text)
+      expect(readDeliverable(dir)).toMatchObject({ text, finding: null })
+    }
+    const unknown = {
+      title: "Overflow",
+      locations: [{ file: "a.c", line: null }],
+    }
+    writeFileSync(join(dir, "finding.json"), JSON.stringify(unknown))
+    expect(readDeliverable(dir)).toMatchObject({ finding: unknown })
+  })
+
   test("has none for a repair run, a path for a PoC name, or a planted link", () => {
     const repair = runDir("deliverable-repair")
     writeFileSync(

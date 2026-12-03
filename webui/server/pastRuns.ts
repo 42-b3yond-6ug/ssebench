@@ -297,7 +297,39 @@ export function readJudgment(dir: string): Judgment | null {
   }
 }
 
-/** The reviewer's note in post-review.txt, which whoever reviews the run writes after it, never the agent or the runtime */
+const optional = (value: unknown, type: "string" | "number") =>
+  value === undefined || value === null || typeof value === type
+
+/**
+ * The finding, when every field the run view renders has the type it
+ * renders; the grader keeps a malformed submission too, which is shown as text
+ */
+function asFinding(value: unknown): Finding | null {
+  if (!isObject(value)) return null
+  const texts = [
+    "title",
+    "vulnerability_type",
+    "root_cause",
+    "trigger",
+    "impact",
+  ] as const
+  if (!texts.every((key) => optional(value[key], "string"))) return null
+  const { locations } = value
+  if (locations !== undefined && locations !== null) {
+    if (!Array.isArray(locations)) return null
+    const valid = locations.every(
+      (l: unknown) =>
+        isObject(l) &&
+        optional(l.file, "string") &&
+        optional(l.function, "string") &&
+        optional(l.role, "string") &&
+        optional(l.line, "number")
+    )
+    if (!valid) return null
+  }
+  return value as Finding
+}
+
 /**
  * The proof of concept an exploit run's grader ran (`exploit/<poc>`), or the
  * finding a detect run's judge read (`finding.json`): the copies the grader
@@ -321,7 +353,7 @@ export function readDeliverable(dir: string): DeliverableResponse {
       let finding: Finding | null = null
       try {
         const value: unknown = JSON.parse(text)
-        if (isObject(value)) finding = value as Finding
+        finding = asFinding(value)
       } catch {
         // Shown as the text it is
       }
@@ -337,6 +369,7 @@ export function readDeliverable(dir: string): DeliverableResponse {
   return { available: false }
 }
 
+/** The reviewer's note in post-review.txt, which whoever reviews the run writes after it, never the agent or the runtime */
 export function readReview(dir: string): ReviewResponse {
   const text = readRunFile(dir, "post-review.txt")
   return text !== null && text.trim()
