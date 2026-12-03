@@ -7,6 +7,7 @@
 
 import { existsSync, readFileSync, statSync } from "fs"
 import { join, resolve } from "path"
+import { hintLevels, taskKinds, type TaskKind } from "../src/lib/taskKinds"
 
 const MANIFEST = "manifest.json"
 const FETCH_TIMEOUT_MS = 10000
@@ -15,6 +16,8 @@ export interface CatalogTask {
   id: string
   language?: string
   project?: string
+  kinds: TaskKind[]
+  hint_levels: number[]
 }
 
 export interface Catalog {
@@ -93,9 +96,13 @@ export async function loadCatalogTasks(
   if (!Array.isArray(tasks)) {
     throw new Error(`${where} is not a dataset manifest`)
   }
-  return tasks.map((t: CatalogTask) => ({
-    id: t.id,
-    language: t.language,
-    project: t.project,
+  // The manifest leaves out `kinds` and `hint_levels` when they hold the
+  // defaults, and a manifest from before task kinds has neither.
+  return tasks.map((t: Record<string, unknown>) => ({
+    id: t.id as string,
+    language: t.language as string | undefined,
+    project: t.project as string | undefined,
+    kinds: taskKinds(t.kinds),
+    hint_levels: hintLevels(t.hint_levels),
   }))
 }

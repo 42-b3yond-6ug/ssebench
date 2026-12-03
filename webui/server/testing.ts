@@ -90,6 +90,8 @@ export interface FakeState {
   endpoints: Record<string, string>
   logs: Record<string, string[]>
   env: Record<string, Record<string, string>>
+  /** What `run --help` prints; one that lists every option when absent */
+  runHelp?: string
 }
 
 export function emptyState(): FakeState {

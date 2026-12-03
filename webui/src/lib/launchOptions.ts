@@ -17,3 +17,13 @@ export function isValidTimeout(minutes: number): boolean {
     Number.isInteger(minutes) && minutes >= 1 && minutes <= MAX_TIMEOUT_MINUTES
   )
 }
+
+/** What the judge of a detect run may spend by default, in US dollars */
+export const DEFAULT_JUDGE_BUDGET = 0.5
+/** The judge model the docs recommend; there is no default */
+export const RECOMMENDED_JUDGE = "google/gemini-3.8-flash"
+
+/** Whether a judge budget in US dollars is one the CLI accepts */
+export function isValidJudgeBudget(usd: number): boolean {
+  return Number.isFinite(usd) && usd > 0
+}

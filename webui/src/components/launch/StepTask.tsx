@@ -8,6 +8,8 @@
 
 import { useState, useEffect, useMemo, useCallback } from "react"
 import { fetchLaunchTasks } from "../../lib/api"
+import { languageName } from "../../lib/languages"
+import { DEFAULT_TASK_KIND, LEVELS_WITHOUT_HINTS } from "../../lib/taskKinds"
 import type { Task, TaskSource } from "../../types/launch"
 
 interface StepTaskProps {
@@ -16,7 +18,8 @@ interface StepTaskProps {
   hasLocalBenchmarks: boolean
   catalogConfigured: boolean
   onSourceChange: (source: TaskSource) => void
-  onTasksChange: (taskIds: string[]) => void
+  /** The IDs of the selected tasks, and what the list knows about each */
+  onTasksChange: (taskIds: string[], tasks: Task[]) => void
 }
 
 export function StepTask({
@@ -25,7 +28,7 @@ export function StepTask({
   hasLocalBenchmarks,
   catalogConfigured,
   onSourceChange,
-  onTasksChange,
+  onTasksChange: reportTasks,
 }: StepTaskProps) {
   const [remoteTasks, setRemoteTasks] = useState<Task[]>([])
   const [remoteError, setRemoteError] = useState<string | null>(null)
@@ -59,6 +62,17 @@ export function StepTask({
     loadTasks()
   }, [catalogConfigured])
 
+  // Derive current tasks from source
+  const tasks = source === "remote" ? remoteTasks : localTasks
+  const onTasksChange = useCallback(
+    (ids: string[]) =>
+      reportTasks(
+        ids,
+        tasks.filter((t) => ids.includes(t.id))
+      ),
+    [reportTasks, tasks]
+  )
+
   // A selection only makes sense within one source
   const selectSource = (next: TaskSource) => {
     if (next === source) return
@@ -67,8 +81,6 @@ export function StepTask({
     onSourceChange(next)
   }
 
-  // Derive current tasks from source
-  const tasks = source === "remote" ? remoteTasks : localTasks
   const remoteTaskCount = remoteTasks.length
   const localTaskCount = localTasks.length
 
@@ -80,7 +92,10 @@ export function StepTask({
       (t) =>
         t.id.toLowerCase().includes(searchLower) ||
         t.language?.toLowerCase().includes(searchLower) ||
-        t.project?.toLowerCase().includes(searchLower)
+        (t.language &&
+          languageName(t.language).toLowerCase().includes(searchLower)) ||
+        t.project?.toLowerCase().includes(searchLower) ||
+        t.kinds?.some((kind) => kind.includes(searchLower))
     )
   }, [tasks, taskSearch])
 
@@ -195,7 +210,7 @@ export function StepTask({
             type="text"
             value={taskSearch}
             onChange={(e) => setTaskSearch(e.target.value)}
-            placeholder="Search tasks by ID, language, or project..."
+            placeholder="Search tasks by ID, language, project, or kind..."
             className="bg-bg-hard text-fg placeholder:text-fg-4 focus:ring-gruvbox-aqua w-full rounded-lg py-2 pr-4 pl-10 text-sm focus:ring-2 focus:outline-none"
           />
         </div>
@@ -300,9 +315,26 @@ export function StepTask({
                   </span>
                   {task.language && (
                     <span className="bg-bg-1 text-fg-4 rounded px-2 py-0.5 text-xs">
-                      {task.language}
+                      {languageName(task.language)}
                     </span>
                   )}
+                  {/* What the task offers beyond a repair run at the report's level */}
+                  {task.kinds
+                    ?.filter((kind) => kind !== DEFAULT_TASK_KIND)
+                    .map((kind) => (
+                      <span
+                        key={kind}
+                        className="bg-bg-1 text-fg-4 rounded px-2 py-0.5 text-xs"
+                      >
+                        {kind}
+                      </span>
+                    ))}
+                  {task.hint_levels &&
+                    task.hint_levels.length > LEVELS_WITHOUT_HINTS.length && (
+                      <span className="bg-bg-1 text-fg-4 rounded px-2 py-0.5 text-xs">
+                        hints
+                      </span>
+                    )}
                 </button>
               )
             })}

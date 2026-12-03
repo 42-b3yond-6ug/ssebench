@@ -101,7 +101,13 @@ describe("manifestLocation", () => {
 
 describe("loadCatalogTasks", () => {
   const hasTask = (tasks: CatalogTask[]) =>
-    expect(tasks).toContainEqual({ id: TASK, language: "go", project: "gjson" })
+    expect(tasks).toContainEqual({
+      id: TASK,
+      language: "go",
+      project: "gjson",
+      kinds: ["repair"],
+      hint_levels: [0, 5],
+    })
 
   test("from a manifest file and its directory", async () => {
     hasTask(await loadCatalogTasks(BUNDLED))
@@ -114,6 +120,39 @@ describe("loadCatalogTasks", () => {
 
   test("from a catalog service", async () => {
     hasTask(await loadCatalogTasks(base))
+  })
+
+  test("reads the kinds and hint levels a task declares", async () => {
+    const path = join(dir, "kinds.json")
+    writeFileSync(
+      path,
+      JSON.stringify({
+        tasks: [
+          {
+            id: "all",
+            kinds: ["repair", "detect", "exploit"],
+            hint_levels: [5, 0, 1, 2, 3, 4],
+          },
+          { id: "unknown-kind", kinds: ["fuzz"], hint_levels: [9, "1"] },
+        ],
+      })
+    )
+    expect(await loadCatalogTasks(path)).toEqual([
+      {
+        id: "all",
+        language: undefined,
+        project: undefined,
+        kinds: ["repair", "exploit", "detect"],
+        hint_levels: [0, 1, 2, 3, 4, 5],
+      },
+      {
+        id: "unknown-kind",
+        language: undefined,
+        project: undefined,
+        kinds: ["repair"],
+        hint_levels: [0, 5],
+      },
+    ])
   })
 
   test("rejects what is not a manifest", async () => {

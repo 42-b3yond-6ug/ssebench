@@ -34,6 +34,17 @@ export function StepAgent({
           vendor: "OpenAI",
           icon: <VendorIcon vendor="openai" size="lg" />,
         }
+      case "pi":
+        return {
+          displayName: "pi",
+          description: "Minimal open-source coding agent",
+          vendor: "Open source",
+          icon: (
+            <div className="text-fg-3 flex h-12 w-12 items-center justify-center font-serif text-3xl">
+              π
+            </div>
+          ),
+        }
       default:
         return {
           displayName: agent,

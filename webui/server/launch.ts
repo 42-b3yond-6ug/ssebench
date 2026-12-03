@@ -13,9 +13,27 @@
 import { spawn, type ServerWebSocket, type Subprocess } from "bun"
 import { readdirSync, readFileSync, existsSync } from "fs"
 import { join } from "path"
+import {
+  DEFAULT_HINT_LEVEL,
+  DEFAULT_TASK_KIND,
+  HINT_LEVEL_NAMES,
+  LEVELS_WITHOUT_HINTS,
+  isHintLevel,
+  isTaskKind,
+  taskKinds,
+  type TaskKind,
+} from "../src/lib/taskKinds"
+import type { AgentSetting, RunOptions } from "../src/types/launch"
+import { settingAccepts } from "../src/lib/agentSettings"
 import { loadCatalogTasks, resolveCatalog, type CatalogTask } from "./catalog"
 import { ssebenchPath } from "./config"
-import { listRuns, refreshRuns, runnerCommand, runnerEnv } from "./runner"
+import {
+  listRuns,
+  refreshRuns,
+  runCli,
+  runnerCommand,
+  runnerEnv,
+} from "./runner"
 
 // =============================================================================
 // Configuration
@@ -60,6 +78,14 @@ export interface LaunchConfig {
   egress?: "restricted" | "open"
   /** Plugins to run instead of those plugins.yaml enables; sandbox mode only */
   plugins?: string[]
+  taskKind?: TaskKind
+  hintLevel?: number
+  /** detect only */
+  judgeModel?: string
+  /** detect only; US dollars */
+  judgeBudget?: number
+  /** Values of settings the agent declares, by name */
+  agentSettings?: Record<string, number>
 }
 
 interface LaunchStatus {
@@ -225,6 +251,44 @@ function stopContainerCheck(launchId: string): void {
 // Data Fetching Functions (unchanged)
 // =============================================================================
 
+/** A YAML file as a mapping, or null when it is missing or is not one */
+function readYamlMapping(path: string): Record<string, unknown> | null {
+  try {
+    const value = Bun.YAML.parse(readFileSync(path, "utf-8"))
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null
+  } catch {
+    return null
+  }
+}
+
+/** A local task, with what its sse/config.yaml says about it */
+function localTask(id: string): Task {
+  const config = readYamlMapping(
+    join(LOCAL_TASKS_PATH, id, "sse", "config.yaml")
+  )
+  if (!config) {
+    return {
+      id,
+      kinds: [DEFAULT_TASK_KIND],
+      hint_levels: [...LEVELS_WITHOUT_HINTS],
+    }
+  }
+  const text = (value: unknown) =>
+    typeof value === "string" ? value : undefined
+  return {
+    id,
+    language: text(config.language),
+    project: text(config.project),
+    kinds: taskKinds(config.kinds),
+    // Levels 1 to 4 come from the hints file; 0 and 5 need none
+    hint_levels: config.hints
+      ? HINT_LEVEL_NAMES.map((_, level) => level)
+      : [...LEVELS_WITHOUT_HINTS],
+  }
+}
+
 export function getLocalTasks(): Task[] {
   if (!existsSync(LOCAL_TASKS_PATH)) {
     return []
@@ -235,7 +299,7 @@ export function getLocalTasks(): Task[] {
     return entries
       .filter((e) => e.isDirectory() || e.isSymbolicLink())
       .filter((e) => !e.name.startsWith(".") && e.name !== "generate.sh")
-      .map((e) => ({ id: e.name }))
+      .map((e) => localTask(e.name))
   } catch (error) {
     console.error("Failed to read local tasks:", error)
     return []
@@ -306,6 +370,91 @@ export function getAgents(): string[] {
   }
 }
 
+/** `value` if it is a finite number, else undefined */
+function finite(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
+/**
+ * The settings each agent declares in its agent.yaml, for `ssebench run
+ * --agent-setting`. Agents that declare none are left out; `ssebench run`
+ * validates the file.
+ */
+export function getAgentSettings(): Record<string, AgentSetting[]> {
+  const declared: Record<string, AgentSetting[]> = {}
+  for (const agent of getAgents()) {
+    const config = readYamlMapping(join(AGENTS_PATH, agent, "agent.yaml"))
+    if (!Array.isArray(config?.settings)) continue
+    const settings: AgentSetting[] = []
+    for (const item of config.settings as unknown[]) {
+      if (typeof item !== "object" || item === null) continue
+      const s = item as Record<string, unknown>
+      if (typeof s.name !== "string" || !SETTING_NAME.test(s.name)) continue
+      if (s.type !== "integer" && s.type !== "number") continue
+      settings.push({
+        name: s.name,
+        type: s.type,
+        description:
+          typeof s.description === "string" ? s.description.trim() : undefined,
+        minimum: finite(s.minimum),
+        exclusive_minimum: finite(s.exclusive_minimum),
+        maximum: finite(s.maximum),
+      })
+    }
+    if (settings.length > 0) declared[agent] = settings
+  }
+  return declared
+}
+
+// =============================================================================
+// What the CLI's `run` offers
+// =============================================================================
+
+/** Every option; what a CLI from this checkout offers */
+export const ALL_RUN_OPTIONS: RunOptions = {
+  taskKind: true,
+  judge: true,
+  hintLevel: true,
+  agentSetting: true,
+}
+
+/** The options that the help of `ssebench run` lists */
+export function parseRunHelp(help: string): RunOptions {
+  return {
+    taskKind: /--task-kind\b/.test(help),
+    judge: /--judge-model\b/.test(help) && /--judge-budget\b/.test(help),
+    hintLevel: /--hint-level\b/.test(help),
+    agentSetting: /--agent-setting\b/.test(help),
+  }
+}
+
+let runOptions: Promise<RunOptions> | null = null
+
+/**
+ * The options the CLI offers, from `ssebench run --help`, asked once. The
+ * server can drive an older CLI (SSEBENCH_CLI), so a launch only offers what
+ * that CLI takes. A CLI that cannot answer offers none of them, and is asked
+ * again next time.
+ */
+export function getRunOptions(): Promise<RunOptions> {
+  if (!runOptions) {
+    const probe = runCli(["run", "--help"]).then((result) => {
+      if (result.code !== 0) throw new Error(result.stderr.trim())
+      return parseRunHelp(result.stdout)
+    })
+    runOptions = probe
+    probe.catch(() => {
+      if (runOptions === probe) runOptions = null
+    })
+  }
+  return runOptions.catch(() => parseRunHelp(""))
+}
+
+/** Forget what the CLI offers, for tests */
+export function forgetRunOptions(): void {
+  runOptions = null
+}
+
 export interface PluginInfo {
   name: string
   /** plugins.yaml runs it in every run */
@@ -351,6 +500,8 @@ export function hasLocalBenchmarks(): boolean {
 // =============================================================================
 
 const TASK_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+/** As the CLI's agent.yaml schema has it */
+const SETTING_NAME = /^[A-Z][A-Z0-9_]*$/
 const MAX_TIMEOUT_SECONDS = 7 * 24 * 60 * 60
 const MAX_DIFFICULTY = 4
 
@@ -359,9 +510,14 @@ export type LaunchValidation =
 
 /**
  * Validate a launch request body. Models, agents and local tasks must be
- * ones this server lists; remote task IDs must be plain identifiers.
+ * ones this server lists; remote task IDs must be plain identifiers. The
+ * task kind and the hint level are passed on only when they are not the
+ * defaults, and an option that `runOptions` says the CLI lacks is refused.
  */
-export function validateLaunchConfig(input: unknown): LaunchValidation {
+export function validateLaunchConfig(
+  input: unknown,
+  runOptions: RunOptions = ALL_RUN_OPTIONS
+): LaunchValidation {
   const fail = (error: string): LaunchValidation => ({ ok: false, error })
 
   if (typeof input !== "object" || input === null) {
@@ -369,7 +525,9 @@ export function validateLaunchConfig(input: unknown): LaunchValidation {
   }
   const { task, model, agent, mode, source, timeout, difficulty, egress } =
     input as Record<string, unknown>
-  const plugins = (input as Record<string, unknown>).plugins
+  const { plugins, taskKind, hintLevel, judgeModel, judgeBudget } =
+    input as Record<string, unknown>
+  const agentSettings = (input as Record<string, unknown>).agentSettings
 
   if (!task || !agent || !mode || !source) {
     return fail("Missing required fields")
@@ -394,7 +552,11 @@ export function validateLaunchConfig(input: unknown): LaunchValidation {
   if (typeof task !== "string" || !TASK_ID_PATTERN.test(task)) {
     return fail("Invalid task ID")
   }
-  if (source === "local" && !getLocalTasks().some((t) => t.id === task)) {
+  // A remote task's kinds and levels are left to the CLI, which refuses
+  // those the task does not declare before it starts anything.
+  const local =
+    source === "local" ? getLocalTasks().find((t) => t.id === task) : undefined
+  if (source === "local" && !local) {
     return fail("Unknown local task")
   }
   if (source === "remote" && !isCatalogConfigured()) {
@@ -449,6 +611,80 @@ export function validateLaunchConfig(input: unknown): LaunchValidation {
     }
     config.difficulty = difficulty
   }
+
+  const kind = taskKind ?? DEFAULT_TASK_KIND
+  if (!isTaskKind(kind)) {
+    return fail("Invalid task kind: expected repair, exploit or detect")
+  }
+  if (local && !local.kinds?.includes(kind)) {
+    return fail(`Task ${task} does not support task kind ${kind}`)
+  }
+  if (kind !== DEFAULT_TASK_KIND) {
+    if (!runOptions.taskKind) return fail("This ssebench has no --task-kind")
+    config.taskKind = kind
+  }
+
+  const level = hintLevel ?? DEFAULT_HINT_LEVEL
+  if (!isHintLevel(level)) {
+    return fail("Invalid hint level: expected 0 to 5")
+  }
+  if (local && !local.hint_levels?.includes(level)) {
+    return fail(`Task ${task} does not support hint level ${level}`)
+  }
+  if (level !== DEFAULT_HINT_LEVEL) {
+    if (!runOptions.hintLevel) return fail("This ssebench has no --hint-level")
+    config.hintLevel = level
+  }
+
+  // Only a detect run has a judge. Without a model here, the CLI takes
+  // SSEBENCH_JUDGE_MODEL, or refuses the run.
+  const hasJudge =
+    (judgeModel !== undefined && judgeModel !== null) ||
+    (judgeBudget !== undefined && judgeBudget !== null)
+  if (hasJudge) {
+    if (kind !== "detect") return fail("Only detect runs have a judge")
+    if (!runOptions.judge) return fail("This ssebench has no --judge-model")
+  }
+  if (judgeModel !== undefined && judgeModel !== null) {
+    if (typeof judgeModel !== "string" || !getModels().includes(judgeModel)) {
+      return fail("Unknown judge model")
+    }
+    config.judgeModel = judgeModel
+  }
+  if (judgeBudget !== undefined && judgeBudget !== null) {
+    if (
+      typeof judgeBudget !== "number" ||
+      !Number.isFinite(judgeBudget) ||
+      judgeBudget <= 0
+    ) {
+      return fail("Invalid judge budget: expected more than 0 US dollars")
+    }
+    config.judgeBudget = judgeBudget
+  }
+
+  if (agentSettings !== undefined && agentSettings !== null) {
+    if (typeof agentSettings !== "object" || Array.isArray(agentSettings)) {
+      return fail("Invalid agent settings: expected values by name")
+    }
+    const entries = Object.entries(agentSettings as Record<string, unknown>)
+    if (entries.length > 0 && !runOptions.agentSetting) {
+      return fail("This ssebench has no --agent-setting")
+    }
+    const declared = getAgentSettings()[agent] ?? []
+    for (const [name, value] of entries) {
+      const setting = declared.find((s) => s.name === name)
+      if (!setting) return fail(`Agent ${agent} has no setting ${name}`)
+      if (!settingAccepts(setting, value)) {
+        return fail(`Invalid value for ${name}`)
+      }
+    }
+    if (entries.length > 0) {
+      config.agentSettings = Object.fromEntries(entries) as Record<
+        string,
+        number
+      >
+    }
+  }
   return { ok: true, config }
 }
 
@@ -488,6 +724,22 @@ export function buildLaunchArgs(config: LaunchConfig, runId: string): string[] {
 
   for (const plugin of config.plugins ?? []) {
     args.push(`--plugin=${plugin}`)
+  }
+
+  if (config.taskKind !== undefined) {
+    args.push(`--task-kind=${config.taskKind}`)
+  }
+  if (config.hintLevel !== undefined) {
+    args.push(`--hint-level=${config.hintLevel}`)
+  }
+  if (config.judgeModel !== undefined) {
+    args.push(`--judge-model=${config.judgeModel}`)
+  }
+  if (config.judgeBudget !== undefined) {
+    args.push(`--judge-budget=${config.judgeBudget}`)
+  }
+  for (const [name, value] of Object.entries(config.agentSettings ?? {})) {
+    args.push(`--agent-setting=${name}=${value}`)
   }
 
   return args

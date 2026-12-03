@@ -42,6 +42,8 @@ interface State {
   logs: Record<string, string[]>
   /** By run ID, the environment of its container */
   env: Record<string, Record<string, string>>
+  /** What `run --help` prints; one that lists every option when absent */
+  runHelp?: string
 }
 
 const statePath = join(dir, "state.json")
@@ -59,6 +61,14 @@ function find(id: string): Run {
 }
 
 const [group, command, ...rest] = argv
+
+if (group === "run" && command === "--help") {
+  console.log(
+    state.runHelp ??
+      "usage: ssebench run [--task-kind KIND] [--judge-model MODEL] [--judge-budget USD] [--hint-level LEVEL] [--agent-setting NAME=VALUE]"
+  )
+  process.exit(0)
+}
 
 if (group === "run") {
   const mode = existsSync(join(dir, "run.mode"))

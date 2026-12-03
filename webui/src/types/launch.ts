@@ -2,11 +2,17 @@
  * Launch Types - Task launcher for SSEBench WebUI
  */
 
+import type { TaskKind } from "../lib/taskKinds"
+
 /** A benchmark task */
 export interface Task {
   id: string
   language?: string
   project?: string
+  /** The task kinds it supports */
+  kinds?: TaskKind[]
+  /** The hint levels it supports */
+  hint_levels?: number[]
 }
 
 /** Task source selection */
@@ -33,6 +39,38 @@ export interface LaunchConfig {
   egress?: Egress
   /** Plugins to run instead of those plugins.yaml enables */
   plugins?: string[]
+  /** `repair` when absent */
+  taskKind?: TaskKind
+  /** 0 to 5; 5 when absent */
+  hintLevel?: number
+  /** The model that judges a detect run's finding */
+  judgeModel?: string
+  /** What the judge may spend, in US dollars; the CLI default when absent */
+  judgeBudget?: number
+  /** Values for the settings the agent declares, by name */
+  agentSettings?: Record<string, number>
+}
+
+/** A setting an agent declares in its agent.yaml, for `ssebench run --agent-setting` */
+export interface AgentSetting {
+  name: string
+  type: "integer" | "number"
+  description?: string
+  minimum?: number
+  exclusive_minimum?: number
+  maximum?: number
+}
+
+/** Which of the newer options of `ssebench run` the CLI offers */
+export interface RunOptions {
+  /** `--task-kind` */
+  taskKind: boolean
+  /** `--judge-model` and `--judge-budget` */
+  judge: boolean
+  /** `--hint-level` */
+  hintLevel: boolean
+  /** `--agent-setting` */
+  agentSetting: boolean
 }
 
 /** A plugin declared in plugins.yaml */
@@ -78,4 +116,7 @@ export interface LaunchConfigInfo {
   catalogConfigured: boolean
   modes: LaunchMode[]
   plugins: PluginInfo[]
+  runOptions: RunOptions
+  /** By agent, the settings it declares; agents that declare none are left out */
+  agentSettings: Record<string, AgentSetting[]>
 }
