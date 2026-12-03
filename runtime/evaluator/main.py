@@ -159,6 +159,12 @@ def save_graded_poc(name: str) -> Callable[[bytes], None]:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
         with os.fdopen(fd, "wb") as f:
             _ = f.write(content)
+            # The results directory keeps its host owner, who must be able to remove the run; a directory
+            # root made in it would stay root's.
+            owner = os.stat(results)
+            if os.geteuid() == 0:
+                os.fchown(f.fileno(), owner.st_uid, owner.st_gid)
+                os.chown(directory, owner.st_uid, owner.st_gid, follow_symlinks=False)
 
     return save
 
