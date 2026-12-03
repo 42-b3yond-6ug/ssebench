@@ -36,7 +36,8 @@ const KIND_ICON: Record<TaskKind, typeof Wrench> = {
 
 const KIND_DELIVERABLE: Record<TaskKind, string> = {
   repair: "Graded by building and testing the patched project",
-  exploit: "Graded on the vulnerable and the reference-patched builds",
+  exploit:
+    "Graded on the vulnerable build, a decoy of it and the reference-patched build",
   detect: "A finding, scored by an LLM judge against the reference",
 }
 
