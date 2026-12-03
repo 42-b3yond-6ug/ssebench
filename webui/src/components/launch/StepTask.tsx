@@ -144,18 +144,13 @@ export function StepTask({
   return (
     <div className="flex h-full flex-col p-6">
       {/* Step header */}
-      <div className="mb-6">
-        <h2 className="text-fg mb-2 text-xl font-semibold">
-          Select Benchmark Tasks
-        </h2>
-        <p className="text-fg-4 text-sm">
-          Choose one or more tasks to launch.{" "}
-          {selectedTasks.length > 0 && (
-            <span className="text-gruvbox-aqua font-medium">
-              {selectedTasks.length} selected
-            </span>
-          )}
-        </p>
+      <div className="mb-4 flex items-baseline gap-3">
+        <h2 className="text-fg-0 text-lg font-semibold">Select tasks</h2>
+        <span className="text-fg-4 text-sm tabular-nums" aria-live="polite">
+          {selectedTasks.length > 0
+            ? `${selectedTasks.length} selected`
+            : "one or more"}
+        </span>
       </div>
 
       {/* Source tabs */}

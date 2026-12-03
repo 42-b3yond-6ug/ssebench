@@ -10,6 +10,7 @@
 
 import type { DockerContainer } from "../src/types/container"
 import {
+  gradeStatus,
   listPastRuns,
   pastLabels,
   plainDir,
@@ -109,11 +110,16 @@ export async function listContainers(): Promise<RunListing> {
   ])
   const containers: DockerContainer[] = []
   const seen = new Set<string>()
+  const pastById = new Map(past.map((run) => [run.run_id, run]))
   if ("list" in live) {
     for (const run of live.list.runs) {
       if (!run.run_id || seen.has(run.run_id)) continue
       seen.add(run.run_id)
-      containers.push(toContainer(run))
+      const container = toContainer(run)
+      // A kept container's run is graded once its directory has a summary
+      const grade = gradeStatus(pastById.get(run.run_id)?.status ?? null)
+      if (grade && container.status !== "running") container.grade = grade
+      containers.push(container)
     }
   }
   for (const run of past) {

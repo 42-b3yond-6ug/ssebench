@@ -10,6 +10,8 @@ import { useEffect, useState, useRef, useCallback } from "react"
 interface BaseModalProps {
   isOpen: boolean
   onClose: () => void
+  /** The dialog's accessible name */
+  label: string
   children: React.ReactNode
   defaultWidth?: number
   defaultHeight?: number
@@ -22,6 +24,7 @@ interface BaseModalProps {
 export function BaseModal({
   isOpen,
   onClose,
+  label,
   children,
   defaultWidth = 1200,
   defaultHeight = 750,
@@ -62,6 +65,39 @@ export function BaseModal({
     document.addEventListener("keydown", handleEscape)
     return () => document.removeEventListener("keydown", handleEscape)
   }, [isOpen, onClose, isResizing])
+
+  // Focus moves into the dialog when it opens, stays there on Tab, and goes
+  // back to whatever had it when the dialog closes
+  useEffect(() => {
+    if (!isOpen) return
+    const opener = document.activeElement as HTMLElement | null
+    modalRef.current?.focus()
+
+    const trapTab = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || !modalRef.current) return
+      const focusable = [
+        ...modalRef.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        ),
+      ].filter((el) => el.offsetParent !== null)
+      if (focusable.length === 0) return
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      const active = document.activeElement
+      if (e.shiftKey && (active === first || active === modalRef.current)) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
+    document.addEventListener("keydown", trapTab)
+    return () => {
+      document.removeEventListener("keydown", trapTab)
+      opener?.focus()
+    }
+  }, [isOpen])
 
   // Prevent body scroll when modal is open
   useEffect(() => {
@@ -150,7 +186,11 @@ export function BaseModal({
       {/* Modal panel */}
       <div
         ref={modalRef}
-        className="bg-bg border-border-subtle relative rounded-xl border shadow-2xl transition-shadow"
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        tabIndex={-1}
+        className="bg-bg border-border-subtle relative rounded-xl border shadow-2xl transition-shadow outline-none"
         style={{
           width: `${size.width}px`,
           height: `${size.height}px`,
@@ -209,18 +249,6 @@ export function BaseModal({
           className="absolute right-0 bottom-0 h-3 w-3 cursor-se-resize"
           onMouseDown={(e) => startResize(e, "bottom-right")}
         />
-
-        {/* Visual resize indicator in bottom-right corner */}
-        <div className="pointer-events-none absolute right-1 bottom-1 flex flex-col gap-0.5 opacity-30">
-          <div className="flex gap-0.5">
-            <div className="bg-fg-4 h-0.5 w-0.5 rounded-full" />
-            <div className="bg-fg-4 h-0.5 w-0.5 rounded-full" />
-          </div>
-          <div className="flex gap-0.5">
-            <div className="bg-fg-4 h-0.5 w-0.5 rounded-full" />
-            <div className="bg-fg-4 h-0.5 w-0.5 rounded-full" />
-          </div>
-        </div>
       </div>
     </div>
   )

@@ -64,19 +64,20 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
       {/* Modal */}
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Settings"
           className="bg-bg border-border relative w-full max-w-2xl rounded-lg border shadow-2xl"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header */}
           <header className="border-border flex items-center justify-between border-b px-6 py-4">
-            <div>
-              <h2 className="text-fg text-lg font-semibold">Settings</h2>
-              <p className="text-fg-4 text-sm">Configure your preferences</p>
-            </div>
+            <h2 className="text-fg text-lg font-semibold">Settings</h2>
             <button
               onClick={onClose}
               className="text-fg-4 hover:text-fg hover:bg-bg-1 rounded p-2 transition-colors"
               title="Close (Esc)"
+              aria-label="Close"
             >
               <svg
                 className="h-5 w-5"

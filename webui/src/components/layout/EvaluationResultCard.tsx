@@ -11,7 +11,7 @@ import { useState } from "react"
 import { useContainers } from "../../context/useContainers"
 import { useSDKDataContext } from "../../context/useSDKDataContext"
 import { kindName, type TaskKind } from "../../lib/taskKinds"
-import { exploitBuildRows } from "../../lib/grades"
+import { EVALUATION_CARD_ID, exploitBuildRows } from "../../lib/grades"
 import type {
   DetectResult,
   EvaluationResultResponse,
@@ -202,7 +202,10 @@ function ResultCard({
       : null
 
   return (
-    <div className={`bg-bg-1 rounded-lg border-2 p-3 ${borderColor}`}>
+    <div
+      id={EVALUATION_CARD_ID}
+      className={`bg-bg-1 scroll-mt-4 rounded-lg border-2 p-3 ${borderColor}`}
+    >
       {/* Header */}
       <div className="mb-2 flex items-center gap-2">
         <svg

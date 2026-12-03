@@ -23,8 +23,11 @@ The sidebar has one tab per attached container, grouped under the task ID, since
 the runs of one task can ask different things of it. Each tab shows the run's
 [task kind](/concepts/task-kinds), [hint level](/concepts/hint-levels) and
 [difficulty level](/concepts/difficulty-levels), such as
-`detect · hint 0 · diff 2`, the model and the agent, and whether the container
-is running. Within a task the tabs are ordered by kind, then hint level, then
+`detect · hint 0 · diff 2`, the model and the agent (the agent alone for a run
+without a model, such as the reference agent's), and the run's outcome: its
+grade (**Passed**, **Failed** or **Error**, with an edge of the same color) once
+it has one, else **Running**, **Stopped** or **Finished**. Hover a tab for its run
+ID and start time. Within a task the tabs are ordered by kind, then hint level, then
 difficulty. The bar above the run shows the same three settings, and the
 **Attach to Container** list has them in a column of their own and groups its
 runs by task the same way. A
@@ -35,8 +38,8 @@ from its summary; a setting the run does not record is not shown.
 - When the page loads, the web UI attaches **every running container** that
   carries the label `ssebench.webui`. Containers that exited are not attached.
 - **Attach to Container** lists all such containers, and the finished runs in
-  `results/` that have no container any more (marked **Finished**), in four
-  tabs: **Running**, **Exited**, **All**, and **Recent** for the last ten you
+  `results/` that have no container any more, with when each started and its
+  outcome as the sidebar shows it, in four tabs: **Running**, **Exited**, **All**, and **Recent** for the last ten you
   attached in this browser. Filter by task, model, agent, image or container
   name, select a row and click **Attach**.
 - A container you launch from the wizard is attached for you; see
@@ -68,12 +71,15 @@ to the CLI stops the container the same way, and the summary is still written.
 
 The bar at the top of a run shows the task ID and its language, the source
 directory inside the container, the model and the agent. **More Details** opens
-the task's description, crash reports and PoC files, and the SDK version is on
-the right. The task ID comes from the container's `ssebench.task-id` label or
-the run's summary: below [hint level](/concepts/hint-levels#the-task-id) 5 the
-agent sees an opaque ID, and the daemon gives the web UI neither the report nor
-the PoC paths, so **More Details** shows none. The three buttons next to it hide and show the left, center and
-bottom areas.
+the task's description, crash reports and PoC files. The task ID comes from the
+container's `ssebench.task-id` label or the run's summary: below
+[hint level](/concepts/hint-levels#the-task-id) 5 the agent sees an opaque ID,
+and the daemon gives the web UI neither the report nor the PoC paths, so
+**More Details** shows none. On the right, once the run is graded, its verdict:
+**Passed**, **Failed** or **Error**, with the checks a failed repair failed or a
+finding's score; click it to bring the [Evaluation Result](#evaluation-result)
+into view. The three buttons next to it hide and show the left, center and
+bottom areas, and the SDK version follows once the run's daemon has answered.
 
 | Area | Contents |
 |---|---|
@@ -81,7 +87,9 @@ bottom areas.
 | Center | [Changes](#changes-and-files), [Files](#changes-and-files), [AI](#ai-assistant), [Terminal](#terminal); the AI and Terminal tabs only for a run with a container, on a server that allows them |
 | Bottom | [Terminal](#terminal), [Review](#review) and [Logs](#logs); Review only for a run with a reviewer's note, and the bottom area then opens on it |
 
-The dividers between the areas can be dragged. **Settings** in the sidebar moves
+The dividers between the areas can be dragged. On a screen narrower than 768
+pixels the sidebar becomes a drawer behind the menu button, and the left area
+takes the whole width; hide it to see the center area. **Settings** in the sidebar moves
 the tab bars and changes the terminal colors.
 
 While the container starts, the panels read `Initializing SDK...`. The web UI
@@ -102,12 +110,12 @@ The left area replays `dialog.jsonl`, the file that the agent writes in
 | Tool call | The tool's name, arguments and result, with a status: running, success or error. Results are cut at 1000 characters |
 | Session Completed, Failed or Timed Out | The number of turns, the duration and the total tokens |
 
-The footer reads `Waiting for agent...`, `Live` while entries arrive, and
-`Session complete` once the agent has finished or a grade exists, with the
-number of the latest entry. The download button saves the entries as
+The footer reads `Waiting for agent...`, then `Live` while entries arrive, and
+goes away once the agent has finished or a grade exists. The download button saves the entries as
 `dialog.jsonl`, and the refresh button reconnects.
 
-An agent that writes no dialog leaves the panel at `No dialog yet`. The `dummy`
+An agent that writes no dialog leaves the panel at `No dialog yet`, and at
+`No agent dialog recorded` once the run is over. The `dummy`
 agent writes none.
 
 ## Changes and files
@@ -121,7 +129,8 @@ the changed files with `A`, `M`, `D` or `R` and their line counts.
 ### The reference patch
 
 Once the agent's phase is over, the daemon serves the task's reference patch, and
-the header gains three buttons, and **Split** is the one the tab opens on:
+the header gains three buttons. The tab opens on **Split**, or on **Truth** for a
+finished run that changed no file, as exploit and detect runs mostly do:
 
 | Button | Shows |
 |---|---|
@@ -130,8 +139,8 @@ the header gains three buttons, and **Split** is the one the tab opens on:
 | **Split** | Both, side by side |
 
 Next to them, **Similarity** is the share of changed lines that the two diffs
-have in common, after normalizing whitespace, in green from 80%, yellow from 40%
-and red below. It compares text and is not a grade; the grade is the
+have in common, after normalizing whitespace, shown when the agent changed
+something. It compares text and is not a grade; the grade is the
 [Evaluation Result](#evaluation-result), which is a card at the end of the agent dialog. The reference patch is fetched once,
 when the run opens. If you opened it while the agent was still working, the
 buttons stay missing until you reload the page.

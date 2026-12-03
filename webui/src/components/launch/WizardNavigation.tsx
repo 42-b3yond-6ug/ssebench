@@ -91,7 +91,7 @@ export function WizardNavigation({
               Launching...
             </>
           ) : (
-            <>🚀 Launch Task</>
+            <>Launch Task</>
           )}
         </button>
       ) : (

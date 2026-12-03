@@ -30,10 +30,14 @@ export function StepModel({
   // Group models by vendor
   const modelGroups = useMemo(() => groupModelsByVendor(models), [models])
 
-  // Track expanded vendors (Anthropic expanded by default)
-  const [expandedVendors, setExpandedVendors] = useState<Set<string>>(
-    new Set(["anthropic"])
-  )
+  // Open the selected model's provider, else the first whose key is set
+  const [expandedVendors, setExpandedVendors] = useState<Set<string>>(() => {
+    const open =
+      modelGroups.find((g) => g.models.includes(selectedModel)) ??
+      modelGroups.find((g) => g.models.every((m) => !missingKeys[m]?.length)) ??
+      modelGroups[0]
+    return new Set(open ? [open.vendor] : [])
+  })
 
   const toggleVendor = (vendor: string) => {
     setExpandedVendors((prev) => {
@@ -59,7 +63,9 @@ export function StepModel({
   if (noModelNeeded) {
     return (
       <div className="h-full overflow-y-auto p-6">
-        <h2 className="text-fg mb-2 text-xl font-semibold">No Model Needed</h2>
+        <h2 className="text-fg-0 mb-2 text-lg font-semibold">
+          No model needed
+        </h2>
         <p className="text-fg-4 text-sm">
           The reference agent applies the task&apos;s known fix and makes no
           model calls, so the run has no model and needs no provider key.
@@ -73,14 +79,7 @@ export function StepModel({
   return (
     <div className="h-full overflow-y-auto p-6">
       {/* Step header */}
-      <div className="mb-6">
-        <h2 className="text-fg mb-2 text-xl font-semibold">
-          Choose a Language Model
-        </h2>
-        <p className="text-fg-4 text-sm">
-          Select the AI model to use for the benchmark task
-        </p>
-      </div>
+      <h2 className="text-fg-0 mb-4 text-lg font-semibold">Choose a model</h2>
 
       {missingForSelected.length > 0 && (
         <div
@@ -101,12 +100,17 @@ export function StepModel({
       <div className="space-y-4">
         {modelGroups.map((group) => {
           const isExpanded = expandedVendors.has(group.vendor)
+          // Keys a provider's models all lack are named once, on its header
+          const sharedMissing = (missingKeys[group.models[0]] ?? []).filter(
+            (key) => group.models.every((m) => missingKeys[m]?.includes(key))
+          )
 
           return (
             <div key={group.vendor} className="border-border rounded-lg border">
               {/* Vendor header */}
               <button
                 onClick={() => toggleVendor(group.vendor)}
+                aria-expanded={isExpanded}
                 className="hover:bg-bg-2 flex w-full items-center justify-between px-4 py-3 transition-colors"
               >
                 <div className="flex items-center gap-3">
@@ -114,9 +118,14 @@ export function StepModel({
                   <span className="text-fg font-medium">
                     {group.vendorDisplayName}
                   </span>
-                  <span className="text-fg-4 text-sm">
-                    ({group.models.length} models)
+                  <span className="text-fg-4 text-sm tabular-nums">
+                    {group.models.length}
                   </span>
+                  {sharedMissing.length > 0 && (
+                    <span className="bg-gruvbox-yellow/10 text-gruvbox-yellow rounded px-1.5 py-0.5 text-xs">
+                      Key missing: {sharedMissing.join(", ")}
+                    </span>
+                  )}
                 </div>
                 <svg
                   className={`text-fg-4 h-5 w-5 transition-transform ${
@@ -142,11 +151,14 @@ export function StepModel({
                     <OptionCard
                       key={model}
                       name={cleanModelName(model)}
-                      description={
-                        missingKeys[model]?.length
-                          ? `Key missing: ${missingKeys[model].join(", ")}`
+                      description={(() => {
+                        const own = (missingKeys[model] ?? []).filter(
+                          (key) => !sharedMissing.includes(key)
+                        )
+                        return own.length
+                          ? `Key missing: ${own.join(", ")}`
                           : undefined
-                      }
+                      })()}
                       isSelected={selectedModel === model}
                       onSelect={() => onModelSelect(model)}
                       size="normal"

@@ -1,10 +1,10 @@
 /**
  * StepAgent - Agent selection step (Step 3)
  *
- * Large 2-column agent cards with vendor logos and descriptions.
+ * Compact 2-column agent cards: logo, name, maker and what the agent does.
  */
 
-import { OptionCard } from "../modals/OptionCard"
+import { Bot, BadgeCheck, CircleSlash, SquareTerminal } from "lucide-react"
 import { VendorIcon } from "../icons/VendorIcon"
 
 interface StepAgentProps {
@@ -30,7 +30,7 @@ export function StepAgent({
       case "codex":
         return {
           displayName: "Codex",
-          description: "OpenAI-based coding agent",
+          description: "OpenAI's coding agent",
           vendor: "OpenAI",
           icon: <VendorIcon vendor="openai" size="lg" />,
         }
@@ -39,58 +39,80 @@ export function StepAgent({
           displayName: "pi",
           description: "Minimal open-source coding agent",
           vendor: "Open source",
-          icon: (
-            <div className="text-fg-3 flex h-12 w-12 items-center justify-center font-serif text-3xl">
-              π
-            </div>
-          ),
+          icon: <span className="font-serif text-2xl leading-none">π</span>,
+        }
+      case "opencode":
+        return {
+          displayName: "OpenCode",
+          description: "Open-source terminal coding agent",
+          vendor: "Open source",
+          icon: <SquareTerminal className="h-7 w-7" strokeWidth={1.5} />,
+        }
+      case "reference":
+        return {
+          displayName: "reference",
+          description: "Applies the task's known fix; needs no model",
+          vendor: "SSEBench",
+          icon: <BadgeCheck className="h-7 w-7" strokeWidth={1.5} />,
+        }
+      case "dummy":
+        return {
+          displayName: "dummy",
+          description: "Changes nothing: a control run that must fail",
+          vendor: "SSEBench",
+          icon: <CircleSlash className="h-7 w-7" strokeWidth={1.5} />,
         }
       default:
         return {
           displayName: agent,
-          description: "Coding agent",
-          vendor: "Unknown",
-          icon: (
-            <div className="text-fg-3 flex h-12 w-12 items-center justify-center text-3xl">
-              🤖
-            </div>
-          ),
+          description: null,
+          vendor: null,
+          icon: <Bot className="h-7 w-7" strokeWidth={1.5} />,
         }
     }
   }
 
   return (
-    <div className="flex h-full flex-col p-6">
-      {/* Step header */}
-      <div className="mb-6">
-        <h2 className="text-fg mb-2 text-xl font-semibold">
-          Select a Coding Agent
-        </h2>
-        <p className="text-fg-4 text-sm">
-          Choose the agent that will perform the benchmark task
-        </p>
-      </div>
+    <div className="flex h-full flex-col overflow-y-auto p-6">
+      <h2 className="text-fg-0 mb-4 text-lg font-semibold">Choose an agent</h2>
 
-      {/* Agent cards - 2 columns */}
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2" role="radiogroup">
         {agents.map((agent) => {
           const info = getAgentInfo(agent)
-
+          const selected = selectedAgent === agent
           return (
-            <OptionCard
+            <button
               key={agent}
-              name={info.displayName}
-              description={info.description}
-              isSelected={selectedAgent === agent}
-              onSelect={() => onAgentSelect(agent)}
-              icon={info.icon}
-              badge={
-                <span className="text-fg-4 bg-bg-2 rounded px-2 py-1 text-xs">
-                  {info.vendor}
+              role="radio"
+              aria-checked={selected}
+              onClick={() => onAgentSelect(agent)}
+              className={`focus-visible:ring-gruvbox-orange/60 flex items-center gap-4 rounded-lg border-2 px-4 py-3 text-left transition-colors outline-none focus-visible:ring-2 ${
+                selected
+                  ? "border-gruvbox-orange bg-gruvbox-orange/5"
+                  : "border-border bg-bg-1 hover:border-gruvbox-orange/50 hover:bg-bg-2"
+              }`}
+            >
+              <span className="text-fg-3 flex h-10 w-10 flex-shrink-0 items-center justify-center">
+                {info.icon}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-baseline gap-2">
+                  <span
+                    className={`font-medium ${selected ? "text-gruvbox-orange" : "text-fg"}`}
+                  >
+                    {info.displayName}
+                  </span>
+                  {info.vendor && (
+                    <span className="text-fg-4 text-xs">{info.vendor}</span>
+                  )}
                 </span>
-              }
-              size="large"
-            />
+                {info.description && (
+                  <span className="text-fg-4 mt-0.5 block text-sm">
+                    {info.description}
+                  </span>
+                )}
+              </span>
+            </button>
           )
         })}
       </div>

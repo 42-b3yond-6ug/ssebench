@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { exploitBuildRows } from "../src/lib/grades"
+import { exploitBuildRows, verdictOf } from "../src/lib/grades"
 import {
   chooseAvailable,
   supportedByAll,
@@ -61,5 +61,54 @@ describe("chooseAvailable", () => {
     const shared = supportedByAll(TASK_KINDS, [["detect"], ["exploit"]])
     expect(shared).toEqual([])
     expect(chooseAvailable(shared, "repair")).toBeNull()
+  })
+})
+
+describe("verdictOf", () => {
+  const repair = (fields: Record<string, unknown>) =>
+    ({
+      available: true,
+      patch_result: {
+        status: "failed",
+        build_success: true,
+        pov_passed: 1,
+        pov_total: 1,
+        func_test_success: true,
+        intent_test_success: true,
+        error_msg: null,
+        error_log: null,
+        ...fields,
+      },
+    }) as never
+
+  test("is null until there is a grade", () => {
+    expect(verdictOf(null)).toBeNull()
+    expect(verdictOf({ available: false })).toBeNull()
+  })
+
+  test("names the checks a failed repair failed", () => {
+    expect(verdictOf(repair({ intent_test_success: false }))).toEqual({
+      status: "failed",
+      detail: "intent",
+    })
+    expect(verdictOf(repair({ build_success: false, pov_passed: 0 }))).toEqual({
+      status: "failed",
+      detail: "build, security",
+    })
+    expect(verdictOf(repair({ status: "passed" }))).toEqual({
+      status: "passed",
+      detail: "",
+    })
+  })
+
+  test("gives a detect grade its score, and an exploit grade its status", () => {
+    const detect = {
+      available: true,
+      detect_result: { status: "failed", score: 7.5 },
+    } as never
+    expect(verdictOf(detect)).toEqual({ status: "failed", detail: "7.5/100" })
+    expect(
+      verdictOf({ available: true, exploit_result: passed } as never)
+    ).toEqual({ status: "passed", detail: "" })
   })
 })

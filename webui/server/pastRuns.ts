@@ -18,6 +18,7 @@ import type {
   DialogEntry,
   DockerContainer,
   EvaluationResultResponse,
+  GradeStatus,
   JudgeDimension,
   Judgment,
   ProjectInfo,
@@ -95,8 +96,16 @@ export function forgetPastRuns(): void {
   listing = null
 }
 
+/** The grade status the listing gives, if it is one the UI knows */
+export function gradeStatus(status: string | null): GradeStatus | undefined {
+  return status === "passed" || status === "failed" || status === "error"
+    ? status
+    : undefined
+}
+
 /** A finished run as the UI lists it */
 export function pastToContainer(run: PastRun): DockerContainer {
+  const grade = gradeStatus(run.status)
   return {
     id: run.run_id,
     name: run.run_id,
@@ -110,6 +119,7 @@ export function pastToContainer(run: PastRun): DockerContainer {
     createdAt: run.started_at ?? "",
     source: "results",
     ...runSettings(run.task_kind, run.hint_level, run.difficulty),
+    ...(grade ? { grade } : {}),
   }
 }
 

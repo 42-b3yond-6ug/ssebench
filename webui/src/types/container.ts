@@ -31,6 +31,8 @@ export interface DockerContainer {
   hintLevel?: number
   /** 0 to 4; absent when the run does not say */
   difficulty?: number
+  /** The grade's status, once the run has one */
+  grade?: GradeStatus
 }
 
 /**

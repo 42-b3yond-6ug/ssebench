@@ -81,11 +81,9 @@ export function StepKind({
   return (
     <div className="h-full space-y-6 overflow-y-auto p-6">
       <div>
-        <h2 className="text-fg mb-2 text-xl font-semibold">Task Kind</h2>
-        <p className="text-fg-4 text-sm">
-          What the agent does with the vulnerability, and how much the prompt
-          tells about it. Only what {selected} supports can be chosen.
-        </p>
+        <h2 className="text-fg-0 text-lg font-semibold">
+          Choose the task kind
+        </h2>
       </div>
 
       {taskCount > 1 && availableKinds.length === 0 && (

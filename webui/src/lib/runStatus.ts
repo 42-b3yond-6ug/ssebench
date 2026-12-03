@@ -32,6 +32,63 @@ export function statusLabel(
   return container.status === "exited" ? exited : LABELS[container.status]
 }
 
+/** How an outcome is coloured: by grade once there is one, else by whether it is live */
+export type OutcomeTone = "passed" | "failed" | "error" | "live" | "neutral"
+
+/**
+ * What a list shows of a run: its grade once it has one, else its state.
+ * An exited run is only a lifecycle state, not a failure, so it is neutral.
+ */
+export function runOutcome(container: DockerContainer): {
+  label: string
+  tone: OutcomeTone
+} {
+  if (container.status === "running") return { label: "Running", tone: "live" }
+  if (container.grade === "passed") return { label: "Passed", tone: "passed" }
+  if (container.grade === "failed") return { label: "Failed", tone: "failed" }
+  if (container.grade === "error") return { label: "Error", tone: "error" }
+  return { label: statusLabel(container, "Stopped"), tone: "neutral" }
+}
+
+/** Tailwind classes of each tone: a small badge, and the edge of a list card */
+export const OUTCOME_STYLE: Record<
+  OutcomeTone,
+  { badge: string; edge: string }
+> = {
+  passed: {
+    badge: "bg-gruvbox-green/15 text-gruvbox-green",
+    edge: "border-l-gruvbox-green",
+  },
+  failed: {
+    badge: "bg-gruvbox-red/15 text-gruvbox-red",
+    edge: "border-l-gruvbox-red",
+  },
+  error: {
+    badge: "bg-gruvbox-orange/15 text-gruvbox-orange",
+    edge: "border-l-gruvbox-orange",
+  },
+  live: {
+    badge: "bg-gruvbox-aqua/15 text-gruvbox-aqua",
+    edge: "border-l-gruvbox-aqua",
+  },
+  neutral: { badge: "bg-bg-2 text-fg-3", edge: "border-l-bg-3" },
+}
+
+/**
+ * Who did the run: model and agent. A run without a model (the reference
+ * agent's) is named by its agent alone, rather than by a model called "none".
+ */
+export function runActor(container: DockerContainer): {
+  model: string | null
+  agent: string
+} {
+  const model = container.model
+  return {
+    model: !model || model === "none" || model === "unknown" ? null : model,
+    agent: container.agent,
+  }
+}
+
 /** A run's task kind, hint level and difficulty level, short and long, for those it records */
 export function runSettings(
   container: DockerContainer

@@ -867,72 +867,15 @@ function PatchViewToggle({
 }) {
   return (
     <div className="flex items-center gap-2">
-      {/* Similarity indicator */}
+      {/* Similarity: a hint for reading the diff, not part of the grade, so it is not coloured like one */}
       {similarityScore !== null && (
-        <div
-          className="flex items-center gap-1.5"
-          title="How similar the agent's patch is to the ground truth"
+        <span
+          className="text-fg-4 text-xs tabular-nums"
+          title="Lines the agent's patch shares with the ground truth. The grade does not use it."
         >
-          <span className="text-fg-4 text-xs">Similarity:</span>
-          {similarityScore >= 80 ? (
-            <>
-              <svg
-                className="text-gruvbox-green h-4 w-4"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-                />
-              </svg>
-              <span className="text-gruvbox-green text-xs font-medium">
-                {similarityScore}%
-              </span>
-            </>
-          ) : similarityScore >= 40 ? (
-            <>
-              <svg
-                className="text-gruvbox-yellow h-4 w-4"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-                />
-              </svg>
-              <span className="text-gruvbox-yellow text-xs font-medium">
-                {similarityScore}%
-              </span>
-            </>
-          ) : (
-            <>
-              <svg
-                className="text-gruvbox-red h-4 w-4"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z"
-                />
-              </svg>
-              <span className="text-gruvbox-red text-xs font-medium">
-                {similarityScore}%
-              </span>
-            </>
-          )}
-        </div>
+          Similarity{" "}
+          <span className="text-fg-2 font-medium">{similarityScore}%</span>
+        </span>
       )}
 
       {/* View toggle buttons */}
@@ -1030,9 +973,10 @@ export function DiffWorkspace() {
     activeContainer?.status === "exited"
   const [expandedFiles, setExpandedFiles] = useState<Set<number>>(new Set())
   const [isRawView, setIsRawView] = useState(false)
+  // Null until the user picks a view
   const [requestedPatchView, setPatchView] = useState<
-    "agent" | "truth" | "split"
-  >("split")
+    "agent" | "truth" | "split" | null
+  >(null)
   const {
     diff,
     isLoading,
@@ -1044,8 +988,13 @@ export function DiffWorkspace() {
     groundTruthPatch,
   } = useSDKDataContext()
 
-  // Without a reference patch there is nothing to compare with
-  const patchView = groundTruthPatch ? requestedPatchView : "agent"
+  // Without a reference patch there is nothing to compare with. A finished
+  // run that changed nothing, as exploit and detect runs mostly do, would
+  // leave the agent's half of a split empty, so it opens on the reference.
+  const defaultView = finished && !diff.trim() ? "truth" : "split"
+  const patchView = groundTruthPatch
+    ? (requestedPatchView ?? defaultView)
+    : "agent"
 
   // Parse the diffs
   const parsedFiles = useMemo(() => parseDiff(diff), [diff])
@@ -1143,7 +1092,11 @@ export function DiffWorkspace() {
       {/* Header */}
       <header className="border-border-subtle flex h-12 items-center justify-between border-b px-4">
         <div className="flex items-center gap-3">
-          <h2 className="text-fg text-sm font-medium">Changes</h2>
+          {patchView !== "split" && (
+            <h2 className="text-fg text-sm font-medium">
+              {patchView === "truth" ? "Ground Truth" : "Agent Patch"}
+            </h2>
+          )}
           {displayFiles.length > 0 && patchView !== "split" && (
             <span className="text-fg-4 text-xs">
               {displayFiles.length}{" "}
@@ -1166,7 +1119,7 @@ export function DiffWorkspace() {
             <PatchViewToggle
               view={patchView}
               onViewChange={setPatchView}
-              similarityScore={similarityScore}
+              similarityScore={diff.trim() ? similarityScore : null}
             />
           )}
           {displayFiles.length > 0 && patchView !== "split" && (

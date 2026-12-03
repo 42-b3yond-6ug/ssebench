@@ -392,8 +392,9 @@ function ToolMessage({ entry }: { entry: ToolEntry }) {
 
 /** Session completion entry */
 function CompleteMessage({ entry }: { entry: CompleteEntry }) {
+  // Ending well is not passing: the grade card says whether the run passed
   const statusColors = {
-    success: "bg-gruvbox-green/10 border-gruvbox-green",
+    success: "bg-bg-1 border-border-subtle",
     error: "bg-gruvbox-red/10 border-gruvbox-red",
     timeout: "bg-gruvbox-orange/10 border-gruvbox-orange",
   }
@@ -460,18 +461,20 @@ function CompleteMessage({ entry }: { entry: CompleteEntry }) {
         </span>
         <span className="text-fg-4 text-xs">{formatTime(entry.ts)}</span>
       </div>
-      <div className="text-fg-3 grid grid-cols-3 gap-2 text-xs">
-        <div>
-          <span className="text-fg-4">Turns:</span> {entry.turns}
-        </div>
-        <div>
-          <span className="text-fg-4">Duration:</span>{" "}
-          {formatDuration(entry.duration_ms)}
-        </div>
-        <div>
-          <span className="text-fg-4">Tokens:</span> {entry.total_tokens.in}↓{" "}
-          {entry.total_tokens.out}↑
-        </div>
+      <div className="text-fg-3 flex flex-wrap gap-x-3 gap-y-1 text-xs tabular-nums">
+        {entry.turns > 0 && (
+          <span>
+            {entry.turns} turn{entry.turns === 1 ? "" : "s"}
+          </span>
+        )}
+        {entry.duration_ms >= 1000 && (
+          <span>{formatDuration(entry.duration_ms)}</span>
+        )}
+        {entry.total_tokens.in + entry.total_tokens.out > 0 && (
+          <span title="Tokens in ↓, out ↑">
+            {entry.total_tokens.in}↓ {entry.total_tokens.out}↑ tokens
+          </span>
+        )}
       </div>
       {entry.message && (
         <div className="text-fg-4 mt-2 text-xs">{entry.message}</div>
@@ -593,7 +596,7 @@ function formatDuration(ms: number): string {
 // State Components
 // =============================================================================
 
-function EmptyState() {
+function EmptyState({ finished }: { finished: boolean }) {
   return (
     <div className="text-fg-4 flex h-full flex-col items-center justify-center px-4">
       <svg
@@ -609,10 +612,9 @@ function EmptyState() {
           d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
         />
       </svg>
-      <h3 className="text-fg-3 mb-2 text-sm font-medium">No dialog yet</h3>
-      <p className="max-w-xs text-center text-xs">
-        When the agent starts working, the conversation will appear here.
-      </p>
+      <h3 className="text-fg-3 text-sm font-medium">
+        {finished ? "No agent dialog recorded" : "No dialog yet"}
+      </h3>
     </div>
   )
 }
@@ -684,7 +686,6 @@ export function AgentDialogContent() {
   const {
     isInitializing: sdkInitializing,
     dialogEntries: entries,
-    latestDialogSeq: latestSeq,
     isComplete,
     resultAvailable,
     error,
@@ -776,11 +777,8 @@ export function AgentDialogContent() {
         <div className="flex items-center gap-2">
           <h2 className="text-fg text-sm font-medium">Agent Dialog</h2>
           {entries.length > 0 && (
-            <span className="text-fg-4 text-xs">
+            <span className="text-fg-4 text-xs tabular-nums">
               {entries.length} entries
-              {isComplete && (
-                <span className="text-gruvbox-green ml-1">(done)</span>
-              )}
             </span>
           )}
         </div>
@@ -805,7 +803,7 @@ export function AgentDialogContent() {
           // dialog, and their runs are graded all the same
           <div className="flex h-full flex-col gap-4">
             <div className="flex-1">
-              <EmptyState />
+              <EmptyState finished={isComplete || resultAvailable} />
             </div>
             <EvaluationResultCard />
           </div>
@@ -819,31 +817,24 @@ export function AgentDialogContent() {
         )}
       </div>
 
-      {/* Footer - status bar */}
-      <footer className="border-border-subtle flex-shrink-0 border-t px-4 py-2">
-        <div className="text-fg-4 flex items-center justify-between text-xs">
-          <span>
-            {sdkInitializing ? (
-              <span className="flex items-center gap-2">
-                <span className="bg-gruvbox-aqua h-2 w-2 animate-pulse rounded-full" />
-                SDK initializing...
-              </span>
-            ) : isComplete || resultAvailable ? (
-              <span className="text-gruvbox-green">Session complete</span>
-            ) : entries.length > 0 ? (
-              <span className="flex items-center gap-2">
-                <span className="bg-gruvbox-green h-2 w-2 animate-pulse rounded-full" />
-                Live
-              </span>
-            ) : (
-              "Waiting for agent..."
-            )}
-          </span>
-          {latestSeq >= 0 && (
-            <span className="font-mono opacity-60">seq: {latestSeq}</span>
+      {/* Footer: only while there is a state to report; a finished run's verdict is in the run header */}
+      {!(isComplete || resultAvailable) && (
+        <footer className="border-border-subtle text-fg-4 flex-shrink-0 border-t px-4 py-2 text-xs">
+          {sdkInitializing ? (
+            <span className="flex items-center gap-2">
+              <span className="bg-gruvbox-aqua h-2 w-2 animate-pulse rounded-full" />
+              SDK initializing...
+            </span>
+          ) : entries.length > 0 ? (
+            <span className="flex items-center gap-2">
+              <span className="bg-gruvbox-green h-2 w-2 animate-pulse rounded-full" />
+              Live
+            </span>
+          ) : (
+            "Waiting for agent..."
           )}
-        </div>
-      </footer>
+        </footer>
+      )}
     </>
   )
 }
