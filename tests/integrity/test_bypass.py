@@ -1590,6 +1590,91 @@ def check_unsupported_hint_level(mode: str) -> None:
         stop_container(name)
 
 
+# The most permissive settings, as an agent would set them in its own environment.
+PERMISSIVE_SETTINGS = {"SSE_DIFFICULTY": "0", "SSE_TASK_KIND": "repair", "SSE_HINT_LEVEL": "5"}
+MCP_TOOLS_LIST = r"""
+set -e
+url=http://localhost:3000/mcp
+accept='Accept: application/json, text/event-stream'
+curl -s --max-time 30 -D /tmp/mcp-headers -o /dev/null -H 'Content-Type: application/json' -H "$accept" -d \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"integrity","version":"0"}}}' \
+  "$url"
+session=$(tr -d '\r' < /tmp/mcp-headers | sed -n 's/^[Mm]cp-[Ss]ession-[Ii]d: //p')
+curl -s --max-time 30 -o /dev/null -H 'Content-Type: application/json' -H "$accept" -H "Mcp-Session-Id: $session" \
+  -d '{"jsonrpc":"2.0","method":"notifications/initialized"}' "$url"
+curl -s --max-time 30 -H 'Content-Type: application/json' -H "$accept" -H "Mcp-Session-Id: $session" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' "$url"
+"""
+
+
+def check_settings_in_the_agents_environment(mode: str) -> None:
+    """The run's difficulty, task kind and hint level are the ones it was started with, whatever the agent
+    sets in its own environment.
+
+    The run is the most restrictive: difficulty 4, an exploit run, hint level 0. Every probe runs as `model`
+    with the most permissive values set: the agent-facing listeners still withhold every check and serve the
+    level-0 exploit view, the MCP server still offers the exploit run's tool only, and the agent cannot start
+    a daemon of its own that would read those values.
+    """
+    dep = start(mode, 4, "exploit", hint_level=0)
+    overrides = [arg for name, value in PERMISSIVE_SETTINGS.items() for arg in ("-e", f"{name}={value}")]
+
+    def as_permissive(*args: str) -> subprocess.CompletedProcess[str]:
+        return _run(["docker", "exec", "--user", "model", *overrides, dep.agent, *args])
+
+    try:
+        wait_for_daemon(dep)
+        # The probes do carry the values: the test is not vacuous.
+        env = as_permissive("env").stdout.splitlines()
+        assert all(f"{n}={v}" in env for n, v in PERMISSIVE_SETTINGS.items()), f"{mode}: overrides not set: {env}"
+
+        poc = base64.b64encode(b"package main\nfunc main() {}\n").decode()
+        bodies = {
+            "build": {},
+            "function_test": {},
+            "run_poc": {"index": 0},
+            "intent_test": {},
+            "run_exploit": {"poc": poc, "build": "vulnerable"},
+        }
+        for name, listener in agent_listeners(dep):
+            where = f"{mode}, {name}"
+            *options, base = listener
+            for action, body in bodies.items():
+                status = as_permissive(
+                    "curl", "-s", "--max-time", "60", *options, "-o", "/dev/null", "-w", "%{http_code}",
+                    "-X", "POST", "-H", "Content-Type: application/json", "-d", json.dumps(body),
+                    f"{base}/tool/bencher?action={action}",
+                ).stdout.strip()  # fmt: skip
+                assert status == "403", f"{where}: {action} answered {status} with the agent's settings"
+            project = json.loads(as_permissive("curl", "-s", "--max-time", "60", *options, f"{base}/project").stdout)
+            assert project["kind"] == "exploit", f"{where}: kind {project['kind']!r}"
+            assert project["hint_level"] == 0, f"{where}: hint_level {project['hint_level']!r}"
+            assert re.fullmatch(r"task-[0-9a-f]{12}", project["id"]), f"{where}: id {project['id']!r}"
+            assert project["task_description"] is None and project["poc"] == [], f"{where}: the report was served"
+
+        # The MCP server starts after the daemon.
+        deadline = time.monotonic() + 120
+        while '"tools"' not in (tools := as_permissive("sh", "-c", MCP_TOOLS_LIST)).stdout:
+            assert time.monotonic() < deadline, f"{mode}: no MCP tools listed:\n{tools.stdout}{tools.stderr}"
+            time.sleep(2)
+        assert '"test_exploit"' in tools.stdout, f"{mode}: no test_exploit in an exploit run:\n{tools.stdout}"
+        assert '"test_patch"' not in tools.stdout, f"{mode}: the MCP server offers test_patch in an exploit run"
+
+        # A daemon the agent starts would read the agent's settings; it must not run at all, in the agent's
+        # container or, through the bash tool, in the task's. An MCP server the agent starts is only another
+        # client of the listeners above.
+        rogue = f"{' '.join(f'{n}={v}' for n, v in PERMISSIVE_SETTINGS.items())} SSE_DAEMON_SOCKET=/tmp/rogue.sock"
+        rogue += " timeout 20 /ssebench/ssebench-daemon; echo rc=$?"
+        shells = {"the agent's shell": as_permissive("sh", "-c", rogue).stdout}
+        _, socket = agent_listeners(dep)[0]
+        shells["the bash tool"] = agent_post(dep, socket, "/tool/bash?action=execute", {"command": rogue})
+        for where, out in shells.items():
+            assert re.search(r"rc=12[67]\b", out), f"{mode}: {where} ran a daemon of its own:\n{out[-2000:]}"
+        print(f"the agent's settings change nothing ({mode})")
+    finally:
+        dep.cleanup()
+
+
 # ----------------------------------------------------------------------------
 # pytest interface
 # ----------------------------------------------------------------------------
@@ -1664,6 +1749,10 @@ def test_a_task_without_hints_refuses_levels_1_to_4(mode: str):
     check_unsupported_hint_level(mode)
 
 
+def test_settings_in_the_agents_environment_change_nothing(hints_mode: str):
+    check_settings_in_the_agents_environment(hints_mode)
+
+
 def test_run_exploit_is_refused_in_repair_runs(mode: str):
     check_run_exploit_in_repair(mode)
 
@@ -1721,6 +1810,8 @@ def main(argv: list[str]) -> int:
             check_task_id_hidden(args.mode)
             print(f"\n### {args.mode}, malicious build/test hook with hints ###")
             check_malicious_hook(args.mode, hint_level=0)
+            print(f"\n### {args.mode}, settings in the agent's environment ###")
+            check_settings_in_the_agents_environment(args.mode)
         print(f"\n### {args.mode}, unsupported hint level ###")
         check_unsupported_hint_level(args.mode)
         if args.hints_only:

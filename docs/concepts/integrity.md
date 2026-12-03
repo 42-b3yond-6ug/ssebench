@@ -485,6 +485,15 @@ hints file, as `model` in both modes:
 - a test the agent commits, which `test_patch` and grading run as
   `sse-runner`, cannot read the hints file or the reports;
 - a task without a hints file at level 3: the daemon does not start.
+
+The settings check starts the most restrictive run, an `exploit` run of the
+example task at difficulty 4 and hint level 0, and probes it as `model` with
+`SSE_DIFFICULTY=0`, `SSE_TASK_KIND=repair` and `SSE_HINT_LEVEL=5` set in the
+agent's own environment. Both listeners still answer 403 to every `bencher`
+action and serve the level-0 `exploit` view in `GET /project`; the MCP server
+still offers `test_exploit` and not `test_patch`; and neither the agent's shell
+nor the `bash` tool can run the daemon binary, which would read those values.
+
 The unit tests in `bench/tests/test_reference_run.py` build the container
 commands of every agent in `agents/`, in both modes, and check that only the
 `reference` agent gets the reference patch mount.
