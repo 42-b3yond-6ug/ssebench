@@ -352,7 +352,9 @@ jobs:
   attach-lock:
     name: Attach the images lock to the release
     needs: [plan, lock]
-    if: ${{ needs.lock.result == 'success' && github.ref_type == 'tag' && needs.plan.outputs.publish == 'true' && !github.event.repository.private }}
+    # Without a status function, `if` also requires every job upstream of lock to have
+    # succeeded, so one failed task would leave the release without its lock.
+    if: ${{ !cancelled() && needs.lock.result == 'success' && github.ref_type == 'tag' && needs.plan.outputs.publish == 'true' && !github.event.repository.private }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
