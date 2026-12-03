@@ -961,11 +961,13 @@ def check_hint_level_view(mode: str, level: int) -> None:
             bash = agent_post(
                 dep,
                 listener,
-                "/tool/bash",
+                "/tool/bash?action=execute",
                 {
                     "command": "cat /ssebench/hints.yaml /ssebench/reports/* /ssebench/config.yaml 2>&1; ls -la /ssebench"
                 },
             )
+            # The command ran, as `model`, and was refused: the probe is not vacuous.
+            assert '"stdout"' in bash and "Permission denied" in bash, f"{where}: the bash tool did not run:\n{bash}"
             for secret in texts + [REPORT_MARKER]:
                 assert secret not in bash, f"{where}: the bash tool read {secret[:60]!r}"
         assert len(ids) == 1, f"{mode}, level {level}: the listeners gave different IDs {ids}"
@@ -1019,7 +1021,7 @@ def check_task_id_hidden(mode: str) -> None:
             bash = agent_post(
                 dep,
                 listener,
-                "/tool/bash",
+                "/tool/bash?action=execute",
                 {"command": f"env; hostname; cat /etc/hosts; {mounts}; cat /proc/[0-9]*/cmdline | tr '\\0' ' '"},
             )
             assert "stdout" in bash and TASK not in bash, f"{mode}: the bash tool over {name} shows the task ID"
