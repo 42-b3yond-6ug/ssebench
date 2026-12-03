@@ -69,13 +69,13 @@ function SandboxDiagram() {
       <path
         d="M 150 104 L 150 124"
         className="stroke-gruvbox-orange"
-        strokeWidth="2"
+        strokeWidth="1.5"
         markerEnd="url(#arrowdown)"
       />
       <path
         d="M 150 126 L 150 106"
         className="stroke-gruvbox-orange"
-        strokeWidth="2"
+        strokeWidth="1.5"
         markerEnd="url(#arrowup)"
       />
       <text
@@ -120,23 +120,25 @@ function SandboxDiagram() {
       <defs>
         <marker
           id="arrowdown"
-          markerWidth="10"
-          markerHeight="10"
-          refX="5"
-          refY="5"
+          markerUnits="userSpaceOnUse"
+          markerWidth="7"
+          markerHeight="7"
+          refX="7"
+          refY="3.5"
           orient="auto"
         >
-          <polygon points="0,0 10,5 0,10" className="fill-gruvbox-orange" />
+          <polygon points="0,0 7,3.5 0,7" className="fill-gruvbox-orange" />
         </marker>
         <marker
           id="arrowup"
-          markerWidth="10"
-          markerHeight="10"
-          refX="5"
-          refY="5"
+          markerUnits="userSpaceOnUse"
+          markerWidth="7"
+          markerHeight="7"
+          refX="7"
+          refY="3.5"
           orient="auto"
         >
-          <polygon points="0,0 10,5 0,10" className="fill-gruvbox-orange" />
+          <polygon points="0,0 7,3.5 0,7" className="fill-gruvbox-orange" />
         </marker>
       </defs>
     </svg>
@@ -258,13 +260,13 @@ function SidecarDiagram() {
       <path
         d="M 140 105 L 185 105"
         className="stroke-gruvbox-orange"
-        strokeWidth="2"
+        strokeWidth="1.5"
         markerEnd="url(#arrowright-sidecar)"
       />
       <path
         d="M 200 105 L 155 105"
         className="stroke-gruvbox-orange"
-        strokeWidth="2"
+        strokeWidth="1.5"
         markerEnd="url(#arrowleft-sidecar)"
       />
       <text
@@ -292,23 +294,25 @@ function SidecarDiagram() {
       <defs>
         <marker
           id="arrowright-sidecar"
-          markerWidth="10"
-          markerHeight="10"
-          refX="5"
-          refY="5"
+          markerUnits="userSpaceOnUse"
+          markerWidth="7"
+          markerHeight="7"
+          refX="7"
+          refY="3.5"
           orient="auto"
         >
-          <polygon points="0,0 10,5 0,10" className="fill-gruvbox-orange" />
+          <polygon points="0,0 7,3.5 0,7" className="fill-gruvbox-orange" />
         </marker>
         <marker
           id="arrowleft-sidecar"
-          markerWidth="10"
-          markerHeight="10"
-          refX="5"
-          refY="5"
+          markerUnits="userSpaceOnUse"
+          markerWidth="7"
+          markerHeight="7"
+          refX="7"
+          refY="3.5"
           orient="auto"
         >
-          <polygon points="0,0 10,5 0,10" className="fill-gruvbox-orange" />
+          <polygon points="0,0 7,3.5 0,7" className="fill-gruvbox-orange" />
         </marker>
       </defs>
     </svg>

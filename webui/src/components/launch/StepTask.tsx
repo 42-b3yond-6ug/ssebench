@@ -345,7 +345,7 @@ export function StepTask({
                       </span>
                     ))}
                     <span
-                      className="text-fg-4 pl-1 text-[11px]"
+                      className="text-fg-4 hidden pl-1 text-[11px] sm:inline"
                       title="The hint levels the task supports"
                     >
                       hints{" "}

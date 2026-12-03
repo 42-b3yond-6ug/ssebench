@@ -150,7 +150,9 @@ export function groupByTask(
       (a, b) =>
         kindOrder(a) - kindOrder(b) ||
         (a.hintLevel ?? 5) - (b.hintLevel ?? 5) ||
-        (a.difficulty ?? 2) - (b.difficulty ?? 2)
+        (a.difficulty ?? 2) - (b.difficulty ?? 2) ||
+        // newest first among runs that ask the same
+        (b.createdAt ?? "").localeCompare(a.createdAt ?? "")
     )
   }
   return [...groups]

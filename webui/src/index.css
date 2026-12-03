@@ -255,5 +255,5 @@ code,
 }
 [data-wrap] .diff-code {
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }

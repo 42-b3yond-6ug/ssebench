@@ -7,14 +7,14 @@ import { fetchDeliverable } from "../lib/api"
 import type { DeliverableResponse } from "../types/container"
 
 /**
- * The deliverable of the run `containerId`, or null while it loads or when
- * the run has none. `graded` asks again once the grade arrives, which is when
- * the grader has kept its copy.
+ * The deliverable of the run `containerId`: undefined until it is known, null
+ * when the run has none. `graded` asks again once the grade arrives, which is
+ * when the grader has kept its copy.
  */
 export function useDeliverable(
   containerId: string | null,
   graded: boolean
-): Extract<DeliverableResponse, { available: true }> | null {
+): Extract<DeliverableResponse, { available: true }> | null | undefined {
   const [loaded, setLoaded] = useState<{
     key: string
     value: Extract<DeliverableResponse, { available: true }> | null
@@ -38,5 +38,6 @@ export function useDeliverable(
     }
   }, [containerId, graded, key])
 
-  return loaded?.key === key ? loaded.value : null
+  if (!containerId || !graded) return null
+  return loaded?.key === key ? loaded.value : undefined
 }

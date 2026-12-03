@@ -20,12 +20,8 @@ import { STATIC_SITE } from "../lib/staticSite"
 import { shortTime } from "../lib/utils"
 
 export function HomePage() {
-  const {
-    containers,
-    refreshContainers,
-    getRecentContainers,
-    attachContainer,
-  } = useContainers()
+  const { containers, refreshContainers, attachedContainers, attachContainer } =
+    useContainers()
   const { openNewPanel } = useNewPanel()
   const { readOnly } = useServerInfo()
   const { isHealthy, lastCheck, refresh } = useBackendHealth()
@@ -37,15 +33,12 @@ export function HomePage() {
     refreshContainers()
   }, [refreshContainers])
 
-  // The runs this browser opened last, else the newest runs there are
-  const opened = getRecentContainers()
-  const recentContainers = (
-    opened.length > 0
-      ? opened
-      : [...containers].sort((a, b) =>
-          (b.createdAt ?? "").localeCompare(a.createdAt ?? "")
-        )
-  ).slice(0, 5)
+  // The newest runs, but not those the sidebar already lists
+  const attachedIds = new Set(attachedContainers.map((c) => c.id))
+  const recentContainers = containers
+    .filter((c) => !attachedIds.has(c.id))
+    .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""))
+    .slice(0, 5)
 
   return (
     <div className="bg-bg flex h-full w-full flex-col items-center overflow-auto bg-[radial-gradient(ellipse_80%_50%_at_50%_-10%,rgb(254_128_25/0.09),transparent_70%)]">
@@ -127,9 +120,7 @@ export function HomePage() {
         {recentContainers.length > 0 && (
           <div className="mt-10 w-full max-w-4xl min-w-0 px-4 md:px-8">
             <div className="mb-3 flex items-baseline justify-between">
-              <h3 className="text-fg-3 text-sm font-medium">
-                {opened.length > 0 ? "Recent" : "Latest runs"}
-              </h3>
+              <h3 className="text-fg-3 text-sm font-medium">Latest runs</h3>
               {!STATIC_SITE && containers.length > recentContainers.length && (
                 <button
                   onClick={() => openNewPanel("attach")}
