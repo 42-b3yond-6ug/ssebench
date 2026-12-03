@@ -801,7 +801,14 @@ export function AgentDialogContent() {
         ) : error && !sdkInitializing ? (
           <ErrorState message={error} />
         ) : filteredEntries.length === 0 ? (
-          <EmptyState />
+          // Agents without a wrapper, such as dummy and reference, write no
+          // dialog, and their runs are graded all the same
+          <div className="flex h-full flex-col gap-4">
+            <div className="flex-1">
+              <EmptyState />
+            </div>
+            <EvaluationResultCard />
+          </div>
         ) : (
           <div className="flex flex-col gap-4">
             {filteredEntries.map((entry) => (
