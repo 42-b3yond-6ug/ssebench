@@ -181,7 +181,7 @@ def _lines(raw_lines: list[str], final_break: bool) -> list[Line]:
             # Spaces beyond the content indentation are content, even on a blank line.
             rows = [raw[depth:] if depth is not None else "" for raw in body]
             # Clipping keeps the final line break only where the file has one.
-            last_break = final_break or i < len(raw_lines) or not body or not body[-1].strip()
+            last_break = final_break or i < len(raw_lines) or not rows or not rows[-1]
             strip = header.group(2) == "-" or not last_break
             line.block = _block_scalar(rows, folded=header.group(1) == ">", strip=strip)
             line.content = line.content[: header.start(1)].rstrip()

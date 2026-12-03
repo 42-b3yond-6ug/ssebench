@@ -42,6 +42,9 @@ BLOCK_SCALARS = {
     "literal whitespace-only line": "notes: |\n  one\n    \n  two\n    \n",
     "folded whitespace-only lines": "notes: >-\n  one\n   \n\n  two\n  three\n",
     "folded whitespace-only line clip": "notes: >\n  one\n    \n  two\n",
+    "literal whitespace-only line at EOF": "notes: |\n  one\n    ",
+    "folded whitespace-only line at EOF": "notes: >\n  one\n    ",
+    "empty line at EOF": "notes: |\n  one\n ",
     "flow sequence": "kinds: [repair, exploit, detect]\nempty: []\ntrailing: [a, b,]\n",
 }
 
