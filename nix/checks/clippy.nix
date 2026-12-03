@@ -25,10 +25,14 @@ pkgs.rustPlatform.buildRustPackage {
     pkgs.git
   ];
 
-  # The build sandbox refuses to set set-id bits, which this test does.
+  # The build sandbox refuses to set set-id bits, which the first test does,
+  # and has no grep on the default PATH that the second one's cleared
+  # environment falls back to.
   checkFlags = [
     "--skip"
     "skips_fifos_and_drops_set_id_bits"
+    "--skip"
+    "grep_searches_inside_the_tree_only"
   ];
 
   buildPhase = ''

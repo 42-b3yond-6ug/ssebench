@@ -39,8 +39,13 @@ rec {
     pkgs:
     inputs.treefmt-nix.lib.evalModule pkgs {
       projectRootFile = "flake.nix";
-      # Task sources are upstream code and keep their own style.
-      settings.global.excludes = [ "datasets/**" ];
+      # Task sources are upstream code and keep their own style, in the test
+      # datasets too, which copy pilot tasks.
+      settings.global.excludes = [
+        "datasets/**"
+        "tests/datasets/**"
+        "tests/fixtures/datasets/**"
+      ];
 
       programs.nixfmt.enable = true;
       programs.ruff-format = {
