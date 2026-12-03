@@ -230,7 +230,7 @@ license: CC-BY-4.0
 
 | Key | Type | Required | Description |
 |---|---|---|---|
-| `version` | string | yes | Dataset version, such as pilot-v1. |
+| `version` | string | yes | Dataset version, such as pilot-v2. |
 | `name` | string |  | Name of the dataset in `THIRD_PARTY.md`; the name of its folder when absent. |
 | `license` | string |  | SPDX license of the material written for the dataset, such as CC-BY-4.0. `THIRD_PARTY.md` has no section on how the dataset is licensed when absent. |
 

@@ -4,7 +4,7 @@
   "description": "A dataset's `dataset.yaml`, next to its task folders.",
   "properties": {
     "version": {
-      "description": "Dataset version, such as pilot-v1.",
+      "description": "Dataset version, such as pilot-v2.",
       "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
       "title": "Version",
       "type": "string"
