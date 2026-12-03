@@ -38,6 +38,9 @@ KNOWN_SPDX = {
     "Vim",
     "libtiff",
 }
+# Terms outside the SPDX License List: "LicenseRef-" and an SPDX idstring
+# (letters, digits, "-" and ".").
+LICENSE_REF_RE = re.compile(r"LicenseRef-[A-Za-z0-9.-]+")
 LANGUAGES = {"c": "C", "go": "Go", "rust": "Rust", "typescript": "TypeScript", "javascript": "JavaScript"}
 # npm advisories are GitHub advisories (GHSA). Their IDs are case-insensitive;
 # third_party.json lists them in lowercase, and references may use either.
@@ -93,6 +96,12 @@ crates at the vendored version, from the upstream license files and package
 metadata.
 """
 
+LICENSE_REF_INTRO = """\
+An identifier that starts with `LicenseRef-` names terms that are not on the
+SPDX License List. Tasks under such terms link to the upstream file that holds
+them, and the special terms below summarize them.
+"""
+
 TAKEDOWN = """\
 ## Takedown and contact
 
@@ -113,24 +122,95 @@ class DataError(Exception):
     pass
 
 
-# The task configs use a small block-style subset of YAML (nested mappings,
-# sequences of scalars, optionally quoted scalars). Parsing that subset here keeps
-# the script dependency-free; anything outside it is rejected, not guessed at.
+# The task configs use a small subset of YAML: nested block mappings, block
+# sequences and flat flow sequences of scalars, optionally quoted scalars, and
+# literal or folded block scalars with clip or strip chomping. Parsing that subset
+# here keeps the script dependency-free; anything outside it is rejected, not
+# guessed at.
+BLOCK_HEADER_RE = re.compile(r"(?:-|[^:]+:)\s+([|>])(-?)(?:\s+#.*)?")
+
+
+@dataclass
+class Line:
+    indent: int
+    content: str
+    block: str | None = None  # the value of a block scalar that ends this line
+
+
 def parse_config(text: str, where: str) -> dict[str, Any]:
-    lines: list[tuple[int, str]] = []
-    for raw in text.splitlines():
-        if raw.strip() and not raw.lstrip().startswith("#"):
-            lines.append((len(raw) - len(raw.lstrip(" ")), raw.strip()))
-    if not lines:
-        raise DataError(f"{where}: empty config")
     try:
-        value, i = _block(lines, 0, lines[0][0])
+        lines = _lines(text.splitlines(), text.endswith(("\n", "\r")))
+        if not lines:
+            raise DataError("empty config")
+        value, i = _block(lines, 0, lines[0].indent)
     except DataError as exc:
         raise DataError(f"{where}: {exc}") from None
     if i != len(lines) or not isinstance(value, dict):
-        near = lines[min(i, len(lines) - 1)][1]
+        near = lines[min(i, len(lines) - 1)].content
         raise DataError(f"{where}: unsupported YAML near {near!r}")
     return value
+
+
+def _indent(raw: str) -> int:
+    return len(raw) - len(raw.lstrip(" "))
+
+
+def _lines(raw_lines: list[str], final_break: bool) -> list[Line]:
+    lines: list[Line] = []
+    i = 0
+    while i < len(raw_lines):
+        raw = raw_lines[i]
+        i += 1
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        line = Line(_indent(raw), raw.strip())
+        header = BLOCK_HEADER_RE.fullmatch(line.content)
+        if header:
+            # The first non-empty line sets the content indentation, as in YAML,
+            # and the first line indented less ends the scalar.
+            body: list[str] = []
+            depth = None
+            while i < len(raw_lines):
+                raw = raw_lines[i]
+                if raw.strip():
+                    depth = depth if depth is not None else _indent(raw)
+                    if _indent(raw) <= line.indent or _indent(raw) < depth:
+                        break
+                body.append(raw)
+                i += 1
+            rows = [raw[depth:] if raw.strip() else "" for raw in body]
+            # Clipping keeps the final line break only where the file has one.
+            last_break = final_break or i < len(raw_lines) or not body or not body[-1].strip()
+            strip = header.group(2) == "-" or not last_break
+            line.block = _block_scalar(rows, folded=header.group(1) == ">", strip=strip)
+            line.content = line.content[: header.start(1)].rstrip()
+        lines.append(line)
+    return lines
+
+
+def _block_scalar(rows: list[str], folded: bool, strip: bool) -> str:
+    while rows and not rows[-1]:
+        rows.pop()
+    if not folded:
+        text = "\n".join(rows)
+    else:
+        # Folding joins adjacent lines with a space; an empty line between them
+        # stands for a newline, and breaks next to more-indented lines are kept.
+        text, previous, empty = "", "", 0
+        for row in rows:
+            if not row:
+                empty += 1
+                continue
+            kind = "more" if row[0] in " \t" else "normal"
+            if not previous:
+                text += "\n" * empty
+            elif previous == kind == "normal":
+                text += "\n" * empty if empty else " "
+            else:
+                text += "\n" * (empty + 1)
+            text += row
+            previous, empty = kind, 0
+    return text if strip or not text else text + "\n"
 
 
 def _is_item(content: str) -> bool:
@@ -146,24 +226,49 @@ def _scalar(text: str) -> str | None:
     return text or None
 
 
-def _block(lines: list[tuple[int, str]], i: int, indent: int) -> tuple[Any, int]:
-    if _is_item(lines[i][1]):
-        items: list[str | None] = []
-        while i < len(lines) and lines[i][0] == indent and _is_item(lines[i][1]):
-            items.append(_scalar(lines[i][1][1:]))
+def _flow(text: str) -> list[str | None]:
+    inner = text.strip()[1:-1]
+    if any(c in inner for c in "[]{}\"'#"):
+        raise DataError(f"unsupported YAML value {text.strip()!r}")
+    items = [item.strip() for item in inner.split(",")]
+    if items[-1] == "":
+        items.pop()
+    if any(not item for item in items):
+        raise DataError(f"unsupported YAML value {text.strip()!r}")
+    return [_scalar(item) for item in items]
+
+
+def _value(line: Line, text: str) -> str | list[str | None] | None:
+    if line.block is not None:
+        if text.strip():
+            raise DataError(f"unsupported YAML value {line.content!r}")
+        return line.block or None
+    if text.strip().startswith("[") and text.strip().endswith("]"):
+        return _flow(text)
+    return _scalar(text)
+
+
+def _block(lines: list[Line], i: int, indent: int) -> tuple[Any, int]:
+    if _is_item(lines[i].content):
+        items: list[Any] = []
+        while i < len(lines) and lines[i].indent == indent and _is_item(lines[i].content):
+            items.append(_value(lines[i], lines[i].content[1:]))
             i += 1
         return items, i
     mapping: dict[str, Any] = {}
-    while i < len(lines) and lines[i][0] == indent and not _is_item(lines[i][1]):
-        key, sep, rest = lines[i][1].partition(":")
+    while i < len(lines) and lines[i].indent == indent and not _is_item(lines[i].content):
+        line = lines[i]
+        key, sep, rest = line.content.partition(":")
         if not sep:
             break
         i += 1
-        nested = i < len(lines) and (lines[i][0] > indent or (lines[i][0] == indent and _is_item(lines[i][1])))
-        if rest.strip():
-            mapping[key.strip()] = _scalar(rest)
+        nested = i < len(lines) and (
+            lines[i].indent > indent or (lines[i].indent == indent and _is_item(lines[i].content))
+        )
+        if rest.strip() or line.block is not None:
+            mapping[key.strip()] = _value(line, rest)
         elif nested:
-            mapping[key.strip()], i = _block(lines, i, lines[i][0])
+            mapping[key.strip()], i = _block(lines, i, lines[i].indent)
         else:
             mapping[key.strip()] = None
     return mapping, i
@@ -176,6 +281,7 @@ class Task:
     upstream: str
     license: str
     source: str
+    commit: str
     fixes: list[str]
     advisories: list[str]
     report: str
@@ -186,6 +292,26 @@ class Task:
 def spdx_ids(expression: str) -> set[str]:
     bare = expression.replace("(", "").replace(")", "")
     return set(re.split(r"\s+(?:AND|OR)\s+", bare))
+
+
+def check_license(upstream: str, meta: dict[str, Any]) -> list[str]:
+    ids = spdx_ids(meta["license"])
+    refs = {i for i in ids if LICENSE_REF_RE.fullmatch(i)}
+    errors: list[str] = []
+    unknown = ids - KNOWN_SPDX - refs
+    if unknown:
+        errors.append(f"{upstream}: unknown SPDX id(s) {sorted(unknown)}")
+    ref_files: dict[str, str] = meta.get("license_refs", {})
+    for ref in sorted(refs - set(ref_files)):
+        errors.append(f"{upstream}: {ref} has no license_refs entry naming the file with its terms")
+    for ref in sorted(set(ref_files) - refs):
+        errors.append(f"{upstream}: license_refs lists {ref}, which the license does not use")
+    for ref, path in sorted(ref_files.items()):
+        if path not in meta["license_files"]:
+            errors.append(f"{upstream}: license_refs file {path!r} of {ref} is not in license_files")
+    if refs and not meta.get("note"):
+        errors.append(f"{upstream}: a license with LicenseRef ids needs a note summarizing their terms")
+    return errors
 
 
 def cargo_field(cargo_toml: str, key: str) -> str | None:
@@ -217,6 +343,12 @@ def commit_link(repo: str, sha: str) -> str:
     if repo.startswith("https://github.com/"):
         return f"[`{sha[:12]}`]({repo}/commit/{sha})"
     return f"[`{sha[:12]}`]({repo}/-/commit/{sha})"
+
+
+def file_link(repo: str, sha: str, path: str) -> str:
+    if repo.startswith("https://github.com/"):
+        return f"[`{path}`]({repo}/blob/{sha}/{path})"
+    return f"[`{path}`]({repo}/-/blob/{sha}/{path})"
 
 
 def check_vendored(name: str, task_dir: Path, dockerfile: str, vendored: dict[str, Any], license_: str) -> list[str]:
@@ -254,9 +386,7 @@ def load(dataset: Path) -> tuple[list[Task], dict[str, Any], list[str]]:
     for name in sorted(set(entries) - names):
         errors.append(f"{name}: listed in third_party.json but not a task")
     for upstream, meta in sorted(upstreams.items()):
-        unknown = spdx_ids(meta["license"]) - KNOWN_SPDX
-        if unknown:
-            errors.append(f"{upstream}: unknown SPDX id(s) {sorted(unknown)}")
+        errors += check_license(upstream, meta)
 
     for task_dir in task_dirs:
         name = task_dir.name
@@ -306,7 +436,7 @@ def load(dataset: Path) -> tuple[list[Task], dict[str, Any], list[str]]:
             continue
 
         trigger = config.get("trigger_commit")
-        built = pinned or (vendored or {}).get("revision")
+        built: str = pinned or (vendored or {})["revision"]
         if trigger and trigger != built:
             errors.append(f"{name}: trigger_commit {trigger} is not the commit the task builds, {built}")
         configured_fixes = [c.strip() for c in str(config.get("patch_commit") or "").split(",") if c.strip()]
@@ -352,6 +482,7 @@ def load(dataset: Path) -> tuple[list[Task], dict[str, Any], list[str]]:
                 upstream=upstream,
                 license=info["license"],
                 source=source,
+                commit=built,
                 fixes=fixes,
                 advisories=links,
                 report=entry.get("report", ""),
@@ -387,6 +518,12 @@ def render_task(task: Task, upstreams: dict[str, Any]) -> list[str]:
         "",
         f"- Upstream: [{info['name']}]({task.upstream})",
         f"- License: `{task.license}` (from {evidence})",
+    ]
+    refs: dict[str, str] = info.get("license_refs", {})
+    if refs:
+        terms = "; ".join(f"`{ref}` in {file_link(task.upstream, task.commit, path)}" for ref, path in refs.items())
+        lines.append(f"- Terms outside the SPDX License List: {terms}")
+    lines += [
         f"- Source: {task.source}",
         f"- Fix: {fixes}",
         f"- Advisories: {advisories or 'none known'}",
@@ -405,6 +542,8 @@ def render(tasks: list[Task], upstreams: dict[str, Any]) -> str:
     per_language = Counter(task.language for task in tasks)
     counts = ", ".join(f"{per_language[code]} {label}" for code, label in LANGUAGES.items() if per_language[code])
     out = INTRO.format(total=len(tasks), counts=counts).splitlines()
+    if any(upstreams[t.upstream].get("license_refs") for t in tasks):
+        out += ["", *LICENSE_REF_INTRO.splitlines()]
 
     by_license: dict[str, list[Task]] = defaultdict(list)
     by_upstream: dict[str, list[Task]] = defaultdict(list)
