@@ -88,3 +88,8 @@ pins every transitive dependency:
 cd agents/pi/runtime
 npm install --package-lock-only --ignore-scripts
 ```
+
+pi pins some of its dependencies to exact versions, so `overrides` in
+`runtime/package.json` moves those with known vulnerabilities to patched
+releases. When you bump pi, drop each override that the new version's own
+pin already reaches.

@@ -4,5 +4,9 @@
   "description": "The pinned pi coding agent of the SSEBench pi agent",
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.6.1"
+  },
+  "overrides": {
+    "cross-spawn": "7.1.0",
+    "minimatch": "11.0.8"
   }
 }
