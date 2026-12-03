@@ -66,6 +66,8 @@ WEBUI_LABEL: Final = "ssebench.webui"
 TASK_LABEL: Final = "ssebench.task-id"
 MODEL_LABEL: Final = "ssebench.model"
 AGENT_LABEL: Final = "ssebench.agent"
+TASK_KIND_LABEL: Final = "ssebench.task-kind"
+DIFFICULTY_LABEL: Final = "ssebench.difficulty"
 PAIR_LABEL: Final = "ssebench.run"
 """Label of every container and volume of a sidecar pair, with the pair's own ID."""
 

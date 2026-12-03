@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Final
 
-from sse.verdict import RESULT_KEYS
+from sse.verdict import DEFAULT_TASK_KIND, RESULT_KEYS
 
 from ssebench.backends import (
     AGENT_LABEL,
@@ -381,6 +381,14 @@ def _string(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _integer(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+DEFAULT_HINT_LEVEL: Final = 5
+"""The hint level of a run whose summary records none: every run before hint levels showed the full report."""
+
+
 def past_run(summary_path: Path) -> dict[str, Any] | None:
     """A finished run from its summary, or None if the file does not parse as one."""
     try:
@@ -412,6 +420,9 @@ def past_run(summary_path: Path) -> dict[str, Any] | None:
         "mode": _string(config.get("mode")),
         "reference_run": config.get("reference_run") is True,
         "status": _string(grade.get("status")) if grade is not None else None,
+        "task_kind": _string(config.get("task_kind")) or DEFAULT_TASK_KIND,
+        "hint_level": _integer(config.get("hint_level", DEFAULT_HINT_LEVEL)),
+        "difficulty": _integer(config.get("difficulty")),
         "started_at": _string(summary.get("started_at")),
         "dir": str(directory.resolve()),
     }

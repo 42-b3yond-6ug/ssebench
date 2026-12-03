@@ -374,6 +374,28 @@ def test_results_lists_finished_runs_at_any_depth(tmp_path: Path, capsys: pytest
     assert found["r1"]["status"] == "failed"
 
 
+def test_results_name_the_task_kind_hint_level_and_difficulty(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = tmp_path / "results"
+    old = write_run(root, "demo-1", "m", "dummy", "old")
+    summary = json.loads((old / "summary.json").read_text())
+    summary["config"].update(difficulty=1)
+    _ = (old / "summary.json").write_text(json.dumps(summary))
+    del summary["patch_result"]
+    summary["config"].update(task_kind="detect", hint_level=0, difficulty=4)
+    summary["detect_result"] = {"status": "passed"}
+    _ = write_run(root, "demo-1", "m", "dummy", "new", summary=summary | {"run_id": "new"})
+
+    _, out, _ = run_cli(capsys, "results", "--dir", str(root), "--json")
+
+    found = {run["run_id"]: run for run in json.loads(out)["runs"]}
+    settings = ("task_kind", "hint_level", "difficulty", "status")
+    # A summary from before task kinds and hint levels was a repair run that showed the full report.
+    assert [found["old"][key] for key in settings] == ["repair", 5, 1, "failed"]
+    assert [found["new"][key] for key in settings] == ["detect", 0, 4, "passed"]
+
+
 def test_results_skips_unfinished_and_damaged_runs(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root = tmp_path / "results"
     (root / "demo-1" / "m" / "dummy" / "running").mkdir(parents=True)
