@@ -191,10 +191,11 @@ A `repair` run shows the checks of the
 | **Intent** | Whether the tests of the upstream fix pass |
 
 An `exploit` run shows the file that was graded and, for each build the
-proof of concept ran on (the vulnerable build, the reference-patched build and,
-from graders that run one, the decoy), its verdict and the exit status of
-`run.sh`, next to the verdict a working PoC gets there: green when they match,
-red when not, `not run` for a build that did not run.
+proof of concept ran on (the vulnerable build, the reference-patched build and
+the decoy, the vulnerable project with random comments added), its verdict and
+the exit status of `run.sh`, next to the verdict a working PoC gets there:
+green when they match, red when not. A vulnerable or patched build that did not
+run shows `not run`; a decoy that did not run is left out.
 
 A `detect` run shows the judge's score out of 100 and its band, whether the
 finding was valid, the level from 0 to 4 of each dimension (location, root
