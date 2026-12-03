@@ -127,6 +127,8 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                       className="bg-bg-hard/70 border-border text-fg placeholder:text-fg-4 hover:border-fg-4/40 focus:border-gruvbox-orange/70 focus:ring-gruvbox-orange/25 h-9 w-full rounded-lg border px-3 font-mono text-sm transition-colors focus:ring-2 focus:outline-none"
                     />
                     <button
+                      type="button"
+                      aria-label={showApiKey ? "Hide API key" : "Show API key"}
                       onClick={() => setShowApiKey(!showApiKey)}
                       className="text-fg-4 hover:text-fg absolute top-1/2 right-2 -translate-y-1/2 p-1"
                       title={showApiKey ? "Hide" : "Show"}
@@ -199,10 +201,10 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
               </div>
             </section>
 
-            {/* Terminal Theme Section */}
+            {/* Terminal theme section */}
             <section className="mb-8">
               <h3 className="text-fg mb-3 text-base font-medium">
-                Terminal Theme
+                Terminal theme
               </h3>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -265,7 +267,7 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                 {/* Center dock tab position */}
                 <div className="bg-bg-1 border-border rounded-lg border p-4">
                   <label className="text-fg-3 mb-2 block text-sm font-medium">
-                    Center Dock Tabs
+                    Center dock tabs
                   </label>
                   <TabPositionPicker
                     value={centerTabPosition}
@@ -276,7 +278,7 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                 {/* Bottom dock tab position */}
                 <div className="bg-bg-1 border-border rounded-lg border p-4">
                   <label className="text-fg-3 mb-2 block text-sm font-medium">
-                    Bottom Dock Tabs
+                    Bottom dock tabs
                   </label>
                   <TabPositionPicker
                     value={bottomTabPosition}

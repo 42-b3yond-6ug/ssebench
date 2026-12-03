@@ -231,16 +231,17 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
+            title={tab === "recent" ? "Previously attached runs" : undefined}
             className={`flex-1 border-b-2 px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors md:px-4 ${
               activeTab === tab
                 ? "text-gruvbox-orange border-gruvbox-orange"
                 : counts[tab] === 0
-                  ? "text-fg-4/50 hover:text-fg-3 border-transparent"
+                  ? "text-fg-4/70 hover:text-fg-3 border-transparent"
                   : "text-fg-4 hover:text-fg border-transparent"
             }`}
           >
             {tab.charAt(0).toUpperCase() + tab.slice(1)}{" "}
-            <span className="text-fg-4 text-xs">({counts[tab]})</span>
+            <span className="text-xs opacity-80">({counts[tab]})</span>
           </button>
         ))}
       </div>
@@ -286,11 +287,18 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
             <div className="mb-4 text-4xl opacity-20">
               <ContainerIcon />
             </div>
-            <p>No containers found</p>
-            {activeTab === "recent" && (
-              <p className="mt-2 text-sm opacity-70">
-                Attach to containers to see them here
-              </p>
+            <p>
+              {activeTab === "recent"
+                ? "No previously attached runs"
+                : "No containers found"}
+            </p>
+            {activeTab !== "all" && counts.all > 0 && (
+              <button
+                onClick={() => setActiveTab("all")}
+                className="mt-2 text-sm underline hover:no-underline"
+              >
+                Show all runs
+              </button>
             )}
           </div>
         )}

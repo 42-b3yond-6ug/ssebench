@@ -110,5 +110,8 @@ describe("verdictOf", () => {
     expect(
       verdictOf({ available: true, exploit_result: passed } as never)
     ).toEqual({ status: "passed", detail: "" })
+    expect(
+      verdictOf({ available: true, exploit_result: noPoc } as never)
+    ).toEqual({ status: "failed", detail: "no PoC" })
   })
 })
