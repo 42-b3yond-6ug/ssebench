@@ -12,6 +12,7 @@ from ssebench.agents import Agent
 from ssebench.backends import (
     ARCHIVE_PATH,
     DIFFICULTY_LABEL,
+    HINT_LEVEL_LABEL,
     RESULTS_LABEL,
     RESULTS_PATH,
     TASK_KIND_LABEL,
@@ -119,14 +120,14 @@ def test_a_staged_run_never_reuses_a_run_directory(tmp_path: Path) -> None:
     assert not (tmp_path / ".staging").exists() or not list((tmp_path / ".staging").iterdir())
 
 
-def test_the_container_labels_name_the_task_kind_and_the_difficulty(task: LocalTask, tmp_path: Path) -> None:
+def test_the_container_labels_name_the_task_kind_hint_level_and_difficulty(task: LocalTask, tmp_path: Path) -> None:
     # The web UI shows a running run's settings from its labels: the summary comes only when the run ends.
-    runner = BenchmarkSandboxRunner(NoModel(), Agent("dummy", task_name=TASK), task, 60, 3)
+    runner = BenchmarkSandboxRunner(NoModel(), Agent("dummy", task_name=TASK), task, 60, 3, hint_level=0)
     runner.images = Images(agent="registry.test/image")
 
     labels = options(DockerBackend().run_command(runner.run_spec(tmp_path / "run", None)), "--label")
 
-    assert {f"{TASK_KIND_LABEL}=repair", f"{DIFFICULTY_LABEL}=3"} <= set(labels)
+    assert {f"{TASK_KIND_LABEL}=repair", f"{HINT_LEVEL_LABEL}=0", f"{DIFFICULTY_LABEL}=3"} <= set(labels)
 
 
 def test_the_reference_patch_is_saved_from_the_task_folder(task: LocalTask, tmp_path: Path) -> None:

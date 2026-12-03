@@ -619,6 +619,7 @@ environment container:
 | `ssebench.agent` | The agent name |
 | `ssebench.reference-run` | `true` on a [reference run](/reference/cli#reference-runs); absent otherwise |
 | `ssebench.task-kind` | The [task kind](/concepts/task-kinds): `repair`, `exploit` or `detect` |
+| `ssebench.hint-level` | The [hint level](/concepts/hint-levels), 0 to 5 |
 | `ssebench.difficulty` | The [difficulty level](/concepts/difficulty-levels), 0 to 4 |
 
 In sidecar mode, both containers and the two volumes of a run also carry

@@ -37,9 +37,9 @@ ID and start time. Within a task the tabs are ordered by kind, then hint level, 
 difficulty. The bar above the run shows the same three settings, and the
 **Attach to Container** list has them in a column of their own and groups its
 runs under a header per task the same way. A
-running container has the kind and the difficulty from its labels
-`ssebench.task-kind` and `ssebench.difficulty`, and a finished run all three
-from its summary; a setting the run does not record is not shown.
+running container has them from its labels `ssebench.task-kind`,
+`ssebench.hint-level` and `ssebench.difficulty`, and a finished run from its
+summary; a setting the run does not record is not shown.
 
 - When the page loads, the web UI attaches **every running container** that
   carries the label `ssebench.webui`. Containers that exited are not attached.

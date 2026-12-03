@@ -17,6 +17,7 @@ from ssebench.backends import (
     AGENT_LABEL,
     ARCHIVE_PATH,
     DIFFICULTY_LABEL,
+    HINT_LEVEL_LABEL,
     JUDGE_SETTINGS_FILE,
     MODEL_LABEL,
     RESULTS_LABEL,
@@ -338,6 +339,7 @@ class BenchmarkRunner(ABC):
             RUN_ID_LABEL: self.run_id,
             TASK_KIND_LABEL: self.task_kind,
             DIFFICULTY_LABEL: str(self.difficulty),
+            HINT_LEVEL_LABEL: str(self.hint_level),
         }
 
     def _judge_settings(self) -> str | None:
