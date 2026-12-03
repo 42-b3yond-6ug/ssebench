@@ -24,8 +24,9 @@ features:
   - icon: "🔒"
     title: Real-World Vulnerability Tasks
     details: >
-      Every task is a publicly disclosed bug in an open-source C, Go or Rust
-      project, paired with its upstream fix.
+      Every task is a publicly disclosed bug in an open-source project, paired
+      with its upstream fix. A run asks the agent to repair it, exploit it or
+      report it.
   - icon: "🐳"
     title: Docker-Based Infrastructure
     details: >
@@ -38,8 +39,9 @@ features:
   - icon: "📊"
     title: Verifiable Rewards
     details: >
-      Every patch is graded by running code: build success, PoC reproduction,
-      functional tests and the tests that came with the upstream fix.
+      A patch is graded by running code: build success, PoC reproduction,
+      functional tests and the tests that came with the upstream fix. An
+      exploit is run against the vulnerable and the patched build.
   - icon: "🛡️"
     title: Hard to Game
     details: >

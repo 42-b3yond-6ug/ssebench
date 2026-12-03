@@ -67,7 +67,7 @@ order:
 ```
 before-agent      blocking, as model
 on-agent          started with the agent, as model; awaited when the agent exits
-                  -- the agent phase ends; the reference patch unlocks --
+                  -- the agent phase ends; the daemon closes its tools and the agent's directories --
 after-agent       blocking, as model
 before-grading    blocking, as root
 on-grading        started with the evaluator, as root; awaited when it exits
@@ -89,9 +89,10 @@ including a third-party one, runs plugins.
 
 Two more rules keep plugins from changing the grade:
 
-- An `on-agent` plugin must finish before the agent phase ends. It runs as
-  `model`, which owns the source tree that grading reads; a plugin still
-  running when the reference patch unlocks could otherwise change that tree.
+- The runtime waits for an `on-agent` plugin before it ends the agent phase,
+  because ending the phase kills every process of `model`. A plugin that runs
+  as `model` owns the source tree that grading reads, so none of its processes
+  may outlive the phase.
 - The plugin code in the image is owned by root and not writable by `model`,
   so the agent cannot change a plugin that later runs as root.
 
@@ -110,8 +111,8 @@ When its hook comes, the entrypoint runs the plugin's `run.sh` with Bash:
 The environment includes `SSE_RESULTS` (the run's results directory, with the
 grade, `final.patch` and the logs; root-only, so only grading plugins can read
 it), `SSE_ARCHIVE` (the agent's archive directory, `archive/` in the run
-directory), `SSE_DIFFICULTY`, `TIMEOUT` and `SSE_DAEMON_SOCKET`, the daemon's
-agent-facing socket, through which [`sse`](/reference/python-sdk) reaches the daemon. The
+directory), `SSE_DIFFICULTY`, `SSE_TASK_KIND`, `SSE_HINT_LEVEL`, `TIMEOUT` and
+`SSE_DAEMON_SOCKET`, the daemon's agent-facing socket, through which [`sse`](/reference/python-sdk) reaches the daemon. The
 LLM variables `SSE_BASE_URL`, `SSE_API_KEY` and `SSE_MODEL_NAME` are removed
 unless the plugin declares `llm: true`, so a plugin only gets the run's model
 key when it asks for it. Its model calls use the run's key, so they count

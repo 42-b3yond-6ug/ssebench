@@ -44,7 +44,7 @@ needs.
 |---|---|
 | `run_id`, `task_name`, `mode` | The run's ID (`--run-id`), the task, and `sandbox` or `sidecar`. |
 | `image` | The image of the container the run waits for: the whole run in sandbox mode, the agent runtime in sidecar mode. |
-| `env` | The environment of that container: the run's model key and proxy URL, the difficulty, the timeout and the paths of the [container contract](/guides/extension-points#environment-variables). It holds a secret, so it is left out of the dataclass's `repr`; never log it. |
+| `env` | The environment of that container: the run's model key and proxy URL, the difficulty level, the task kind, the hint level, the timeout and the paths of the [container contract](/guides/extension-points#environment-variables). It holds a secret, so it is left out of the dataclass's `repr`; never log it. |
 | `results` | The run's staging directory, `results/.staging/<random hex>`, which takes the run directory's place when the run ends; mounted at `/var/lib/ssebench/results`. Root-only in the container: it holds the grade. Its path names no task, since the container can read the host path of a mount. |
 | `archive` | The run directory's `archive/`, mounted at `/tmp/sse-archive`. It belongs to the agent's user. |
 | `artifacts` | Read-only files for the container. For the `reference` agent this is the reference patch, at `/reference/patch.diff`; for every other agent it is empty. |
@@ -54,6 +54,8 @@ needs.
 | `timeout` | How long the agent may run, in seconds. The container enforces it itself; a backend can derive a hard deadline from it. |
 | `keep` | Leave the containers and volumes in place when the run ends (`--keep-container`). |
 | `sidecar` | Sidecar mode only: a `SidecarPair`, described below. |
+| `judge_settings` | A `detect` run only: the judge's model, key and budget, as JSON. It holds a key, so it is left out of the `repr`. The backend puts it in `judge-settings.json` of the run directory, mode 0600, for the container the run waits for; the entrypoint reads and deletes it before anything starts. A backend that cannot do that leaves `supports_judge` `False`, and `ssebench run` refuses a `detect` run on it. |
+| `agent_settings` | The agent's settings from `--agent-setting`, as a mapping of names to values. The backend puts them in `agent-settings.json` of the run directory, mode 0600, which the entrypoint reads, deletes and publishes to the agent at `/run/ssebench-agent/agent-settings.json`. A backend that cannot leaves `supports_agent_settings` `False`, and `ssebench run` refuses `--agent-setting` on it. |
 
 A `Mount` names a place in the container, a `target`, and where its content
 comes from, a `source`: a path on the runner's host (`kind="bind"`) or the name
@@ -112,6 +114,13 @@ and a `RunHandle` that the other methods accept. Errors a caller can act on are
 `BackendError` (a run that cannot be started or watched), `UserError` and
 `ImageUnavailableError` (an image that cannot be prepared). Messages must not
 contain the run's environment.
+
+`Backend.supports_judge` and `Backend.supports_agent_settings` say whether the
+backend hands `RunSpec.judge_settings` and `RunSpec.agent_settings` to the
+container. `image_takes_agent_settings(image)` says whether an image's
+entrypoint gives the agent its settings, which it does when the image has the
+label `ssebench.agent-settings=1`; the Docker backend refuses a run whose image
+lacks it, because that entrypoint would ignore the settings.
 
 `Backend.builds_images` says whether `prepare_images` can build layers. A backend
 that cannot, such as one that only runs prebuilt images on a cluster, leaves it
@@ -295,7 +304,9 @@ with `docker run`:
 (`builds_images` is `False`). It keeps the run's environment in a Secret and its
 network policy in a NetworkPolicy, keeps the results in `emptyDir` volumes of the
 pod, and reads them out through the API in `collect_results`. It supplies its own
-LiteLLM proxy endpoint through `proxy()`, and refuses sidecar mode. See
+LiteLLM proxy endpoint through `proxy()`, and refuses sidecar mode, `detect`
+runs and agent settings, because the pod's results volume starts empty and has
+no way to carry the settings files. See
 [Kubernetes](/deployment/kubernetes).
 
 ## Write a backend

@@ -365,11 +365,11 @@ and `b/` prefixes, relative to the source directory:
 
 ## Hints, exploit and detect
 
-::: info Status: planned in 1.2
-This section describes what a task needs for the features 1.2 adds. A task
-without them is a `repair` task without hints, as every task is in 1.1. Hints
-and `repair.interface` are in place; `exploit` and `detect` are still planned.
-:::
+All of this is optional. A task without it is a `repair` task without hints:
+the agent can run it at hint levels 0 and 5 only, and `--task-kind exploit` or
+`detect` is refused. Each part below adds one thing, so add only what the task
+should offer; [Task kinds](/concepts/task-kinds) and
+[Hint levels](/concepts/hint-levels) explain what each one means for a run.
 
 ### The tests, settled
 
@@ -400,6 +400,11 @@ files:
 ```dockerfile
 COPY sse/hints.yaml /ssebench/hints.yaml
 ```
+
+The same goes for every file a kind names: `repair.interface`,
+`exploit.interface`, `exploit.workspace` and `detect.reference` must each be
+placed in `/ssebench` by a `COPY`, or `ssebench dataset validate` reports the
+path.
 
 Check the prompt at each level with a run of the `reference` agent, which
 records the prompt a model would get in `dialog.jsonl`:
@@ -432,16 +437,24 @@ way the reference PoC is:
    runtime, its working directory, the environment and services it provides,
    and how to reach them. Say how to reach the application, never where the
    bug is.
-5. Add `exploit` to `kinds`.
+5. Add `exploit` to `kinds`. `exploit.timeout`, the seconds one run of
+   `run.sh` may take, defaults to 300.
+
+Grading builds each tree, vulnerable, patched and decoy, from a fresh copy of
+the project whose repository is a single new commit, without the history of
+the case image. A `build.sh` must therefore not use `git diff HEAD` against the
+original commit to decide what to rebuild; it should build from the files it
+finds. See [Grading an exploit](/concepts/grading#grading-an-exploit).
 
 ### Detect
 
 Write `sse/reference/finding.yaml` in [the reference finding
 format](/dataset/manifest#reference-finding), set `detect.reference` to it,
 and add `detect` to `kinds`. Choose the critical operation as the defective
-statement, not the line the fix adds. Leave `code` out while you write, then
-copy it from the case image's tree: `ssebench dataset verify` fails on any
-location whose `code` differs from the tree.
+statement, not the line the fix adds. Every location needs its `code`, copied
+exactly from the case image's tree: `ssebench dataset validate` rejects a
+location without it, and `ssebench dataset verify` fails on one that differs
+from the tree.
 
 ### Check every kind
 
@@ -473,6 +486,9 @@ first:
 ```sh
 uv run ssebench dataset verify --dir tests/datasets/example
 ```
+
+Pass `--judge-model <model>` to also judge the `reference` agent's `detect`
+run; without it the finding is checked against the case image only.
 
 ## Record the upstream project
 
@@ -666,6 +682,7 @@ CI runs, for changes under `datasets/` and `tools/dataset/`:
 ```sh
 uv run ssebench dataset validate datasets/pilot
 uv run ssebench dataset manifest --check
+uv run ssebench dataset lock --check
 uv run ssebench dataset schema --check
 uv run python tools/dataset/third_party.py --check
 ```
@@ -689,7 +706,11 @@ A short checklist:
 - The hidden tests fail before the fix and pass after it.
 - `reference` passes every check, and `dummy` fails the proofs of concept and
   the intent tests.
-- The reports do not give the fix away.
+- The reports do not give the fix away, and neither do the hints, the
+  interface texts and the reference finding, which `validate` checks for
+  quotes only.
+- For each kind in `kinds`, `just dataset-verify <task-id>` grades as the
+  [table](#check-every-kind) says.
 - `third_party.json` has the task, and `THIRD_PARTY.md` and `manifest.json` are
   regenerated.
 

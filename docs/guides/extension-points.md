@@ -444,7 +444,12 @@ A tool image, and so each agent image built from it, must:
 | `/reference/finding.json` | In a `detect` run, the finding made from the task's reference finding, bind-mounted read-only for the `reference` agent and no other |
 | `/var/lib/ssebench/results/judge-settings.json` | In a `detect` run, the judge's model, key, budget and prices, written 0600 by the CLI; the entrypoint reads and deletes it before it starts anything |
 | `/run/ssebench/judge.json` | In a `detect` run, where the entrypoint keeps the judge's settings; root only, read by the evaluator and removed after grading |
+| `/run/ssebench-agent/agent-settings.json` | The values that `--agent-setting` gave the agent, a JSON object; the entrypoint creates the directory and the file afresh, owned by root and read-only, before it starts anything, and there is no file without settings. See [Settings](/guides/add-an-agent#settings) |
 | `/reference/poc/<name>` | In an `exploit` run, the task's proof of concept, bind-mounted read-only for the `reference` agent and no other |
+
+A tool layer that delivers agent settings, as the bundled ones do, carries the
+image label `ssebench.agent-settings=1`; the CLI refuses `--agent-setting` for
+an image without it.
 
 In the sidecar agent image the MCP server is in `/mcp`. The project source
 and the daemon's sockets come from the environment container through shared
@@ -588,9 +593,13 @@ subdirectory at `SSE_ARCHIVE` (the agent's). Every run has a new directory.
     "mode": "sandbox",
     "timeout": 3600,
     "difficulty": 2,
+    "task_kind": "repair",
+    "hint_level": 5,
     "tool_layer": "sandbox",
     "egress": "restricted",
-    "reference_run": false
+    "reference_run": false,
+    "plugins": [],
+    "agent_settings": {}
   }
 }
 ```
@@ -601,7 +610,8 @@ leaves `result.json` empty, `ssebench run` records an ungraded run, `status`
 `error`, with the error `No result: evaluator did not produce output`. It then
 writes the summary, `summary.json` in the run directory: the task metadata
 (`task`), the run settings (`config`: `agent`, `model`, `mode`, `timeout`,
-`difficulty`, `tool_layer`, `egress` and `reference_run`), `patch_result`,
+`difficulty`, `task_kind`, `hint_level`, `tool_layer`, `egress`,
+`reference_run`, `plugins`, `judge_model` and `agent_settings`), `patch_result`,
 `runtime_result` and the model `spend` in US dollars. `reference_run` is `true`
 when the `reference` agent applied the task's known fix: that grade rates the
 task, not a model.

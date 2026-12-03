@@ -86,6 +86,13 @@ The model is now available:
 uv run ssebench run --local datasets/pilot --task <task-id> --agent claude-code --model gpt-5-mini
 ```
 
+A model of `models/` also works for `--judge-model`, which names the model
+that judges a `detect` run's finding, once its `model_info` gives
+`input_cost_per_token` and `output_cost_per_token`, even when LiteLLM knows its
+prices. The judge gets a key of its own, apart from the run's, with a budget of
+its own (`--judge-budget`, 0.50 US dollars by default); see
+[Task kinds](/concepts/task-kinds#detect).
+
 ## Configuration format
 
 Each file holds a list of models:
@@ -108,7 +115,7 @@ Each file holds a list of models:
 | `litellm_params.api_base` | A custom API endpoint | No |
 | `litellm_params.api_version` | API version, for providers that need one | No |
 | `litellm_params.temperature`, `max_tokens`, ... | Default request parameters | No |
-| `model_info.input_cost_per_token`, `output_cost_per_token`, `cache_read_input_token_cost` | Prices, in US dollars per token, that the proxy charges each run's key | For a model LiteLLM has no prices for; see [below](#costs-and-the-budget) |
+| `model_info.input_cost_per_token`, `output_cost_per_token`, `cache_read_input_token_cost` | Prices, in US dollars per token, that the proxy charges each run's key | For a model LiteLLM has no prices for, and the input and output prices for a judge model; see [below](#costs-and-the-budget) |
 
 The entries are LiteLLM model definitions; the
 [LiteLLM documentation](https://docs.litellm.ai/docs/proxy/configs) describes

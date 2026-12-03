@@ -97,7 +97,7 @@ const sidebar: DefaultTheme.SidebarItem[] = [
       { text: 'Project structure', link: '/contributing/project-structure' },
       { text: 'Writing documentation', link: '/contributing/documentation' },
       { text: 'Releasing and versioning', link: '/contributing/releasing' },
-      { text: 'Plan for 1.2', link: '/contributing/plan-1-2' }
+      { text: '1.2 design record', link: '/contributing/plan-1-2' }
     ]
   }
 ]

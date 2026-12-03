@@ -13,7 +13,10 @@ results comes from the agent and the model, not from what they were told.
 ## What goes in
 
 The prompt is built from the daemon's `GET /project`, the view of the task an
-agent is allowed to see (see [What the agent sees](/concepts/tasks-and-datasets#what-the-agent-sees-and-what-it-doesn-t)):
+agent is allowed to see (see [What the agent sees](/concepts/tasks-and-datasets#what-the-agent-sees-and-what-it-doesn-t)).
+This section describes a `repair` run at the default hint level; the prompt of
+the other [task kinds](/concepts/task-kinds) and [hint levels](/concepts/hint-levels)
+is [below](#per-kind-and-hint-level).
 
 | Section | Content | From the task config |
 |---|---|---|
@@ -40,8 +43,8 @@ the agent cannot read, replaced by a comment; the build script is shown on its
 own above it. Code fences are made longer than any run of backticks in what they
 hold, so a report in Markdown with its own code blocks stays intact.
 
-The prompt depends on nothing else: the same task gives the same prompt, byte
-for byte, in every run.
+The prompt depends on nothing else: the same task, task kind and hint level
+give the same prompt, byte for byte, in every run.
 
 ## What stays out
 
@@ -115,15 +118,6 @@ prompt shows up there. Regenerate it with
 `SSEBENCH_UPDATE_SNAPSHOTS=1 uv run pytest sdk/python/tests/test_prompt.py`.
 
 ## Per kind and hint level
-
-::: info Status: planned in 1.2
-The prompt is built per [task kind](/concepts/task-kinds), from the `kind` that
-`GET /project` reports, and per [hint level](/concepts/hint-levels); the
-`repair` prompt at level 5 is the one above, byte for byte. The `exploit` and
-`detect` prompts are in place, as the snapshots
-`sdk/python/tests/snapshots/gjson-196-bf4efcb-example.exploit.L5.prompt.md` and
-`sdk/python/tests/snapshots/gjson-196-bf4efcb-example.detect.L5.prompt.md` show.
-:::
 
 `GET /project` tells the prompt builder the run's kind and hint level and gives
 it only the text that level allows, so `task_prompt()` needs no argument. The

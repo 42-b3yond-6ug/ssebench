@@ -4,9 +4,9 @@ outline: deep
 
 # Add an agent
 
-An agent is the program that SSEBench runs inside the task container to fix the
-vulnerability: a wrapper around a coding assistant's command line, a scripted
-pipeline, or your own model loop. Anything that can read the task, edit the
+An agent is the program that SSEBench runs inside the task container to work on
+the vulnerability, by default to fix it: a wrapper around a coding assistant's
+command line, a scripted pipeline, or your own model loop. Anything that can read the task, edit the
 source tree and exit can be one. This guide builds a small agent, then lists
 what every agent can rely on and what it must not do.
 
@@ -318,6 +318,7 @@ name: example-shell
 |---|---|---|
 | `name` | yes | The agent's name in image names: `agent-<name>/<task-id>:<version>`, in lowercase. |
 | `version` | | The image tag. Defaults to the SSEBench version; you rarely need it. |
+| `settings` | | Options that a run can set with `--agent-setting`; see [Settings](#settings). Default: none. |
 
 Unknown keys are rejected. [Configuration files](/reference/configuration#agent-yaml)
 is the reference. Keep `name` equal to the folder name: `--agent` takes the
@@ -430,12 +431,21 @@ for the complete list:
 | `SSE_MODEL_NAME` | The selected model, as named in `models/*.yaml` |
 | `SSE_DIFFICULTY` | The [difficulty level](/concepts/difficulty-levels), 0 to 4 |
 | `SSE_TASK_KIND` | The [task kind](/concepts/task-kinds), `repair` by default; `GET /project` reports it as `kind`, and `task_prompt()` builds the prompt for it |
+| `SSE_HINT_LEVEL` | The [hint level](/concepts/hint-levels), 0 to 5, 5 by default; the daemon applies it, so `task_prompt()` already shows only what the level allows |
 | `TIMEOUT` | The agent's time limit in seconds (`--timeout`, 3600 by default) |
 | `SSE_ARCHIVE` | The results directory, `/tmp/sse-archive` |
 | `SSE_DAEMON_SOCKET` | The daemon's socket, `/tmp/sse.sock`; the SDK reads it |
 
 In a reference run `SSE_MODEL_NAME` is `none`, and `SSE_API_KEY` and
 `SSE_BASE_URL` are empty.
+
+The task kind decides what the agent delivers: a patch in the source tree for
+`repair`, a proof-of-concept file in `$SSE_ARCHIVE/exploit/` for `exploit`, and
+`$SSE_ARCHIVE/finding.json` for `detect`. A wrapper that sends
+`task_prompt()` to its model and gives the model the MCP server's tools needs
+no code for the kinds, because the prompt and the tools follow `SSE_TASK_KIND`;
+[Task kinds](/concepts/task-kinds) describes each deliverable. The example
+above is a `repair` agent.
 
 ### How it ends
 
@@ -657,7 +667,7 @@ containers.
 | Symptom | Cause and fix |
 |---|---|
 | `Unknown agent '<name>'. Available agents: ...` | No folder `agents/<name>`; the message lists the agents there are. |
-| `agents/<name>/agent.yaml is not a valid agent config: <key>: Extra inputs are not permitted` | `agent.yaml` has a key that is not `name` or `version`. The message also reports a missing `name` and text that is not YAML. |
+| `agents/<name>/agent.yaml is not a valid agent config: <key>: Extra inputs are not permitted` | `agent.yaml` has a key that is not `name`, `version` or `settings`. The message also reports a missing `name` and text that is not YAML. |
 | `Building the image of agent '<name>' failed: ...` | The agent's `docker build` failed; Docker's output is above the message. |
 | `The lockfile at uv.lock needs to be updated, but --frozen was provided: Missing workspace member` | A new wrapper package is not in `uv.lock`. Run `uv lock`. |
 | `warning: unable to access '/root/.gitconfig': Permission denied`, or `uv` cannot create `/root/.cache/uv` | `HOME` is `/root` again: the wrapper changed it, or a child ran with a cleared environment. Use `/home/model`. |

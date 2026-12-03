@@ -182,11 +182,13 @@ On the agent-facing listeners:
 
 | Endpoint | Agent-facing | Admin socket |
 |---|---|---|
-| `POST /tool/bencher?action=…` (`build`, `run_poc`, `function_test`, `intent_test`) | during the agent phase, only the actions the difficulty level allows; a `grading` argument or any call after the phase returns 403 | every action |
+| `POST /tool/bencher?action=…` (`build`, `run_poc`, `function_test`, `intent_test`, `run_exploit`) | during the agent phase, only the actions the difficulty level and the task kind allow; a `grading` argument or any call after the phase returns 403 | every action; `run_exploit` on the patched build or the decoy only after the agent phase |
 | `POST /tool/bash` | during the agent phase; runs commands as `model` | allowed |
 | `POST /prepare_grading` | 403 | allowed |
 | `POST /admin/agent_exited` | 403 | allowed |
 | `GET /reference/patch` | 403 | allowed |
+| `GET /admin/reference/finding`, `/admin/source/{file,list,grep}` (the judge's view of a `detect` task) | 403 | allowed |
+| `GET /admin/exploit/workspace` | 403 | allowed |
 | `GET /project`, `/capabilities`, `/diff`, `/files`, `/agent/dialog`, `/result`, `/final_diff`, `/version` | allowed | allowed |
 
 The git-backed endpoints (`/diff`, `/files`) and the patch capture run git on
@@ -214,6 +216,14 @@ evaluator grades through the admin socket, where the gate does not apply, so
 grading always runs every check. See
 [Difficulty levels](/concepts/difficulty-levels#where-the-level-is-enforced).
 
+The task kind and the hint level are enforced the same way. The daemon reads
+`SSE_TASK_KIND` and `SSE_HINT_LEVEL` once, at startup, from its own
+environment, which the agent cannot change, so setting them in the agent's
+environment changes nothing that the daemon does. The kind withholds `run_poc`
+and `intent_test` from `exploit` and `detect` runs and `run_exploit` from
+`repair` runs, at every difficulty level; see
+[Task kinds](/concepts/task-kinds).
+
 ### The reference patch is on the admin socket only
 
 `GET /reference/patch` is served only on the admin socket, which only root in
@@ -227,7 +237,9 @@ timeout, the entrypoint sends `POST /admin/agent_exited` over the admin socket.
 From then on the daemon refuses every tool on the agent-facing listeners,
 kills the agent user's processes, so nothing the agent left running takes part
 in grading, and closes the agent's directories to `sse-runner`. It does not
-open the reference patch to those listeners.
+open the reference patch to those listeners. If the agent's processes cannot
+be killed or the daemon cannot end the phase, nothing is graded and the run has
+no result, since what the agent left could still run next to grading.
 
 Post-run consumers get the patch elsewhere:
 
@@ -259,16 +271,11 @@ summary records the policy as `config.egress`. See
 
 ## Task kinds and hint levels
 
-::: info Status: planned in 1.2
-[Task kinds](/concepts/task-kinds) and [hint levels](/concepts/hint-levels)
-come with 1.2. They add material to keep from the agent, and these protections
-for it. Of the rows below, the hint levels and the task ID are in place; the
-daemon refuses `run_poc` and `intent_test` in `exploit` and `detect` runs, and
-hides `files.upstream_test` and `detect.reference` from the runner like the
-other reference material. The reference PoCs, the patched build, the agent's
-PoC, the reference finding, the judge's key and the finding as a deliverable
-are protected as described below.
-:::
+[Task kinds](/concepts/task-kinds) and [hint levels](/concepts/hint-levels) add
+material to keep from the agent, and these protections for it. The daemon
+refuses `run_poc` and `intent_test` in `exploit` and `detect` runs, and hides
+`files.upstream_test` and `detect.reference` from the runner like the other
+reference material.
 
 ### What stays hidden
 
@@ -309,6 +316,21 @@ keeps the settings in `/run/ssebench/judge.json`, mode 0600 in the root-only
 file that a failed run left behind. Only the evaluator reads the settings,
 after the agent phase. Even a leaked key could call only the judge model, within the judge's
 budget, and its spend shows up as `judge_spend`.
+
+### Agent settings
+
+An agent can declare settings in its `agent.yaml`, and a run gives them values
+with `--agent-setting`. They bound the agent (for example the number of model
+calls), so the agent must not be able to change them, and no write that root
+makes for them may follow a path the agent controls. The CLI writes them to
+`agent-settings.json` in the run directory, mode 0600, as it does the judge's
+settings. Before anything starts, the entrypoint reads and deletes that file,
+checks that each name is a setting name and each value a number, removes
+`/run/ssebench-agent`, and creates it afresh as a root-owned directory (mode
+0755) with `agent-settings.json` in it, owned by root and read-only (mode
+0444). The agent can read the file but cannot replace it. The values are
+bounded numbers, never secrets, so the file is readable by everyone. They never
+reach an environment variable or a command line.
 
 ### Deliverables
 
@@ -387,6 +409,15 @@ container to try the known ways around the protections. At difficulty levels
 - the source tree has at most one commit;
 - the internet cannot be reached, directly or through the `bash` tool;
 - the `bash` tool still works.
+
+Two more tests cover the task runner. One commits a build and test hook, as an
+agent could, and runs it in `test_patch` and in grading: the hook runs as
+`sse-runner`, reads neither the reference patch, the hints file, the report nor
+the config, and forges no grade; its `TMPDIR` is a `/tmp/sse-…` directory that
+the agent's uid can neither list, read nor write to, and grading gets a new one
+while the first is gone; and it leaves no process behind. The other plants a
+file in the agent's source tree and ends the agent phase: `sse-runner` can
+read the file before, and gets "Permission denied" after.
 
 It also starts `exploit` runs of `gjson-196-bf4efcb-example`, from the fixture
 dataset `tests/datasets/example`, at levels 0, 2 and 4, and checks as `model`,
@@ -482,15 +513,6 @@ The tests of a mode whose images are missing are skipped.
 
 A change that touches any of these protections must keep the suite passing,
 and a newly found bypass should come with a check that tries it.
-
-::: info Status: planned in 1.2
-The pull requests that bring task kinds and hint levels add these checks to
-`tests/integrity/`, each run as `model` in both modes:
-
-- **Settings.** Setting `SSE_TASK_KIND`, `SSE_HINT_LEVEL` or `SSE_DIFFICULTY`
-  in the agent's own environment changes nothing that the daemon or the MCP
-  server does.
-:::
 
 ## Reporting a bypass
 

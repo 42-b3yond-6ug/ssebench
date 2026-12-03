@@ -18,6 +18,9 @@ results/
         ├── final.patch                  the agent's changes
         ├── commits.log                  the agent's commit messages
         ├── source.tar.gz                the agent's source tree
+        ├── finding.json                 the finding that was graded (detect runs)
+        ├── judge.json  judge.jsonl      the judge's judgment and conversation (detect runs)
+        ├── exploit/<name>               the proof of concept that was graded (exploit runs)
         ├── reference.patch              the reference patch (added after the run, if the task has one)
         ├── post-review.txt              a reviewer's note (optional, written after the run by hand)
         ├── agent.log  daemon.log  mcp.log  evaluator.log  opencode.log
@@ -88,6 +91,10 @@ container exits, so the `artifact` plugin's manifest does not list them.
 | `final.patch` | daemon, when grading starts | The patch the grader applied, as a git diff; empty when the agent changed nothing. See [Capturing the patch](/concepts/grading#_1-capturing-the-patch). |
 | `commits.log` | daemon, when grading starts | Hash, subject and body of each commit the agent made, separated by `---`; empty when it made none. |
 | `source.tar.gz` | evaluator | The source tree the agent worked in, as it was after grading, without the `node_modules` directories of Node tasks. |
+| `finding.json` | evaluator | `detect` runs: the finding that was graded, copied from the archive. |
+| `judge.json` | evaluator | `detect` runs: the judgment: the status, the score, the band, each dimension's level, weight and reason, the location check, the judge's usage and cost. Written when the finding was valid. |
+| `judge.jsonl` | evaluator | `detect` runs: the judge's conversation, one message per line, for audit. |
+| `exploit/<name>` | evaluator | `exploit` runs: the proof of concept that was graded, copied from the archive. |
 | `reference.patch` | the CLI, after the run | The task's reference patch, copied from the task folder when the task has one, for reports and the web UI. |
 | `post-review.txt` | a reviewer, after the run | An optional plain-text note about the run. Neither the agent nor the runtime writes it; the web UI shows it in a **Review** tab when it is there. It sits at the top of the run directory, not in `archive/`. |
 | `agent.log` | entrypoint | Standard output and error of the agent command. |
@@ -184,15 +191,18 @@ comes from the CLI. For the dummy run (the task config shortened):
     "timeout": 3600,
     "difficulty": 2,
     "task_kind": "repair",
+    "hint_level": 5,
     "tool_layer": "sandbox",
     "egress": "restricted",
     "reference_run": false,
     "plugins": [],
+    "judge_model": null,
     "agent_settings": {}
   },
   "patch_result": { "status": "failed", "build_success": true, "pov_passed": 0, "pov_total": 1, "…": "…" },
   "runtime_result": { "agent_duration": 0, "agent_timeout": false, "evaluator_timeout": false },
   "spend": 0.0,
+  "judge_spend": 0.0,
   "run_id": "20260929-153012-a1b2c3",
   "started_at": "2026-09-29T15:30:12.418613Z",
   "plugin_results": []
@@ -208,13 +218,16 @@ comes from the CLI. For the dummy run (the task config shortened):
 | `config.timeout` | The agent's time limit in seconds, `--timeout`. |
 | `config.difficulty` | The [difficulty level](/concepts/difficulty-levels), `--difficulty`. |
 | `config.task_kind` | The [task kind](/concepts/task-kinds), `--task-kind`: `repair`, `exploit` or `detect`. A summary from before task kinds has none and was a `repair` run. |
+| `config.hint_level` | The [hint level](/concepts/hint-levels), `--hint-level`, 0 to 5. A summary from before hint levels has none and showed the report, level 5. |
 | `config.tool_layer` | The [tool layer](/concepts/image-layers#tool), `--tool-layer`; `null` in sidecar mode. |
 | `config.egress` | The [egress policy](/deployment/integrity-and-egress), `restricted` or `open`. |
 | `config.plugins` | The [plugins](/concepts/plugins-and-hooks) enabled for the run, from `--plugin` or `plugins.yaml`; empty when none ran. |
+| `config.judge_model` | The model that judged a `detect` run's finding, `--judge-model`; `null` in the other kinds. |
 | `config.reference_run` | `true` when the `reference` agent applied the task's known fix; see [Reference runs](#reference-runs). |
 | `config.agent_settings` | The [agent's settings](/guides/add-an-agent#settings) that `--agent-setting` gave it, such as `{"PI_MAX_CALLS": 100}`; empty when none. |
 | `patch_result`, `runtime_result` | As in `result.json`. |
 | `spend` | What the run's model calls cost, in US dollars, as the [LiteLLM proxy](/concepts/litellm-proxy#one-key-per-run) recorded it. |
+| `judge_spend` | What the judge's calls cost, in US dollars, in a `detect` run; 0 in the other kinds. `spend` stays the agent's. |
 | `run_id` | The run's ID, the name of its directory. |
 | `started_at` | When the run's container was started, in UTC. It orders the runs of one task, model and agent; [the report](#reports) takes the latest. |
 | `plugin_results` | How each [plugin](/concepts/plugins-and-hooks#outcomes) that ran ended: `name`, `hook`, `status` (`ok`, `skipped`, `failed`, `timeout` or `error`), and `reason` for a skipped one. Empty when none ran. |
@@ -237,18 +250,8 @@ for this check to work.
 
 ## Results per task kind
 
-::: info Status: planned in 1.2
-Everything above describes `repair` runs. The envelope below, `config.task_kind`
-and the rules for reading 1.1 results are in place, and the tools read
-`exploit_result` and `detect_result`, and `config.hint_level` is recorded. The
-`exploit` grader and what it writes (`exploit_result`, `exploit/<name>`) and
-the `detect` grader and what it writes (`detect_result`, `finding.json`,
-`judge.json`, `judge.jsonl`, `config.judge_model` and `judge_spend`) are in
-place.
-:::
-
-`result.json` and the summary hold exactly one grade object, named after the
-kind: `patch_result` for `repair`, as in 1.1, `exploit_result` or
+Everything above describes `repair` runs. `result.json` and the summary hold
+exactly one grade object, named after the kind: `patch_result` for `repair`, as in 1.1, `exploit_result` or
 `detect_result`. Each has a `status`, defined in
 [The verdict of each kind](/concepts/grading#the-verdict-of-each-kind), and
 `error_msg` and `error_log` for the first thing that went wrong.
@@ -273,7 +276,7 @@ kind: `patch_result` for `repair`, as in 1.1, `exploit_result` or
 | Field | Type | Meaning |
 |---|---|---|
 | `poc` | string or null | The file name that was graded; `null` when the agent left no usable file. |
-| `vulnerable`, `patched`, `decoy` | object or null | One per build; `null` when it did not run. The decoy is the vulnerable project with a random comment in each source file; see [Grading an exploit](/concepts/grading#grading-an-exploit). |
+| `vulnerable`, `patched`, `decoy` | object or null | One per build; `null` when it did not run. The decoy is the vulnerable project with a comment of random content added to some of its source files; see [Grading an exploit](/concepts/grading#grading-an-exploit). |
 | `….build_success` | bool | The pristine build succeeded. |
 | `….verdict` | string | `triggered`, `not_triggered`, `error` or `timeout`, by [the exit-code contract](/concepts/task-kinds#the-exit-code-contract). |
 | `….exit_code` | int or null | The exit status of `run.sh`; `null` after a timeout. |
@@ -286,12 +289,12 @@ kind: `patch_result` for `repair`, as in 1.1, `exploit_result` or
   "detect_result": {
     "status": "passed",
     "finding_valid": true,
-    "score": 77.5,
+    "score": 81.25,
     "band": "close",
     "levels": {"location": 3, "root_cause": 3, "trigger": 4},
     "judge": {"model": "gemini-3.8-flash", "calls": 3, "rubric": "sha256:…"},
     "error_msg": null,
-    "error_log": null
+    "error_log": "<the judge's summary>"
   }
 }
 ```
@@ -303,21 +306,16 @@ kind: `patch_result` for `repair`, as in 1.1, `exploit_result` or
 | `band` | string or null | `exact`, `close`, `partial` or `miss`. |
 | `levels` | object or null | The judge's level, 0 to 4, for `location`, `root_cause` and `trigger`. |
 | `judge` | object or null | The judge's model, how many calls it made and the SHA-256 of the rubric. |
-| `error_msg` | string or null | `No finding`, `Invalid finding: <reason>`, `Below the pass rule`, or, with `status` `error`, `Judge failed: <reason>` and the reasons every kind shares. |
+| `error_msg` | string or null | `No finding`, `Invalid finding: <reason>`, `Below the pass rule: <what was unmet>`, such as `score < 60` or `root_cause < 3`, or, with `status` `error`, `Judge failed: <reason>` and the reasons every kind shares. |
+| `error_log` | string or null | The judge's summary of its judgment, when it judged. |
 
-### New files and fields
+### Where the rest is recorded
 
-| Where | What |
-|---|---|
-| `finding.json` | The finding that was graded, copied by the evaluator. |
-| `judge.json` | The judgment: each dimension's level and reason, the score, the location check and the judge's usage. |
-| `judge.jsonl` | The judge's conversation, one message per line, for audit. |
-| `exploit/<name>` | The proof of concept that was graded, copied by the evaluator. |
-| `scriptrunner-<ms>.log` | As for `repair`: one per script, for each build of each variant. |
-| `config.task_kind` | `repair`, `exploit` or `detect`. |
-| `config.hint_level` | The [hint level](/concepts/hint-levels), 0 to 5. |
-| `config.judge_model` | The judge's model, in `detect` runs; else `null`. |
-| `judge_spend` | What the judge's calls cost, in US dollars; 0 when no judge ran. `spend` stays the agent's. |
+The [run directory](#the-run-directory) lists the files that `exploit` and
+`detect` runs add. `config.task_kind`, `config.hint_level` and
+`config.judge_model` record what the run asked for, and `judge_spend` what the
+judge cost, in the [summary](#the-summary). `scriptrunner-<ms>.log` is written
+as for `repair`: one for each script, for each build of each variant.
 
 Below hint level 5 the agent sees an opaque task ID, so `dialog.jsonl` records
 that one in its `task` field. The real ID stays in the run directory's path,
@@ -330,8 +328,11 @@ and the web UI shows it from there; see
 ```text
 Result: build passed, PoC 1/1 passed, functional tests passed, intent tests passed
 Result: vulnerable build triggered, patched build not triggered, decoy build triggered
-Result: finding valid, score 77.5 (close): location 3, root cause 3, trigger 4
+Result: finding valid, score 81.25 (close): location 3, root cause 3, trigger 4
 ```
+
+A `detect` run adds a line before the grade with the judge's model, its calls
+and its cost, in the form `Judge: <model>, <n> calls, spend <dollars> USD`.
 
 ### Reading 1.1 results, and 1.1 reading 1.2 results
 
@@ -350,9 +351,11 @@ Result: finding valid, score 77.5 (close): location 3, root cause 3, trigger 4
 
 ## Reference runs
 
-A run of the `reference` agent grades the task's known fix instead of a
-model's patch; see [Reference runs](/reference/cli#reference-runs). Its grade
-rates the task and the grader, so the results say so wherever they go:
+A run of the `reference` agent grades the task's known answer instead of a
+model's work: the reference patch in a `repair` run, the reference PoC in an
+`exploit` run and a finding made from the reference finding in a `detect` run;
+see [Reference runs](/reference/cli#reference-runs). Its grade rates the task
+and the grader, so the results say so wherever they go:
 
 - `config.agent` is `reference` and `config.reference_run` is `true`, in
   `result.json` and in the summary;
@@ -406,14 +409,6 @@ and time and the share of runs that passed, and:
 
 The task tables that follow are grouped the same way, one per kind, model,
 agent, hint level and difficulty level.
-
-::: info Status: planned in 1.2
-The `repair` section will also show, apart, the tasks that have a
-`repair.interface`. The `reference` agent will work in every kind: it writes
-the task's reference PoC as its deliverable, as it already writes a finding
-made from the reference finding in `detect` runs. Its runs stay out of the
-scores.
-:::
 
 The report reads only `<task>/<model>/<agent>/<run-id>/summary.json`, and only
 where the summary's own task, model and agent match the directories it is in.

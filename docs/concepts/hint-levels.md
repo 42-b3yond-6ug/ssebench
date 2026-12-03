@@ -55,7 +55,14 @@ every task has. So:
 
 The manifest lists each task's levels in `tasks[].hint_levels`.
 `ssebench run` refuses a level the task does not support before it builds or
-starts anything, and exits 1; `run-all` skips such tasks and says how many.
+starts anything, and exits 1:
+
+```text
+ERROR:ssebench.cli.cli:task gjson-196-bf4efcb has no hints file, so it supports hint levels 0 and 5, not 2
+```
+
+`ssebench tasks list --hint-level <level>` lists the tasks that support a
+level, and `just run-all` skips the others and says how many.
 
 At the default level, 5, a task without a hints file gets exactly the prompt
 it got in 1.1, byte for byte, so `repair` results at the default settings stay

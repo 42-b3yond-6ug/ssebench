@@ -99,7 +99,7 @@ Before each run, `ssebench run` uses the master key to:
 
 1. check the model: `models/*.yaml` must define it, or the run stops before
    the proxy starts with `Unknown model '<name>'` and the list of defined
-   models; and the proxy must have it, `GET /models/<name>` must succeed;
+   models; and the proxy must list it (`GET /models`);
 2. create a new LiteLLM user that may use **only that model**, with a budget of
    10 US dollars, and take the key LiteLLM returns for it (`POST /user/new`).
 
@@ -107,6 +107,13 @@ The key goes into the run container; the master key never does. After the run,
 the CLI reads the user's spend (`GET /user/info`) and records it as `spend` in
 the [run summary](/concepts/results#the-summary). Since every run has its own
 user, that is exactly what the run cost.
+
+A `detect` run has a second user and key, for the judge that grades the
+finding. It may use only the judge model (`--judge-model`) and has its own
+budget (`--judge-budget`, 0.50 US dollars by default). The agent never gets
+this key: the CLI hands it to the evaluator alone, through a root-only file
+(see [The judge's key](/concepts/integrity#the-judge-s-key)). Its cost is
+recorded apart from the run's, as `judge_spend`.
 
 ## What the agent gets
 

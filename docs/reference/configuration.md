@@ -125,6 +125,10 @@ name: claude-code
 
 <!-- end generated -->
 
+A run gives a setting its value with `ssebench run --agent-setting NAME=VALUE`;
+the agent reads the values from `/run/ssebench-agent/agent-settings.json`. See
+[Settings](/guides/add-an-agent#settings).
+
 ## `plugins.yaml`
 
 `runtime/plugins/plugins.yaml` lists the plugins in `runtime/plugins/`, each a
@@ -212,6 +216,13 @@ Schema, which `ssebench dataset schema` exports.
 <!-- end generated -->
 
 `task_description` needs at least one of its keys.
+
+## `sse/hints.yaml`
+
+The hints file of a task, named by `hints` in the task config. It holds the four
+texts that hint levels 1 to 4 add: `class`, `file`, `function` and `issue`. A
+task without one supports hint levels 0 and 5 only. See
+[The hints file](/concepts/hint-levels#the-hints-file).
 
 ## `dataset.yaml`
 

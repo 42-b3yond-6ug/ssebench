@@ -204,9 +204,15 @@ takes a few minutes for the images. Names come from these places:
 
 Without arguments, `just run` opens fzf pickers for the task, the model, the
 agent and the mode. `just run-all --agent <agent> --model <model>` runs every
-pilot task, one after the other. [CLI](/reference/cli) lists every option;
-`--difficulty` sets how much the agent may check while it works, see
-[Difficulty levels](/concepts/difficulty-levels).
+pilot task, one after the other. [CLI](/reference/cli) lists every option.
+Three optional settings change what a run asks of the agent:
+
+- `--task-kind` (`repair`, `exploit` or `detect`): what the agent produces; see
+  [Task kinds](/concepts/task-kinds). The pilot tasks are `repair` tasks only.
+- `--hint-level` (0 to 5): how much the prompt says about the bug; see
+  [Hint levels](/concepts/hint-levels). The pilot tasks take 0 and 5 only.
+- `--difficulty`: how much the agent may check while it works; see
+  [Difficulty levels](/concepts/difficulty-levels).
 
 ::: tip Without a key
 `just run --task gjson-196-bf4efcb --agent reference` applies the task's known

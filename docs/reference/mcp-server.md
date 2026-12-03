@@ -4,7 +4,7 @@ outline: deep
 
 # MCP server
 
-Every task container runs an MCP (Model Context Protocol) server that gives the agent a tool to check its work while it runs: `test_patch` in a `repair` run, `test_exploit` in an `exploit` run, and in a `detect` run of a task that also declares `exploit`. The server is built on [FastMCP](https://gofastmcp.com/); its source is in `runtime/mcp/`.
+Every task container runs an MCP (Model Context Protocol) server that gives the agent a tool to check its work while it runs: `test_patch` in a `repair` run, `test_exploit` in an `exploit` run, and `check_finding` in a `detect` run, which also gets `test_exploit` when its task declares `exploit`. The server is built on [FastMCP](https://gofastmcp.com/); its source is in `runtime/mcp/`.
 
 ## Connecting
 
@@ -14,7 +14,7 @@ The container entrypoint starts the server before the agent and waits until it r
 |---------|-------|
 | Transport | Streamable HTTP |
 | URL | `http://localhost:3000/mcp` |
-| Tools | `test_patch` (`repair`), `test_exploit` (`exploit`, and `detect` when the task declares `exploit`) |
+| Tools | `test_patch` (`repair`), `test_exploit` (`exploit`, and `detect` when the task declares `exploit`), `check_finding` (`detect`) |
 
 The bundled agents register the server under the name `ssebench`. Claude Code, for example, is configured with:
 
@@ -219,6 +219,23 @@ panic: runtime error: slice bounds out of range [1:0]
 ```
 
 If testing itself fails, it returns `An internal testing failure occurred. Your proof of concept is not responsible for this failure.`
+
+## The `check_finding` Tool
+
+`check_finding` takes **no arguments**. It checks that `$SSE_ARCHIVE/finding.json` meets the [format of a finding](/concepts/task-kinds#the-finding), and it never calls the judge or compares the finding with the reference, so it says nothing about whether the finding is right. Every difficulty level allows it.
+
+The result is one line, and a valid finding may be followed by `Note:` lines, advice that does not make it invalid, such as a location role that is not one of the known roles:
+
+```
+The finding is not valid: there is no /tmp/sse-archive/finding.json
+```
+
+```
+The finding is valid. Its content is graded only after you finish.
+Note: no location has the role root_cause, so the first location is scored
+```
+
+If the check itself fails, it returns the same internal-failure text as `test_patch`.
 
 ## Next steps
 

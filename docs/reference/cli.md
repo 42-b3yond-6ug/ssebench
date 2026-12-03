@@ -97,6 +97,11 @@ ssebench run [-h] [--model NAME] --agent NAME --task ID [--local DIR]
 <!-- end generated -->
 
 `--model` is optional with `--agent reference`; see [Reference runs](#reference-runs).
+`--task-kind` is explained in [Task kinds](/concepts/task-kinds), which also
+covers `--judge-model` and `--judge-budget`, and `--hint-level` in
+[Hint levels](/concepts/hint-levels). `--agent-setting` works for the settings
+that an agent declares in its `agent.yaml`; see
+[Settings](/guides/add-an-agent#settings).
 `--mode` is explained in [Sandbox and sidecar](/concepts/sandbox-and-sidecar),
 `--difficulty` in [Difficulty levels](/concepts/difficulty-levels), `--tool-layer`
 in [Extension points](/guides/extension-points#tool-layers), `--backend` in
@@ -241,9 +246,9 @@ catalog on to the runs it launches.
 
 The case image of each task is published under the name the manifest gives it,
 prefixed with `$SSEBENCH_REGISTRY`, and tagged with the dataset's version:
-`ghcr.io/42-b3yond-6ug/ssebench/case/pilot/gjson-196-bf4efcb:pilot-v1`. Each
+`ghcr.io/42-b3yond-6ug/ssebench/case/pilot/gjson-196-bf4efcb:pilot-v2`. Each
 push also has a tag that names the commit it was built and verified at, such as
-`pilot-v1-0123abc`, which no later commit reuses. Only the images that passed
+`pilot-v2-0123abc`, which no later commit reuses. Only the images that passed
 [`ssebench dataset verify`](#ssebench-dataset-verify) are published, and they
 are the images that it graded. They are for `linux/amd64` only.
 

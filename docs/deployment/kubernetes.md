@@ -27,6 +27,10 @@ sandbox mode; [sidecar mode](/concepts/sandbox-and-sidecar#sidecar-mode) is refu
 with an error, because its two containers would need the project's files copied
 between them before they start.
 
+It refuses two more options with an error, because the run's results volume
+starts empty and has no way to carry their files in: `--agent-setting`, and
+`--task-kind detect`, whose judge needs its settings in that volume.
+
 ## Requirements
 
 | What | Why |

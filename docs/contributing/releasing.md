@@ -11,7 +11,7 @@ builds. A version number therefore names one state of the whole repository.
 
 The version is stored in the `VERSION` file at the repository root, in
 [SemVer](https://semver.org/) form. Between releases, `main` carries the next
-version with a `-dev` suffix, for example `1.1.0-dev`.
+version with a `-dev` suffix, for example `1.3.0-dev`.
 
 Python packaging needs [PEP 440](https://peps.python.org/pep-0440/) versions, so
 the Python projects carry the PEP 440 spelling of the same version. Only the
@@ -55,11 +55,11 @@ default agent images carry the SSEBench version.
 Every program prints the `VERSION` form:
 
 ```sh
-uv run ssebench --version        # ssebench 1.1.0-dev
-ssebench-daemon --version        # ssebench-daemon 1.1.0-dev
-entrypoint --version             # entrypoint version 1.1.0-dev
-ssebench-catalog --version       # ssebench-catalog version 1.1.0-dev
-pty-proxy --version              # pty-proxy 1.1.0-dev
+uv run ssebench --version        # ssebench 1.3.0-dev
+ssebench-daemon --version        # ssebench-daemon 1.3.0-dev
+entrypoint --version             # entrypoint version 1.3.0-dev
+ssebench-catalog --version       # ssebench-catalog version 1.3.0-dev
+pty-proxy --version              # pty-proxy 1.3.0-dev
 ```
 
 In Python, `ssebench.__version__` and `sse.__version__` hold the PEP 440 form
@@ -338,7 +338,7 @@ passes to `ghcr.io/42-b3yond-6ug/ssebench/case/pilot/<task>`:
 | Weekly run | every task | nothing |
 | Manual run | the tasks named, else every task | the same, when `publish` is set, and only from `main` |
 
-The weekly run only verifies, so `pilot-v1` moves only when a release tag or a
+The weekly run only verifies, so `pilot-v2` moves only when a release tag or a
 manual run publishes.
 
 ```sh
@@ -360,8 +360,8 @@ that verifies a task publishes it, in the same job:
   recorded one, and one that is not `amd64`. Case images are built without a
   provenance attestation: it records the time of the build, so with the
   containerd image store every rebuild, even a cached one, would get a new ID.
-- The image is pushed as `pilot-v1-<commit>` (the dataset version and the first
-  seven characters of the commit), and then as `pilot-v1`, so that the moving
+- The image is pushed as `pilot-v2-<commit>` (the dataset version and the first
+  seven characters of the commit), and then as `pilot-v2`, so that the moving
   tag never leads the record. The tasks are `linux/amd64` only. A task that
   fails is not pushed, and keeps the image it was last published with.
 
@@ -372,8 +372,9 @@ merges the records into `images.lock.json`, together with the entries of the
 lock in the checkout whose task files are unchanged, and uploads it as the
 artifact `images-lock`, kept for 90 days. On a release tag, the `attach-lock`
 job (the only one with `contents: write`) also attaches it to the GitHub release
-as `images.lock.json`. The output depends only on those inputs, so the same
-records always give the same file.
+as `images.lock.json`, even when a task failed verification and was not
+pushed. The output depends only on those inputs, so the same records always
+give the same file.
 
 `ssebench run` pulls a task by the digest in `datasets/pilot/images.lock.json`,
 which the wheel carries, or in the file that `SSEBENCH_IMAGES_LOCK` names, for
@@ -398,9 +399,9 @@ lock` (the CLI already skips an entry whose task files changed). Changing
 `version` in `dataset.yaml` starts a lock of its own, so a new dataset version
 begins with `ssebench dataset lock`, which writes an empty one.
 
-Never delete a published case image or move a `pilot-v1-<commit>` tag. A broken
+Never delete a published case image or move a `pilot-v2-<commit>` tag. A broken
 image is fixed forward: change the task, and the next publishing run moves
-`pilot-v1` to the fix and pins it in a new lock.
+`pilot-v2` to the fix and pins it in a new lock.
 
 ## Python packages
 
@@ -517,7 +518,7 @@ does the same locally. See
 
 ## Datasets
 
-Datasets have their own versions, such as `pilot-v1`, independent of the
+Datasets have their own versions, such as `pilot-v2`, independent of the
 SSEBench version. The bump tool never reads or changes anything under
 `datasets/`. A dataset's version is in its `dataset.yaml`, and its
 `manifest.json` records it; see [Dataset manifest](/dataset/manifest).

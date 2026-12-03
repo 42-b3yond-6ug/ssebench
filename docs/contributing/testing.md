@@ -50,6 +50,13 @@ just verify --list
 | `binaries` | The daemon, entrypoint, catalog and pty-proxy for linux/amd64 and linux/arm64, and their versions | Binaries |
 | `dataset` | `ssebench dataset verify --changed-since <rev>`: the tasks your branch changes, and the tasks whose base image it changes; `--since` or `VERIFY_SINCE` sets the revision, `origin/main` by default | Dataset |
 
+The integrity bypass tests start every container with 4 GiB of memory and at
+most 8 CPUs, or the host's CPU count when that is lower, as Docker refuses a
+limit above it. They and the `e2e` and `agents` parts use the fixture datasets
+in [`tests/datasets/`](https://github.com/42-b3yond-6ug/ssebench/tree/main/tests/datasets),
+which are not benchmark datasets: `example/` has a task of every task kind, and
+`node-example/` a TypeScript task.
+
 Run the parts that cover what you changed, or everything for a change to the
 runtime, the images, the chart or the build. A change to a task needs `dataset`.
 
