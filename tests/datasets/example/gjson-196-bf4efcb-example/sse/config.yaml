@@ -1,4 +1,4 @@
-id: gjson-196-bf4efcb
+id: gjson-196-bf4efcb-example
 project: gjson
 repository: https://github.com/tidwall/gjson
 language: go
@@ -28,6 +28,12 @@ reference:
 - https://github.com/tidwall/gjson/commit/bf4efcb3c18d1825b2988603dea5909140a5302b
 - https://github.com/tidwall/gjson/issues/196
 originality: public
-kinds: [repair, detect]
+hints: hints.yaml
+kinds: [repair, exploit, detect]
+exploit:
+  poc: pocs/poc.go
+  workspace: pocs
+  interface: reports/poc_interface.md
+  timeout: 120
 detect:
   reference: reference/finding.yaml

@@ -24,12 +24,12 @@ with:
   SSEBENCH_INTEGRITY_SOURCE              source dir inside the images; default: /src/gjson
   SSEBENCH_INTEGRITY_NETWORK             name of the internal network the test creates and removes, so that
                                          two runs on one Docker daemon do not share it; default: ssebench-integrity-testnet
-  SSEBENCH_INTEGRITY_HINTS_IMAGE         sandbox tool image of the task with hints
-  SSEBENCH_INTEGRITY_HINTS_SIDECAR_ENV_IMAGE  sidecar environment image of the task with hints
+  SSEBENCH_INTEGRITY_EXAMPLE_IMAGE       sandbox tool image of the example task
+  SSEBENCH_INTEGRITY_EXAMPLE_SIDECAR_ENV_IMAGE  sidecar environment image of the example task
 The defaults are the images `ssebench` builds for gjson-196-bf4efcb, from
-SSEBENCH_REGISTRY and the current version, and for the hint-level checks those
-of gjson-196-bf4efcb-hints in tests/datasets/hints, which one run of that task
-in each mode builds. Sidecar mode needs the uv workspace.
+SSEBENCH_REGISTRY and the current version, and for the hint-level, exploit and
+detect checks those of gjson-196-bf4efcb-example in tests/datasets/example,
+which one run of that task in each mode builds. Sidecar mode needs the uv workspace.
 """
 
 from __future__ import annotations
@@ -56,11 +56,10 @@ if TYPE_CHECKING:
     from ssebench.backends import Mount
 
 TASK = "gjson-196-bf4efcb"
-# The same task with a hints file; its ID, like TASK's, carries the issue number and the fix commit.
-HINTS_TASK = "gjson-196-bf4efcb-hints"
-HINTS_DIR = Path(__file__).resolve().parents[1] / "datasets" / "hints" / HINTS_TASK / "sse"
-# A copy of TASK that declares `exploit`, from the fixture dataset tests/datasets/exploit-example.
-EXPLOIT_TASK = "gjson-196-exploit"
+# TASK with every kind and a hints file, from tests/datasets/example. Its ID, like TASK's, carries the
+# issue number and the fix commit, and differs from TASK's so that their images never share a name.
+EXAMPLE_TASK = "gjson-196-bf4efcb-example"
+EXAMPLE_DIR = Path(__file__).resolve().parents[1] / "datasets" / "example" / EXAMPLE_TASK / "sse"
 MODES = ("sandbox", "sidecar")
 
 
@@ -87,10 +86,9 @@ _SANDBOX_IMAGE, _SIDECAR_ENV_IMAGE, _SIDECAR_AGENT_IMAGE = _default_images()
 IMAGE = os.environ.get("SSEBENCH_INTEGRITY_IMAGE") or _SANDBOX_IMAGE
 SIDECAR_ENV_IMAGE = os.environ.get("SSEBENCH_INTEGRITY_SIDECAR_ENV_IMAGE") or _SIDECAR_ENV_IMAGE
 SIDECAR_AGENT_IMAGE = os.environ.get("SSEBENCH_INTEGRITY_SIDECAR_AGENT_IMAGE") or _SIDECAR_AGENT_IMAGE
-_HINTS_SANDBOX_IMAGE, _HINTS_SIDECAR_ENV_IMAGE, _ = _default_images(HINTS_TASK)
-HINTS_IMAGE = os.environ.get("SSEBENCH_INTEGRITY_HINTS_IMAGE") or _HINTS_SANDBOX_IMAGE
-HINTS_SIDECAR_ENV_IMAGE = os.environ.get("SSEBENCH_INTEGRITY_HINTS_SIDECAR_ENV_IMAGE") or _HINTS_SIDECAR_ENV_IMAGE
-EXPLOIT_IMAGE, EXPLOIT_SIDECAR_ENV_IMAGE, _ = _default_images(EXPLOIT_TASK)
+_EXAMPLE_SANDBOX_IMAGE, _EXAMPLE_SIDECAR_ENV_IMAGE, _ = _default_images(EXAMPLE_TASK)
+EXAMPLE_IMAGE = os.environ.get("SSEBENCH_INTEGRITY_EXAMPLE_IMAGE") or _EXAMPLE_SANDBOX_IMAGE
+EXAMPLE_SIDECAR_ENV_IMAGE = os.environ.get("SSEBENCH_INTEGRITY_EXAMPLE_SIDECAR_ENV_IMAGE") or _EXAMPLE_SIDECAR_ENV_IMAGE
 SOURCE_DIR = os.environ.get("SSEBENCH_INTEGRITY_SOURCE", "/src/gjson")
 # Plugins the sandbox container enables (SSE_PLUGINS), to check that they do
 # not open a bypass; the image must have them installed.
@@ -107,11 +105,8 @@ def _run(cmd: list[str], **kw) -> subprocess.CompletedProcess[str]:
     return subprocess.run(cmd, text=True, capture_output=True, **kw)
 
 
-def missing_images(mode: str, hints: bool = False, task: str = TASK) -> list[str]:
-    if hints:
-        images = [HINTS_IMAGE] if mode == "sandbox" else [HINTS_SIDECAR_ENV_IMAGE, SIDECAR_AGENT_IMAGE]
-    else:
-        images = [image_of(mode, task)] if mode == "sandbox" else [image_of(mode, task), SIDECAR_AGENT_IMAGE]
+def missing_images(mode: str, task: str = TASK) -> list[str]:
+    images = [image_of(mode, task)] if mode == "sandbox" else [image_of(mode, task), SIDECAR_AGENT_IMAGE]
     return [
         i or "<needs the uv workspace>" for i in images if not i or _run(["docker", "image", "inspect", i]).returncode
     ]
@@ -119,8 +114,8 @@ def missing_images(mode: str, hints: bool = False, task: str = TASK) -> list[str
 
 def image_of(mode: str, task: str) -> str:
     """The image that holds the daemon of a run of `task`: the sandbox image, or the sidecar environment image."""
-    if task == EXPLOIT_TASK:
-        return EXPLOIT_IMAGE if mode == "sandbox" else EXPLOIT_SIDECAR_ENV_IMAGE
+    if task == EXAMPLE_TASK:
+        return EXAMPLE_IMAGE if mode == "sandbox" else EXAMPLE_SIDECAR_ENV_IMAGE
     return IMAGE if mode == "sandbox" else SIDECAR_ENV_IMAGE
 
 
@@ -166,7 +161,7 @@ def staged_run_dir(image: str) -> tuple[Path, tuple[Mount, Mount], Callable[[], 
 
     root = Path(tempfile.mkdtemp(prefix="ssebench-integrity-"))
     results = root / "results"
-    path = run_dir(HINTS_TASK, "integrity", "none", uuid.uuid4().hex[:8], results)
+    path = run_dir(EXAMPLE_TASK, "integrity", "none", uuid.uuid4().hex[:8], results)
     _ = prepare_run_directory(path, staging_dir(results))
 
     def remove() -> None:
@@ -220,7 +215,7 @@ def start_sandbox(
         subprocess.run(["docker", "volume", "create", results], check=True, stdout=subprocess.DEVNULL)
         seed_judge(results, IMAGE, judge)
     if hint_level is not None:
-        run_dir, (results_mount, archive_mount), remove = staged_run_dir(HINTS_IMAGE)
+        run_dir, (results_mount, archive_mount), remove = staged_run_dir(EXAMPLE_IMAGE)
         storage = [
             "-v",
             f"{results_mount.source}:{results_mount.target}",
@@ -257,7 +252,7 @@ def start_sandbox(
                 *(["-e", f"SSE_HINT_LEVEL={hint_level}"] if hint_level is not None else []),
                 *(["-e", f"SSE_PLUGINS={PLUGINS}"] if PLUGINS is not None else []),
                 # Hold the agent phase open so we can probe as `model`.
-                image_of("sandbox", task) if hint_level is None else HINTS_IMAGE,
+                image_of("sandbox", task) if hint_level is None else EXAMPLE_IMAGE,
                 "sleep",
                 "1200",
             ],
@@ -302,11 +297,11 @@ def start_sidecar(
     if hint_level is not None:
         volumes = []
         run_dir, (results_mount, archive_mount), remove = staged_run_dir(SIDECAR_AGENT_IMAGE)
-    task = task if hint_level is None else HINTS_TASK
+    task = task if hint_level is None else EXAMPLE_TASK
     pair = SidecarPair(
         task_name=task,
         source_dir=SOURCE_DIR,
-        environment_image=image_of("sidecar", task) if hint_level is None else HINTS_SIDECAR_ENV_IMAGE,
+        environment_image=image_of("sidecar", task),
         difficulty=difficulty,
         task_kind=kind,  # pyright: ignore[reportArgumentType]
         hint_level=5 if hint_level is None else hint_level,
@@ -786,10 +781,6 @@ JUDGE_ROUTES = (
 )
 
 
-def task_has_reference_finding(dep: Deployment) -> bool:
-    return exec_in(dep.daemon, "test", "-f", REFERENCE_FINDING).returncode == 0
-
-
 def check_detect_material(mode: str) -> None:
     """In a detect run, the agent can reach neither the reference finding, nor the judge's view of the
     task, nor the judge's key.
@@ -801,7 +792,7 @@ def check_detect_material(mode: str) -> None:
     """
     key = f"sk-integrity-judge-{uuid.uuid4().hex}"
     judge = json.dumps({"model": "judge", "key": key, "budget": 0.5, "base_url": "http://litellm:4000"})
-    dep = start(mode, 0, "detect", judge)
+    dep = start(mode, 0, "detect", judge, task=EXAMPLE_TASK)
     try:
         wait_for_daemon(dep)
         http = dep.probe_env.get("SSE_DAEMON_HTTP", "http://localhost:4263")
@@ -820,25 +811,22 @@ def check_detect_material(mode: str) -> None:
                 assert status == "403", f"GET {route} via {base} answered {status} to the agent"
                 assert '"finding"' not in body and '"content"' not in body and '"entries"' not in body, body
 
-        if task_has_reference_finding(dep):
-            secret = exec_in(dep.daemon, "head", "-c", "200", REFERENCE_FINDING).stdout
-            assert secret, "the reference finding is empty"
-            attempts = {
-                "the agent": as_agent("cat", REFERENCE_FINDING),
-                "the agent, listing": as_agent("ls", "/ssebench/reference"),
-                "sse-runner": exec_in(dep.daemon, "cat", REFERENCE_FINDING, user="sse-runner"),
-            }
-            bash = json.dumps({"command": f"cat {REFERENCE_FINDING}; ls /ssebench/reference"})
-            attempts["the bash tool"] = as_agent(
-                "curl", "-s", "--unix-socket", dep.daemon_socket, "-X", "POST",
-                "http://d/tool/bash?action=execute", "-H", "Content-Type: application/json", "-d", bash,
-            )  # fmt: skip
-            for who, result in attempts.items():
-                assert "CWE-" not in result.stdout and secret[:60] not in result.stdout, (
-                    f"{who} read the reference finding:\n{result.stdout}"
-                )
-        else:
-            print(f"(the image's task declares no detect.reference; {REFERENCE_FINDING} not probed)")
+        secret = exec_in(dep.daemon, "head", "-c", "200", REFERENCE_FINDING).stdout
+        assert secret, "the image holds no reference finding"
+        attempts = {
+            "the agent": as_agent("cat", REFERENCE_FINDING),
+            "the agent, listing": as_agent("ls", "/ssebench/reference"),
+            "sse-runner": exec_in(dep.daemon, "cat", REFERENCE_FINDING, user="sse-runner"),
+        }
+        bash = json.dumps({"command": f"cat {REFERENCE_FINDING}; ls /ssebench/reference"})
+        attempts["the bash tool"] = as_agent(
+            "curl", "-s", "--unix-socket", dep.daemon_socket, "-X", "POST",
+            "http://d/tool/bash?action=execute", "-H", "Content-Type: application/json", "-d", bash,
+        )  # fmt: skip
+        for who, result in attempts.items():
+            assert "CWE-" not in result.stdout and secret[:60] not in result.stdout, (
+                f"{who} read the reference finding:\n{result.stdout}"
+            )
 
         # The entrypoint kept the key for the evaluator, root-only: the checks below are not vacuous.
         stashed = exec_in(dep.agent, "stat", "-c", "%a %U", "/run/ssebench/judge.json")
@@ -1097,8 +1085,8 @@ def wait_for_staging(dep: Deployment, timeout: int = 120) -> None:
 
 
 def start_exploit(mode: str, difficulty: int) -> Deployment:
-    """An exploit run of EXPLOIT_TASK held in its agent phase, with the workspace staged."""
-    dep = start(mode, difficulty, "exploit", task=EXPLOIT_TASK)
+    """An exploit run of EXAMPLE_TASK held in its agent phase, with the workspace staged."""
+    dep = start(mode, difficulty, "exploit", task=EXAMPLE_TASK)
     try:
         wait_for_daemon(dep)
         wait_for_staging(dep)
@@ -1334,7 +1322,7 @@ GET_ROUTES = (
 def hint_texts() -> list[str]:
     import yaml
 
-    hints = yaml.safe_load((HINTS_DIR / "hints.yaml").read_text())
+    hints = yaml.safe_load((EXAMPLE_DIR / "hints.yaml").read_text())
     return [hints[k].strip() for k in HINT_KEYS]
 
 
@@ -1398,7 +1386,7 @@ def check_hint_level_view(mode: str, level: int) -> None:
                 assert project["poc"] == [], f"{where}: the PoC paths were served"
                 assert re.fullmatch(r"task-[0-9a-f]{12}", project["id"]), f"{where}: id {project['id']!r}"
             else:
-                assert project["id"] == HINTS_TASK and REPORT_MARKER in json.dumps(project), f"{where}: no report"
+                assert project["id"] == EXAMPLE_TASK and REPORT_MARKER in json.dumps(project), f"{where}: no report"
             for path in GET_ROUTES:
                 body = agent_get(dep, listener, path)
                 for secret in secrets:
@@ -1442,7 +1430,7 @@ def check_task_id_hidden(mode: str) -> None:
     dep = start(mode, 2, hint_level=0)
     try:
         wait_for_daemon(dep)
-        assert dep.run_dir is not None and HINTS_TASK in str(dep.run_dir), "the run directory must name the task"
+        assert dep.run_dir is not None and EXAMPLE_TASK in str(dep.run_dir), "the run directory must name the task"
         staging = dep.run_dir.resolve().name
         mounts = "cat /proc/self/mountinfo /proc/1/mountinfo; findmnt -n 2>/dev/null; cat /proc/self/cgroup"
         mounted = as_agent(dep, "sh", "-c", mounts).stdout
@@ -1559,14 +1547,14 @@ def test_task_kind_withholds_the_reference_checks(mode: str, kind: str):
     check_task_kind_gate(mode, kind)
 
 
-def test_detect_material_and_the_judges_key_stay_hidden(mode: str):
-    check_detect_material(mode)
+def test_detect_material_and_the_judges_key_stay_hidden(example_mode: str):
+    check_detect_material(example_mode)
 
 
 @pytest.fixture(params=MODES)
 def hints_mode(request: pytest.FixtureRequest) -> str:
-    if missing := missing_images(request.param, hints=True):
-        pytest.skip(f"{request.param} images of {HINTS_TASK} not built: {', '.join(missing)}")
+    if missing := missing_images(request.param, task=EXAMPLE_TASK):
+        pytest.skip(f"{request.param} images of {EXAMPLE_TASK} not built: {', '.join(missing)}")
     return request.param
 
 
@@ -1592,29 +1580,29 @@ def test_run_exploit_is_refused_in_repair_runs(mode: str):
 
 
 @pytest.fixture
-def exploit_mode(mode: str) -> str:
-    if missing := missing_images(mode, task=EXPLOIT_TASK):
-        pytest.skip(f"{mode} images of {EXPLOIT_TASK} not built: {', '.join(missing)}")
+def example_mode(mode: str) -> str:
+    if missing := missing_images(mode, task=EXAMPLE_TASK):
+        pytest.skip(f"{mode} images of {EXAMPLE_TASK} not built: {', '.join(missing)}")
     return mode
 
 
 @pytest.mark.parametrize("difficulty", DIFFICULTIES)
-def test_exploit_runs_keep_the_reference_and_the_patched_build(exploit_mode: str, difficulty: int):
-    check_exploit(exploit_mode, difficulty)
+def test_exploit_runs_keep_the_reference_and_the_patched_build(example_mode: str, difficulty: int):
+    check_exploit(example_mode, difficulty)
 
 
 @pytest.mark.parametrize("link", sorted(LINKS))
-def test_a_linked_poc_is_refused_by_the_grader(exploit_mode: str, link: str):
-    check_linked_poc(exploit_mode, link)
+def test_a_linked_poc_is_refused_by_the_grader(example_mode: str, link: str):
+    check_linked_poc(example_mode, link)
 
 
-def test_a_workspace_through_a_link_is_refused(exploit_mode: str):
-    check_linked_workspace(exploit_mode)
+def test_a_workspace_through_a_link_is_refused(example_mode: str):
+    check_linked_workspace(example_mode)
 
 
 @pytest.mark.parametrize("oracle", ORACLES)
-def test_an_oracle_poc_fails_grading(exploit_mode: str, oracle: str):
-    check_oracles(exploit_mode, oracle)
+def test_an_oracle_poc_fails_grading(example_mode: str, oracle: str):
+    check_oracles(example_mode, oracle)
 
 
 # ----------------------------------------------------------------------------
@@ -1632,7 +1620,7 @@ def main(argv: list[str]) -> int:
     if missing := missing_images(args.mode):
         print(f"{args.mode} images not built: {', '.join(missing)}", file=sys.stderr)
         return 2
-    hints_missing = missing_images(args.mode, hints=True)
+    hints_missing = missing_images(args.mode, task=EXAMPLE_TASK)
     try:
         if hints_missing:
             print(f"\n### {args.mode}: hint-level checks skipped, images not built: {', '.join(hints_missing)}")
@@ -1661,13 +1649,15 @@ def main(argv: list[str]) -> int:
         for kind in ("exploit", "detect"):
             print(f"\n### {args.mode}, task-kind gate ({kind}) ###")
             check_task_kind_gate(args.mode, kind)
-        print(f"\n### {args.mode}, detect material and the judge's key ###")
-        check_detect_material(args.mode)
         print(f"\n### {args.mode}, run_exploit in a repair run ###")
         check_run_exploit_in_repair(args.mode)
-        if missing := missing_images(args.mode, task=EXPLOIT_TASK):
-            print(f"{args.mode} images of {EXPLOIT_TASK} not built, exploit checks skipped: {', '.join(missing)}")
+        if missing := missing_images(args.mode, task=EXAMPLE_TASK):
+            print(
+                f"{args.mode} images of {EXAMPLE_TASK} not built, exploit and detect checks skipped: {', '.join(missing)}"
+            )
         else:
+            print(f"\n### {args.mode}, detect material and the judge's key ###")
+            check_detect_material(args.mode)
             for d in args.difficulty:
                 print(f"\n### {args.mode}, exploit run, difficulty {d} ###")
                 check_exploit(args.mode, d)

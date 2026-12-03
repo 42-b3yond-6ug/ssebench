@@ -1,0 +1,4 @@
+# A fixture, not a benchmark dataset: the pilot task gjson-196-bf4efcb with every
+# task kind and a hints file, for the tests and proofs of each. Its results never
+# count in a report.
+version: example-v1

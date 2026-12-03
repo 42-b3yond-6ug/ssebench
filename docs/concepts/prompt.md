@@ -121,8 +121,8 @@ The prompt is built per [task kind](/concepts/task-kinds), from the `kind` that
 `GET /project` reports, and per [hint level](/concepts/hint-levels); the
 `repair` prompt at level 5 is the one above, byte for byte. The `exploit` and
 `detect` prompts are in place, as the snapshots
-`sdk/python/tests/snapshots/gjson-196-exploit.exploit.L5.prompt.md` and
-`sdk/python/tests/snapshots/gjson-196-bf4efcb.detect.L5.prompt.md` show.
+`sdk/python/tests/snapshots/gjson-196-bf4efcb-example.exploit.L5.prompt.md` and
+`sdk/python/tests/snapshots/gjson-196-bf4efcb-example.detect.L5.prompt.md` show.
 :::
 
 `GET /project` tells the prompt builder the run's kind and hint level and gives
@@ -156,8 +156,8 @@ stay out of every prompt; an `exploit` run learns how its file is run from
 
 There is one snapshot per kind and level that the tests cover,
 `sdk/python/tests/snapshots/<task>.<kind>.L<level>.prompt.md`, for
-`gjson-196-bf4efcb-hints`, the pilot task with a hints file in
-`tests/datasets/hints`. The 1.1 snapshot of the pilot task, without hints at
+`gjson-196-bf4efcb-example`, the pilot task with every kind and a hints file
+in `tests/datasets/example`. The 1.1 snapshot of the pilot task, without hints at
 level 5, keeps its name.
 
 The hint section is headed "What is known about the vulnerability" and holds

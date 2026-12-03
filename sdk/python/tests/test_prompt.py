@@ -18,9 +18,8 @@ from sse.metadata import (
 from sse.prompt import build_prompt
 
 PILOT = Path(__file__).resolve().parents[3] / "datasets" / "pilot"
-EXPLOIT_EXAMPLE = (
-    Path(__file__).resolve().parents[3] / "tests" / "datasets" / "exploit-example"
-)
+EXAMPLE = Path(__file__).resolve().parents[3] / "tests" / "datasets" / "example"
+EXAMPLE_TASK = "gjson-196-bf4efcb-example"
 SNAPSHOTS = Path(__file__).parent / "snapshots"
 
 
@@ -212,8 +211,8 @@ def test_the_kind_comes_from_the_daemon_and_defaults_to_repair() -> None:
 
 def test_a_detect_run_matches_its_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SSE_ARCHIVE", "/tmp/sse-archive")
-    snapshot = SNAPSHOTS / "gjson-196-bf4efcb.detect.L5.prompt.md"
-    task = pilot_metadata("gjson-196-bf4efcb")
+    snapshot = SNAPSHOTS / f"{EXAMPLE_TASK}.detect.L5.prompt.md"
+    task = pilot_metadata(EXAMPLE_TASK, EXAMPLE)
     task.kind = "detect"
     prompt = build_prompt(task)
     if os.environ.get("SSEBENCH_UPDATE_SNAPSHOTS") == "1":
@@ -222,18 +221,16 @@ def test_a_detect_run_matches_its_snapshot(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def exploit_metadata(**changes: object) -> Metadata:
-    """The daemon's public view of the exploit fixture task in an exploit run."""
-    m = pilot_metadata("gjson-196-exploit", EXPLOIT_EXAMPLE)
+    """The daemon's public view of the example task in an exploit run."""
+    m = pilot_metadata(EXAMPLE_TASK, EXAMPLE)
     config = yaml.safe_load(
-        (EXPLOIT_EXAMPLE / "gjson-196-exploit" / "sse" / "config.yaml").read_text()
+        (EXAMPLE / EXAMPLE_TASK / "sse" / "config.yaml").read_text()
     )
     exploit = config["exploit"]
     m.kind = "exploit"
     m.exploit = Exploit(
         poc=Path(exploit["poc"]).name,
-        interface=(
-            EXPLOIT_EXAMPLE / "gjson-196-exploit" / "sse" / exploit["interface"]
-        ).read_text(),
+        interface=(EXAMPLE / EXAMPLE_TASK / "sse" / exploit["interface"]).read_text(),
         timeout=exploit["timeout"],
     )
     for key, value in changes.items():
@@ -243,7 +240,7 @@ def exploit_metadata(**changes: object) -> Metadata:
 
 def test_exploit_task_matches_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SSE_ARCHIVE", raising=False)
-    snapshot = SNAPSHOTS / "gjson-196-exploit.exploit.L5.prompt.md"
+    snapshot = SNAPSHOTS / f"{EXAMPLE_TASK}.exploit.L5.prompt.md"
     prompt = build_prompt(exploit_metadata())
     if os.environ.get("SSEBENCH_UPDATE_SNAPSHOTS") == "1":
         _ = snapshot.write_text(prompt + "\n")
@@ -273,8 +270,6 @@ def test_the_detect_prompt_without_an_archive_names_the_variable(
 
 # Hint levels
 
-ROOT = PILOT.parents[1]
-HINTED = ROOT / "tests" / "datasets" / "hints" / "gjson-196-bf4efcb-hints"
 LEVEL_KEYS = ("class", "file", "function", "issue")
 
 
@@ -284,10 +279,10 @@ def hinted_metadata(level: int) -> Metadata:
     Below level 5 it holds no report, no PoC path and an opaque ID; the hint
     text joins levels 1 to `level` with a blank line, as the daemon does.
     """
-    folder = HINTED / "sse"
+    folder = EXAMPLE / EXAMPLE_TASK / "sse"
     config = yaml.safe_load((folder / "config.yaml").read_text())
     hints = yaml.safe_load((folder / "hints.yaml").read_text())
-    view = pilot_metadata("gjson-196-bf4efcb")
+    view = pilot_metadata(EXAMPLE_TASK, EXAMPLE)
     shown = [hints[k].strip() for k in LEVEL_KEYS[: min(level, 4)]]
     view.hint_level = level
     view.hints = "\n\n".join(shown) if shown else None
@@ -302,7 +297,7 @@ def hinted_metadata(level: int) -> Metadata:
 
 @pytest.mark.parametrize("level", range(6))
 def test_a_task_with_hints_matches_its_snapshot_at_each_level(level: int) -> None:
-    snapshot = SNAPSHOTS / f"gjson-196-bf4efcb-hints.repair.L{level}.prompt.md"
+    snapshot = SNAPSHOTS / f"{EXAMPLE_TASK}.repair.L{level}.prompt.md"
     prompt = build_prompt(hinted_metadata(level))
     if os.environ.get("SSEBENCH_UPDATE_SNAPSHOTS") == "1":
         _ = snapshot.write_text(prompt + "\n")
@@ -311,7 +306,7 @@ def test_a_task_with_hints_matches_its_snapshot_at_each_level(level: int) -> Non
 
 def test_each_level_adds_to_the_one_below_and_only_level_5_shows_the_report() -> None:
     prompts = [build_prompt(hinted_metadata(level)) for level in range(6)]
-    hints = yaml.safe_load((HINTED / "sse" / "hints.yaml").read_text())
+    hints = yaml.safe_load((EXAMPLE / EXAMPLE_TASK / "sse" / "hints.yaml").read_text())
 
     assert "## What is known about the vulnerability" not in prompts[0]
     for level in range(1, 6):
@@ -430,7 +425,7 @@ def test_the_exploit_prompt_gives_the_deliverable_under_the_archive(
 
 
 def test_the_exploit_prompt_shows_neither_the_run_script_nor_the_pocs() -> None:
-    folder = EXPLOIT_EXAMPLE / "gjson-196-exploit" / "sse"
+    folder = EXAMPLE / EXAMPLE_TASK / "sse"
     prompt = build_prompt(exploit_metadata())
     assert (folder / "run.sh").read_text().strip() not in prompt
     assert "go build -mod=readonly -o poc.bin" not in prompt

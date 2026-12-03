@@ -39,9 +39,9 @@ ALL_PARTS=(kind agents e2e nix images dataset binaries sdk)
 SKIP_STATUS=77
 
 TASK=gjson-196-bf4efcb
-# A copy of TASK that declares exploit, in a fixture dataset.
-EXPLOIT_TASK=gjson-196-exploit
-EXPLOIT_DATASET=tests/datasets/exploit-example
+# TASK with every kind and a hints file, in a fixture dataset.
+EXAMPLE_TASK=gjson-196-bf4efcb-example
+EXAMPLE_DATASET=tests/datasets/example
 MODEL=claude-sonnet-4-6
 COMPOSE_FILE=deploy/compose/docker-compose.yaml
 
@@ -188,12 +188,12 @@ part_e2e() {
 	# The unpatched project must build and its PoC must still fail.
 	jq -e '.patch_result.build_success and .patch_result.pov_total > 0 and .patch_result.pov_passed == 0' "$result"
 
-	# An exploit run of the fixture task in each mode, which also builds the images its integrity checks use.
+	# An exploit run of the example task in each mode, which also builds the images its integrity checks use.
 	local exploit
 	exploit=$(run_id exploit-sandbox)
-	uv run ssebench run --agent reference --task "$EXPLOIT_TASK" --task-kind exploit --mode sandbox \
-		--local "$EXPLOIT_DATASET" --run-id "$exploit"
-	result="results/$EXPLOIT_TASK/none/reference/$exploit/result.json"
+	uv run ssebench run --agent reference --task "$EXAMPLE_TASK" --task-kind exploit --mode sandbox \
+		--local "$EXAMPLE_DATASET" --run-id "$exploit"
+	result="results/$EXAMPLE_TASK/none/reference/$exploit/result.json"
 	jq . "$result"
 	# The task's own PoC triggers on the vulnerable build only.
 	jq -e '.exploit_result.status == "passed"' "$result"
@@ -201,9 +201,9 @@ part_e2e() {
 	uv run python tests/integrity/test_bypass.py
 	SSEBENCH_SMOKE_TASK=$TASK SSEBENCH_SMOKE_MODEL=$MODEL tests/e2e/smoke.sh sidecar
 	exploit=$(run_id exploit-sidecar)
-	uv run ssebench run --model "$MODEL" --agent dummy --task "$EXPLOIT_TASK" --task-kind exploit --mode sidecar \
-		--local "$EXPLOIT_DATASET" --run-id "$exploit"
-	result="results/$EXPLOIT_TASK/$MODEL/dummy/$exploit/result.json"
+	uv run ssebench run --model "$MODEL" --agent dummy --task "$EXAMPLE_TASK" --task-kind exploit --mode sidecar \
+		--local "$EXAMPLE_DATASET" --run-id "$exploit"
+	result="results/$EXAMPLE_TASK/$MODEL/dummy/$exploit/result.json"
 	jq . "$result"
 	# No PoC fails without running anything.
 	jq -e '.exploit_result.status == "failed" and .exploit_result.poc == null' "$result"

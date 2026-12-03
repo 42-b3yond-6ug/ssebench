@@ -36,8 +36,7 @@ MakeTask = Callable[..., Path]
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).parent / "fixtures" / "hints"
-HINTED = ROOT / "tests" / "datasets" / "hints"
-GJSON = HINTED / "gjson-196-bf4efcb-hints"
+GJSON = ROOT / "tests" / "datasets" / "example" / "gjson-196-bf4efcb-example"
 
 HINTS = {
     "class": "This code has an out-of-bounds read (CWE-125): crafted input crashes the program.",
@@ -210,11 +209,11 @@ def test_the_hint_text_of_a_level_joins_the_levels_below_it() -> None:
 # Dataset validation and the manifest
 
 
-def test_the_test_dataset_with_hints_is_valid() -> None:
-    report = validate_dataset(HINTED)
+def test_the_example_task_with_hints_is_valid() -> None:
+    report = validate_dataset(GJSON.parent)
 
     assert report.ok, report.format_errors()
-    assert build_manifest(HINTED).tasks[0].hint_levels == [0, 1, 2, 3, 4, 5]
+    assert build_manifest(GJSON.parent).tasks[0].hint_levels == [0, 1, 2, 3, 4, 5]
 
 
 def hinted_task(dataset: Path, make_task: MakeTask, task_id: str = "demo-1", **hints: str) -> Path:

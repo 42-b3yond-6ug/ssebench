@@ -1,4 +1,0 @@
-# A test fixture, not a dataset to benchmark with: the pilot task gjson-196-bf4efcb
-# with the detect task kind and a reference finding, for the tests and proofs of
-# the detect grader and its judge.
-version: detect-example-v1

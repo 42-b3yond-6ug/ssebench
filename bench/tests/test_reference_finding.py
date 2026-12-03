@@ -18,8 +18,8 @@ from ssebench.dataset.validate import validate_task
 from ssebench.runner.judge import judge_model
 from ssebench.tasks.reference_finding import ReferenceFinding, code_problems, finding_from_reference
 
-FIXTURE = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "datasets" / "detect-example"
-TASK = FIXTURE / "gjson-196-bf4efcb"
+FIXTURE = Path(__file__).resolve().parents[2] / "tests" / "datasets" / "example"
+TASK = FIXTURE / "gjson-196-bf4efcb-example"
 REFERENCE_FILE = TASK / "sse" / "reference" / "finding.yaml"
 
 
@@ -30,7 +30,7 @@ def reference() -> dict[str, Any]:
 def test_the_fixture_task_is_valid() -> None:
     report = validate_task(TASK)
     assert report.errors == []
-    assert report.metadata is not None and report.metadata.kinds == ["repair", "detect"]
+    assert report.metadata is not None and report.metadata.kinds == ["repair", "exploit", "detect"]
 
 
 @pytest.mark.parametrize(
@@ -64,7 +64,7 @@ def test_entries_share_one_critical_operation() -> None:
 
 
 def test_an_invalid_reference_makes_the_task_invalid(tmp_path: Path) -> None:
-    task = tmp_path / "gjson-196-bf4efcb"
+    task = tmp_path / "gjson-196-bf4efcb-example"
     _ = shutil.copytree(TASK, task)
     data = reference()
     del data["root_cause"]
@@ -122,7 +122,7 @@ def test_the_judge_goes_only_to_the_evaluator_as_a_file(tmp_path: Path, monkeypa
     judge = Judge.__new__(Judge)
     judge.key, judge.budget, judge.prices = FakeKey(), 0.5, (1.5e-06, 7.5e-06)  # pyright: ignore[reportAttributeAccessIssue]
     monkeypatch.chdir(tmp_path)
-    task = LocalTask("gjson-196-bf4efcb", FIXTURE)
+    task = LocalTask("gjson-196-bf4efcb-example", FIXTURE)
     agent = Agent("dummy", task_name=task.name)
     docker = DockerBackend()
 

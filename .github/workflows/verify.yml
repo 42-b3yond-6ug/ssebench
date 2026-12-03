@@ -55,9 +55,9 @@ jobs:
       # A prefix that no registry serves, so every image comes from this checkout.
       SSEBENCH_REGISTRY: ssebench-ci
       TASK: gjson-196-bf4efcb
-      # A copy of TASK that declares exploit, in a fixture dataset.
-      EXPLOIT_TASK: gjson-196-exploit
-      EXPLOIT_DATASET: tests/datasets/exploit-example
+      # TASK with every kind and a hints file, in a fixture dataset.
+      EXAMPLE_TASK: gjson-196-bf4efcb-example
+      EXAMPLE_DATASET: tests/datasets/example
       MODEL: claude-sonnet-4-6
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -104,11 +104,11 @@ jobs:
           # The unpatched project must build and its PoC must still fail.
           jq -e '.patch_result.build_success and .patch_result.pov_total > 0 and .patch_result.pov_passed == 0' "$result"
       - name: Run the reference agent in an exploit run
-        # It also builds the images that the exploit checks of the integrity tests use.
+        # It also builds the images that the hint-level, exploit and detect checks of the integrity tests use.
         run: |
-          uv run ssebench run --agent reference --task "$EXPLOIT_TASK" --task-kind exploit --mode sandbox \
-            --local "$EXPLOIT_DATASET" --run-id e2e-exploit-sandbox
-          result="results/$EXPLOIT_TASK/none/reference/e2e-exploit-sandbox/result.json"
+          uv run ssebench run --agent reference --task "$EXAMPLE_TASK" --task-kind exploit --mode sandbox \
+            --local "$EXAMPLE_DATASET" --run-id e2e-exploit-sandbox
+          result="results/$EXAMPLE_TASK/none/reference/e2e-exploit-sandbox/result.json"
           jq . "$result"
           # The task's own PoC triggers on the vulnerable build only.
           jq -e '.exploit_result.status == "passed"' "$result"
@@ -123,9 +123,9 @@ jobs:
         run: tests/e2e/smoke.sh sidecar
       - name: Run the dummy agent in an exploit run in sidecar mode
         run: |
-          uv run ssebench run --model "$MODEL" --agent dummy --task "$EXPLOIT_TASK" --task-kind exploit --mode sidecar \
-            --local "$EXPLOIT_DATASET" --run-id e2e-exploit-sidecar
-          result="results/$EXPLOIT_TASK/$MODEL/dummy/e2e-exploit-sidecar/result.json"
+          uv run ssebench run --model "$MODEL" --agent dummy --task "$EXAMPLE_TASK" --task-kind exploit --mode sidecar \
+            --local "$EXAMPLE_DATASET" --run-id e2e-exploit-sidecar
+          result="results/$EXAMPLE_TASK/$MODEL/dummy/e2e-exploit-sidecar/result.json"
           jq . "$result"
           # No PoC fails without running anything.
           jq -e '.exploit_result.status == "failed" and .exploit_result.poc == null' "$result"
