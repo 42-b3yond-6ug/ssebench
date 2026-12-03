@@ -68,6 +68,7 @@ MODEL_LABEL: Final = "ssebench.model"
 AGENT_LABEL: Final = "ssebench.agent"
 TASK_KIND_LABEL: Final = "ssebench.task-kind"
 DIFFICULTY_LABEL: Final = "ssebench.difficulty"
+HINT_LEVEL_LABEL: Final = "ssebench.hint-level"
 PAIR_LABEL: Final = "ssebench.run"
 """Label of every container and volume of a sidecar pair, with the pair's own ID."""
 

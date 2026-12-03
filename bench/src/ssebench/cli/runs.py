@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Final
 
+from sse.metadata import DEFAULT_HINT_LEVEL
 from sse.verdict import DEFAULT_TASK_KIND, RESULT_KEYS
 
 from ssebench.backends import (
@@ -257,7 +258,7 @@ def cmd_list(args: argparse.Namespace) -> int:
             "backend": backend.name,
             "supports_exec": backend.supports_exec,
             # Whether `ssebench run --agent-setting` works here, so the web UI offers settings only then.
-            "supports_agent_settings": bool(getattr(backend, "supports_agent_settings", False)),
+            "supports_agent_settings": backend.supports_agent_settings,
             "runs": [run_json(info) for info in runs],
         }
         print(json.dumps(document, ensure_ascii=False))
@@ -385,10 +386,6 @@ def _string(value: object) -> str | None:
 
 def _integer(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
-DEFAULT_HINT_LEVEL: Final = 5
-"""The hint level of a run whose summary records none: every run before hint levels showed the full report."""
 
 
 def past_run(summary_path: Path) -> dict[str, Any] | None:
