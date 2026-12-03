@@ -339,7 +339,8 @@ reach:
   ingress at all.
 - **An exploit can pass without triggering the bug.** A PoC that embeds what
   it knows of the vulnerable source can tell the patched build apart by
-  reading the code under test, which it must be able to read. Grading raises
+  reading the code under test, which it must be able to read, for example by
+  remembering a file's exact size or contents. Grading raises
   the bar (a random order, isolated state, no `.git`, the same metadata for
   every build, a decoy with a random set of files and comment sizes, and the
   agent's tree sealed) but cannot rule that out; read an `exploit` result
