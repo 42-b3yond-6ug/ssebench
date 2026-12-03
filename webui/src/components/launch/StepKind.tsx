@@ -44,7 +44,8 @@ interface StepKindProps {
   taskCount: number
   /** The kinds every selected task supports */
   availableKinds: TaskKind[]
-  taskKind: TaskKind
+  /** Null when the selected tasks share no kind */
+  taskKind: TaskKind | null
   onTaskKindChange: (kind: TaskKind) => void
   /** The hint levels every selected task supports */
   availableHintLevels: number[]
@@ -86,6 +87,13 @@ export function StepKind({
           tells about it. Only what {selected} supports can be chosen.
         </p>
       </div>
+
+      {taskCount > 1 && availableKinds.length === 0 && (
+        <p className="bg-gruvbox-red/10 text-gruvbox-red rounded p-3 text-sm">
+          The selected tasks share no task kind, so one launch cannot run them
+          all. Go back and select tasks that support a common kind.
+        </p>
+      )}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {TASK_KINDS.map((kind) => {

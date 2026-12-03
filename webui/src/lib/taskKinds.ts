@@ -72,3 +72,14 @@ export function supportedByAll<T>(all: readonly T[], perTask: T[][]): T[] {
 export function kindName(kind: string): string {
   return isTaskKind(kind) ? TASK_KIND_INFO[kind].name : kind
 }
+
+/**
+ * The choice if it is available, else the first available item; null when
+ * nothing is available, such as a kind that no two selected tasks share.
+ */
+export function chooseAvailable<T>(
+  available: readonly T[],
+  choice: T
+): T | null {
+  return available.includes(choice) ? choice : (available[0] ?? null)
+}

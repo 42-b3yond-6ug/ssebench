@@ -159,7 +159,7 @@ people and for tools. It selects the backend as `ssebench run` does
 
 | Command | Does |
 |---|---|
-| `runs list [--json]` | Lists the runs the backend has, running or not. `--json` prints `{"backend", "supports_exec", "runs"}`. |
+| `runs list [--json]` | Lists the runs the backend has, running or not. `--json` prints `{"backend", "supports_exec", "supports_agent_settings", "runs"}`. |
 | `runs inspect ID [--json]` | Shows one run. Exits with status 3 if there is none, and 4 if several runs have that ID. |
 | `runs logs ID [--follow]` | Prints the container's output. |
 | `runs stop ID [--grace SECONDS]` | Stops the run's containers and leaves them in place. |

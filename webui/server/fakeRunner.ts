@@ -44,6 +44,8 @@ interface State {
   env: Record<string, Record<string, string>>
   /** What `run --help` prints; one that lists every option when absent */
   runHelp?: string
+  /** Left out of `runs list` when absent, as an older CLI does */
+  supports_agent_settings?: boolean
 }
 
 const statePath = join(dir, "state.json")
@@ -99,6 +101,9 @@ switch (command) {
       JSON.stringify({
         backend: state.backend,
         supports_exec: state.supports_exec,
+        ...(state.supports_agent_settings === undefined
+          ? {}
+          : { supports_agent_settings: state.supports_agent_settings }),
         runs: state.runs,
       })
     )

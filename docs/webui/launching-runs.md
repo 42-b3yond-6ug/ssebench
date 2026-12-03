@@ -128,7 +128,8 @@ Plugins run in sandbox mode only. Selecting plugins **replaces** the ones that
 off every plugin that the file enables.
 
 When the agent declares settings in its `agent.yaml`, such as `PI_MAX_CALLS` of
-the `pi` agent, the step has a field for each, which checks the setting's type
+the `pi` agent, and the runner backend can hand them to a run (`ssebench runs
+list --json` says so in `supports_agent_settings`), the step has a field for each, which checks the setting's type
 and bounds. An empty field leaves the setting unset; a value is passed as
 `--agent-setting NAME=VALUE`.
 

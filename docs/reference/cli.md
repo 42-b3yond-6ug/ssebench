@@ -298,7 +298,8 @@ ssebench runs list [-h] [--backend NAME] [--json]
 <!-- end generated -->
 
 `--json` prints one object: `backend` (its name), `supports_exec` (whether it can
-run commands in a run), and `runs`, newest first. Each run has `run_id`, `name`,
+run commands in a run), `supports_agent_settings` (whether `ssebench run
+--agent-setting` works with it), and `runs`, newest first. Each run has `run_id`, `name`,
 `state` (`created`, `running`, `exited` or `unknown`), `exit_code`, `image`,
 `created_at`, `task`, `model`, `agent`, `reference_run`, `results_dir` and the
 run's `ssebench.*` labels. The container's environment, which holds the run's

@@ -16,6 +16,7 @@ import {
   parseDiffFiles,
   readDiff,
   readDialog,
+  awaitsJudgeSpend,
   readGrade as readRunGrade,
   readProject,
 } from "./pastRuns"
@@ -294,8 +295,9 @@ async function pollSDK(conn: SDKConnection): Promise<void> {
       }
     }
 
-    // 3. Check evaluation result (only if not already available)
-    if (!conn.result?.available) {
+    // 3. Check evaluation result, until it is there; a detect grade also
+    // until the summary records the judge's spend
+    if (!conn.result?.available || awaitsJudgeSpend(conn.result)) {
       const resultData = await gradeOf(
         conn.containerId,
         (await fetchSDKData(

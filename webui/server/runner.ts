@@ -125,6 +125,8 @@ export interface RunnerList {
   backend: string
   /** Whether the backend can run commands in a run: the terminal and the assistant need it */
   supports_exec: boolean
+  /** Whether the backend can hand a run the agent's settings (`--agent-setting`); absent from older CLIs */
+  supports_agent_settings?: boolean
   runs: RunnerRun[]
 }
 

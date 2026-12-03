@@ -11,6 +11,7 @@ import { useState } from "react"
 import { useContainers } from "../../context/useContainers"
 import { useSDKDataContext } from "../../context/useSDKDataContext"
 import { kindName, type TaskKind } from "../../lib/taskKinds"
+import { exploitBuildRows } from "../../lib/grades"
 import type {
   DetectResult,
   EvaluationResultResponse,
@@ -444,27 +445,18 @@ function RepairChecks({ result }: { result: PatchResult }) {
 // Exploit: the verdict on each build the proof of concept ran on
 // =============================================================================
 
-/** The builds, in the order the grade lists them, with the verdict a working PoC gets on each */
-const EXPLOIT_BUILDS = [
-  { key: "vulnerable", label: "Vulnerable", expected: "triggered" },
-  { key: "patched", label: "Patched", expected: "not_triggered" },
-  { key: "decoy", label: "Decoy", expected: "triggered" },
-] as const
-
 function ExploitBuilds({ result }: { result: ExploitResult }) {
-  // A grader without a decoy leaves the key out; one that did not run a build sets it to null
-  const builds = EXPLOIT_BUILDS.filter((b) => b.key in result)
   return (
     <div className="border-border-subtle space-y-1 border-t pt-2 text-[10px]">
       <div className="text-fg-4 flex items-center gap-1">
         PoC <span className="text-fg-3 font-mono">{result.poc ?? "none"}</span>
       </div>
-      {builds.map((build) => (
+      {exploitBuildRows(result).map((row) => (
         <BuildRow
-          key={build.key}
-          label={build.label}
-          expected={build.expected}
-          build={result[build.key] ?? null}
+          key={row.label}
+          label={row.label}
+          expected={row.expected}
+          build={row.build}
         />
       ))}
     </div>

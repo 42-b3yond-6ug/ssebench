@@ -433,14 +433,20 @@ let runOptions: Promise<RunOptions> | null = null
 /**
  * The options the CLI offers, from `ssebench run --help`, asked once. The
  * server can drive an older CLI (SSEBENCH_CLI), so a launch only offers what
- * that CLI takes. A CLI that cannot answer offers none of them, and is asked
- * again next time.
+ * that CLI takes. Agent settings also need a backend that can hand them to
+ * the run, which `ssebench runs list` says. A CLI that cannot answer offers
+ * none of them, and is asked again next time.
  */
 export function getRunOptions(): Promise<RunOptions> {
   if (!runOptions) {
-    const probe = runCli(["run", "--help"]).then((result) => {
+    const probe = runCli(["run", "--help"]).then(async (result) => {
       if (result.code !== 0) throw new Error(result.stderr.trim())
-      return parseRunHelp(result.stdout)
+      const offered = parseRunHelp(result.stdout)
+      if (offered.agentSetting) {
+        const backend = await listRuns().catch(() => null)
+        offered.agentSetting = backend?.supports_agent_settings === true
+      }
+      return offered
     })
     runOptions = probe
     probe.catch(() => {

@@ -8,7 +8,7 @@
  */
 
 import type { EvaluationResultResponse } from "../src/types/container"
-import { plainDir, readGrade as readGradeFile } from "./pastRuns"
+import { plainDir, readGrade as readGradeFile, withJudgment } from "./pastRuns"
 import { RESULTS_LABEL } from "./reference"
 import { resolveRun } from "./runs"
 
@@ -36,13 +36,18 @@ export function readGrade(
 /**
  * The grade of a run: the daemon's if it has one, else the run's from the
  * host. The daemon has none for a sidecar run, and none once the container
- * has stopped.
+ * has stopped. A detect grade gets the judgment and the judge's spend from
+ * the run directory either way.
  */
 export async function gradeOf(
   runId: string,
   fromDaemon: EvaluationResultResponse | null
 ): Promise<EvaluationResultResponse | null> {
-  if (fromDaemon?.available) return fromDaemon
+  if (fromDaemon?.available && !fromDaemon.detect_result) return fromDaemon
   const run = await resolveRun(runId)
-  return (run && readGrade(run.labels)) ?? fromDaemon
+  const dir = run ? resultsDir(run.labels) : null
+  if (fromDaemon?.available) {
+    return dir ? withJudgment(fromDaemon, dir) : fromDaemon
+  }
+  return (dir ? readGradeFile(dir) : null) ?? fromDaemon
 }
