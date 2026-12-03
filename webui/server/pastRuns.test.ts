@@ -10,6 +10,7 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  linkSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
@@ -625,5 +626,31 @@ describe("readDeliverable", () => {
       })
     )
     expect(readDeliverable(linked)).toEqual({ available: false })
+
+    const hard = runDir("deliverable-hardlink")
+    mkdirSync(join(hard, "exploit"), { recursive: true })
+    writeFileSync(join(hard, "elsewhere"), "x")
+    linkSync(join(hard, "elsewhere"), join(hard, "exploit", "poc.go"))
+    writeFileSync(
+      join(hard, "result.json"),
+      JSON.stringify({
+        exploit_result: { status: "passed", poc: "poc.go" },
+        runtime_result: runtime,
+      })
+    )
+    expect(readDeliverable(hard)).toEqual({ available: false })
+  })
+
+  test("refuses a deliverable bigger than a page of text", () => {
+    const dir = runDir("deliverable-big")
+    writeFileSync(
+      join(dir, "result.json"),
+      JSON.stringify({
+        detect_result: { status: "failed" },
+        runtime_result: runtime,
+      })
+    )
+    writeFileSync(join(dir, "finding.json"), "x".repeat(1024 * 1024 + 1))
+    expect(readDeliverable(dir)).toEqual({ available: false })
   })
 })

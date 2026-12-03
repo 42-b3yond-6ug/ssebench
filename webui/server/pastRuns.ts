@@ -48,6 +48,7 @@ export interface PastRun {
 
 const LIST_TTL_MS = 3000
 const MAX_FILE_BYTES = 32 * 1024 * 1024
+const DELIVERABLE_MAX_BYTES = 1024 * 1024
 
 let listing: { at: number; result: Promise<PastRun[]> } | null = null
 
@@ -154,7 +155,11 @@ export function plainDir(path: string | null | undefined): string | null {
  * fixed names; a link at any step of it, or a real path that leaves the
  * directory, makes it unreadable.
  */
-export function readRunFile(dir: string, name: string): string | null {
+export function readRunFile(
+  dir: string,
+  name: string,
+  limits: { maxBytes?: number; singleLink?: boolean } = {}
+): string | null {
   if (!isAbsolute(dir)) return null
   try {
     const path = join(dir, name)
@@ -164,7 +169,11 @@ export function readRunFile(dir: string, name: string): string | null {
       if (lstatSync(step).isSymbolicLink()) return null
     }
     const info = lstatSync(path)
-    if (!info.isFile() || info.size > MAX_FILE_BYTES) return null
+    if (!info.isFile() || info.size > (limits.maxBytes ?? MAX_FILE_BYTES)) {
+      return null
+    }
+    // A second name for the file may live anywhere, so a caller can refuse it
+    if (limits.singleLink && info.nlink > 1) return null
     const real = realpathSync(path)
     const root = realpathSync(dir)
     if (real !== join(root, name)) return null
@@ -295,17 +304,19 @@ export function readJudgment(dir: string): Judgment | null {
  * kept in the run directory, not the agent's own archive.
  */
 export function readDeliverable(dir: string): DeliverableResponse {
+  // A PoC or a finding is a page of text; anything bigger is not one
+  const limits = { maxBytes: DELIVERABLE_MAX_BYTES, singleLink: true }
   const grade = readJson(dir, "result.json")
   const exploit = isObject(grade?.exploit_result) ? grade.exploit_result : null
   const poc = exploit?.poc
   // The grader names a file of exploit/, never a path
   if (typeof poc === "string" && /^[\w.-]+$/.test(poc) && poc !== "..") {
-    const text = readRunFile(dir, `exploit/${poc}`)
+    const text = readRunFile(dir, `exploit/${poc}`, limits)
     if (text !== null)
       return { available: true, kind: "exploit", file: poc, text }
   }
   if (isObject(grade?.detect_result)) {
-    const text = readRunFile(dir, "finding.json")
+    const text = readRunFile(dir, "finding.json", limits)
     if (text !== null) {
       let finding: Finding | null = null
       try {
