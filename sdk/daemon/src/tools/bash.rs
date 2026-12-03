@@ -3,8 +3,8 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{ChildStdin, Stdio};
-use std::sync::{Mutex, mpsc};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -132,10 +132,15 @@ enum End {
 /// One `bash -i` process and the output no command has claimed yet.
 #[derive(Debug)]
 struct Shell {
-    stdin: ChildStdin,
+    /// Lines for the writer thread: a stopped shell blocks the write, and the
+    /// deadline must still hold.
+    input: mpsc::Sender<Vec<u8>>,
     // Mutex only to make the tool Sync; the tool lock already serialises calls.
     events: Mutex<mpsc::Receiver<Event>>,
     pgid: i32,
+    /// Whether the shell has been reaped, after which its pid, and so the
+    /// group id, may belong to another process. Held while reaping.
+    reaped: Arc<Mutex<bool>>,
     stdout: Stream,
     stderr: Stream,
 }
@@ -155,23 +160,39 @@ impl Shell {
             .spawn()?;
         let pgid = i32::try_from(child.id()).context("pid out of range")?;
         let group = TrackedGroup::new(child.id());
-        let stdin = child.stdin.take().context("failed to capture stdin")?;
+        let mut stdin = child.stdin.take().context("failed to capture stdin")?;
         let stdout = child.stdout.take().context("failed to capture stdout")?;
         let stderr = child.stderr.take().context("failed to capture stderr")?;
+
+        let (input, lines) = mpsc::channel::<Vec<u8>>();
+        thread::spawn(move || {
+            for line in lines {
+                if stdin.write_all(&line).and_then(|()| stdin.flush()).is_err() {
+                    break;
+                }
+            }
+        });
 
         let (tx, rx) = mpsc::channel();
         forward(stdout, tx.clone(), Event::Stdout);
         forward(stderr, tx.clone(), Event::Stderr);
+        let reaped = Arc::new(Mutex::new(false));
+        let waiter_reaped = Arc::clone(&reaped);
         thread::spawn(move || {
+            wait_for_exit(pgid);
+            let mut reaped = waiter_reaped.lock().unwrap_or_else(|e| e.into_inner());
             let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+            *reaped = true;
+            drop(reaped);
             drop(group);
             let _ = tx.send(Event::Exited(code));
         });
 
         let mut shell = Self {
-            stdin,
+            input,
             events: Mutex::new(rx),
             pgid,
+            reaped,
             stdout: Stream::default(),
             stderr: Stream::default(),
         };
@@ -204,10 +225,7 @@ impl Shell {
             ansi_c_quote(command)
         );
         // A shell that died cannot take the line; its exit arrives as an event.
-        let _ = self
-            .stdin
-            .write_all(line.as_bytes())
-            .and_then(|()| self.stdin.flush());
+        let _ = self.input.send(line.into_bytes());
 
         let events = self.events.lock().unwrap();
         let mut deadline = deadline;
@@ -230,6 +248,11 @@ impl Shell {
             }
             if let (Some(out), Some(err)) = (&stdout, &stderr) {
                 return (End::Done(code.unwrap_or(-1)), lossy(out), lossy(err));
+            }
+            // Checked here too: output that keeps arriving would never let
+            // recv_timeout time out.
+            if Instant::now() >= deadline {
+                break;
             }
 
             let wait = deadline.saturating_duration_since(Instant::now());
@@ -260,10 +283,34 @@ impl Drop for Shell {
     /// out: background jobs stay in the shell's process group, since an
     /// interactive shell without a terminal has no job control.
     fn drop(&mut self) {
-        // SAFETY: kill has no memory-safety preconditions; a group that is
-        // already gone returns ESRCH.
-        unsafe {
-            libc::kill(-self.pgid, libc::SIGKILL);
+        let reaped = self.reaped.lock().unwrap_or_else(|e| e.into_inner());
+        if !*reaped {
+            // SAFETY: kill has no memory-safety preconditions; a group that is
+            // already gone returns ESRCH.
+            unsafe {
+                libc::kill(-self.pgid, libc::SIGKILL);
+            }
+        }
+    }
+}
+
+/// Wait until process `pid` has exited, without reaping it: until it is
+/// reaped, its pid and group id cannot be reused.
+fn wait_for_exit(pid: i32) {
+    loop {
+        // SAFETY: waitid only writes to `info`, a siginfo_t we own, for which
+        // all zeroes is a valid value.
+        let rc = unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            libc::waitid(
+                libc::P_PID,
+                pid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOWAIT,
+            )
+        };
+        if rc == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+            return;
         }
     }
 }
@@ -367,6 +414,7 @@ fn nonce() -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
     use std::time::{Duration, Instant};
 
     use super::*;
@@ -447,7 +495,10 @@ mod tests {
     #[test]
     fn the_shell_keeps_its_state() {
         let (dir, mut bash) = bash();
-        run(&mut bash, "mkdir sub && cd sub && export BASH_TOOL_TEST=kept");
+        run(
+            &mut bash,
+            "mkdir sub && cd sub && export BASH_TOOL_TEST=kept",
+        );
         let cwd = dir.path().join("sub").canonicalize().unwrap();
         assert_eq!(
             run(&mut bash, "pwd -P; echo $BASH_TOOL_TEST"),
@@ -487,7 +538,23 @@ mod tests {
         assert_eq!(result.code, TIMED_OUT);
         assert_eq!(result.stdout, "partial");
         assert!(result.stderr.contains("did not finish"), "{result:?}");
-        assert_eq!(run(&mut bash, "echo \"next${BASH_TOOL_TEST}\""), ok("next\n"));
+        assert_eq!(
+            run(&mut bash, "echo \"next${BASH_TOOL_TEST}\""),
+            ok("next\n")
+        );
+    }
+
+    #[test]
+    fn a_stopped_shell_cannot_block_the_next_call_past_its_deadline() {
+        let (_dir, mut bash) = bash();
+        run(&mut bash, "(sleep 0.2; kill -STOP $$) &");
+        thread::sleep(Duration::from_millis(500));
+        // Larger than a pipe holds, so the line cannot be written.
+        let long = format!(": {}", "a".repeat(1 << 20));
+        let started = Instant::now();
+        assert_eq!(run(&mut bash, &long).code, TIMED_OUT);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert_eq!(run(&mut bash, "echo after"), ok("after\n"));
     }
 
     #[test]
