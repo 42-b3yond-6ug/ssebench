@@ -262,8 +262,8 @@ evaluator, through the admin socket:
   gets a fresh one of a single commit with fixed names and dates, so git
   shows no change in any build. After the build every file of the tree gets
   the same access and modification time.
-- **Nothing passes from one build to the next.** Each session's home and
-  workspace have random names; before each session the daemon kills the
+- **Nothing passes from one build to the next.** Each session's home,
+  workspace and `TMPDIR` have random names; before each session the daemon kills the
   runner's processes and removes what the runner owns in the shared temporary
   directories (`/tmp`, `/var/tmp`, `/dev/shm`, `/dev/mqueue`, `/run/lock`,
   `/var/lock`) and its SysV IPC objects; and when the agent phase ends it

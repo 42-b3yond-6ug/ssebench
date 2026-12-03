@@ -84,6 +84,11 @@ groups, neither `model` nor root, in a scratch copy of the project under
 - grading starts a fresh `sse-runner` session, so nothing a check left behind
   during `test_patch` — a build cache, a file in a support directory, a
   process — takes part in grading;
+- each session's `TMPDIR` is a new directory in `/tmp` with a random name,
+  created so that nothing the agent put there first is used, owned by
+  `sse-runner` with mode 0700, and checked before every check; the agent
+  cannot read it or leave anything in it, and the next session and the end of
+  the agent phase remove it;
 - once the agent phase ends, the daemon closes the agent's source tree, its
   archive and its home to everyone but their owner (mode 0700). Grading
   checks a copy of `/ssebench-repo` with the agent's patch applied, so an
