@@ -39,6 +39,9 @@ BLOCK_SCALARS = {
     "nested": "detect:\n  notes: |-\n    one\n    two\n  reference: r.yaml\nlanguage: go\n",
     "sequence item": "items:\n  - |\n    one\n    two\n  - >-\n    three\n    four\n  - plain\n",
     "last key": "language: go\nnotes: |\n  end",
+    "literal whitespace-only line": "notes: |\n  one\n    \n  two\n    \n",
+    "folded whitespace-only lines": "notes: >-\n  one\n   \n\n  two\n  three\n",
+    "folded whitespace-only line clip": "notes: >\n  one\n    \n  two\n",
     "flow sequence": "kinds: [repair, exploit, detect]\nempty: []\ntrailing: [a, b,]\n",
 }
 
@@ -89,6 +92,9 @@ def test_empty_block_scalar_is_none(text: str) -> None:
         "kinds: ['a, b']\n",
         "kinds: [a] # comment\n",
         "kinds: [a, , b]\n",
+        "kinds: [a: b, detect]\n",
+        "kinds: [a:, detect]\n",
+        "kinds: [? a, detect]\n",
         "kinds: {a: b}\n",
     ],
 )

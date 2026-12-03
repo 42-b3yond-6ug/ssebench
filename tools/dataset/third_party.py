@@ -178,7 +178,8 @@ def _lines(raw_lines: list[str], final_break: bool) -> list[Line]:
                         break
                 body.append(raw)
                 i += 1
-            rows = [raw[depth:] if raw.strip() else "" for raw in body]
+            # Spaces beyond the content indentation are content, even on a blank line.
+            rows = [raw[depth:] if depth is not None else "" for raw in body]
             # Clipping keeps the final line break only where the file has one.
             last_break = final_break or i < len(raw_lines) or not body or not body[-1].strip()
             strip = header.group(2) == "-" or not last_break
@@ -233,7 +234,8 @@ def _flow(text: str) -> list[str | None]:
     items = [item.strip() for item in inner.split(",")]
     if items[-1] == "":
         items.pop()
-    if any(not item for item in items):
+    # "a: b" and "? a" are single-pair mappings in a flow sequence.
+    if any(not item or item.startswith("?") or item.endswith(":") or ": " in item for item in items):
         raise DataError(f"unsupported YAML value {text.strip()!r}")
     return [_scalar(item) for item in items]
 
