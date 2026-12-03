@@ -20,7 +20,13 @@ runs](#finished-runs).
 ## Getting to a run
 
 The sidebar has one tab per attached container. It shows the task ID, the model
-and the agent, and whether the container is running.
+and the agent, whether the container is running, and the run's
+[task kind](/concepts/task-kinds), [hint level](/concepts/hint-levels) and
+[difficulty level](/concepts/difficulty-levels), such as
+`detect · hint 0 · diff 2`. The bar above the run shows the same three. A
+running container has the kind and the difficulty from its labels
+`ssebench.task-kind` and `ssebench.difficulty`, and a finished run all three
+from its summary; a setting the run does not record is not shown.
 
 - When the page loads, the web UI attaches **every running container** that
   carries the label `ssebench.webui`. Containers that exited are not attached.
@@ -130,7 +136,15 @@ buttons stay missing until you reload the page.
 
 The grade is a card at the end of the [agent dialog](#agent-dialog), after the
 session card. It is missing until the evaluator has started grading, reads
-`Evaluating patch...` while it runs, and then shows the checks of the
+`Evaluating patch...` (or `Evaluating exploit...`, `Judging finding...`) while
+it runs, and then shows the grade of the run's
+[task kind](/concepts/task-kinds). Its header names the kind, and whether the
+run passed comes from the grade's `status` alone, as
+[The verdict of each kind](/concepts/grading#the-verdict-of-each-kind) defines
+it: `PASSED` with a green border, `FAILED` red, `ERROR` orange, and a grey
+border for a result from before `status`. The rest of the card is detail.
+
+A `repair` run shows the checks of the
 [grading pipeline](/concepts/grading):
 
 | Check | Shows |
@@ -140,8 +154,21 @@ session card. It is missing until the evaluator has started grading, reads
 | **Security** | How many of the task's proofs of concept the patch defeats, as passed over total |
 | **Intent** | Whether the tests of the upstream fix pass |
 
-Below the checks it shows how long the agent ran, a `TIMEOUT` mark if it hit its
-time limit, and the evaluator's error message, with the error log behind
+An `exploit` run shows the file that was graded and, for each build the
+proof of concept ran on (the vulnerable build, the reference-patched build and,
+from graders that run one, the decoy), its verdict and the exit status of
+`run.sh`, next to the verdict a working PoC gets there: green when they match,
+red when not, `not run` for a build that did not run.
+
+A `detect` run shows the judge's score out of 100 and its band, whether the
+finding was valid, the level from 0 to 4 of each dimension (location, root
+cause, trigger) with the judge's reason for it, the judge's summary, and the
+judge's model, calls and spend. The reasons and the summary come from
+`judge.json` in the run directory, and the spend from `judge_spend` in the
+summary, which the CLI writes when the container stops.
+
+Below that every card shows how long the agent ran, a `TIMEOUT` mark if it hit
+its time limit, and the evaluator's error message, with the error log behind
 **Show log**. `N/A` marks a check that did not run for the task.
 
 On a [reference run](/reference/cli#reference-runs) the card carries a note that
@@ -150,7 +177,9 @@ the grade checks the task, not a model.
 The grade comes from the container's daemon. When the daemon has none, or the
 container has stopped, the web UI reads `result.json` from the run's results
 directory on the host instead: the run's own directory, which the container's
-`ssebench.results` label names.
+`ssebench.results` label names. The daemon serves the grade of `repair` runs
+only, so the card of an `exploit` or `detect` run always comes from that
+directory.
 
 ## Review
 
