@@ -11,6 +11,7 @@ import pytest
 
 from ssebench import paths, settings, stack
 from ssebench.cli.cli import main
+from ssebench.middleware import tools
 from ssebench.middleware.tools import (
     SandboxToolLayer,
     SidecarToolLayerAgentRuntime,
@@ -165,6 +166,12 @@ def test_the_proxy_image_follows_the_workspace_models(packaged: Path) -> None:
 
 def test_compose_reads_provider_keys_from_the_workspace(packaged: Path) -> None:
     assert stack.compose_env()["SSEBENCH_ENV_FILE"] == str(Path.cwd().resolve() / ".env")
+
+
+@pytest.fixture(autouse=True)
+def runtime_with_agent_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The runtime images of these tests give the agent its settings, without asking Docker."""
+    monkeypatch.setattr(tools, "runtime_takes_agent_settings", lambda image: True)
 
 
 def build_contexts(layer: type, home: Path, monkeypatch: pytest.MonkeyPatch, base: str | None) -> list[str]:

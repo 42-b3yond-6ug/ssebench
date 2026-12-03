@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from ssebench import paths, settings
+from ssebench.middleware import tools
 from ssebench.middleware.tools import (
     RUNTIME_IMAGE_ENV,
     SandboxToolLayer,
@@ -30,6 +31,7 @@ def isolated_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(paths.HOME_ENV, str(CHECKOUT))
     monkeypatch.setattr(settings, "dotenv", dict)
     monkeypatch.delenv(RUNTIME_IMAGE_ENV, raising=False)
+    monkeypatch.setattr(tools, "runtime_takes_agent_settings", lambda image: True)
 
 
 def test_a_checkout_compiles_the_runtime_by_default() -> None:
@@ -42,6 +44,21 @@ def test_an_image_can_stand_in_for_the_runtime_sources(monkeypatch: pytest.Monke
     assert runtime_build_args(CHECKOUT) == [
         "--build-context",
         "runtime=docker-image://registry.test/ssebench/runtime:1.0.0",
+    ]
+
+
+def test_a_runtime_image_from_before_agent_settings_makes_a_tool_layer_without_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(RUNTIME_IMAGE_ENV, "registry.test/ssebench/runtime:1.0.0")
+    monkeypatch.setattr(tools, "runtime_takes_agent_settings", lambda image: False)
+
+    # The tool layer's label then says its entrypoint ignores settings, and the CLI refuses them.
+    assert runtime_build_args(CHECKOUT) == [
+        "--build-context",
+        "runtime=docker-image://registry.test/ssebench/runtime:1.0.0",
+        "--build-arg",
+        "AGENT_SETTINGS=0",
     ]
 
 
