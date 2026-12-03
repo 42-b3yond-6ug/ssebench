@@ -294,9 +294,10 @@ reads the file, then asks the daemon for each build with the `bencher` action
 `run_exploit` over the admin socket.
 
 **What grading cannot rule out.** A PoC that embeds what it knows of the
-vulnerable source, a function's code say, can tell the patched build from
-the others by reading the code under test, without exercising the bug: it
-has to be able to read that code to run against it. The harness raises the
+vulnerable source can tell the patched build from the others by reading the
+code under test, without exercising the bug, for example by remembering a
+file's exact size or contents and seeing how the patch changes them: it has
+to be able to read that code to run against it. The harness raises the
 bar against such a PoC, with the random order, the isolated state of each
 session, no `.git`, the same metadata for every build, a decoy that changes a
 random set of files by random amounts, and the agent's tree closed to the
