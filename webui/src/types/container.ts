@@ -25,6 +25,12 @@ export interface DockerContainer {
    * from its run directory, which has no container to stop, open or ask.
    */
   source: "container" | "results"
+  /** `repair`, `exploit` or `detect`; absent when the run does not say */
+  taskKind?: string
+  /** 0 to 5; absent when the run does not say */
+  hintLevel?: number
+  /** 0 to 4; absent when the run does not say */
+  difficulty?: number
 }
 
 /**
@@ -176,10 +182,13 @@ export interface DialogResponse {
 // Evaluation Result Types - Result after agent finishes
 // =============================================================================
 
+/** The verdict of a run, which only the evaluator works out */
+export type GradeStatus = "passed" | "failed" | "error"
+
 /** Patch evaluation result */
 export interface PatchResult {
   /** `error`: not graded, or the agent failed and the model answered no call. Absent from older results. */
-  status?: "passed" | "failed" | "error"
+  status?: GradeStatus
   build_success: boolean | null
   pov_passed: number | null
   pov_total: number | null
@@ -187,6 +196,58 @@ export interface PatchResult {
   intent_test_success: boolean | null
   error_msg: string | null
   error_log: string | null
+}
+
+/** One build an exploit run ran the proof of concept on */
+export interface ExploitBuild {
+  build_success: boolean | null
+  /** `triggered`, `not_triggered`, `error` or `timeout` */
+  verdict: string | null
+  exit_code: number | null
+}
+
+/** The grade of an exploit run */
+export interface ExploitResult {
+  status: GradeStatus
+  /** The file name that was graded; null when the agent left no usable file */
+  poc: string | null
+  /** Null when the build did not run */
+  vulnerable: ExploitBuild | null
+  patched: ExploitBuild | null
+  /** Absent from graders that run no decoy */
+  decoy?: ExploitBuild | null
+  error_msg: string | null
+  error_log: string | null
+}
+
+/** The judge's dimensions, each 0 to 4 */
+export type JudgeDimension = "location" | "root_cause" | "trigger"
+
+/** The grade of a detect run */
+export interface DetectResult {
+  status: GradeStatus
+  finding_valid: boolean
+  /** 0 to 100; null when the judge returned nothing */
+  score: number | null
+  /** `exact`, `close`, `partial` or `miss` */
+  band: string | null
+  levels: Record<JudgeDimension, number> | null
+  judge: { model: string; calls: number; rubric: string } | null
+  error_msg: string | null
+  error_log: string | null
+}
+
+/** What the judge said, from the run's judge.json */
+export interface Judgment {
+  summary: string | null
+  dimensions: Partial<
+    Record<
+      JudgeDimension,
+      { level: number | null; max: number | null; reasoning: string | null }
+    >
+  >
+  /** The parts of the pass rule the finding missed */
+  unmet: string[]
 }
 
 /** Runtime statistics */
@@ -202,11 +263,20 @@ export interface RuntimeResult {
 export type ReviewResponse =
   { available: true; text: string } | { available: false }
 
-/** SDK /result response */
+/**
+ * SDK /result response, or the run directory's grade. It holds the grade
+ * object of the run's task kind; the run directory adds the judgment and the
+ * judge's spend of a detect run.
+ */
 export interface EvaluationResultResponse {
   available: boolean
   patch_result?: PatchResult
+  exploit_result?: ExploitResult
+  detect_result?: DetectResult
   runtime_result?: RuntimeResult
+  judgment?: Judgment
+  /** US dollars; present once the run's summary records it */
+  judge_spend?: number
 }
 
 /**

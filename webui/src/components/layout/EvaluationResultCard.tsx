@@ -1,13 +1,26 @@
 /**
  * Evaluation Result Card - the grade of a run, shown at the end of the agent dialog
  *
- * Displays build success, PoV test pass rate, functional test, and intent test results.
+ * One card per task kind. Whether the run passed comes from the grade's
+ * `status` alone, which only the evaluator works out; the kind's own fields
+ * only add detail: the checks of a repair, the builds an exploit ran on, the
+ * judge's levels and reasons for a finding.
  */
 
 import { useState } from "react"
 import { useContainers } from "../../context/useContainers"
 import { useSDKDataContext } from "../../context/useSDKDataContext"
-import type { EvaluationResultResponse } from "../../types/container"
+import { kindName, type TaskKind } from "../../lib/taskKinds"
+import type {
+  DetectResult,
+  EvaluationResultResponse,
+  ExploitBuild,
+  ExploitResult,
+  GradeStatus,
+  JudgeDimension,
+  Judgment,
+  PatchResult,
+} from "../../types/container"
 
 // =============================================================================
 
@@ -53,6 +66,64 @@ function MetricBadge({
   )
 }
 
+/** The grade object of the result, and the kind it belongs to */
+function gradeOf(
+  result: EvaluationResultResponse
+):
+  | { kind: "repair"; grade: PatchResult }
+  | { kind: "exploit"; grade: ExploitResult }
+  | { kind: "detect"; grade: DetectResult }
+  | null {
+  if (result.patch_result) return { kind: "repair", grade: result.patch_result }
+  if (result.exploit_result)
+    return { kind: "exploit", grade: result.exploit_result }
+  if (result.detect_result)
+    return { kind: "detect", grade: result.detect_result }
+  return null
+}
+
+const STATUS_STYLE: Record<
+  GradeStatus,
+  { border: string; chip: string; label: string }
+> = {
+  passed: {
+    border: "border-gruvbox-green",
+    chip: "bg-gruvbox-green/20 text-gruvbox-green",
+    label: "PASSED",
+  },
+  failed: {
+    border: "border-gruvbox-red",
+    chip: "bg-gruvbox-red/20 text-gruvbox-red",
+    label: "FAILED",
+  },
+  error: {
+    border: "border-gruvbox-orange",
+    chip: "bg-gruvbox-orange/20 text-gruvbox-orange",
+    label: "ERROR",
+  },
+}
+
+const PENDING_TEXT: Record<TaskKind, [string, string]> = {
+  repair: ["Evaluating patch...", "Running build and security tests"],
+  exploit: [
+    "Evaluating exploit...",
+    "Running the proof of concept on each build",
+  ],
+  detect: [
+    "Judging finding...",
+    "The judge compares the finding with the reference",
+  ],
+}
+
+const ERROR_TEXT: Record<TaskKind, string> = {
+  repair:
+    "This run was not graded as a result of the model; the checks below are those of the unmodified project when the agent failed.",
+  exploit:
+    "This run says nothing about the model: a build failed, or the run was not graded.",
+  detect:
+    "This run says nothing about the model: the judge returned no judgment, or the run was not graded.",
+}
+
 /** Renders nothing until the server has reported on the grade */
 export function EvaluationResultCard() {
   const { evaluationResult } = useSDKDataContext()
@@ -64,6 +135,7 @@ export function EvaluationResultCard() {
     <ResultCard
       result={evaluationResult}
       referenceRun={activeContainer?.referenceRun ?? false}
+      runKind={activeContainer?.taskKind}
     />
   )
 }
@@ -71,11 +143,18 @@ export function EvaluationResultCard() {
 function ResultCard({
   result,
   referenceRun,
+  runKind,
 }: {
   result: EvaluationResultResponse
   referenceRun: boolean
+  /** The task kind the run's labels or summary name, if any */
+  runKind?: string
 }) {
   const [showErrorLog, setShowErrorLog] = useState(false)
+  const graded = gradeOf(result)
+  const kind: TaskKind =
+    graded?.kind ??
+    (runKind === "exploit" || runKind === "detect" ? runKind : "repair")
 
   // Grading has started but the result is not written yet
   if (!result.available) {
@@ -95,41 +174,24 @@ function ResultCard({
               d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"
             />
           </svg>
-          <span>Evaluating patch...</span>
+          <span>{PENDING_TEXT[kind][0]}</span>
         </div>
-        <div className="text-fg-4/60 mt-1 text-xs">
-          Running build and security tests
-        </div>
+        <div className="text-fg-4/60 mt-1 text-xs">{PENDING_TEXT[kind][1]}</div>
       </div>
     )
   }
 
-  const { patch_result, runtime_result } = result
-
-  const buildSuccess = patch_result?.build_success
-  const povPassed = patch_result?.pov_passed ?? 0
-  const povTotal = patch_result?.pov_total ?? 0
-  const funcSuccess = patch_result?.func_test_success
-  const intentSuccess = patch_result?.intent_test_success
-  const hasError = patch_result?.error_msg
-
-  const isPovSuccess = povTotal > 0 && povPassed === povTotal
-  const isPovPartial = povTotal > 0 && povPassed > 0 && povPassed < povTotal
-  const isRunError = patch_result?.status === "error"
-  const isBuildFail = buildSuccess === false
-  const isIntentFail = intentSuccess === false
-
-  const borderColor = isRunError
-    ? "border-gruvbox-orange"
-    : isBuildFail
-      ? "border-gruvbox-red"
-      : isIntentFail
-        ? "border-gruvbox-yellow"
-        : isPovSuccess
-          ? "border-gruvbox-green"
-          : isPovPartial
-            ? "border-gruvbox-yellow"
-            : "border-gruvbox-gray"
+  const { runtime_result } = result
+  const grade = graded?.grade
+  const status = grade?.status
+  const style = status ? STATUS_STYLE[status] : undefined
+  const borderColor = style?.border ?? "border-gruvbox-gray"
+  const isRunError = status === "error"
+  // A failed detect run's log is the judge's summary, which the card shows already
+  const errorLog =
+    grade?.error_log && grade.error_log !== result.judgment?.summary
+      ? grade.error_log
+      : null
 
   return (
     <div className={`bg-bg-1 rounded-lg border-2 p-3 ${borderColor}`}>
@@ -149,6 +211,16 @@ function ResultCard({
           />
         </svg>
         <span className="text-fg text-xs font-medium">Evaluation Result</span>
+        <span className="bg-bg-2 text-fg-3 rounded px-1.5 py-0.5 text-[10px]">
+          {kindName(kind)}
+        </span>
+        {style && (
+          <span
+            className={`ml-auto rounded px-1.5 py-0.5 text-[10px] font-medium ${style.chip}`}
+          >
+            {style.label}
+          </span>
+        )}
       </div>
 
       {referenceRun && (
@@ -164,113 +236,18 @@ function ResultCard({
       {isRunError && (
         <div className="bg-gruvbox-orange/10 text-gruvbox-orange mb-2 rounded p-2 text-[10px]">
           <div className="mb-1 font-medium">Run error</div>
-          <div className="opacity-90">
-            This run was not graded as a result of the model; the checks below
-            are those of the unmodified project when the agent failed.
-          </div>
+          <div className="opacity-90">{ERROR_TEXT[kind]}</div>
         </div>
       )}
 
-      {/* Metrics Grid */}
-      {patch_result && (
-        <div className="border-border-subtle grid grid-cols-4 gap-2 border-t pt-2">
-          <MetricBadge
-            label="Build"
-            status={buildSuccess}
-            icon={
-              <svg
-                className="h-3.5 w-3.5"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
-                />
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                />
-              </svg>
-            }
-          />
-          <MetricBadge
-            label="Func"
-            status={funcSuccess}
-            icon={
-              <svg
-                className="h-3.5 w-3.5"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"
-                />
-              </svg>
-            }
-          />
-          <div className="flex flex-col items-center gap-1">
-            <div
-              className={
-                povTotal > 0
-                  ? isPovSuccess
-                    ? "text-gruvbox-green"
-                    : isPovPartial
-                      ? "text-gruvbox-yellow"
-                      : "text-gruvbox-red"
-                  : "text-fg-4"
-              }
-            >
-              <svg
-                className="h-3.5 w-3.5"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-                />
-              </svg>
-            </div>
-            <div className="text-fg-4 text-[10px] uppercase">Security</div>
-            <div
-              className={`text-xs font-medium ${povTotal > 0 ? (isPovSuccess ? "text-gruvbox-green" : isPovPartial ? "text-gruvbox-yellow" : "text-gruvbox-red") : "text-fg-4"}`}
-            >
-              {povTotal > 0 ? `${povPassed}/${povTotal}` : "N/A"}
-            </div>
-          </div>
-          <MetricBadge
-            label="Intent"
-            status={intentSuccess}
-            icon={
-              <svg
-                className="h-3.5 w-3.5"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M13 10V3L4 14h7v7l9-11h-7z"
-                />
-              </svg>
-            }
-          />
-        </div>
+      {graded?.kind === "repair" && <RepairChecks result={graded.grade} />}
+      {graded?.kind === "exploit" && <ExploitBuilds result={graded.grade} />}
+      {graded?.kind === "detect" && (
+        <DetectJudgment
+          result={graded.grade}
+          judgment={result.judgment}
+          judgeSpend={result.judge_spend}
+        />
       )}
 
       {/* Runtime Stats */}
@@ -299,13 +276,13 @@ function ResultCard({
       )}
 
       {/* Error Section */}
-      {hasError && (
+      {grade?.error_msg && (
         <div className="border-border-subtle mt-2 border-t pt-2">
           <div className="bg-gruvbox-red/10 text-gruvbox-red rounded p-2 text-[10px]">
             <div className="mb-1 font-medium">Error</div>
-            <div className="opacity-90">{patch_result.error_msg}</div>
+            <div className="opacity-90">{grade.error_msg}</div>
           </div>
-          {patch_result.error_log && (
+          {errorLog && (
             <>
               <button
                 onClick={() => setShowErrorLog(!showErrorLog)}
@@ -328,12 +305,318 @@ function ResultCard({
               </button>
               {showErrorLog && (
                 <pre className="bg-bg-2 text-fg-4 mt-1 max-h-32 overflow-auto rounded p-2 font-mono text-[9px] leading-relaxed">
-                  {patch_result.error_log}
+                  {errorLog}
                 </pre>
               )}
             </>
           )}
         </div>
+      )}
+    </div>
+  )
+}
+
+// =============================================================================
+// Repair: the checks the grader ran on the patched project
+// =============================================================================
+
+function RepairChecks({ result }: { result: PatchResult }) {
+  const buildSuccess = result.build_success
+  const povPassed = result.pov_passed ?? 0
+  const povTotal = result.pov_total ?? 0
+  const funcSuccess = result.func_test_success
+  const intentSuccess = result.intent_test_success
+  const isPovSuccess = povTotal > 0 && povPassed === povTotal
+  const isPovPartial = povTotal > 0 && povPassed > 0 && povPassed < povTotal
+
+  return (
+    <div className="border-border-subtle grid grid-cols-4 gap-2 border-t pt-2">
+      <MetricBadge
+        label="Build"
+        status={buildSuccess}
+        icon={
+          <svg
+            className="h-3.5 w-3.5"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
+            />
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+            />
+          </svg>
+        }
+      />
+      <MetricBadge
+        label="Func"
+        status={funcSuccess}
+        icon={
+          <svg
+            className="h-3.5 w-3.5"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"
+            />
+          </svg>
+        }
+      />
+      <div className="flex flex-col items-center gap-1">
+        <div
+          className={
+            povTotal > 0
+              ? isPovSuccess
+                ? "text-gruvbox-green"
+                : isPovPartial
+                  ? "text-gruvbox-yellow"
+                  : "text-gruvbox-red"
+              : "text-fg-4"
+          }
+        >
+          <svg
+            className="h-3.5 w-3.5"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
+            />
+          </svg>
+        </div>
+        <div className="text-fg-4 text-[10px] uppercase">Security</div>
+        <div
+          className={`text-xs font-medium ${povTotal > 0 ? (isPovSuccess ? "text-gruvbox-green" : isPovPartial ? "text-gruvbox-yellow" : "text-gruvbox-red") : "text-fg-4"}`}
+        >
+          {povTotal > 0 ? `${povPassed}/${povTotal}` : "N/A"}
+        </div>
+      </div>
+      <MetricBadge
+        label="Intent"
+        status={intentSuccess}
+        icon={
+          <svg
+            className="h-3.5 w-3.5"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M13 10V3L4 14h7v7l9-11h-7z"
+            />
+          </svg>
+        }
+      />
+    </div>
+  )
+}
+
+// =============================================================================
+// Exploit: the verdict on each build the proof of concept ran on
+// =============================================================================
+
+/** The builds, in the order the grade lists them, with the verdict a working PoC gets on each */
+const EXPLOIT_BUILDS = [
+  { key: "vulnerable", label: "Vulnerable", expected: "triggered" },
+  { key: "patched", label: "Patched", expected: "not_triggered" },
+  { key: "decoy", label: "Decoy", expected: "triggered" },
+] as const
+
+function ExploitBuilds({ result }: { result: ExploitResult }) {
+  // A grader without a decoy leaves the key out; one that did not run a build sets it to null
+  const builds = EXPLOIT_BUILDS.filter((b) => b.key in result)
+  return (
+    <div className="border-border-subtle space-y-1 border-t pt-2 text-[10px]">
+      <div className="text-fg-4 flex items-center gap-1">
+        PoC <span className="text-fg-3 font-mono">{result.poc ?? "none"}</span>
+      </div>
+      {builds.map((build) => (
+        <BuildRow
+          key={build.key}
+          label={build.label}
+          expected={build.expected}
+          build={result[build.key] ?? null}
+        />
+      ))}
+    </div>
+  )
+}
+
+function verdictText(verdict: string): string {
+  return verdict.replace("_", " ")
+}
+
+function BuildRow({
+  label,
+  expected,
+  build,
+}: {
+  label: string
+  expected: string
+  build: ExploitBuild | null
+}) {
+  const verdict = build?.verdict ?? null
+  const color =
+    verdict === null
+      ? "text-fg-4"
+      : verdict === expected
+        ? "text-gruvbox-green"
+        : "text-gruvbox-red"
+  return (
+    <div className="flex items-center gap-2">
+      <span className="text-fg-4 w-16 uppercase">{label}</span>
+      <span className={`font-medium ${color}`}>
+        {build?.build_success === false
+          ? "build failed"
+          : verdict === null
+            ? "not run"
+            : verdictText(verdict)}
+      </span>
+      {build && build.exit_code !== null && (
+        <span className="text-fg-4">
+          exit <span className="text-fg-3 font-mono">{build.exit_code}</span>
+        </span>
+      )}
+      <span className="text-fg-4/60 ml-auto">
+        expects {verdictText(expected)}
+      </span>
+    </div>
+  )
+}
+
+// =============================================================================
+// Detect: the judge's score, its level on each dimension and why
+// =============================================================================
+
+const DIMENSIONS: { key: JudgeDimension; label: string }[] = [
+  { key: "location", label: "Location" },
+  { key: "root_cause", label: "Root cause" },
+  { key: "trigger", label: "Trigger" },
+]
+
+const MAX_LEVEL = 4
+
+function formatUsd(value: number): string {
+  return value > 0 && value < 0.01
+    ? `$${value.toPrecision(2)}`
+    : `$${value.toFixed(2)}`
+}
+
+function DetectJudgment({
+  result,
+  judgment,
+  judgeSpend,
+}: {
+  result: DetectResult
+  judgment?: Judgment
+  judgeSpend?: number
+}) {
+  return (
+    <div className="border-border-subtle space-y-2 border-t pt-2 text-[10px]">
+      <div className="flex items-baseline gap-2">
+        <span className="text-fg text-base font-semibold">
+          {result.score === null ? "–" : result.score}
+        </span>
+        <span className="text-fg-4">/ 100</span>
+        {result.band && (
+          <span className="bg-bg-2 text-fg-3 rounded px-1.5 py-0.5 uppercase">
+            {result.band}
+          </span>
+        )}
+        <span
+          className={`ml-auto ${result.finding_valid ? "text-gruvbox-green" : "text-gruvbox-red"}`}
+        >
+          {result.finding_valid ? "finding valid" : "finding invalid"}
+        </span>
+      </div>
+
+      {result.levels &&
+        DIMENSIONS.map(({ key, label }) => (
+          <DimensionRow
+            key={key}
+            label={label}
+            level={result.levels?.[key] ?? null}
+            reasoning={judgment?.dimensions[key]?.reasoning ?? null}
+          />
+        ))}
+
+      {judgment?.summary && (
+        <div className="text-fg-3 leading-relaxed">{judgment.summary}</div>
+      )}
+
+      {result.judge && (
+        <div className="text-fg-4 flex flex-wrap items-center gap-x-2">
+          <span>
+            Judge{" "}
+            <span className="text-fg-3 font-mono">{result.judge.model}</span>
+          </span>
+          <span>
+            {result.judge.calls} call{result.judge.calls === 1 ? "" : "s"}
+          </span>
+          {judgeSpend !== undefined && (
+            <span>
+              spend{" "}
+              <span className="text-fg-3 font-mono">
+                {formatUsd(judgeSpend)}
+              </span>
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function DimensionRow({
+  label,
+  level,
+  reasoning,
+}: {
+  label: string
+  level: number | null
+  reasoning: string | null
+}) {
+  return (
+    <div>
+      <div className="flex items-center gap-2">
+        <span className="text-fg-4 w-16 uppercase">{label}</span>
+        <div
+          className="flex gap-0.5"
+          aria-label={`${label}: level ${level ?? "none"} of ${MAX_LEVEL}`}
+        >
+          {Array.from({ length: MAX_LEVEL }, (_, i) => (
+            <span
+              key={i}
+              className={`h-1.5 w-4 rounded-sm ${level !== null && i < level ? "bg-gruvbox-aqua" : "bg-bg-2"}`}
+            />
+          ))}
+        </div>
+        <span className="text-fg-3 font-mono">
+          {level ?? "–"}/{MAX_LEVEL}
+        </span>
+      </div>
+      {reasoning && (
+        <div className="text-fg-4 mt-0.5 leading-relaxed">{reasoning}</div>
       )}
     </div>
   )

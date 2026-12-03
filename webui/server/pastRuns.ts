@@ -18,10 +18,12 @@ import type {
   DialogEntry,
   DockerContainer,
   EvaluationResultResponse,
+  JudgeDimension,
+  Judgment,
   ProjectInfo,
   ReviewResponse,
 } from "../src/types/container"
-import { runCli } from "./runner"
+import { runCli, runSettings } from "./runner"
 
 /** A finished run, as `ssebench runs results --json` lists it */
 export interface PastRun {
@@ -32,6 +34,10 @@ export interface PastRun {
   mode: string | null
   reference_run: boolean
   status: string | null
+  /** Absent from a CLI that predates them */
+  task_kind?: string | null
+  hint_level?: number | null
+  difficulty?: number | null
   started_at: string | null
   /** The run directory, absolute */
   dir: string
@@ -103,6 +109,7 @@ export function pastToContainer(run: PastRun): DockerContainer {
     image: "",
     createdAt: run.started_at ?? "",
     source: "results",
+    ...runSettings(run.task_kind, run.hint_level, run.difficulty),
   }
 }
 
@@ -188,22 +195,64 @@ export function readProject(dir: string): ProjectInfo | null {
   }
 }
 
-/** The grade in result.json, as the daemon's /result reports it */
+/** The grade object of each task kind; a result holds exactly one */
+const GRADE_KEYS = ["patch_result", "exploit_result", "detect_result"] as const
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+/**
+ * The grade in result.json, as the daemon's /result reports it, whatever the
+ * task kind. A detect run also gets what the judge said and, once the CLI has
+ * written the summary, what the judge cost.
+ */
 export function readGrade(dir: string): EvaluationResultResponse | null {
   const grade = readJson(dir, "result.json")
-  if (
-    !grade ||
-    typeof grade.patch_result !== "object" ||
-    grade.patch_result === null ||
-    typeof grade.runtime_result !== "object" ||
-    grade.runtime_result === null
-  ) {
-    return null
+  const key = GRADE_KEYS.find((name) => isObject(grade?.[name]))
+  if (!grade || !key || !isObject(grade.runtime_result)) return null
+  const result: EvaluationResultResponse = {
+    available: true,
+    [key]: grade[key],
+    runtime_result: grade.runtime_result as never,
+  }
+  if (key === "detect_result") {
+    const judgment = readJudgment(dir)
+    if (judgment) result.judgment = judgment
+    const spend = readJson(dir, "summary.json")?.judge_spend
+    if (typeof spend === "number" && Number.isFinite(spend)) {
+      result.judge_spend = spend
+    }
+  }
+  return result
+}
+
+const DIMENSIONS: JudgeDimension[] = ["location", "root_cause", "trigger"]
+
+/** The judge's summary and its reason for each level, from judge.json */
+export function readJudgment(dir: string): Judgment | null {
+  const judge = readJson(dir, "judge.json")
+  if (!judge) return null
+  const text = (value: unknown) => (typeof value === "string" ? value : null)
+  const number = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value) ? value : null
+  const dimensions: Judgment["dimensions"] = {}
+  const given = isObject(judge.dimensions) ? judge.dimensions : {}
+  for (const name of DIMENSIONS) {
+    const dimension = given[name]
+    if (!isObject(dimension)) continue
+    dimensions[name] = {
+      level: number(dimension.level),
+      max: number(dimension.max),
+      reasoning: text(dimension.reasoning),
+    }
   }
   return {
-    available: true,
-    patch_result: grade.patch_result as never,
-    runtime_result: grade.runtime_result as never,
+    summary: text(judge.summary),
+    dimensions,
+    unmet: Array.isArray(judge.unmet)
+      ? judge.unmet.filter((u): u is string => typeof u === "string")
+      : [],
   }
 }
 

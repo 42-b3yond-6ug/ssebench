@@ -19,7 +19,7 @@ import { useNewPanel, useSettingsPanel } from "../../context/usePanels"
 import { DetachModal } from "../DetachModal"
 import { ResizeHandle } from "../ui/ResizeHandle"
 import { stopContainer, removeContainer } from "../../lib/api"
-import { statusLabel } from "../../lib/runStatus"
+import { runSettings, statusLabel } from "../../lib/runStatus"
 import { STATIC_SITE } from "../../lib/staticSite"
 import type { DockerContainer } from "../../types/container"
 
@@ -315,6 +315,18 @@ function ContainerCard({
           <span className="opacity-40">·</span>
           <span className="truncate opacity-70">{container.agent}</span>
         </div>
+
+        {/* Settings: task kind, hint level, difficulty */}
+        {runSettings(container).length > 0 && (
+          <div className="text-fg-4 mt-0.5 flex items-center gap-1 truncate text-[10px] opacity-80">
+            {runSettings(container).map((setting, i) => (
+              <span key={setting.short} title={setting.long}>
+                {i > 0 && <span className="mr-1 opacity-40">·</span>}
+                {setting.short}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Detach button - top right corner, visible on hover; a static showcase could not attach again */}
