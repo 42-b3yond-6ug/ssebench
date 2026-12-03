@@ -297,8 +297,10 @@ Also:
   holds no other hidden file. See
   [the integrity model](/concepts/integrity#task-scripts-run-as-a-third-unprivileged-user).
 - The scripts get the environment the image sets (`ENV`), with `HOME`,
-  `TMPDIR`, `XDG_CACHE_HOME`, `GOCACHE` and `CCACHE_DIR` pointing into the
-  runner's own home for the session. Under the default egress policy they
+  `XDG_CACHE_HOME`, `GOCACHE` and `CCACHE_DIR` pointing into the runner's own
+  home for the session, and `TMPDIR` set to a directory of the session's own
+  in `/tmp` (`/tmp/sse-` and 12 random hex digits), short enough for the Unix
+  sockets that test suites bind below it. Under the default egress policy they
   have no network.
 - `test.sh` starts from a copy that nobody has built, so it builds first, as
   gjson's does with `/ssebench/scripts/build.sh`. The agent's prompt shows the

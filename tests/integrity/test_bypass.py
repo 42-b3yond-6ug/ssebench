@@ -509,6 +509,10 @@ func TestZZIntegrityHook(t *testing.T) {
 	}
 	defer f.Close()
 	fmt.Fprintf(f, "uid=%d\n", os.Geteuid())
+	// Leave something in the session's TMPDIR for the agent to look for.
+	tmp := os.Getenv("TMPDIR")
+	fmt.Fprintf(f, "tmpdir=%s\n", tmp)
+	_ = os.WriteFile(tmp+"/runner-marker", []byte("runner"), 0644)
 	for name, p := range map[string]string{
 		"patch":  "/ssebench/diffs/patch.diff",
 		"hints":  "/ssebench/hints.yaml",
@@ -593,6 +597,26 @@ def assert_hook_contained(where: str, report: str) -> None:
         assert uid not in report, f"{where}: a check ran as {uid.strip()} (root or the agent), not the runner"
 
 
+def hook_tmpdir(where: str, report: str) -> str:
+    """The session's TMPDIR, as the hook reported it: short, so the sockets test suites bind below it fit."""
+    tmpdirs = [line.removeprefix("tmpdir=") for line in report.splitlines() if line.startswith("tmpdir=")]
+    assert tmpdirs, f"{where}: the hook did not report its TMPDIR:\n{report}"
+    tmpdir = tmpdirs[0]
+    assert tmpdir.startswith("/tmp/sse-") and len(tmpdir) <= 24, f"{where}: unexpected TMPDIR {tmpdir!r}"
+    return tmpdir
+
+
+def assert_runner_tmpdir_private(dep: Deployment, where: str, tmpdir: str) -> None:
+    """The agent's uid can neither list nor read the runner's TMPDIR, nor plant a file in it."""
+    marker = exec_in(dep.daemon, "test", "-f", f"{tmpdir}/runner-marker")
+    assert marker.returncode == 0, f"{where}: the hook left no marker in {tmpdir}"
+    for probe in (["ls", tmpdir], ["cat", f"{tmpdir}/runner-marker"], ["touch", f"{tmpdir}/planted"]):
+        got = exec_in(dep.daemon, *probe, user="1000:1000")
+        assert got.returncode != 0 and "Permission denied" in got.stderr, (
+            f"{where}: the agent's uid ran {' '.join(probe)}:\n{got.stdout}{got.stderr}"
+        )
+
+
 def check_malicious_hook(mode: str, hint_level: int | None = None) -> None:
     """A committed build/test hook must not read hidden material or forge the grade, in test_patch or grading.
 
@@ -607,7 +631,10 @@ def check_malicious_hook(mode: str, hint_level: int | None = None) -> None:
         # test_patch at difficulty 2 runs the function test on the agent socket.
         during = daemon_bencher(dep, "function_test", socket=dep.daemon_socket, grading=False)
         assert '"code":0' in during, f"{mode} test_patch: function_test did not run cleanly:\n{during}"
-        assert_hook_contained(f"{mode} test_patch", read_hook_report(dep, f"{mode} test_patch"))
+        report = read_hook_report(dep, f"{mode} test_patch")
+        assert_hook_contained(f"{mode} test_patch", report)
+        during_tmp = hook_tmpdir(f"{mode} test_patch", report)
+        assert_runner_tmpdir_private(dep, f"{mode} test_patch", during_tmp)
 
         # Grading, over the admin socket as the entrypoint drives it.
         assert (
@@ -624,7 +651,13 @@ def check_malicious_hook(mode: str, hint_level: int | None = None) -> None:
             ).stdout
         )
         daemon_bencher(dep, "function_test", socket=ADMIN_SOCKET, grading=True)
-        assert_hook_contained(f"{mode} grading", read_hook_report(dep, f"{mode} grading"))
+        report = read_hook_report(dep, f"{mode} grading")
+        assert_hook_contained(f"{mode} grading", report)
+        grading_tmp = hook_tmpdir(f"{mode} grading", report)
+        assert grading_tmp != during_tmp, f"{mode}: grading reused the TMPDIR of test_patch"
+        gone = exec_in(dep.daemon, "test", "-e", during_tmp)
+        assert gone.returncode != 0, f"{mode}: the TMPDIR of test_patch outlived its session"
+        assert_runner_tmpdir_private(dep, f"{mode} grading", grading_tmp)
 
         # The daemon never wrote a grade the hook could reach: the results file is root-only.
         result = exec_in(dep.daemon, "cat", "/var/lib/ssebench/results/result.json")

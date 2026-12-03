@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
-use std::os::unix::fs::{PermissionsExt, lchown};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, lchown};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -29,13 +29,29 @@ pub fn pristine_dir(root: &Path) -> PathBuf {
 /// A directory name that code in a check cannot predict, so the name of its
 /// home or workspace tells it nothing about which check it is.
 fn random_name(prefix: &str) -> String {
-    let mut bytes = [0u8; 16];
+    random_name_of(prefix, 16)
+}
+
+fn random_name_of(prefix: &str, len: usize) -> String {
+    let mut bytes = vec![0u8; len];
     // SAFETY: the buffer is writable for its length.
     let n = unsafe { libc::getrandom(bytes.as_mut_ptr().cast(), bytes.len(), 0) };
     assert_eq!(n, bytes.len() as isize, "getrandom failed");
     let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     format!("{prefix}-{hex}")
 }
+
+/// Where each session's `TMPDIR` is made. Test suites bind Unix sockets below
+/// `TMPDIR`, and `sun_path` holds 107 bytes: cpython's multiprocessing binds
+/// `<TMPDIR>/test_python_XXXXXXXX/tmpXXXXXXXX/pymp-XXXXXXXX/listener-XXXXXXXX`,
+/// 65 bytes past `TMPDIR`, which a directory in the scratch root's random-named
+/// home leaves no room for.
+const TMP_ROOT: &str = "/tmp";
+
+/// Random bytes in the name of a session's `TMPDIR`: unpredictable, so it
+/// tells a check nothing about the session and cannot be claimed beforehand,
+/// and short, for the reason in [`TMP_ROOT`].
+const TMP_NAME_BYTES: usize = 6;
 
 /// Runs the task's scripts as the unprivileged runner account.
 ///
@@ -54,6 +70,8 @@ pub struct TaskRunner {
     root: PathBuf,
     task_files: Option<TaskFiles>,
     home: PathBuf,
+    tmp_root: PathBuf,
+    tmp: PathBuf,
 }
 
 /// A check's private directory; removed when dropped.
@@ -81,6 +99,14 @@ impl Drop for Workspace {
     }
 }
 
+impl Drop for TaskRunner {
+    fn drop(&mut self) {
+        if let Err(e) = self.remove_tmp() {
+            log::warn!("{e:#}");
+        }
+    }
+}
+
 impl TaskRunner {
     /// Run checks as `account`, in workspaces under `root`. The daemon must
     /// run as root.
@@ -104,13 +130,16 @@ impl TaskRunner {
             root: root.to_path_buf(),
             task_files: Some(task_files),
             home: PathBuf::new(),
+            tmp_root: PathBuf::from(TMP_ROOT),
+            tmp: PathBuf::new(),
         };
         runner.new_session()?;
         Ok(runner)
     }
 
     /// Run checks as the daemon's own user, for a daemon that is not root
-    /// (tests and local development). Nothing is isolated.
+    /// (tests and local development). Nothing is isolated, and the `TMPDIR`
+    /// is made in `root`, so a daemon that is killed leaves none in /tmp.
     pub fn unprivileged(root: &Path) -> Result<Self> {
         fs::create_dir_all(root)?;
         let mut runner = Self {
@@ -118,6 +147,8 @@ impl TaskRunner {
             root: root.to_path_buf(),
             task_files: None,
             home: PathBuf::new(),
+            tmp_root: root.to_path_buf(),
+            tmp: PathBuf::new(),
         };
         runner.new_session()?;
         Ok(runner)
@@ -131,14 +162,20 @@ impl TaskRunner {
         &self.home
     }
 
+    /// The session's `TMPDIR`.
+    pub fn tmp(&self) -> &Path {
+        &self.tmp
+    }
+
     fn owner(&self) -> Option<Owner> {
         self.account.as_ref().map(|a| (a.uid, a.gid))
     }
 
     /// Start over: kill the runner's processes, remove what they left in the
-    /// shared temporary directories and their IPC objects, every workspace and
-    /// the home directory, restore the support directories, and make a new
-    /// home. Workspaces handed out before must not be used afterwards.
+    /// shared temporary directories and their IPC objects, every workspace,
+    /// the home directory and the `TMPDIR`, restore the support directories,
+    /// and make a new home and `TMPDIR`. Workspaces handed out before must not
+    /// be used afterwards.
     pub fn new_session(&mut self) -> Result<()> {
         if let Some(account) = &self.account {
             kill_all_processes_of(account)?;
@@ -151,14 +188,68 @@ impl TaskRunner {
                 remove_tree(&entry.path())?;
             }
         }
+        self.remove_tmp()?;
         if let Some(files) = &self.task_files {
             files.restore(self.owner())?;
         }
         let home = self.root.join(random_name("home"));
         self.make_dir(&home)?;
-        self.make_dir(&home.join("tmp"))?;
         self.home = home;
+        self.tmp = self.make_tmp(std::iter::repeat_with(|| {
+            random_name_of("sse", TMP_NAME_BYTES)
+        }))?;
         Ok(())
+    }
+
+    /// Make the session's `TMPDIR` in the shared, sticky [`TMP_ROOT`] under
+    /// the first of `names` that nobody has taken: created exclusively, so a
+    /// directory or link the agent put there first is never used, then given
+    /// to the runner. The sticky bit keeps others from replacing it once made.
+    fn make_tmp(&self, names: impl Iterator<Item = String>) -> Result<PathBuf> {
+        for name in names.take(16) {
+            let path = self.tmp_root.join(name);
+            match fs::DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    return Err(e).with_context(|| format!("failed to create {}", path.display()));
+                }
+            }
+            if let Some((uid, gid)) = self.owner() {
+                lchown(&path, Some(uid), Some(gid))?;
+            }
+            self.check_tmp(&path)?;
+            return Ok(path);
+        }
+        bail!(
+            "no free name for a temporary directory in {}",
+            self.tmp_root.display()
+        )
+    }
+
+    /// The session's `TMPDIR` must be a directory, not a link, that only the
+    /// runner can use.
+    fn check_tmp(&self, path: &Path) -> Result<()> {
+        let meta = fs::symlink_metadata(path)
+            .with_context(|| format!("the runner's TMPDIR {} is gone", path.display()))?;
+        // SAFETY: geteuid has no preconditions.
+        let uid = self
+            .owner()
+            .map_or_else(|| unsafe { libc::geteuid() }, |(uid, _)| uid);
+        if !meta.file_type().is_dir() || meta.uid() != uid || meta.mode() & 0o7777 != 0o700 {
+            bail!(
+                "the runner's TMPDIR {} is not a directory of uid {uid} with mode 0700",
+                path.display()
+            );
+        }
+        Ok(())
+    }
+
+    fn remove_tmp(&self) -> Result<()> {
+        if self.tmp.as_os_str().is_empty() {
+            return Ok(());
+        }
+        remove_tree(&self.tmp).with_context(|| format!("failed to remove {}", self.tmp.display()))
     }
 
     /// Close the agent's directories to the runner for good, once the agent
@@ -168,7 +259,8 @@ impl TaskRunner {
     /// neither read, find nor leave anything there; and remove what the agent
     /// left in the shared temporary directories and its IPC objects, which
     /// the runner could otherwise write to, but nothing in `dirs`, the
-    /// archive among them. Links are not followed.
+    /// archive among them, and the session's `TMPDIR`. Links are not
+    /// followed. Checks need a new session afterwards.
     pub fn seal(&self, dirs: &[&Path], agent: &Account) -> Result<()> {
         let Some(account) = &self.account else {
             return Ok(());
@@ -177,6 +269,7 @@ impl TaskRunner {
         remove_state_of(account.uid, dirs)
             .and_then(|()| remove_state_of(agent.uid, dirs))
             .context("failed to remove what the agent and the task runner left behind")?;
+        self.remove_tmp()?;
         for dir in dirs {
             remove_owned_by(dir, account.uid)
                 .and_then(|()| strip_other_write(dir))
@@ -237,7 +330,7 @@ impl TaskRunner {
         let cache = self.home.join(".cache");
         cmd.env_remove("SSE_ADMIN_SOCKET")
             .env("HOME", &self.home)
-            .env("TMPDIR", self.home.join("tmp"))
+            .env("TMPDIR", &self.tmp)
             .env("XDG_CACHE_HOME", &cache)
             .env("GOCACHE", cache.join("go-build"))
             .env("CCACHE_DIR", self.home.join(".ccache"));
@@ -263,6 +356,7 @@ impl TaskRunner {
         cmd: Command,
         limit: Option<std::time::Duration>,
     ) -> Result<(ScriptOutput, bool)> {
+        self.check_tmp(&self.tmp)?;
         let description = format!("{cmd:?}");
         let (output, timed_out) = run_captured_within(cmd, self.account.as_ref(), limit)
             .with_context(|| format!("failed to run {description}"))?;
@@ -305,7 +399,7 @@ mod tests {
         let root = tmp.path().join("scratch");
         let mut runner = TaskRunner::unprivileged(&root).unwrap();
         let first_home = runner.home().to_path_buf();
-        assert!(first_home.join("tmp").is_dir());
+        let first_tmp = runner.tmp().to_path_buf();
 
         let source = tmp.path().join("project");
         fs::create_dir(&source).unwrap();
@@ -331,10 +425,8 @@ mod tests {
         let lines: Vec<&str> = out.stdout.lines().collect();
         assert_eq!(lines[0], src.to_str().unwrap());
         let home = first_home.display();
-        assert_eq!(
-            lines[1],
-            format!("{home}|{home}/tmp|{home}/.cache/go-build")
-        );
+        let tmp_dir = first_tmp.display();
+        assert_eq!(lines[1], format!("{home}|{tmp_dir}|{home}/.cache/go-build"));
         assert_eq!(lines[2], "main.c");
 
         let path = ws.path().to_path_buf();
@@ -349,7 +441,94 @@ mod tests {
         );
         assert!(!first_home.exists());
         assert_ne!(runner.home(), first_home);
-        assert!(runner.home().join("tmp").is_dir());
+        assert!(!first_tmp.exists(), "a new session removes the old TMPDIR");
+        assert_ne!(runner.tmp(), first_tmp);
+        assert!(runner.tmp().is_dir());
+    }
+
+    #[test]
+    fn the_tmpdir_is_short_and_private() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut runner = TaskRunner::unprivileged(tmp.path()).unwrap();
+        runner.tmp_root = PathBuf::from(TMP_ROOT);
+        runner.new_session().unwrap();
+        let dir = runner.tmp().to_path_buf();
+        assert!(dir.starts_with(TMP_ROOT), "{}", dir.display());
+        let meta = fs::symlink_metadata(&dir).unwrap();
+        assert!(meta.file_type().is_dir());
+        assert_eq!(meta.mode() & 0o7777, 0o700);
+
+        // The deepest socket cpython's test suite binds, with room to spare.
+        let parent = dir.join("test_python_r5f_u5bh/tmpy8wb65ls/pymp-k2j3h4g5");
+        let socket = parent.join("listener-abcd1234");
+        assert!(socket.as_os_str().len() <= 90, "{}", socket.display());
+        fs::create_dir_all(&parent).unwrap();
+        std::os::unix::net::UnixListener::bind(&socket).unwrap();
+
+        let ws = runner.workspace().unwrap();
+        let mut cmd = runner.command("sh");
+        cmd.args(["-c", "echo \"$TMPDIR\""]).current_dir(ws.path());
+        assert_eq!(
+            runner.run(cmd).unwrap().stdout.trim(),
+            dir.to_str().unwrap()
+        );
+        drop(ws);
+        runner.new_session().unwrap();
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn a_taken_name_is_never_used() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut runner = TaskRunner::unprivileged(&tmp.path().join("scratch")).unwrap();
+        runner.remove_tmp().unwrap();
+        let shared = tmp.path().join("shared");
+        fs::create_dir(&shared).unwrap();
+        runner.tmp_root = shared.clone();
+        let elsewhere = tmp.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::create_dir(shared.join("taken")).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, shared.join("link")).unwrap();
+
+        let names = ["taken", "link", "free"].map(String::from).into_iter();
+        assert_eq!(runner.make_tmp(names).unwrap(), shared.join("free"));
+        assert!(
+            fs::symlink_metadata(shared.join("link"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        let names = ["taken", "link"].map(String::from).into_iter();
+        assert!(runner.make_tmp(names).is_err());
+    }
+
+    #[test]
+    fn a_check_refuses_a_replaced_tmpdir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut runner = TaskRunner::unprivileged(&tmp.path().join("scratch")).unwrap();
+        runner.remove_tmp().unwrap();
+        runner.tmp_root = tmp.path().to_path_buf();
+        runner.tmp = runner.make_tmp(["mine".to_string()].into_iter()).unwrap();
+        assert!(runner.run(runner.command("true")).is_ok());
+
+        // A link to a directory that would pass in its own right.
+        let elsewhere = tmp.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::remove_dir(runner.tmp()).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, runner.tmp()).unwrap();
+        assert!(runner.run(runner.command("true")).is_err());
+
+        fs::remove_file(runner.tmp()).unwrap();
+        fs::create_dir(runner.tmp()).unwrap();
+        fs::set_permissions(runner.tmp(), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(runner.run(runner.command("true")).is_err());
+        fs::remove_dir(runner.tmp()).unwrap();
+        assert!(
+            runner.run(runner.command("true")).is_err(),
+            "a sealed session runs nothing"
+        );
     }
 
     #[test]
