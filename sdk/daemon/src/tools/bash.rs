@@ -181,6 +181,8 @@ impl Shell {
         thread::spawn(move || {
             wait_for_exit(pgid);
             let mut reaped = waiter_reaped.lock().unwrap_or_else(|e| e.into_inner());
+            // What the shell left running ends with it.
+            kill_group(pgid);
             let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
             *reaped = true;
             drop(reaped);
@@ -285,12 +287,16 @@ impl Drop for Shell {
     fn drop(&mut self) {
         let reaped = self.reaped.lock().unwrap_or_else(|e| e.into_inner());
         if !*reaped {
-            // SAFETY: kill has no memory-safety preconditions; a group that is
-            // already gone returns ESRCH.
-            unsafe {
-                libc::kill(-self.pgid, libc::SIGKILL);
-            }
+            kill_group(self.pgid);
         }
+    }
+}
+
+fn kill_group(pgid: i32) {
+    // SAFETY: kill has no memory-safety preconditions; a group that is already
+    // gone returns ESRCH.
+    unsafe {
+        libc::kill(-pgid, libc::SIGKILL);
     }
 }
 
@@ -564,6 +570,14 @@ mod tests {
         // An interactive bash says "exit" as it leaves.
         assert_eq!(result, BashResult::new(7, "bye\n".into(), "exit\n".into()));
         assert_eq!(run(&mut bash, "echo again"), ok("again\n"));
+    }
+
+    #[test]
+    fn background_jobs_end_with_the_shell() {
+        let (dir, mut bash) = bash();
+        run(&mut bash, "(sleep 0.5; touch survived) & exit 0");
+        thread::sleep(Duration::from_millis(1500));
+        assert!(!dir.path().join("survived").exists());
     }
 
     #[test]
