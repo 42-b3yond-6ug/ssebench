@@ -8,7 +8,7 @@ of a run; `ssebench run --agent <name>` builds it from its folder.
 | [`claude-code/`](claude-code/) | Anthropic's Claude Code. |
 | [`codex/`](codex/) | OpenAI's Codex CLI. |
 | [`opencode/`](opencode/) | The open-source OpenCode agent. |
-| [`pi/`](pi/) | The pi coding agent, run as govuln-gym runs it, so results compare. |
+| [`pi/`](pi/) | The pi coding agent, with an optional limit on model calls. |
 | [`dummy/`](dummy/) | Does nothing and makes no model calls; a run with it grades the untouched source, so its patch fails. It tests the pipeline. |
 | [`reference/`](reference/) | Applies the task's known fix and makes no model calls; a sound task passes every check. It checks a task, and powers `just demo`. Its runs never count as a model's score. |
 

@@ -9,7 +9,6 @@ MCP server's `test_patch`. The wrapper records the session in the archive:
 
 It stops pi shortly before the time limit. The agent setting PI_MAX_CALLS, when
 the run sets it, also limits the model calls; limits.ts enforces it inside pi.
-govuln-gym ran pi with 100 calls.
 
 Exit status: 0 when pi finished, 1 when the model's last response was an error
 or cut off, or when the wrapper cannot start pi, EXIT_LIMIT at the call limit,

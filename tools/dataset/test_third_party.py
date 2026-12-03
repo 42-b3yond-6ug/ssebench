@@ -107,23 +107,24 @@ def test_unsupported_values_are_rejected(text: str) -> None:
 
 
 def upstream(license_: str, **extra: Any) -> dict[str, Any]:
-    return {"name": "X", "license": license_, "license_files": ["LICENSE.md", "LICENSE_EE.md"], **extra}
+    return {"name": "X", "license": license_, "license_files": ["LICENSE.md", "LICENSE-ENTERPRISE.md"], **extra}
 
 
-N8N = upstream(
-    "LicenseRef-n8n-Sustainable-Use AND LicenseRef-n8n-Enterprise",
-    license_refs={"LicenseRef-n8n-Sustainable-Use": "LICENSE.md", "LicenseRef-n8n-Enterprise": "LICENSE_EE.md"},
-    note="fair-code.",
+# A fictional source-available project whose files fall under two sets of terms.
+RELAY = upstream(
+    "LicenseRef-Relay-Community AND LicenseRef-Relay-Enterprise",
+    license_refs={"LicenseRef-Relay-Community": "LICENSE.md", "LicenseRef-Relay-Enterprise": "LICENSE-ENTERPRISE.md"},
+    note="source-available.",
 )
 
 
 @pytest.mark.parametrize(
     "meta",
     [
-        N8N,
+        RELAY,
         upstream(
-            "Apache-2.0 AND LicenseRef-FlowiseAI-Commercial",
-            license_refs={"LicenseRef-FlowiseAI-Commercial": "LICENSE.md"},
+            "Apache-2.0 AND LicenseRef-Relay-Commercial",
+            license_refs={"LicenseRef-Relay-Commercial": "LICENSE.md"},
             note="commercial parts.",
         ),
         upstream("(MIT OR LicenseRef-a.b-1) AND Apache-2.0", license_refs={"LicenseRef-a.b-1": "LICENSE.md"}, note="n"),
@@ -153,11 +154,11 @@ def test_license_ref_errors(meta: dict[str, Any], error: str) -> None:
 
 PIN = "1" * 40
 FIX = "2" * 40
-REPO = "https://github.com/n8n-io/n8n"
+REPO = "https://github.com/example/relay"
 
 
 def make_dataset(root: Path, meta: dict[str, Any]) -> Path:
-    task = root / "node-n8n-1"
+    task = root / "node-relay-1"
     (task / "sse" / "pocs").mkdir(parents=True)
     _ = (task / "sse" / "pocs" / "poc.ts").write_text("")
     _ = (task / "Dockerfile").write_text(f"RUN git clone {REPO}.git /src && cd /src && git checkout {PIN}\n")
@@ -167,7 +168,7 @@ def make_dataset(root: Path, meta: dict[str, Any]) -> Path:
     data = {
         "upstreams": {REPO: meta},
         "tasks": {
-            "node-n8n-1": {
+            "node-relay-1": {
                 "upstream": REPO,
                 "report": "https://example.com/report",
                 "pocs": [{"files": ["sse/pocs/poc.ts"], "kind": "written"}],
@@ -180,14 +181,14 @@ def make_dataset(root: Path, meta: dict[str, Any]) -> Path:
 
 
 def test_license_ref_rendering(tmp_path: Path) -> None:
-    tasks, upstreams, errors = load(make_dataset(tmp_path, N8N))
+    tasks, upstreams, errors = load(make_dataset(tmp_path, RELAY))
     assert errors == []
     text = render(tasks, upstreams, Dataset(name="t"))
     assert third_party.LICENSE_REF_INTRO.splitlines()[0] in text
     assert (
         "- Terms outside the SPDX License List:"
-        f" `LicenseRef-n8n-Sustainable-Use` in [`LICENSE.md`]({REPO}/blob/{PIN}/LICENSE.md);"
-        f" `LicenseRef-n8n-Enterprise` in [`LICENSE_EE.md`]({REPO}/blob/{PIN}/LICENSE_EE.md)"
+        f" `LicenseRef-Relay-Community` in [`LICENSE.md`]({REPO}/blob/{PIN}/LICENSE.md);"
+        f" `LicenseRef-Relay-Enterprise` in [`LICENSE-ENTERPRISE.md`]({REPO}/blob/{PIN}/LICENSE-ENTERPRISE.md)"
     ) in text
 
 
@@ -205,13 +206,13 @@ def test_pilot_declares_its_license() -> None:
 
 
 def test_a_dataset_without_a_license_has_no_license_section(tmp_path: Path) -> None:
-    root = make_dataset(tmp_path / "nodevuln-xd", upstream("MIT"))
-    _ = (root / "dataset.yaml").write_text("version: nodevuln-v1\nname: nodevuln\n")
+    root = make_dataset(tmp_path / "relay-xd", upstream("MIT"))
+    _ = (root / "dataset.yaml").write_text("version: relay-v1\nname: relay\n")
     tasks, upstreams, errors = load(root)
     assert errors == []
     text = render(tasks, upstreams, load_dataset(root))
-    assert text.startswith("# Third-party material in the nodevuln dataset\n")
-    assert "for each of the 1 tasks in the nodevuln dataset of SSEBench" in text
+    assert text.startswith("# Third-party material in the relay dataset\n")
+    assert "for each of the 1 tasks in the relay dataset of SSEBench" in text
     assert "## How the dataset is licensed" not in text
     assert "CC BY" not in text and "pilot" not in text
     assert "Licenses are SPDX expressions" in text

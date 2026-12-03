@@ -267,7 +267,7 @@ A declaration that the hidden tests use and the vulnerable tree lacks (`repair.i
 | Field | Type | Description |
 |---|---|---|
 | `package` | `str` | The package or file that declares it. |
-| `name` | `str` | The identifier, such as `Decoder.MaxSize`. |
+| `name` | `str` | The identifier, such as `Engine.TrustedProxies`. |
 | `signature` | `str` | Its declaration, one line without a body. |
 | `meaning` | `str` | What it is for, in one line. |
 

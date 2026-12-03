@@ -1,5 +1,5 @@
-# The reference finding of gin-5929d52 for the calibration set, converted from
-# govuln-gym's annotation of the same case. The pilot dataset does not declare detect.
+# The reference finding of gin-5929d52 for the calibration set. The pilot dataset
+# does not declare detect.
 cwe: CWE-290
 confidence: high
 root_cause: When the direct peer is a trusted proxy, validateHeader returns the left-most X-Forwarded-For

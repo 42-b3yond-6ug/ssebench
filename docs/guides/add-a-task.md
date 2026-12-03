@@ -192,8 +192,8 @@ RUN git clone https://github.com/unjs/defu.git /src/defu && \
   and let `build.sh` rebuild what changed: the scripts run on a copy of the
   built tree.
 - **Refer to the project through the working directory**, as the scripts of
-  every task must: `node packages/cli/bin/n8n start`, not
-  `node /src/n8n/packages/cli/bin/n8n start`, and never set `NODE_PATH` to a
+  every task must: `node packages/server/bin/start.js`, not
+  `node /src/relay/packages/server/bin/start.js`, and never set `NODE_PATH` to a
   directory under the `source` path. The copy that a check runs on is not at
   the `source` path, which is the agent's own tree, and grading cannot read
   that tree at all.
@@ -512,15 +512,15 @@ not edit `THIRD_PARTY.md`.
   commit the task builds:
 
   ```json
-  "https://github.com/n8n-io/n8n": {
-    "name": "n8n",
-    "license": "LicenseRef-n8n-Sustainable-Use AND LicenseRef-n8n-Enterprise",
-    "license_files": ["LICENSE.md", "LICENSE_EE.md"],
+  "https://github.com/example/relay": {
+    "name": "Relay",
+    "license": "LicenseRef-Relay-Community AND LicenseRef-Relay-Enterprise",
+    "license_files": ["LICENSE.md", "LICENSE-ENTERPRISE.md"],
     "license_refs": {
-      "LicenseRef-n8n-Sustainable-Use": "LICENSE.md",
-      "LicenseRef-n8n-Enterprise": "LICENSE_EE.md"
+      "LicenseRef-Relay-Community": "LICENSE.md",
+      "LicenseRef-Relay-Enterprise": "LICENSE-ENTERPRISE.md"
     },
-    "note": "fair-code: the Sustainable Use License, with files under the n8n Enterprise License."
+    "note": "Source-available: the Relay Community License, with files under the Relay Enterprise License."
   }
   ```
 

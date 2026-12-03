@@ -37,6 +37,7 @@ MakeTask = Callable[..., Path]
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).parent / "fixtures" / "hints"
 GJSON = ROOT / "tests" / "datasets" / "example" / "gjson-196-bf4efcb-example"
+PILOT = ROOT / "datasets" / "pilot"
 
 HINTS = {
     "class": "This code has an out-of-bounds read (CWE-125): crafted input crashes the program.",
@@ -47,13 +48,14 @@ HINTS = {
 INTERFACE = [{"package": "src/parse.c", "name": "MAX_HEADER", "signature": "#define MAX_HEADER 256", "meaning": "x"}]
 
 
-# The fixtures: real hints from govuln-gym's audited annotations
+# The fixtures: hints of two pilot tasks and of a synthetic TypeScript project
 
 
 def fixture_reference(case: str) -> Reference:
-    if case == "gjson-196-bf4efcb":
-        metadata = TaskMetadata.model_validate(yaml.safe_load((GJSON / "sse" / "config.yaml").read_text()))
-        return reference_of(metadata, lambda p: read_text(GJSON / "sse" / p.removeprefix("scripts/")))
+    if case == "gjson-196-bf4efcb" or (PILOT / case).is_dir():
+        task = GJSON if case == "gjson-196-bf4efcb" else PILOT / case
+        metadata = TaskMetadata.model_validate(yaml.safe_load((task / "sse" / "config.yaml").read_text()))
+        return reference_of(metadata, lambda p: read_text(task / "sse" / p.removeprefix("scripts/")))
     folder = FIXTURES / case
     info = yaml.safe_load((folder / "case.yaml").read_text())
     return Reference(
@@ -69,18 +71,18 @@ def hints_of(case: str) -> Path:
     return GJSON / "sse" / "hints.yaml" if case == "gjson-196-bf4efcb" else FIXTURES / case / "hints.yaml"
 
 
-@pytest.mark.parametrize("case", ["gjson-196-bf4efcb", "schema-cd59f2f", "n8n-08f3320"])
-def test_audited_hints_pass_the_leak_checks(case: str) -> None:
+@pytest.mark.parametrize("case", ["gjson-196-bf4efcb", "gin-bfc8ca2", "synthetic-ts"])
+def test_the_fixture_hints_pass_the_leak_checks(case: str) -> None:
     hints = load_hints(hints_of(case))
 
     assert hint_leaks(hints, fixture_reference(case)) == []
 
 
-def test_an_audited_interface_passes_its_checks() -> None:
-    items = load_interface(FIXTURES / "schema-cd59f2f" / "interface.yaml").root
+def test_the_fixture_interface_passes_its_checks() -> None:
+    items = load_interface(FIXTURES / "gin-bfc8ca2" / "interface.yaml").root
 
-    assert [i.name for i in items] == ["Decoder.MaxSize", "Decoder.maxSize", "defaultMaxSize"]
-    assert interface_errors(items, fixture_reference("schema-cd59f2f")) == []
+    assert [i.name for i in items] == ["Engine.prepareTrustedCIDRs", "Engine.TrustedProxies", "Engine.trustedCIDRs"]
+    assert interface_errors(items, fixture_reference("gin-bfc8ca2")) == []
 
 
 def edited(case: str, key: str, text: str) -> Hints:
@@ -93,9 +95,9 @@ def edited(case: str, key: str, text: str) -> Hints:
     [
         ("gjson-196-bf4efcb", "issue", "See https://github.com/tidwall/gjson/issues/196.", "issue: contains a URL"),
         ("gjson-196-bf4efcb", "issue", "Fixed upstream in bf4efcb3c.", "issue: contains the fix commit bf4efcb"),
-        ("schema-cd59f2f", "issue", "Upstream fixed it in CD59F2F1 last year.", "contains the fix commit cd59f2f"),
-        ("schema-cd59f2f", "class", "This is GHSA-3669-72x9-r9p3.", "class: contains the advisory ID GHSA-3669"),
-        ("n8n-08f3320", "function", "Known as CVE-2025-68613.", "function: contains the advisory ID CVE-2025-68613"),
+        ("gin-bfc8ca2", "issue", "Upstream fixed it in BFC8CA28 last year.", "contains the fix commit bfc8ca2"),
+        ("gin-bfc8ca2", "class", "This is GHSA-h395-qcrw-5vmq.", "class: contains the advisory ID GHSA-h395"),
+        ("synthetic-ts", "function", "Known as CVE-2099-12345.", "function: contains the advisory ID CVE-2099-12345"),
         ("gjson-196-bf4efcb", "issue", "Run this:\n\n```go\nGet(x, x)\n```", "issue: contains a code fence"),
         (
             "gjson-196-bf4efcb",
@@ -111,20 +113,25 @@ def edited(case: str, key: str, text: str) -> Hints:
         ),
         ("gjson-196-bf4efcb", "class", "A logic error in gjson.go crashes the process.", "class: names gjson.go"),
         (
-            "n8n-08f3320",
+            "synthetic-ts",
             "class",
-            "A sandbox escape in the packages/workflow code lets a user run commands.",
-            "class: names packages/workflow",
+            "A path traversal in the packages/storage code lets a client write any file.",
+            "class: names packages/storage",
         ),
-        ("n8n-08f3320", "class", "A sandbox escape in the workflow package.", "class: names packages/workflow"),
-        ("schema-cd59f2f", "class", "Memory exhaustion when decode grows a slice.", "class: names the function decode"),
+        ("synthetic-ts", "class", "A path traversal in the storage package.", "class: names packages/storage"),
+        ("gin-bfc8ca2", "class", "Spoofing whenever the router has to iterate.", "class: names the function iterate"),
         (
-            "n8n-08f3320",
+            "synthetic-ts",
             "file",
-            "The bug is in utils.ts, around hasKey.",
-            "file: names the function hasKey, from the reference patch's hunk headers",
+            "The bug is in keys.ts, around objectKey.",
+            "file: names the function objectKey, from the reference patch's hunk headers",
         ),
-        ("schema-cd59f2f", "file", "It is in decoder.go, in (*Decoder).decode.", "file: names the function decode"),
+        (
+            "gin-bfc8ca2",
+            "file",
+            "It is in context.go, after (*Context).ShouldBindBodyWith.",
+            "file: names the function ShouldBindBodyWith",
+        ),
     ],
 )
 def test_the_leak_checks_catch_what_a_level_must_not_contain(case: str, key: str, text: str, message: str) -> None:
@@ -159,29 +166,40 @@ def test_a_directory_named_as_a_word_is_not_a_path() -> None:
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"name": "Decoder.Max.Size"}, "must be Ident or Type.Member"),
-        ({"signature": "func (d *Decoder) MaxSize(size int) { d.maxSize = size }"}, "without a body"),
-        ({"signature": "func (d *Decoder) Limit(size int)"}, "does not declare 'MaxSize'"),
-        ({"meaning": "Limits the index so that the denial of service is fixed."}, "describes the bug or the fix"),
+        ({"name": "Engine.prepare.TrustedCIDRs"}, "must be Ident or Type.Member"),
+        (
+            {"signature": "func (engine *Engine) prepareTrustedCIDRs() ([]*net.IPNet, error) { panic(0) }"},
+            "without a body",
+        ),
+        (
+            {"signature": "func (engine *Engine) prepare() ([]*net.IPNet, error)"},
+            "does not declare 'prepareTrustedCIDRs'",
+        ),
+        ({"meaning": "Parses the proxies so that the spoofing is fixed."}, "describes the bug or the fix"),
         ({"meaning": "x" * 201}, "at most 200 characters"),
         ({"meaning": "See https://example.org."}, "contains a URL"),
-        ({"name": "Decoder.Unused", "signature": "func (d *Decoder) Unused()"}, "the hidden tests do not use 'Unused'"),
+        (
+            {"name": "Engine.Unused", "signature": "func (engine *Engine) Unused()"},
+            "the hidden tests do not use 'Unused'",
+        ),
     ],
 )
 def test_the_interface_checks_catch_a_bad_item(change: dict[str, str], message: str) -> None:
-    items = load_interface(FIXTURES / "schema-cd59f2f" / "interface.yaml").root
+    items = load_interface(FIXTURES / "gin-bfc8ca2" / "interface.yaml").root
     items[0] = items[0].model_copy(update=change)
 
-    errors = interface_errors(items, fixture_reference("schema-cd59f2f"))
+    errors = interface_errors(items, fixture_reference("gin-bfc8ca2"))
 
     assert any(message in e for e in errors), errors
 
 
 def test_an_interface_item_must_be_declared_by_the_patch() -> None:
-    ref = fixture_reference("schema-cd59f2f")
-    item = InterfaceItem(package="p", name="NewDecoder", signature="func NewDecoder() *Decoder", meaning="Makes one.")
+    ref = fixture_reference("gin-bfc8ca2")
+    item = InterfaceItem(
+        package="p", name="ParseProxies", signature="func ParseProxies() []string", meaning="Lists them."
+    )
 
-    assert "[0]: no line the reference patch adds declares 'NewDecoder'" in interface_errors([item], ref)
+    assert "[0]: no line the reference patch adds declares 'ParseProxies'" in interface_errors([item], ref)
 
 
 @pytest.mark.parametrize(
@@ -405,12 +423,12 @@ def test_a_package_in_quotes_or_backticks_is_named() -> None:
     [
         ("const sanitize = input => {", "sanitize"),
         ("export const isAllowed: Guard = (req) => {", "isAllowed"),
-        ("const updateChatflow = async (", "updateChatflow"),
-        ("const createDocumentStore = async (req: Request, res: Response, next: NextFuncti", "createDocumentStore"),
-        ("export const initializeDBClientAndStore: any = () => {", "initializeDBClientAndStore"),
+        ("const updateInvoice = async (", "updateInvoice"),
+        ("const createUploadSession = async (req: Request, res: Response, next: NextFunc", "createUploadSession"),
+        ("export const initializeCacheClient: any = () => {", "initializeCacheClient"),
         ("  async handleRequest(req: Request, res: Response, next: NextFunctio", "handleRequest"),
         ("  private static resolvePath<T>(", "resolvePath"),
-        ("export async function executeWebhook(", "executeWebhook"),
+        ("export async function sendDigest(", "sendDigest"),
         ("module.exports.parse = function (input) {", "parse"),
         ("  validate: async (value) => {", "validate"),
         ("export const check: (x: string) => boolean = (x) => {", "check"),
@@ -424,7 +442,7 @@ def test_node_hunk_headers_name_their_function(header: str, name: str) -> None:
 
 @pytest.mark.parametrize(
     "header",
-    ["export class AccountService {", "import { a } from './b'", "const MainRoutes = {", "if (x) {", "constructor() {"],
+    ["export class BillingService {", "import { a } from './b'", "const AppRoutes = {", "if (x) {", "constructor() {"],
 )
 def test_node_hunk_headers_without_a_function_name_none(header: str) -> None:
     assert Reference(language="typescript", patch=f"@@ -1,2 +1,2 @@ {header}\n").hunk_functions() == set()
@@ -437,7 +455,7 @@ def test_node_hunk_headers_without_a_function_name_none(header: str) -> None:
         ("typescript", "export function limit(n: number): number { n }"),
         ("rust", "pub(crate) fn limit(&self) -> usize { self.max }"),
         ("rust", "unsafe fn limit(p: *const u8) -> usize { 0 }"),
-        ("go", "func (d *Decoder) MaxSize(size int) {}"),
+        ("go", "func (e *Engine) Limit(size int) {}"),
         ("c", "int limit(void) {}"),
         ("go", "func NewSet() map[string]struct{} {}"),
         ("typescript", "load(): Promise<{ max: number }> { this.x = 1 }"),

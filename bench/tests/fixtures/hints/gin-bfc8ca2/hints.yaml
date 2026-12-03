@@ -1,0 +1,16 @@
+class: >-
+  This code has an authentication bypass by spoofing (CWE-290): a client can choose the IP address the
+  framework reports for it, which defeats any access control or rate limit keyed on that address.
+file: >-
+  The vulnerable code is in the root package of the framework, in context.go, where the client IP of a
+  request is computed, and in gin.go, which holds the engine's settings for it.
+function: >-
+  Look at (*Context).ClientIP in context.go. When the engine's ForwardedByClientIP setting is on, as it
+  is by default, ClientIP returns the first address of the X-Forwarded-For header, or else X-Real-Ip,
+  without checking that the request came through a proxy at all, so every client's header is trusted.
+issue: |-
+  A client can spoof the IP address that the application sees.
+
+  To reproduce, serve a handler that responds with the request's client IP, and send it a request directly, not through a proxy, with an X-Forwarded-For header that names another address, such as 8.8.8.8. The handler answers with that address.
+
+  Expected: unless the application lists the proxies it trusts, the forwarding headers are ignored and the handler answers with the address of the connection. Actual: the address from the header is returned.

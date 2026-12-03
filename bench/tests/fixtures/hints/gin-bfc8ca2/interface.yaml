@@ -1,0 +1,13 @@
+- package: github.com/gin-gonic/gin
+  name: Engine.prepareTrustedCIDRs
+  signature: func (engine *Engine) prepareTrustedCIDRs() ([]*net.IPNet, error)
+  meaning: >-
+    Parses TrustedProxies into networks; an entry that is neither an IP address nor a CIDR is an error.
+- package: github.com/gin-gonic/gin
+  name: Engine.TrustedProxies
+  signature: TrustedProxies []string
+  meaning: The IP addresses and CIDRs of the proxies whose forwarding headers ClientIP reads.
+- package: github.com/gin-gonic/gin
+  name: Engine.trustedCIDRs
+  signature: trustedCIDRs []*net.IPNet
+  meaning: New unexported Engine field holding TrustedProxies as parsed by prepareTrustedCIDRs.

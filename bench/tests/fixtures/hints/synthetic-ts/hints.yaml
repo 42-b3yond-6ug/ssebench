@@ -1,0 +1,17 @@
+class: >-
+  This code has a path traversal weakness (CWE-22): a client that uploads a file can choose a name that
+  writes it outside the upload root, overwriting any file the server process may write.
+file: >-
+  The vulnerable code is in the storage package (packages/storage), in src/keys.ts, which turns the
+  name of an upload into a key, and in src/handlers.ts, which writes the upload to disk.
+function: >-
+  Look at objectKey in keys.ts, which joins the bucket and the client's file name without normalizing
+  the name, and at saveUpload in handlers.ts, which writes to the path built from that key without
+  checking that the path stays under the upload root. Relative segments in the name therefore climb out
+  of the root.
+issue: |-
+  Uploading a file whose name holds relative segments writes the file outside the upload root.
+
+  To reproduce, start the server and send a multipart upload whose file name is ../../tmp/escaped.txt. The server answers 201, and /tmp/escaped.txt now exists with the uploaded content.
+
+  Expected: the upload is refused with 400, or stored under the upload root. Actual: the file is written where the client chose.

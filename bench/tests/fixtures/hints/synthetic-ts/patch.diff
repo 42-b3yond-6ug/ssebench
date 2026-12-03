@@ -1,0 +1,17 @@
+diff --git a/packages/storage/src/keys.ts b/packages/storage/src/keys.ts
+--- a/packages/storage/src/keys.ts
++++ b/packages/storage/src/keys.ts
+@@ -12,7 +12,10 @@ export function objectKey<T extends string>(bucket: string, name: T): string {
++	const clean = path.posix.normalize(`/${name}`).slice(1);
+diff --git a/packages/storage/src/handlers.ts b/packages/storage/src/handlers.ts
+--- a/packages/storage/src/handlers.ts
++++ b/packages/storage/src/handlers.ts
+@@ -3,6 +3,7 @@ const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
++import { isInsideRoot } from './paths';
+@@ -40,6 +41,9 @@ export const saveUpload = async (req: Request, res: Response): Promise<void> => {
++	if (!isInsideRoot(uploadRoot, target)) throw new UploadPathError(name);
+diff --git a/packages/storage/src/paths.ts b/packages/storage/src/paths.ts
+--- /dev/null
++++ b/packages/storage/src/paths.ts
+@@ -0,0 +1,6 @@
++export function isInsideRoot(root: string, target: string): boolean {

@@ -1,8 +1,7 @@
 # pi
 
 Runs the [pi coding agent](https://pi.dev) (`@earendil-works/pi-coding-agent`
-1.6.1) on a task, the way govuln-gym runs it, so that the results of the two
-harnesses compare.
+1.6.1) on a task, from the same blank configuration in every run.
 
 ```sh
 uv run ssebench run --local datasets/pilot --task gjson-196-bf4efcb \
@@ -24,8 +23,7 @@ which model serves it (`GET $SSE_BASE_URL/v1/model/info`, which the run's key
 may read for its own model). When pi's model catalog has that model as a Chat
 Completions model, such as `openrouter/z-ai/glm-5.3-flash`, the run's model
 joins the catalog's provider with the catalog's settings (reasoning format,
-context window, output limit), and only its base URL points at the proxy, as
-govuln-gym does. Any other model gets an OpenAI-compatible entry with
+context window, output limit), and only its base URL points at the proxy. Any other model gets an OpenAI-compatible entry with
 `reasoning_effort`, which the proxy maps to the provider's own parameter.
 
 ## Limits
@@ -49,12 +47,11 @@ loop. Two things call the model outside that loop, so with the limit set the
 wrapper turns them off: automatic compaction, which summarizes the session when
 the context fills up, and prompt-cache warming (provider-level retries stay off
 as well). A run that would have compacted then ends with the provider's
-context-overflow error instead. Of govuln-gym's 849 pi runs, 2 compacted, both
-on n8n; none warmed the cache.
+context-overflow error instead.
 
 There is no cost limit: the proxy's budget for the run caps what it spends.
 
-govuln-gym ran pi with 100 calls and 1800 seconds:
+To cap a run at 100 model calls and 30 minutes:
 
 ```sh
 uv run ssebench run --local datasets/pilot --task gjson-196-bf4efcb \

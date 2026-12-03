@@ -99,7 +99,7 @@ The container image for a run is assembled from four
 - **Claude Code**: Anthropic's command-line coding agent.
 - **Codex**: OpenAI's command-line coding agent.
 - **OpenCode**: an open-source terminal coding agent.
-- **pi**: the pi coding agent, which can be run with govuln-gym's limit on model calls.
+- **pi**: the pi coding agent, with an optional limit on model calls.
 - **dummy**: does nothing and makes no model calls; for testing the pipeline.
 - **reference**: applies the task's known fix and makes no model calls; its
   runs check a task, and never count as a model's score. See
