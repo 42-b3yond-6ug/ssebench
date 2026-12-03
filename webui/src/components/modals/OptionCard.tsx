@@ -77,33 +77,31 @@ export function OptionCard({
         </div>
       )}
 
-      {/* Icon beside the name, the badge after it, the description under both */}
-      <div className="flex min-w-0 items-start gap-3 pr-6">
+      {/* Icon beside the name, the badge after it; the description spans the card under them */}
+      <div className="flex min-w-0 items-center gap-2.5 pr-6">
         {icon && !visualContent && (
           <div
-            className={`mt-0.5 flex-shrink-0 ${isSelected ? "text-gruvbox-orange" : "text-fg-3"}`}
+            className={`flex-shrink-0 ${isSelected ? "text-gruvbox-orange" : "text-fg-3"}`}
           >
             {icon}
           </div>
         )}
-        <div className="min-w-0">
-          <h4
-            className={`flex flex-wrap items-center gap-2 font-medium ${
-              isSelected ? "text-gruvbox-orange" : "text-fg"
-            } ${size === "large" ? "text-base" : "text-sm"}`}
-          >
-            {name}
-            {badge}
-          </h4>
-          {description && (
-            <p
-              className={`text-fg-4 ${size === "large" ? "text-sm" : size === "compact" ? "truncate font-mono text-[11px]" : "text-xs"} mt-1`}
-            >
-              {description}
-            </p>
-          )}
-        </div>
+        <h4
+          className={`flex min-w-0 flex-wrap items-center gap-2 font-medium ${
+            isSelected ? "text-gruvbox-orange" : "text-fg"
+          } ${size === "large" ? "text-base" : "text-sm"}`}
+        >
+          {name}
+          {badge}
+        </h4>
       </div>
+      {description && (
+        <p
+          className={`text-fg-4 -mt-1 ${size === "large" ? "text-sm" : size === "compact" ? "truncate font-mono text-[11px]" : "text-xs"}`}
+        >
+          {description}
+        </p>
+      )}
 
       {/* Visual content (like color palette or diagrams) */}
       {visualContent && <div className="mt-2">{visualContent}</div>}

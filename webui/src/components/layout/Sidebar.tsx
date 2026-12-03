@@ -385,7 +385,7 @@ function ContainerCard({
         }
       }}
       title={[
-        `Run ${container.runId}`,
+        `Run ${container.runId}  (J / K: next, previous run)`,
         container.createdAt && new Date(container.createdAt).toLocaleString(),
         ...settings.map((setting) => setting.long),
       ]

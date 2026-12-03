@@ -44,7 +44,11 @@ export function openWebSocket(path: string): WebSocket {
 // SDK API Functions - Fetch data from SDK daemon via backend proxy
 // =============================================================================
 
-import type { DiffResponse, ReviewResponse } from "../types/container"
+import type {
+  DeliverableResponse,
+  DiffResponse,
+  ReviewResponse,
+} from "../types/container"
 import type {
   Task,
   TaskSource,
@@ -75,6 +79,16 @@ export async function fetchReferencePatch(
  * Fetch the reviewer's note of a run. It is unavailable for a run that is
  * still going and for one nobody reviewed.
  */
+export async function fetchDeliverable(
+  containerId: string
+): Promise<DeliverableResponse> {
+  const response = await apiFetch(`/api/containers/${containerId}/deliverable`)
+  if (!response.ok) {
+    throw new Error(`Failed to fetch the deliverable: ${response.status}`)
+  }
+  return response.json()
+}
+
 export async function fetchReview(
   containerId: string
 ): Promise<ReviewResponse> {

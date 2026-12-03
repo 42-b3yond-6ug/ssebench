@@ -442,12 +442,13 @@ function ContainerRow({
     >
       {/* Kind, hint level, difficulty */}
       <span
-        className="text-fg-3 w-[232px] flex-shrink-0 truncate font-mono text-xs"
+        className="text-fg-3 w-[150px] flex-shrink-0 truncate text-xs"
         title={runSettings(container)
           .map((setting) => setting.long)
           .join("\n")}
       >
         {runSettings(container)
+          .filter((setting) => !setting.isDefault)
           .map((setting) => setting.short)
           .join(" · ")}
       </span>

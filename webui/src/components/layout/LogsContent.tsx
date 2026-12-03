@@ -5,7 +5,7 @@
  * Streams logs in real-time with auto-scroll functionality.
  */
 
-import { useState, useEffect, useRef, useCallback } from "react"
+import { useState, useEffect, useRef, useCallback, useMemo } from "react"
 import { useContainerLogs } from "../../hooks/useContainerLogs"
 import { useContainers } from "../../context/useContainers"
 
@@ -32,6 +32,30 @@ export function LogsContent({
   useEffect(() => {
     onLogCountChange?.(logs.length, isConnected && isLive)
   }, [logs.length, isConnected, isLive, onLogCountChange])
+
+  // The files a finished run's log joins, each under a "==> name <==" line
+  const sections = useMemo(
+    () =>
+      logs
+        .filter((line) => /^==> .+ <==$/.test(line))
+        .map((line) => line.slice(4, -4)),
+    [logs]
+  )
+  const showSection = useCallback((name: string) => {
+    logsContainerRef.current
+      ?.querySelector<HTMLElement>(`[data-log-section="${CSS.escape(name)}"]`)
+      ?.scrollIntoView({ block: "start" })
+  }, [])
+
+  // A finished run opens on the evaluator's log, where its grade comes from
+  const sectionsKey = sections.join("|")
+  useEffect(() => {
+    if (isLive || !sectionsKey.includes("evaluator.log")) return
+    const evaluator = sectionsKey
+      .split("|")
+      .find((n) => n.includes("evaluator"))
+    if (evaluator) showSection(evaluator)
+  }, [isLive, sectionsKey, showSection])
 
   // A live log follows its end while the user is there; a finished one
   // opens at its start, as its end is only the grade the card already shows
@@ -159,6 +183,20 @@ export function LogsContent({
           </div>
         ) : (
           <div className="space-y-0.5">
+            {sections.length > 1 && (
+              // The files a finished run kept, to jump between
+              <div className="bg-bg-hard/90 sticky top-0 z-10 -mx-3 -mt-3 mb-2 flex flex-wrap gap-1.5 px-3 py-2 font-sans backdrop-blur">
+                {sections.map((name) => (
+                  <button
+                    key={name}
+                    onClick={() => showSection(name)}
+                    className="bg-bg-1 text-fg-3 ring-border-subtle hover:text-fg-0 hover:ring-gruvbox-orange/40 rounded-full px-2.5 py-0.5 text-xs ring-1 transition-colors"
+                  >
+                    {name}
+                  </button>
+                ))}
+              </div>
+            )}
             {logs.map((line, i) => (
               <LogLine key={i} line={line} />
             ))}
@@ -180,8 +218,16 @@ function LogLine({ line }: { line: string }) {
     className = "text-gruvbox-red"
   } else if (line.includes("WARNING") || line.includes("warning:")) {
     className = "text-gruvbox-yellow"
-  } else if (line.includes("INFO") || line.includes("Starting")) {
-    className = "text-gruvbox-green"
+  } else if (/^==> .+ <==$/.test(line)) {
+    // A file's section in the logs a finished run kept
+    return (
+      <div
+        data-log-section={line.slice(4, -4)}
+        className="text-gruvbox-orange/80 border-border-subtle mt-2 scroll-mt-12 border-t pt-2 font-semibold first:mt-0 first:border-t-0 first:pt-0"
+      >
+        {line}
+      </div>
+    )
   } else if (line.startsWith("#")) {
     // Docker build steps
     className = "text-fg-4"

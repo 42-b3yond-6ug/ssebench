@@ -230,11 +230,6 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
               label="Model"
               value={model || "none (no model calls)"}
               onEdit={() => onEdit("model")}
-              warning={
-                modelMissingKeys.length > 0
-                  ? `Key missing: ${modelMissingKeys.join(", ")}`
-                  : undefined
-              }
             />
             <SummaryRow
               label="Mode"
@@ -281,7 +276,7 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
         {modelMissingKeys.length > 0 && (
           <div
             role="alert"
-            className="border-gruvbox-yellow/40 bg-gruvbox-yellow/10 sticky bottom-0 mt-4 flex items-start gap-3 rounded-lg border px-4 py-3 text-sm backdrop-blur"
+            className="border-gruvbox-yellow/40 bg-bg-soft/90 sticky bottom-3 mt-4 flex items-start gap-3 rounded-lg border px-4 py-3 text-sm shadow-lg backdrop-blur"
           >
             <span className="text-fg-2 flex-1">
               <span className="text-gruvbox-yellow font-medium">
@@ -293,7 +288,7 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
             </span>
             <button
               onClick={() => onEdit("model")}
-              className="border-gruvbox-yellow/40 text-gruvbox-yellow hover:bg-gruvbox-yellow/15 flex-shrink-0 rounded-md border px-2.5 py-1 text-xs font-medium"
+              className="bg-gruvbox-orange text-bg-hard hover:bg-gruvbox-orange/90 flex-shrink-0 rounded-md px-2.5 py-1 text-xs font-semibold"
             >
               Change model
             </button>

@@ -4,7 +4,8 @@
  * Allows users to configure preferences like terminal themes and API keys.
  */
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import { useDialogFocus } from "../../hooks/useDialogFocus"
 import {
   useSettings,
   type TerminalThemeName,
@@ -51,6 +52,9 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
     return () => document.removeEventListener("keydown", handleEscape)
   }, [isOpen, onClose])
 
+  const panelRef = useRef<HTMLDivElement>(null)
+  useDialogFocus(panelRef, isOpen)
+
   if (!isOpen) return null
 
   return (
@@ -64,10 +68,12 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
       {/* Modal */}
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
         <div
+          ref={panelRef}
+          tabIndex={-1}
           role="dialog"
           aria-modal="true"
           aria-label="Settings"
-          className="animate-in bg-bg-soft border-border relative w-full max-w-2xl overflow-hidden rounded-2xl border shadow-2xl"
+          className="animate-in bg-bg-soft border-border relative w-full max-w-2xl overflow-hidden rounded-2xl border shadow-2xl outline-none"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header */}

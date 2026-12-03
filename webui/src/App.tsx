@@ -27,6 +27,7 @@ import { Dock, DockProvider, useDock } from "./components/dock"
 import { useResizableRight, useResizableTop } from "./hooks/useResizable"
 import { useReview } from "./hooks/useReview"
 import { useNarrow } from "./hooks/useNarrow"
+import { useDialogFocus } from "./hooks/useDialogFocus"
 import { AuthGate } from "./components/AuthGate"
 import { useServerInfo } from "./lib/serverInfo"
 
@@ -386,19 +387,14 @@ function ContainerLayout({ containerId }: { containerId: string }) {
 function SidebarDrawer({ onClose }: { onClose: () => void }) {
   const panelRef = useRef<HTMLDivElement>(null)
 
-  // Focus goes into the drawer, Escape closes it, and focus returns to the
-  // menu button that opened it
+  // Focus stays in the drawer and returns to the menu button; Escape closes it
+  useDialogFocus(panelRef, true)
   useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null
-    panelRef.current?.focus()
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose()
     }
     document.addEventListener("keydown", onKey)
-    return () => {
-      document.removeEventListener("keydown", onKey)
-      opener?.focus()
-    }
+    return () => document.removeEventListener("keydown", onKey)
   }, [onClose])
 
   return (

@@ -17,9 +17,10 @@ import { serveStatic } from "hono/bun"
 import { version } from "../package.json"
 import type {
   EvaluationResultResponse,
+  DeliverableResponse,
   ReviewResponse,
 } from "../src/types/container"
-import { readReview } from "./pastRuns"
+import { readDeliverable, readReview } from "./pastRuns"
 import { gradeOf } from "./results"
 import { getDoctorReport } from "./doctor"
 import {
@@ -354,6 +355,19 @@ app.get("/api/containers/:id/review", async (c) => {
       ? readReview(run.resultsDir)
       : { available: false }
   return c.json(review)
+})
+
+// Get what an exploit or detect run handed in, from its run directory once
+// the run is graded
+app.get("/api/containers/:id/deliverable", async (c) => {
+  const run = await resolveRun(c.req.param("id"))
+  if (!run) {
+    return c.json({ error: "Run not found" }, 404)
+  }
+  const deliverable: DeliverableResponse = run.resultsDir
+    ? readDeliverable(run.resultsDir)
+    : { available: false }
+  return c.json(deliverable)
 })
 
 // Get the reference patch, from the host: the daemon serves it only on its

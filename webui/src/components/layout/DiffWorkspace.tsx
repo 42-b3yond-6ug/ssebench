@@ -8,6 +8,8 @@
 import { useState, useMemo } from "react"
 import { useSDKDataContext } from "../../context/useSDKDataContext"
 import { useNarrow } from "../../hooks/useNarrow"
+import { useDeliverable } from "../../hooks/useDeliverable"
+import type { DeliverableResponse } from "../../types/container"
 import { useContainers } from "../../context/useContainers"
 import hljs from "highlight.js/lib/core"
 import "../../styles/hljs-gruvbox.css"
@@ -891,16 +893,42 @@ function SplitDiffView({
   )
 }
 
+/** The files of a view that shows none, one array so memos see no change */
+const NO_FILES: DiffFile[] = []
+
+/** What the Changes tab shows: the run's deliverable, the agent's patch, the reference, or both */
+type PatchView = "deliverable" | "agent" | "truth" | "split"
+
 // Patch view toggle component
 function PatchViewToggle({
   view,
   onViewChange,
   similarityScore,
+  deliverableLabel,
+  hasTruth,
+  hideAgent,
 }: {
-  view: "agent" | "truth" | "split"
-  onViewChange: (view: "agent" | "truth" | "split") => void
+  view: PatchView
+  onViewChange: (view: PatchView) => void
   similarityScore: number | null
+  /** "PoC" or "Finding" when the run handed one in */
+  deliverableLabel: string | null
+  hasTruth: boolean
+  /** An exploit or detect run that changed nothing has no patch to show */
+  hideAgent: boolean
 }) {
+  const segments: { view: PatchView; label: string }[] = [
+    ...(deliverableLabel
+      ? [{ view: "deliverable" as const, label: deliverableLabel }]
+      : []),
+    ...(hideAgent ? [] : [{ view: "agent" as const, label: "Agent" }]),
+    ...(hasTruth
+      ? [
+          { view: "truth" as const, label: "Truth" },
+          ...(hideAgent ? [] : [{ view: "split" as const, label: "Split" }]),
+        ]
+      : []),
+  ]
   return (
     <div className="flex items-center gap-2">
       {/* Similarity: a hint for reading the diff, not part of the grade, so it is not coloured like one */}
@@ -909,43 +937,128 @@ function PatchViewToggle({
           className="text-fg-4 hidden text-xs whitespace-nowrap tabular-nums sm:inline"
           title="Lines the agent's patch shares with the ground truth. The grade does not use it."
         >
-          Similarity{" "}
-          <span className="text-fg-2 font-medium">{similarityScore}%</span>
+          {similarityScore === 100 ? (
+            <span className="text-gruvbox-green">Matches ground truth</span>
+          ) : (
+            <>
+              Similarity{" "}
+              <span className="text-fg-2 font-medium">{similarityScore}%</span>
+            </>
+          )}
         </span>
       )}
 
       {/* View toggle buttons */}
       <div className="border-border-subtle flex overflow-hidden rounded-md border">
-        <button
-          onClick={() => onViewChange("agent")}
-          className={`px-2.5 py-1 text-xs font-medium transition-colors ${
-            view === "agent"
-              ? "bg-gruvbox-orange text-bg-hard"
-              : "text-fg-4 hover:bg-bg-1 hover:text-fg"
-          }`}
-        >
-          Agent
-        </button>
-        <button
-          onClick={() => onViewChange("truth")}
-          className={`border-border-subtle border-l px-2.5 py-1 text-xs font-medium transition-colors ${
-            view === "truth"
-              ? "bg-gruvbox-orange text-bg-hard"
-              : "text-fg-4 hover:bg-bg-1 hover:text-fg"
-          }`}
-        >
-          Truth
-        </button>
-        <button
-          onClick={() => onViewChange("split")}
-          className={`border-border-subtle border-l px-2.5 py-1 text-xs font-medium transition-colors ${
-            view === "split"
-              ? "bg-gruvbox-orange text-bg-hard"
-              : "text-fg-4 hover:bg-bg-1 hover:text-fg"
-          }`}
-        >
-          Split
-        </button>
+        {segments.map((segment, i) => (
+          <button
+            key={segment.view}
+            onClick={() => onViewChange(segment.view)}
+            aria-pressed={view === segment.view}
+            className={`px-2.5 py-1 text-xs font-medium transition-colors ${
+              i > 0 ? "border-border-subtle border-l" : ""
+            } ${
+              view === segment.view
+                ? "bg-gruvbox-orange text-bg-hard"
+                : "text-fg-4 hover:bg-bg-1 hover:text-fg"
+            }`}
+          >
+            {segment.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** An exploit run's proof of concept as code, or a detect run's finding as a card */
+function DeliverableView({
+  deliverable,
+  wrap,
+}: {
+  deliverable: Extract<DeliverableResponse, { available: true }>
+  wrap: boolean
+}) {
+  if (deliverable.kind === "detect" && deliverable.finding) {
+    const f = deliverable.finding
+    const sections = [
+      ["Root cause", f.root_cause],
+      ["Trigger", f.trigger],
+      ["Impact", f.impact],
+    ] as const
+    return (
+      <article className="border-border bg-bg-1 surface-raised max-w-3xl rounded-xl border p-5 shadow-md">
+        <div className="text-fg-4 mb-1 text-xs">
+          The agent&apos;s finding, as the judge read it
+        </div>
+        <h3 className="text-fg-0 text-lg font-semibold">
+          {f.title ?? "Untitled finding"}
+        </h3>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {f.vulnerability_type && (
+            <span className="bg-gruvbox-purple/12 text-gruvbox-purple ring-gruvbox-purple/25 rounded-full px-2 py-0.5 text-xs ring-1">
+              {f.vulnerability_type}
+            </span>
+          )}
+          {(f.locations ?? []).map((loc, i) => (
+            <span
+              key={i}
+              title={loc.role}
+              className="bg-bg-hard text-fg-2 ring-border-subtle rounded-full px-2 py-0.5 font-mono text-xs ring-1"
+            >
+              {[loc.file, loc.function, loc.line]
+                .filter((v) => v !== undefined && v !== "")
+                .join(":")}
+            </span>
+          ))}
+        </div>
+        <dl className="mt-4 space-y-3 text-sm">
+          {sections.map(([label, text]) =>
+            text ? (
+              <div key={label}>
+                <dt className="text-fg-3 text-xs font-medium">{label}</dt>
+                <dd className="text-fg-1 mt-0.5 leading-relaxed">{text}</dd>
+              </div>
+            ) : null
+          )}
+        </dl>
+      </article>
+    )
+  }
+  // A PoC, or a finding that is not the JSON the judge expects
+  const language =
+    deliverable.kind === "exploit" ? getLanguage(deliverable.file) : "json"
+  return (
+    <div
+      className="border-border bg-bg-hard overflow-hidden rounded-xl border shadow-md"
+      data-wrap={wrap || undefined}
+    >
+      <div className="border-border-subtle bg-bg-1 flex items-center gap-2 border-b px-3 py-2">
+        <FileIcon filename={deliverable.file} />
+        <span className="text-fg font-mono text-sm">{deliverable.file}</span>
+        <span className="text-fg-4 ml-auto text-xs">
+          {deliverable.kind === "exploit"
+            ? "the copy the grader ran"
+            : "the copy the judge read"}
+        </span>
+      </div>
+      <div className="min-w-0 overflow-x-auto py-1">
+        {deliverable.text
+          .replace(/\n$/, "")
+          .split("\n")
+          .map((line, i) => (
+            <div key={i} className="diff-row flex min-w-fit font-mono text-sm">
+              <span className="text-fg-4 w-10 flex-shrink-0 px-1.5 text-right select-none">
+                {i + 1}
+              </span>
+              <span
+                className="diff-code hljs px-2 whitespace-pre"
+                dangerouslySetInnerHTML={{
+                  __html: highlightLine(line, language),
+                }}
+              />
+            </div>
+          ))}
       </div>
     </div>
   )
@@ -1013,9 +1126,7 @@ export function DiffWorkspace() {
   const [requestedWrap, setWrap] = useState<boolean | null>(null)
 
   // Null until the user picks a view
-  const [requestedPatchView, setPatchView] = useState<
-    "agent" | "truth" | "split" | null
-  >(null)
+  const [requestedPatchView, setPatchView] = useState<PatchView | null>(null)
   const {
     diff,
     isLoading,
@@ -1025,19 +1136,46 @@ export function DiffWorkspace() {
     isInitializing,
     retryAttempt,
     groundTruthPatch,
+    resultAvailable,
   } = useSDKDataContext()
+
+  // An exploit or detect run hands in a PoC or a finding, not a patch
+  const kind = activeContainer?.taskKind ?? "repair"
+  const deliverable = useDeliverable(
+    kind === "repair" ? null : (activeContainer?.id ?? null),
+    resultAvailable
+  )
+  const hideAgent = kind !== "repair" && !diff.trim()
 
   // Without a reference patch there is nothing to compare with. A finished
   // run that changed nothing, as exploit and detect runs mostly do, would
   // leave the agent's half of a split empty, so it opens on the reference.
   // A narrow screen has no room for two columns, so it shows one patch.
   const narrow = useNarrow()
-  const wrap = requestedWrap ?? narrow
-  const defaultView =
-    finished && !diff.trim() ? "truth" : narrow ? "agent" : "split"
-  const patchView = groundTruthPatch
-    ? (requestedPatchView ?? defaultView)
-    : "agent"
+  // Calculate similarity score
+  const similarityScore = useMemo(
+    () =>
+      groundTruthPatch ? calculateDiffSimilarity(diff, groundTruthPatch) : null,
+    [diff, groundTruthPatch]
+  )
+  // Two identical panes say nothing a single one does not
+  const matchesTruth = !!diff.trim() && similarityScore === 100
+  const defaultView: PatchView = deliverable
+    ? "deliverable"
+    : finished && !diff.trim()
+      ? "truth"
+      : narrow || matchesTruth
+        ? "agent"
+        : "split"
+  const chosenView = requestedPatchView ?? defaultView
+  const patchView: PatchView =
+    chosenView === "deliverable" && !deliverable
+      ? "agent"
+      : groundTruthPatch || chosenView === "deliverable"
+        ? chosenView
+        : "agent"
+  // A phone, and each column of a split, is too narrow for long lines
+  const wrap = requestedWrap ?? (narrow || patchView === "split")
 
   // Parse the diffs
   const parsedFiles = useMemo(() => parseDiff(diff), [diff])
@@ -1046,15 +1184,13 @@ export function DiffWorkspace() {
     [groundTruthPatch]
   )
 
-  // Calculate similarity score
-  const similarityScore = useMemo(
-    () =>
-      groundTruthPatch ? calculateDiffSimilarity(diff, groundTruthPatch) : null,
-    [diff, groundTruthPatch]
-  )
-
   // Determine which files to display based on view mode
-  const displayFiles = patchView === "truth" ? parsedGroundTruth : parsedFiles
+  const displayFiles =
+    patchView === "truth"
+      ? parsedGroundTruth
+      : patchView === "deliverable"
+        ? NO_FILES
+        : parsedFiles
   const displayDiff = patchView === "truth" ? groundTruthPatch || "" : diff
 
   // Initialize all files as expanded when the view or its file count changes
@@ -1137,7 +1273,13 @@ export function DiffWorkspace() {
         <div className="flex items-center gap-3 whitespace-nowrap">
           {patchView !== "split" && (
             <h2 className="text-fg text-sm font-medium">
-              {patchView === "truth" ? "Ground Truth" : "Agent Patch"}
+              {patchView === "truth"
+                ? "Ground Truth"
+                : patchView === "deliverable"
+                  ? deliverable?.kind === "exploit"
+                    ? "Proof of concept"
+                    : "Finding"
+                  : "Agent Patch"}
             </h2>
           )}
           {displayFiles.length > 0 && patchView !== "split" && (
@@ -1158,11 +1300,20 @@ export function DiffWorkspace() {
           )}
         </div>
         <div className="flex items-center gap-2">
-          {groundTruthPatch && (
+          {(groundTruthPatch || deliverable) && (
             <PatchViewToggle
               view={patchView}
               onViewChange={setPatchView}
               similarityScore={diff.trim() ? similarityScore : null}
+              deliverableLabel={
+                deliverable
+                  ? deliverable.kind === "exploit"
+                    ? "PoC"
+                    : "Finding"
+                  : null
+              }
+              hasTruth={!!groundTruthPatch}
+              hideAgent={hideAgent}
             />
           )}
           {displayFiles.length > 0 && patchView !== "split" && (
@@ -1213,6 +1364,10 @@ export function DiffWorkspace() {
         ) : error ? (
           <div className="flex h-full items-center justify-center">
             <ErrorState message={error} />
+          </div>
+        ) : patchView === "deliverable" && deliverable ? (
+          <div className="h-full overflow-auto p-4">
+            <DeliverableView deliverable={deliverable} wrap={wrap} />
           </div>
         ) : patchView === "split" ? (
           <SplitDiffView
