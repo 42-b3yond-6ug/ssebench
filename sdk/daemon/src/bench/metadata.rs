@@ -125,6 +125,16 @@ impl Hints {
         })
     }
 
+    /// The text of each level from 1 to 4, by level, for the judge of a
+    /// `detect` run, which sees every level whatever the run's.
+    pub fn by_level(&self) -> std::collections::BTreeMap<String, String> {
+        [&self.class, &self.file, &self.function, &self.issue]
+            .into_iter()
+            .enumerate()
+            .map(|(i, text)| ((i + 1).to_string(), text.trim().to_string()))
+            .collect()
+    }
+
     fn check(&self) -> anyhow::Result<()> {
         for (key, text) in [
             ("class", &self.class),

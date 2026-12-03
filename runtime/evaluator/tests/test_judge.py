@@ -294,15 +294,16 @@ def test_the_evidence_relates_the_finding_to_the_reference(tree: LocalTree) -> N
 
 
 class FakeDaemon:
-    def __init__(self, tree_root: Path):
+    def __init__(self, tree_root: Path, hints: dict[str, str] | None = None):
         self.root = tree_root
+        self.hints = hints
 
     def project(self) -> dict[str, Any]:
         return {"project": "demo", "language": "go", "source": "/src/demo"}
 
     def get(self, path: str) -> dict[str, Any]:
         if path == "/admin/reference/finding":
-            return {"finding": REFERENCE}
+            return {"finding": REFERENCE, "hints": self.hints}
         if path == "/reference/patch":
             return {"diff": "--- a\n+++ b\n"}
         if path.startswith("/admin/source/list"):
@@ -312,7 +313,13 @@ class FakeDaemon:
         raise AssertionError(path)
 
 
-def detect(tmp_path: Path, tree: LocalTree, finding: object | None, model: Script | None = None) -> Any:
+def detect(
+    tmp_path: Path,
+    tree: LocalTree,
+    finding: object | None,
+    model: Script | None = None,
+    hints: dict[str, str] | None = None,
+) -> Any:
     archive, results = tmp_path / "archive", tmp_path / "results"
     archive.mkdir(exist_ok=True)
     results.mkdir(exist_ok=True)
@@ -322,7 +329,7 @@ def detect(tmp_path: Path, tree: LocalTree, finding: object | None, model: Scrip
         archive=archive,
         results=results,
         settings=cfg(),
-        admin=lambda: FakeDaemon(tree.root),  # pyright: ignore[reportArgumentType, reportReturnType]
+        admin=lambda: FakeDaemon(tree.root, hints),  # pyright: ignore[reportArgumentType, reportReturnType]
         client=model or Script([submit()]),
     )
 
@@ -356,6 +363,18 @@ def test_a_valid_finding_is_judged(tmp_path: Path, tree: LocalTree) -> None:
     assert grade.judge is not None and grade.judge["model"] == "judge-model" and grade.judge["calls"] == 1
     written = json.loads((tmp_path / "results" / "judge.json").read_text())
     assert written["score"] == 100 and (tmp_path / "results" / "judge.jsonl").is_file()
+
+
+def test_the_judge_reads_the_hint_text_of_every_level(tmp_path: Path, tree: LocalTree) -> None:
+    hints = {"1": "A precedence error.", "2": "In demo.go.", "3": "Look at unwrap.", "4": "Get panics."}
+    model = Script([submit()])
+
+    grade = detect(tmp_path, tree, FINDING, model, hints)
+
+    prompt = json.dumps(model.requests[0]["messages"])
+    assert grade.status == "passed" and "Hint text of this task, by level" in prompt
+    for level, text in hints.items():
+        assert f"Level {level}: {text}" in prompt
 
 
 def test_a_judgment_below_the_rule_fails(tmp_path: Path, tree: LocalTree) -> None:

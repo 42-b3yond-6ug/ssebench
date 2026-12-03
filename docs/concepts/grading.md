@@ -216,9 +216,7 @@ preview of the grade:
 ::: info Status: planned in 1.2
 The [task kinds](/concepts/task-kinds) `exploit` and `detect` come with 1.2.
 Everything above is the `repair` grader, which 1.2 keeps as it is. Grading a
-finding works as described below, except that the judge sees the hint text
-only once [hint levels](/concepts/hint-levels) land; grading an exploit is
-still planned.
+finding works as described below; grading an exploit is still planned.
 :::
 
 The evaluator grades the kind the run was started with, `SSE_TASK_KIND`, still
@@ -270,8 +268,10 @@ evaluator, through the admin socket:
 The **judge** is a tool loop that the evaluator runs against the
 [LiteLLM proxy](/concepts/litellm-proxy). It sees:
 
-- the task's reference finding, the hint text of every level and the
-  reference patch, which the evaluator fetches from the admin socket;
+- the task's reference finding, the hint text of every level of its hints
+  file (whatever the run's hint level), and the reference patch, which the
+  evaluator fetches from the admin socket (`GET /admin/reference/finding` and
+  `GET /reference/patch`);
 - the location check: for each location the finding cites (up to 8), the
   file it resolves to, the enclosing function, its distance to each reference
   location and the cited lines;

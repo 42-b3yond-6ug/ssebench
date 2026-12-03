@@ -535,6 +535,8 @@ async fn the_reference_finding_is_served_on_the_admin_socket_only() {
     let (status, body) = admin.call("get", "/admin/reference/finding").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["finding"]["cwe"], "CWE-783");
+    // A task without a hints file gives the judge none.
+    assert!(body["hints"].is_null());
     let mut problems = Vec::new();
     check_shape(
         &spec,
@@ -637,4 +639,45 @@ fn a_task_without_hints_refuses_levels_1_to_4() {
         let state = app_state(&core, Difficulty::NoFutureTest).with_hint_level(hint_level);
         assert_eq!(state.is_ok(), level == 0 || level == 5, "level {level}");
     }
+}
+
+#[actix_web::test]
+async fn the_judge_reads_every_hint_level_whatever_the_runs() {
+    let dir = TempDir::new().unwrap();
+    let source = dir.path().join("src");
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join(".git"), "not a gitdir\n").unwrap();
+    fs::write(
+        dir.path().join("finding.yaml"),
+        "cwe: CWE-783\nconfidence: high\nroot_cause: the guard\nentries: []\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("hints.yaml"),
+        "class: c\nfile: f\nfunction: fn\nissue: |\n  i\n",
+    )
+    .unwrap();
+    let config = format!(
+        "id: judged\nproject: judged\nlanguage: go\nsource: {}\n\
+         task_description:\n  bug_description: test\nscripts: {{}}\nfiles: {{}}\n\
+         kinds: [repair, detect]\ndetect:\n  reference: finding.yaml\nhints: hints.yaml\n",
+        source.display()
+    );
+    fs::write(dir.path().join("config.yaml"), config).unwrap();
+    let core = BenchCore::new(dir.path()).unwrap();
+    let state = app_state(&core, Difficulty::NoFutureTest)
+        .with_task_kind(TaskKind::Detect)
+        .with_hint_level(HintLevel::NONE)
+        .unwrap();
+    let (agent, admin) = listeners(&state);
+
+    let (status, body) = admin.call("get", "/admin/reference/finding").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["hints"],
+        serde_json::json!({"1": "c", "2": "f", "3": "fn", "4": "i"})
+    );
+    let (status, body) = agent.call("get", "/admin/reference/finding").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(body.get("hints").is_none());
 }
