@@ -155,6 +155,10 @@ class DialogWriter:
 
 AGENT_PORT = 4097
 AGENT_URL = f"http://localhost:{AGENT_PORT}"
+# OpenCode accepts a connection while it is still starting and never answers
+# the request on it, so each readiness probe has a limit of its own, well
+# below the client's, and a probe that hits it is tried again.
+READY_PROBE_TIMEOUT = 5.0
 
 
 def build_opencode_config(
@@ -265,12 +269,12 @@ class OpenCodeClient:
         start = time.time()
         while time.time() - start < timeout:
             try:
-                resp = await self.client.get("/session")
+                resp = await self.client.get("/session", timeout=READY_PROBE_TIMEOUT)
                 if resp.status_code < 500:
                     elapsed = int(time.time() - start)
                     print(f"[opencode] Server ready after {elapsed}s")
                     return True
-            except (httpx.ConnectError, httpx.ReadError, httpx.ConnectTimeout):
+            except (httpx.ConnectError, httpx.ReadError, httpx.TimeoutException):
                 pass
             await asyncio.sleep(1)
         print("[opencode] Server did not become ready in time", file=sys.stderr)
