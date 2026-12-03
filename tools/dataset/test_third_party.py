@@ -228,7 +228,8 @@ def test_a_declared_license_names_the_dataset_license(tmp_path: Path) -> None:
     assert text.startswith("# Third-party material in the other dataset\n")
     # Without a LICENSE file in the dataset there is nothing to link.
     assert "- Material written for SSEBench is licensed under `MIT`: task" in text
-    assert "keep the license listed for the task,\n  not `MIT`." in text
+    # Upstream diffs keep their own license, which may be the dataset's as well.
+    assert "keep the license listed for the task.\n" in text
     _ = (root / "LICENSE").write_text("MIT License\n")
     assert "licensed under [`MIT`](LICENSE)" in render(tasks, upstreams, load_dataset(root))
 
@@ -237,3 +238,12 @@ def test_dataset_name_and_license_must_be_strings(tmp_path: Path) -> None:
     _ = (tmp_path / "dataset.yaml").write_text("version: v1\nlicense: [MIT]\n")
     with pytest.raises(DataError, match="license must be a string"):
         _ = load_dataset(tmp_path)
+
+
+@pytest.mark.parametrize("null", sorted(third_party.YAML_NULLS))
+def test_a_null_name_or_license_is_absent(tmp_path: Path, null: str) -> None:
+    folder = tmp_path / "unnamed"
+    folder.mkdir()
+    _ = (folder / "dataset.yaml").write_text(f"version: v1\nname: {null}\nlicense: {null}\n")
+    info = load_dataset(folder)
+    assert (info.name, info.license) == ("unnamed", None)

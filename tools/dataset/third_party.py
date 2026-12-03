@@ -92,8 +92,7 @@ DATASET_LICENSE = """\
   packages, Go modules and crates that the build pulls in, keep their own
   licenses.
 - Every task ships the upstream fix and test diffs (`sse/diffs/`). They are
-  derived from the upstream project and keep the license listed for the task,
-  not {name}.
+  derived from the upstream project and keep the license listed for the task.
 - Reports in `sse/reports/` either quote the public report linked for the task
   or were written for SSEBench. Quoted text remains the work of its authors.
 - PoC inputs taken from upstream test suites keep the upstream license; inputs
@@ -561,11 +560,15 @@ class Dataset:
     security: str = SECURITY_URL  # link to SECURITY.md from the dataset's folder
 
 
+YAML_NULLS = ("null", "Null", "NULL", "~")
+
+
 def load_dataset(dataset: Path) -> Dataset:
     """The dataset's name and license from its dataset.yaml, and the links THIRD_PARTY.md needs."""
     path = dataset / "dataset.yaml"
     info = parse_config(path.read_text(), str(path)) if path.is_file() else {}
-    name, license_ = info.get("name"), info.get("license")
+    # The subset parser reads YAML's null as a string; dataset.yaml means absent by it.
+    name, license_ = (None if info.get(k) in YAML_NULLS else info.get(k) for k in ("name", "license"))
     for key, value in (("name", name), ("license", license_)):
         if value is not None and not isinstance(value, str):
             raise DataError(f"{path}: {key} must be a string")
@@ -587,7 +590,7 @@ def render(tasks: list[Task], upstreams: dict[str, Any], dataset: Dataset) -> st
     if dataset.license:
         name = LICENSE_NAMES.get(dataset.license, f"`{dataset.license}`")
         link = f"[{name}](LICENSE)" if dataset.license_file else name
-        out += ["", *DATASET_LICENSE.format(license=link, name=name).splitlines()]
+        out += ["", *DATASET_LICENSE.format(license=link).splitlines()]
     out += ["", *LICENSES_NOTE.splitlines()]
     if any(upstreams[t.upstream].get("license_refs") for t in tasks):
         out += ["", *LICENSE_REF_INTRO.splitlines()]
