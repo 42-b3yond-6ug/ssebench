@@ -484,7 +484,7 @@ The argument of `run_exploit`.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `poc` | `string` | yes | The proof of concept's content, base64-encoded; at most 1 MiB once decoded. |
-| `build` | `vulnerable` \| `patched` \| `decoy` | no | The pristine build to run it on: a copy of `$SSE_REPO_PATH`; with `patched` the reference patch applied to it; with `decoy` a comment of a random value appended to each of its source files. `patched` and `decoy` need `grading: true`. Default: `vulnerable`. |
+| `build` | `vulnerable` \| `patched` \| `decoy` | no | The pristine build to run it on: a copy of `$SSE_REPO_PATH`; with `patched` the reference patch applied to it; with `decoy` a comment of a random value appended to some of its source files. `patched` and `decoy` need `grading: true`. Default: `vulnerable`. |
 | `grading` | `boolean` | no | Start a new runner session first, so nothing an earlier check left behind takes part. Default: `false`. |
 
 ### ExploitRun

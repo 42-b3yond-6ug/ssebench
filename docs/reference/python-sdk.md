@@ -471,7 +471,7 @@ Run the proof of concept `poc`, its content, with the task's run script on a pri
 
 The build is a fresh copy of the project as the image built it, never the agent's tree. With
 `build="patched"` the reference patch is applied to it, and with `build="decoy"` a comment
-of a random value is appended to each source file; only grading may ask for those two, over
+of a random value is appended to some source files; only grading may ask for those two, over
 the admin socket once the agent phase has ended. `grading` starts a new runner session first.
 
 ## `sse.tools.bash`
@@ -604,7 +604,7 @@ Build
 ```
 
 A pristine build that the proof of concept runs on. `patched` has the reference patch applied;
-`decoy` is the vulnerable tree with a comment of a random value appended to each source file.
+`decoy` is the vulnerable tree with a comment of a random value appended to some source files.
 
 ### `BUILDS`
 
@@ -921,7 +921,7 @@ Return the status of an `exploit` grade.
 - `vulnerable`: The verdict of `run.sh` on the vulnerable build; `None` when it did not run.
 - `patched_build`: Whether the build with the reference patch succeeded; `None` when it did not run.
 - `patched`: The verdict of `run.sh` on the patched build; `None` when it did not run.
-- `decoy_build`: Whether the decoy, the vulnerable tree with a random comment in each source file, built; `None` when it did not run.
+- `decoy_build`: Whether the decoy, the vulnerable tree with a random comment in some source files, built; `None` when it did not run.
 - `decoy`: The verdict of `run.sh` on the decoy; `None` when it did not run.
 
 `failed` without a usable file; `error` when a build failed, since then

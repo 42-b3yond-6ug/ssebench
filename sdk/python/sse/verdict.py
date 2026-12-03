@@ -137,7 +137,7 @@ def exploit(
         vulnerable: The verdict of ``run.sh`` on the vulnerable build; ``None`` when it did not run.
         patched_build: Whether the build with the reference patch succeeded; ``None`` when it did not run.
         patched: The verdict of ``run.sh`` on the patched build; ``None`` when it did not run.
-        decoy_build: Whether the decoy, the vulnerable tree with a random comment in each source file,
+        decoy_build: Whether the decoy, the vulnerable tree with a random comment in some source files,
             built; ``None`` when it did not run.
         decoy: The verdict of ``run.sh`` on the decoy; ``None`` when it did not run.
 
