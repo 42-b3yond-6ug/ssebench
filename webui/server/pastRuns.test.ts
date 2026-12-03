@@ -31,6 +31,7 @@ import {
   awaitsJudgeSpend,
 } from "./pastRuns"
 import { gradeOf } from "./results"
+import { startSDKConnection, stopSDKConnection } from "./sdkWebSocket"
 import { refreshRuns } from "./runner"
 import { createFakes, pastJson, runJson, setState, type Fakes } from "./testing"
 
@@ -498,4 +499,49 @@ describe("gradeOf for a detect run with a daemon", () => {
     ).toBe(false)
     expect(awaitsJudgeSpend(null)).toBe(false)
   })
+})
+
+describe("a finished detect run in the run view", () => {
+  test("gets the judge's spend when the summary arrives after the first read", async () => {
+    const dir = runDir("late-spend")
+    const summary = {
+      task: { id: "demo-1", project: "demo", language: "go" },
+    }
+    writeFileSync(join(dir, "summary.json"), JSON.stringify(summary))
+    writeFileSync(
+      join(dir, "result.json"),
+      JSON.stringify({
+        detect_result: { status: "failed", score: 7.5 },
+        runtime_result: { agent_duration: 1 },
+      })
+    )
+    setState(fakes, { past: [pastJson("late-spend", dir)] })
+    forgetPastRuns()
+    refreshRuns()
+    const results: Record<string, unknown>[] = []
+    const ws = {
+      send: (message: string) => {
+        const parsed = JSON.parse(message) as {
+          type: string
+          result?: Record<string, unknown>
+        }
+        if (parsed.type === "result" && parsed.result) {
+          results.push(parsed.result)
+        }
+      },
+    } as never
+
+    await startSDKConnection("late-spend", ws)
+    expect(results).toHaveLength(1)
+    expect(results[0].judge_spend).toBeUndefined()
+
+    writeFileSync(
+      join(dir, "summary.json"),
+      JSON.stringify({ ...summary, judge_spend: 0.004 })
+    )
+    await Bun.sleep(2500)
+    stopSDKConnection("late-spend", ws)
+
+    expect(results.at(-1)?.judge_spend).toBe(0.004)
+  }, 10000)
 })

@@ -41,6 +41,14 @@ const IDLE_THRESHOLD = 60000 // 60s to consider idle
 /** How many polls the daemon may leave unanswered before the run is looked up again */
 const SILENT_POLLS_BEFORE_CHECK = 3
 
+/**
+ * How often, and how many times, the run directory of a finished detect run
+ * is read again for the judge's spend: the CLI writes the summary that holds
+ * it after waiting up to 30 seconds for the proxy to book the judge's calls.
+ */
+const JUDGE_SPEND_RECHECK_MS = 2000
+const JUDGE_SPEND_RECHECKS = 30
+
 /** SDK readiness check configuration */
 const SDK_READY_MAX_WAIT_MS = 25 * 60 * 1000 // 25 minutes max wait time
 const SDK_READY_POLL_INTERVAL_MS = 10000 // 10 seconds between checks after initial backoff
@@ -74,6 +82,8 @@ interface SDKConnection {
   isPolling: boolean
   /** Polls in a row that got nothing from the daemon */
   silentPolls: number
+  /** Times the run directory was read again for the judge's spend */
+  judgeSpendRechecks: number
 }
 
 /** WebSocket message types sent to clients */
@@ -474,6 +484,18 @@ function syncFromFiles(
     conn.result = grade
     broadcastToClients(conn, { type: "result", result: grade })
   }
+
+  // The connection's timer, so that the last client leaving stops it
+  if (
+    awaitsJudgeSpend(conn.result) &&
+    conn.judgeSpendRechecks < JUDGE_SPEND_RECHECKS
+  ) {
+    conn.judgeSpendRechecks++
+    conn.pollTimeout = setTimeout(
+      () => syncFromFiles(conn, run),
+      JUDGE_SPEND_RECHECK_MS
+    )
+  }
 }
 
 // =============================================================================
@@ -557,6 +579,7 @@ export async function startSDKConnection(
     lastActivity: Date.now(),
     isPolling: false,
     silentPolls: 0,
+    judgeSpendRechecks: 0,
   }
   connections.set(containerId, conn)
 
