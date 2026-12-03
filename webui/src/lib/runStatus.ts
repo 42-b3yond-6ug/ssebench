@@ -3,7 +3,13 @@
  */
 
 import type { DockerContainer } from "../types/container"
-import { DIFFICULTY_NAMES, HINT_LEVEL_NAMES, kindName } from "./taskKinds"
+import {
+  DIFFICULTY_NAMES,
+  HINT_LEVEL_NAMES,
+  TASK_KINDS,
+  kindName,
+  type TaskKind,
+} from "./taskKinds"
 
 const LABELS: Record<DockerContainer["status"], string> = {
   running: "Running",
@@ -50,4 +56,30 @@ export function runSettings(
     })
   }
   return settings
+}
+
+/**
+ * The runs of each task, tasks in the order their first run appears, and
+ * within a task by kind, then hint level, then difficulty
+ */
+export function groupByTask(
+  containers: DockerContainer[]
+): [string, DockerContainer[]][] {
+  const groups = new Map<string, DockerContainer[]>()
+  for (const container of containers) {
+    const runs = groups.get(container.taskId) ?? []
+    runs.push(container)
+    groups.set(container.taskId, runs)
+  }
+  const kindOrder = (c: DockerContainer) =>
+    TASK_KINDS.indexOf((c.taskKind ?? "repair") as TaskKind)
+  for (const runs of groups.values()) {
+    runs.sort(
+      (a, b) =>
+        kindOrder(a) - kindOrder(b) ||
+        (a.hintLevel ?? 5) - (b.hintLevel ?? 5) ||
+        (a.difficulty ?? 2) - (b.difficulty ?? 2)
+    )
+  }
+  return [...groups]
 }

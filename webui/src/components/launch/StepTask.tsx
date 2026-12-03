@@ -12,6 +12,16 @@ import { languageName } from "../../lib/languages"
 import { DEFAULT_TASK_KIND, LEVELS_WITHOUT_HINTS } from "../../lib/taskKinds"
 import type { Task, TaskSource } from "../../types/launch"
 
+/** `[0, 1, 2, 3, 4, 5]` as "0–5", `[0, 5]` as "0, 5" */
+function formatLevels(levels: number[]): string {
+  const contiguous = levels.every(
+    (level, i) => i === 0 || level === levels[i - 1] + 1
+  )
+  return contiguous && levels.length > 2
+    ? `${levels[0]}–${levels[levels.length - 1]}`
+    : levels.join(", ")
+}
+
 interface StepTaskProps {
   source: TaskSource
   selectedTasks: string[]
@@ -318,23 +328,24 @@ export function StepTask({
                       {languageName(task.language)}
                     </span>
                   )}
-                  {/* What the task offers beyond a repair run at the report's level */}
-                  {task.kinds
-                    ?.filter((kind) => kind !== DEFAULT_TASK_KIND)
-                    .map((kind) => (
+                  {/* The kinds and hint levels are what a run can ask of the task, not tasks of their own */}
+                  <span className="ml-auto flex flex-shrink-0 items-center gap-1.5">
+                    {(task.kinds ?? [DEFAULT_TASK_KIND]).map((kind) => (
                       <span
                         key={kind}
-                        className="bg-bg-1 text-fg-4 rounded px-2 py-0.5 text-xs"
+                        className="border-border text-fg-3 rounded border px-1.5 py-0.5 text-[11px]"
                       >
                         {kind}
                       </span>
                     ))}
-                  {task.hint_levels &&
-                    task.hint_levels.length > LEVELS_WITHOUT_HINTS.length && (
-                      <span className="bg-bg-1 text-fg-4 rounded px-2 py-0.5 text-xs">
-                        hints
-                      </span>
-                    )}
+                    <span
+                      className="text-fg-4 pl-1 text-[11px]"
+                      title="The hint levels the task supports"
+                    >
+                      hints{" "}
+                      {formatLevels(task.hint_levels ?? LEVELS_WITHOUT_HINTS)}
+                    </span>
+                  </span>
                 </button>
               )
             })}

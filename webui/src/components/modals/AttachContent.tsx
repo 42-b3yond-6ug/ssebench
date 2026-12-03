@@ -9,7 +9,7 @@ import { useContainers } from "../../context/useContainers"
 import type { DockerContainer } from "../../types/container"
 import { removeContainer } from "../../lib/api"
 import { useServerInfo } from "../../lib/serverInfo"
-import { statusLabel } from "../../lib/runStatus"
+import { groupByTask, runSettings, statusLabel } from "../../lib/runStatus"
 
 interface AttachContentProps {
   onAttach: (id: string) => void
@@ -56,19 +56,22 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
   }, [activeTab, containers, getRecentContainers])
 
   // Filter by search
+  // Filter by search, then group the runs of each task together
   const filteredContainers = useMemo(() => {
-    if (!search) return tabContainers
-
     const searchLower = search.toLowerCase()
-    return tabContainers.filter((c) => {
-      return (
-        c.name.toLowerCase().includes(searchLower) ||
-        c.taskId.toLowerCase().includes(searchLower) ||
-        c.model.toLowerCase().includes(searchLower) ||
-        c.agent.toLowerCase().includes(searchLower) ||
-        c.image.toLowerCase().includes(searchLower)
-      )
-    })
+    const matching = !search
+      ? tabContainers
+      : tabContainers.filter((c) => {
+          return (
+            c.name.toLowerCase().includes(searchLower) ||
+            c.taskId.toLowerCase().includes(searchLower) ||
+            c.model.toLowerCase().includes(searchLower) ||
+            c.agent.toLowerCase().includes(searchLower) ||
+            c.image.toLowerCase().includes(searchLower) ||
+            !!c.taskKind?.includes(searchLower)
+          )
+        })
+    return groupByTask(matching).flatMap(([, runs]) => runs)
   }, [tabContainers, search])
 
   // Count containers by status
@@ -403,6 +406,18 @@ function ContainerRow({
       {/* Task ID */}
       <span className="text-gruvbox-yellow w-[160px] flex-shrink-0 truncate font-mono text-sm font-medium">
         <HighlightMatch text={container.taskId} search={searchTerm} />
+      </span>
+
+      {/* Kind, hint level, difficulty */}
+      <span
+        className="text-fg-3 w-[170px] flex-shrink-0 truncate font-mono text-xs"
+        title={runSettings(container)
+          .map((setting) => setting.long)
+          .join("\n")}
+      >
+        {runSettings(container)
+          .map((setting) => setting.short)
+          .join(" · ")}
       </span>
 
       {/* Model */}

@@ -2,7 +2,8 @@
  * WizardSteps - Proxmox-style tab indicator for multi-step wizard
  */
 
-export type StepId = "task" | "agent" | "model" | "mode" | "options" | "review"
+export type StepId =
+  "task" | "kind" | "agent" | "model" | "mode" | "options" | "review"
 
 export interface StepInfo {
   id: StepId

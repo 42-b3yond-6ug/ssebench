@@ -19,11 +19,15 @@ runs](#finished-runs).
 
 ## Getting to a run
 
-The sidebar has one tab per attached container. It shows the task ID, the model
-and the agent, whether the container is running, and the run's
+The sidebar has one tab per attached container, grouped under the task ID, since
+the runs of one task can ask different things of it. Each tab shows the run's
 [task kind](/concepts/task-kinds), [hint level](/concepts/hint-levels) and
 [difficulty level](/concepts/difficulty-levels), such as
-`detect · hint 0 · diff 2`. The bar above the run shows the same three. A
+`detect · hint 0 · diff 2`, the model and the agent, and whether the container
+is running. Within a task the tabs are ordered by kind, then hint level, then
+difficulty. The bar above the run shows the same three settings, and the
+**Attach to Container** list has them in a column of their own and groups its
+runs by task the same way. A
 running container has the kind and the difficulty from its labels
 `ssebench.task-kind` and `ssebench.difficulty`, and a finished run all three
 from its summary; a setting the run does not record is not shown.

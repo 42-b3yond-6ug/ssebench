@@ -15,6 +15,7 @@ import { StepModel } from "./StepModel"
 import { StepAgent } from "./StepAgent"
 import { StepMode } from "./StepMode"
 import { StepOptions } from "./StepOptions"
+import { StepKind } from "./StepKind"
 import {
   DEFAULT_DIFFICULTY,
   DEFAULT_EGRESS,
@@ -69,6 +70,7 @@ const NO_RUN_OPTIONS: RunOptions = {
 
 const WIZARD_STEPS: StepInfo[] = [
   { id: "task", label: "Task" },
+  { id: "kind", label: "Kind" },
   { id: "agent", label: "Agent" },
   { id: "model", label: "Model" },
   { id: "mode", label: "Mode" },
@@ -216,7 +218,6 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
   const optionsValid =
     isValidTimeout(timeoutMinutes) &&
     pluginsValid &&
-    judgeValid &&
     agentSettingValues !== null
 
   const options = {
@@ -241,20 +242,23 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
   // Validation for each step
   const isStepValid = useCallback(
     (step: number): boolean => {
-      switch (step) {
-        case 0:
+      switch (WIZARD_STEPS[step]?.id) {
+        case "task":
           return selectedTasks.length > 0
-        case 1:
+        case "kind":
+          return judgeValid
+        case "agent":
           return !!selectedAgent
-        case 2:
+        case "model":
           return noModelNeeded || !!selectedModel
-        case 3:
+        case "mode":
           return !!selectedMode
-        case 4:
+        case "options":
           return optionsValid
-        case 5:
+        case "review":
           return !!(
             selectedTasks.length > 0 &&
+            judgeValid &&
             selectedAgent &&
             (noModelNeeded || selectedModel) &&
             selectedMode &&
@@ -270,6 +274,7 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
       selectedAgent,
       selectedMode,
       noModelNeeded,
+      judgeValid,
       optionsValid,
     ]
   )
@@ -344,6 +349,25 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
           />
         )
 
+      case "kind":
+        return (
+          <StepKind
+            runOptions={runOptions}
+            taskCount={selectedTasks.length}
+            availableKinds={availableKinds}
+            taskKind={taskKind}
+            onTaskKindChange={setKindChoice}
+            availableHintLevels={availableHintLevels}
+            hintLevel={hintLevel}
+            onHintLevelChange={setHintChoice}
+            models={models}
+            judgeModel={judgeModel}
+            onJudgeModelChange={setJudgeModel}
+            judgeBudget={judgeBudget}
+            onJudgeBudgetChange={setJudgeBudget}
+          />
+        )
+
       case "agent":
         return (
           <StepAgent
@@ -376,17 +400,6 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
         return (
           <StepOptions
             runOptions={runOptions}
-            availableKinds={availableKinds}
-            taskKind={taskKind}
-            onTaskKindChange={setKindChoice}
-            availableHintLevels={availableHintLevels}
-            hintLevel={hintLevel}
-            onHintLevelChange={setHintChoice}
-            models={models}
-            judgeModel={judgeModel}
-            onJudgeModelChange={setJudgeModel}
-            judgeBudget={judgeBudget}
-            onJudgeBudgetChange={setJudgeBudget}
             agent={selectedAgent}
             agentSettings={declaredSettings}
             agentSettingValues={settingTexts[selectedAgent] ?? {}}
