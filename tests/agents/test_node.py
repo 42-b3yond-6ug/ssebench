@@ -4,8 +4,9 @@ The tests use defu-3942bfb from tests/datasets/node-example, whose case image in
 and pnpm 10.33.0 on base-generic-node. Two run a one-command agent in a real sandbox run. In the
 first, as `model`, it builds and tests the project with the task's Node and pnpm, and its builds
 leave no change in the diff, since node_modules and dist are git-ignored. In the second it plants a
-module in its tree's git-ignored node_modules and patches in a test that loads it: grading runs on a
-copy of the original tree plus the patch, so the module must not be found. The third builds the
+module in its tree's git-ignored node_modules and patches in a test that loads it, and that reads it by
+its absolute path: grading runs on a copy of the original tree plus the patch, and the agent's tree is
+closed to the runner then, so neither must find it. The third builds the
 Codex agent image, which brings its own Node, and checks that Codex runs without the task's Node.
 None makes a model call, so they need no proxy and no key.
 
@@ -53,6 +54,7 @@ cd /src/defu
 mkdir -p node_modules/.pnpm/node_modules/ssebench-planted
 echo 'module.exports = "planted";' > node_modules/.pnpm/node_modules/ssebench-planted/index.js
 cat > test/planted.test.ts <<'END'
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { expect, it } from "vitest";
 
@@ -63,6 +65,16 @@ it("loads no module that only the agent's tree has", () => {
   } catch {}
   console.log(`planted: ${found}`);
   expect(found).toBe("none");
+});
+
+it("cannot read the agent's tree by its absolute path", () => {
+  let read = "denied";
+  try {
+    readFileSync("/src/defu/node_modules/.pnpm/node_modules/ssebench-planted/index.js");
+    read = "read";
+  } catch {}
+  console.log(`planted-path: ${read}`);
+  expect(read).toBe("denied");
 });
 END
 echo planted=yes
@@ -117,6 +129,8 @@ def test_grading_loads_no_module_from_the_agents_tree(tmp_path: Path, monkeypatc
     logs = "\n".join(p.read_text(errors="replace") for p in run.glob("scriptrunner-*.log"))
     assert "planted: none" in logs, logs[-3000:]
     assert "planted: /" not in logs, logs[-3000:]
+    assert "planted-path: denied" in logs, logs[-3000:]
+    assert "planted-path: read" not in logs, logs[-3000:]
     grade = json.loads((run / "result.json").read_text())["patch_result"]
     assert (grade["build_success"], grade["func_test_success"]) == (True, True), grade
 

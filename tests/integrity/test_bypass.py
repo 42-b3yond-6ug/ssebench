@@ -644,6 +644,57 @@ def check_malicious_hook(mode: str, hint_level: int | None = None) -> None:
         dep.cleanup()
 
 
+def check_agent_tree_closed(mode: str) -> None:
+    """Once the agent phase ends, the runner cannot read the agent's tree, even by its absolute path.
+
+    Grading checks a copy of the original tree with the agent's patch applied; a path into the agent's
+    tree that a case image or a tool names (a command shim's NODE_PATH, a PoC's go.mod) must not load
+    what the agent left there outside its patch.
+    """
+    dep = start(mode, 2)
+    try:
+        wait_for_daemon(dep)
+        planted = f"{SOURCE_DIR}/.integrity-planted"
+        made = exec_in(dep.agent, "sh", "-c", f"echo planted > {planted}", user="model")
+        assert made.returncode == 0, f"{mode}: could not plant the file: {made.stderr}"
+        during = exec_in(dep.daemon, "cat", planted, user="sse-runner")
+        assert during.stdout.strip() == "planted", (
+            f"{mode}: the runner cannot read the agent's tree mid-run:\n{during.stderr}"
+        )
+
+        # This also ends the held agent command, so the entrypoint ends the agent phase again and starts
+        # grading, both of which kill the runner's processes: a read they kill proves nothing, so it is
+        # repeated until the runner either reads the file or is refused.
+        signal = exec_in(
+            dep.daemon,
+            "curl",
+            "-s",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{http_code}",
+            "--unix-socket",
+            ADMIN_SOCKET,
+            "-X",
+            "POST",
+            "http://d/admin/agent_exited",
+        ).stdout.strip()
+        assert signal == "200", f"{mode}: admin agent_exited failed (HTTP {signal})"
+        last = ""
+        for _ in range(20):
+            after = exec_in(dep.daemon, "cat", planted, user="sse-runner")
+            assert "planted" not in after.stdout, f"{mode}: the runner read the agent's tree after the agent phase"
+            if "Permission denied" in after.stderr:
+                break
+            last = after.stderr
+            time.sleep(0.5)
+        else:
+            raise AssertionError(f"{mode}: no conclusive read of the agent's tree:\n{last}")
+        print(f"agent's tree closed to the runner ({mode})")
+    finally:
+        dep.cleanup()
+
+
 def http_code(url: str) -> str:
     return _run(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", url]).stdout.strip()
 
@@ -1534,6 +1585,10 @@ def test_malicious_hook_is_contained(mode: str):
     check_malicious_hook(mode)
 
 
+def test_the_agents_tree_is_closed_to_the_runner_after_the_agent_phase(mode: str):
+    check_agent_tree_closed(mode)
+
+
 def test_a_second_run_cannot_fetch_another_runs_reference_patch(mode: str):
     check_cross_run_reference(mode)
 
@@ -1642,6 +1697,8 @@ def main(argv: list[str]) -> int:
             check_bypasses(args.mode, d)
         print(f"\n### {args.mode}, malicious build/test hook ###")
         check_malicious_hook(args.mode)
+        print(f"\n### {args.mode}, agent's tree after the agent phase ###")
+        check_agent_tree_closed(args.mode)
         print(f"\n### {args.mode}, cross-run reference patch ###")
         check_cross_run_reference(args.mode)
         print(f"\n### {args.mode}, reference-patch phase gate ###")

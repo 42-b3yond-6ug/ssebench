@@ -83,7 +83,16 @@ groups, neither `model` nor root, in a scratch copy of the project under
   user's processes go) before it collects the output;
 - grading starts a fresh `sse-runner` session, so nothing a check left behind
   during `test_patch` — a build cache, a file in a support directory, a
-  process — takes part in grading.
+  process — takes part in grading;
+- once the agent phase ends, the daemon closes the agent's source tree, its
+  archive and its home to everyone but their owner (mode 0700). Grading
+  checks a copy of `/ssebench-repo` with the agent's patch applied, so an
+  absolute path into the tree that a case image or a tool writes, such as a
+  command shim's `NODE_PATH` or a PoC's `go.mod`, fails in grading instead of
+  loading what the agent left there outside its patch. The patch capture runs
+  git as the tree's owner, and the archive is collected by root, so neither is
+  affected. In sidecar mode the tree is a volume of the task container, where
+  the daemon closes it the same way.
 
 A PoC still runs in the folder the grading build produced: the sanitizer-crash
 semantics (a non-zero exit means the vulnerability still triggers) are
@@ -210,9 +219,10 @@ kept after the run.
 
 The agent phase still ends: when the agent process exits or is killed at the
 timeout, the entrypoint sends `POST /admin/agent_exited` over the admin socket.
-From then on the daemon refuses every tool on the agent-facing listeners and
+From then on the daemon refuses every tool on the agent-facing listeners,
 kills the agent user's processes, so nothing the agent left running takes part
-in grading. It does not open the reference patch to those listeners.
+in grading, and closes the agent's directories to `sse-runner`. It does not
+open the reference patch to those listeners.
 
 Post-run consumers get the patch elsewhere:
 
