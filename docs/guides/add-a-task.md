@@ -463,6 +463,26 @@ not edit `THIRD_PARTY.md`.
   `license` expression and the `license_files` you read it from. A license the
   script does not know yet (`KNOWN_SPDX` in `tools/dataset/third_party.py`) is
   an error until you add it. A copyleft project also gets a `note`.
+- Terms that are not on the SPDX License List, such as a source-available or
+  commercial license, are written `LicenseRef-<id>`, where the ID uses letters,
+  digits, `-` and `.`. The entry then needs `license_refs`, which maps each
+  such ID to the file in `license_files` that holds its terms, and a `note`
+  that summarizes them. `THIRD_PARTY.md` links each task to that file at the
+  commit the task builds:
+
+  ```json
+  "https://github.com/n8n-io/n8n": {
+    "name": "n8n",
+    "license": "LicenseRef-n8n-Sustainable-Use AND LicenseRef-n8n-Enterprise",
+    "license_files": ["LICENSE.md", "LICENSE_EE.md"],
+    "license_refs": {
+      "LicenseRef-n8n-Sustainable-Use": "LICENSE.md",
+      "LicenseRef-n8n-Enterprise": "LICENSE_EE.md"
+    },
+    "note": "fair-code: the Sustainable Use License, with files under the n8n Enterprise License."
+  }
+  ```
+
 - A **task** entry names the `upstream`, the `report`, the `advisories`
   (`CVE-`, `GHSA-`, `GO-` or `RUSTSEC-` IDs, including every one the config's
   `reference` cites), the provenance of each proof-of-concept file (`kind` is

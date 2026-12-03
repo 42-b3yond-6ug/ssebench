@@ -1,0 +1,190 @@
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+import third_party
+from third_party import DataError, check_license, load, parse_config, render
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def plain(value: Any) -> Any:
+    """What the subset parser yields for a value PyYAML loaded: strings, and None for empty ones."""
+    if isinstance(value, dict):
+        return {k: plain(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [plain(v) for v in value]
+    if isinstance(value, bool):
+        return str(value).lower()
+    if isinstance(value, int | float):
+        return str(value)
+    return value or None
+
+
+# PyYAML is the oracle: the subset parser must read every style it accepts the way
+# a real YAML loader does.
+BLOCK_SCALARS = {
+    "literal": "notes: |\n  one\n    two\n\n  three\n\n\nnext: x\n",
+    "literal strip": "notes: |-\n  one\n  two\n\n\nnext: x\n",
+    "folded": "notes: >\n  one\n  two\n\n  three\nnext: x\n",
+    "folded strip": "notes: >-\n  Upstream's tests pin the fix's helper; test.diff checks the behaviour\n  instead.\n",
+    "folded more-indented": "notes: >\n  one\n  two\n    code\n    more\n  three\n\n    code\n\n  four\n",
+    "folded leading empty lines": "notes: >-\n\n\n  one\n  two\n",
+    "header comment": "notes: >- # for reviewers\n  one\n  two\n",
+    "hash inside literal": "notes: |\n  # not a comment\n  a: b\n",
+    "comment after the scalar": "a:\n  notes: |\n      text\n    # a comment\n  b: x\n",
+    "nested": "detect:\n  notes: |-\n    one\n    two\n  reference: r.yaml\nlanguage: go\n",
+    "sequence item": "items:\n  - |\n    one\n    two\n  - >-\n    three\n    four\n  - plain\n",
+    "last key": "language: go\nnotes: |\n  end",
+    "flow sequence": "kinds: [repair, exploit, detect]\nempty: []\ntrailing: [a, b,]\n",
+}
+
+
+@pytest.mark.parametrize("text", BLOCK_SCALARS.values(), ids=BLOCK_SCALARS.keys())
+def test_subset_matches_yaml(text: str) -> None:
+    assert parse_config(text, "t") == yaml.safe_load(text)
+
+
+DOC_EXAMPLES = [
+    block.split("```", 1)[0]
+    for block in (ROOT / "docs" / "dataset" / "manifest.md").read_text().split("```yaml\n")[1:]
+    if "trigger_commit:" in block.split("```", 1)[0] or "kinds:" in block.split("```", 1)[0]
+]
+
+
+@pytest.mark.parametrize("text", DOC_EXAMPLES)
+def test_manifest_doc_examples_parse(text: str) -> None:
+    assert parse_config(text, "manifest.md") == plain(yaml.safe_load(text))
+
+
+def test_manifest_doc_examples_found() -> None:
+    assert len(DOC_EXAMPLES) >= 2
+
+
+@pytest.mark.parametrize(
+    "path", sorted((ROOT / "datasets").glob("*/*/sse/config.yaml")), ids=lambda p: p.parent.parent.name
+)
+def test_task_configs_match_yaml(path: Path) -> None:
+    text = path.read_text()
+    assert parse_config(text, str(path)) == plain(yaml.safe_load(text))
+
+
+@pytest.mark.parametrize("text", ["notes: |\nnext: x\n", "next: x\nnotes: >-"])
+def test_empty_block_scalar_is_none(text: str) -> None:
+    assert parse_config(text, "t") == {"notes": None, "next": "x"}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "notes: |+\n  keep\n",
+        "notes: >+\n  keep\n",
+        "notes: |2\n    indented\n",
+        "notes: | text\n",
+        "notes: >-\n    deep\n  shallow\n",
+        "kinds: [a, [b]]\n",
+        "kinds: ['a, b']\n",
+        "kinds: [a] # comment\n",
+        "kinds: [a, , b]\n",
+        "kinds: {a: b}\n",
+    ],
+)
+def test_unsupported_values_are_rejected(text: str) -> None:
+    with pytest.raises(DataError):
+        parse_config(text, "t")
+
+
+def upstream(license_: str, **extra: Any) -> dict[str, Any]:
+    return {"name": "X", "license": license_, "license_files": ["LICENSE.md", "LICENSE_EE.md"], **extra}
+
+
+N8N = upstream(
+    "LicenseRef-n8n-Sustainable-Use AND LicenseRef-n8n-Enterprise",
+    license_refs={"LicenseRef-n8n-Sustainable-Use": "LICENSE.md", "LicenseRef-n8n-Enterprise": "LICENSE_EE.md"},
+    note="fair-code.",
+)
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        N8N,
+        upstream(
+            "Apache-2.0 AND LicenseRef-FlowiseAI-Commercial",
+            license_refs={"LicenseRef-FlowiseAI-Commercial": "LICENSE.md"},
+            note="commercial parts.",
+        ),
+        upstream("(MIT OR LicenseRef-a.b-1) AND Apache-2.0", license_refs={"LicenseRef-a.b-1": "LICENSE.md"}, note="n"),
+        upstream("MIT"),
+    ],
+)
+def test_license_refs_accepted(meta: dict[str, Any]) -> None:
+    assert check_license("u", meta) == []
+
+
+@pytest.mark.parametrize(
+    ("meta", "error"),
+    [
+        (upstream("LicenseRef-a_b", note="n"), "unknown SPDX id(s) ['LicenseRef-a_b']"),
+        (upstream("LicenseRef-", note="n"), "unknown SPDX id(s) ['LicenseRef-']"),
+        (upstream("DocumentRef-d:LicenseRef-a", note="n"), "unknown SPDX id(s)"),
+        (upstream("LicenseRef-a", note="n"), "LicenseRef-a has no license_refs entry"),
+        (upstream("MIT", license_refs={"LicenseRef-a": "LICENSE.md"}), "lists LicenseRef-a, which the license"),
+        (upstream("LicenseRef-a", license_refs={"LicenseRef-a": "COPYING"}, note="n"), "'COPYING' of LicenseRef-a"),
+        (upstream("LicenseRef-a", license_refs={"LicenseRef-a": "LICENSE.md"}), "needs a note"),
+    ],
+)
+def test_license_ref_errors(meta: dict[str, Any], error: str) -> None:
+    errors = check_license("u", meta)
+    assert len(errors) == 1 and error in errors[0], errors
+
+
+PIN = "1" * 40
+FIX = "2" * 40
+REPO = "https://github.com/n8n-io/n8n"
+
+
+def make_dataset(root: Path, meta: dict[str, Any]) -> Path:
+    task = root / "node-n8n-1"
+    (task / "sse" / "pocs").mkdir(parents=True)
+    _ = (task / "sse" / "pocs" / "poc.ts").write_text("")
+    _ = (task / "Dockerfile").write_text(f"RUN git clone {REPO}.git /src && cd /src && git checkout {PIN}\n")
+    _ = (task / "sse" / "config.yaml").write_text(
+        f"language: typescript\npatch_commit: {FIX}\nfiles:\n  poc:\n    - pocs/poc.ts\nnotes: >-\n  Folded\n  notes.\n"
+    )
+    data = {
+        "upstreams": {REPO: meta},
+        "tasks": {
+            "node-n8n-1": {
+                "upstream": REPO,
+                "report": "https://example.com/report",
+                "pocs": [{"files": ["sse/pocs/poc.ts"], "kind": "written"}],
+                "license_checked_at": PIN,
+            }
+        },
+    }
+    _ = (root / "third_party.json").write_text(json.dumps(data))
+    return root
+
+
+def test_license_ref_rendering(tmp_path: Path) -> None:
+    tasks, upstreams, errors = load(make_dataset(tmp_path, N8N))
+    assert errors == []
+    text = render(tasks, upstreams)
+    assert third_party.LICENSE_REF_INTRO.splitlines()[0] in text
+    assert (
+        "- Terms outside the SPDX License List:"
+        f" `LicenseRef-n8n-Sustainable-Use` in [`LICENSE.md`]({REPO}/blob/{PIN}/LICENSE.md);"
+        f" `LicenseRef-n8n-Enterprise` in [`LICENSE_EE.md`]({REPO}/blob/{PIN}/LICENSE_EE.md)"
+    ) in text
+
+
+def test_spdx_only_dataset_has_no_license_ref_text(tmp_path: Path) -> None:
+    tasks, upstreams, errors = load(make_dataset(tmp_path, upstream("MIT")))
+    assert errors == []
+    text = render(tasks, upstreams)
+    assert "LicenseRef" not in text
+    assert "Terms outside the SPDX License List" not in text
