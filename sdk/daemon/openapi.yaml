@@ -813,7 +813,7 @@ components:
           description: >-
             The pristine build to run it on: a copy of `$SSE_REPO_PATH`; with
             `patched` the reference patch applied to it; with `decoy` a comment
-            of a random value appended to each of its source files. `patched`
+            of a random value appended to some of its source files. `patched`
             and `decoy` need `grading: true`.
         grading:
           type: boolean

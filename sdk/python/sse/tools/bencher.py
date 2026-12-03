@@ -106,7 +106,7 @@ def run_exploit(
 
     The build is a fresh copy of the project as the image built it, never the agent's tree. With
     ``build="patched"`` the reference patch is applied to it, and with ``build="decoy"`` a comment
-    of a random value is appended to each source file; only grading may ask for those two, over
+    of a random value is appended to some source files; only grading may ask for those two, over
     the admin socket once the agent phase has ended. ``grading`` starts a new runner session first.
     """
     data = Daemon().tool(

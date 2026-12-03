@@ -712,7 +712,7 @@ EXPLOIT_COLUMNS: tuple[tuple[str, str, str], ...] = (
 EXPLOIT_LEGEND = """\
 A task that declares `exploit` is also graded as an exploit run three times. The reference agent's
 PoC, the task's own, must trigger on the vulnerable build and on the decoy (the vulnerable tree with a
-random comment in each source file) and not on the patched one. The dummy agent submits no PoC, which
+random comment in some source files) and not on the patched one. The dummy agent submits no PoC, which
 must fail without running anything. A malformed PoC, a file that is not a program, must give an error
 on every build, never a trigger."""
 
