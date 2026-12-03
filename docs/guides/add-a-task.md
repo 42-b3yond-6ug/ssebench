@@ -542,6 +542,12 @@ python3 tools/dataset/third_party.py --check    # exits 1 if it is out of date
 Without an entry, or when the Dockerfile and the entry disagree, it says what is
 wrong: `error: <task-id>: missing from third_party.json`.
 
+For a dataset other than the pilot, pass its folder with `--dataset`. The file
+names the dataset by `name` in its `dataset.yaml`, or by its folder, and says
+how the dataset's own material is licensed only when `dataset.yaml` declares a
+`license`, such as `CC-BY-4.0`; see
+[`dataset.yaml`](/reference/configuration#dataset-yaml).
+
 ## Check the task
 
 ### 1. Validate the folder

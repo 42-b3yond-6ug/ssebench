@@ -43,6 +43,17 @@ class DatasetInfo(_Model):
     model_config = ConfigDict(title="SSEBench dataset info")
 
     version: str = Field(pattern=VERSION_PATTERN, description="Dataset version, such as pilot-v1.")
+    name: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Name of the dataset in THIRD_PARTY.md; the name of its folder when absent.",
+    )
+    license: str | None = Field(
+        default=None,
+        min_length=1,
+        description="SPDX license of the material written for the dataset, such as CC-BY-4.0. THIRD_PARTY.md has "
+        "no section on how the dataset is licensed when absent.",
+    )
 
 
 class ManifestTask(_Model):

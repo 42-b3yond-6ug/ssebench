@@ -8,6 +8,34 @@
       "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*$",
       "title": "Version",
       "type": "string"
+    },
+    "name": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Name of the dataset in THIRD_PARTY.md; the name of its folder when absent.",
+      "title": "Name"
+    },
+    "license": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "SPDX license of the material written for the dataset, such as CC-BY-4.0. THIRD_PARTY.md has no section on how the dataset is licensed when absent.",
+      "title": "License"
     }
   },
   "required": [

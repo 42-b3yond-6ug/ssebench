@@ -144,11 +144,11 @@ def test_invalid_dataset_has_no_manifest(
 
 def test_dataset_info_is_required(tmp_path: Path, make_task: MakeTask) -> None:
     _ = make_task(tmp_path, "demo")
-    _ = (tmp_path / "dataset.yaml").write_text("version: Pilot v1\nname: x\n")
+    _ = (tmp_path / "dataset.yaml").write_text("version: Pilot v1\ntitle: x\n")
 
     errors = validate_dataset(tmp_path).format_errors()
     assert "dataset.yaml: version: String should match pattern" in errors
-    assert "dataset.yaml: name: unknown key" in errors
+    assert "dataset.yaml: title: unknown key" in errors
 
     (tmp_path / "dataset.yaml").unlink()
     assert "dataset.yaml: missing" in validate_dataset(tmp_path).format_errors()

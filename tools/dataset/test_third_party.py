@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 import third_party
-from third_party import DataError, check_license, load, parse_config, render
+from third_party import DataError, Dataset, check_license, load, load_dataset, parse_config, render
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -182,7 +182,7 @@ def make_dataset(root: Path, meta: dict[str, Any]) -> Path:
 def test_license_ref_rendering(tmp_path: Path) -> None:
     tasks, upstreams, errors = load(make_dataset(tmp_path, N8N))
     assert errors == []
-    text = render(tasks, upstreams)
+    text = render(tasks, upstreams, Dataset(name="t"))
     assert third_party.LICENSE_REF_INTRO.splitlines()[0] in text
     assert (
         "- Terms outside the SPDX License List:"
@@ -194,6 +194,46 @@ def test_license_ref_rendering(tmp_path: Path) -> None:
 def test_spdx_only_dataset_has_no_license_ref_text(tmp_path: Path) -> None:
     tasks, upstreams, errors = load(make_dataset(tmp_path, upstream("MIT")))
     assert errors == []
-    text = render(tasks, upstreams)
+    text = render(tasks, upstreams, Dataset(name="t"))
     assert "LicenseRef" not in text
     assert "Terms outside the SPDX License List" not in text
+
+
+def test_pilot_declares_its_license() -> None:
+    pilot = load_dataset(ROOT / "datasets" / "pilot")
+    assert pilot == Dataset(name="pilot", license="CC-BY-4.0", license_file=True, security="../../SECURITY.md")
+
+
+def test_a_dataset_without_a_license_has_no_license_section(tmp_path: Path) -> None:
+    root = make_dataset(tmp_path / "nodevuln-xd", upstream("MIT"))
+    _ = (root / "dataset.yaml").write_text("version: nodevuln-v1\nname: nodevuln\n")
+    tasks, upstreams, errors = load(root)
+    assert errors == []
+    text = render(tasks, upstreams, load_dataset(root))
+    assert text.startswith("# Third-party material in the nodevuln dataset\n")
+    assert "for each of the 1 tasks in the nodevuln dataset of SSEBench" in text
+    assert "## How the dataset is licensed" not in text
+    assert "CC BY" not in text and "pilot" not in text
+    assert "Licenses are SPDX expressions" in text
+    # Outside the repository, SECURITY.md is linked where it is published.
+    assert f"[SECURITY.md]({third_party.SECURITY_URL})" in text
+
+
+def test_a_declared_license_names_the_dataset_license(tmp_path: Path) -> None:
+    root = make_dataset(tmp_path / "other", upstream("MIT"))
+    _ = (root / "dataset.yaml").write_text("version: other-v1\nlicense: MIT\n")
+    tasks, upstreams, errors = load(root)
+    assert errors == []
+    text = render(tasks, upstreams, load_dataset(root))
+    assert text.startswith("# Third-party material in the other dataset\n")
+    # Without a LICENSE file in the dataset there is nothing to link.
+    assert "- Material written for SSEBench is licensed under `MIT`: task" in text
+    assert "keep the license listed for the task,\n  not `MIT`." in text
+    _ = (root / "LICENSE").write_text("MIT License\n")
+    assert "licensed under [`MIT`](LICENSE)" in render(tasks, upstreams, load_dataset(root))
+
+
+def test_dataset_name_and_license_must_be_strings(tmp_path: Path) -> None:
+    _ = (tmp_path / "dataset.yaml").write_text("version: v1\nlicense: [MIT]\n")
+    with pytest.raises(DataError, match="license must be a string"):
+        _ = load_dataset(tmp_path)
