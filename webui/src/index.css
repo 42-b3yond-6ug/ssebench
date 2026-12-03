@@ -263,4 +263,14 @@ code,
   min-width: 0;
   white-space: pre-wrap;
   overflow-wrap: break-word;
+  /* A wrapped line continues two columns in from its own indent, not at the
+     margin: the padding holds the continuation, and the negative indent
+     brings the first line, with its own whitespace, back to the margin */
+  padding-left: calc((var(--indent, 0) + 2) * 1ch + 0.5rem);
+  text-indent: calc((var(--indent, 0) + 2) * -1ch);
+}
+
+/* A tab in code is four columns, as the wrapped indent counts it */
+.diff-code {
+  tab-size: 4;
 }

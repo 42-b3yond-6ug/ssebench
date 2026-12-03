@@ -275,16 +275,21 @@ function DiffLineRow({
     <div
       className={`diff-row flex min-w-fit font-mono ${compact ? "text-xs leading-5" : "text-sm"} ${styles[line.type]}`}
     >
-      <span
-        className={`text-fg-4 flex-shrink-0 text-right select-none ${compact ? "w-8 px-1" : "w-10 px-1.5"}`}
-      >
-        {line.oldLineNo || ""}
-      </span>
-      <span
-        className={`text-fg-4 flex-shrink-0 text-right select-none ${compact ? "w-8 px-1" : "w-10 px-1.5"}`}
-      >
-        {line.newLineNo || ""}
-      </span>
+      {/* A column of a split shows one number: the line's own side */}
+      {compact ? (
+        <span className="text-fg-4 w-9 flex-shrink-0 px-1 text-right select-none">
+          {(line.type === "remove" ? line.oldLineNo : line.newLineNo) || ""}
+        </span>
+      ) : (
+        <>
+          <span className="text-fg-4 w-10 flex-shrink-0 px-1.5 text-right select-none">
+            {line.oldLineNo || ""}
+          </span>
+          <span className="text-fg-4 w-10 flex-shrink-0 px-1.5 text-right select-none">
+            {line.newLineNo || ""}
+          </span>
+        </>
+      )}
       <span
         className={`w-4 flex-shrink-0 text-center select-none ${prefixColors[line.type]}`}
       >
@@ -292,10 +297,22 @@ function DiffLineRow({
       </span>
       <span
         className="diff-code hljs px-2 whitespace-pre"
+        style={{ "--indent": indentOf(line.content) } as React.CSSProperties}
         dangerouslySetInnerHTML={{ __html: highlightedContent }}
       />
     </div>
   )
+}
+
+/** The columns a line's leading whitespace takes, a tab as four */
+function indentOf(text: string): number {
+  let columns = 0
+  for (const char of text) {
+    if (char === " ") columns += 1
+    else if (char === "\t") columns += 4
+    else break
+  }
+  return columns
 }
 
 // Chevron icon component
@@ -907,6 +924,7 @@ function PatchViewToggle({
   deliverableLabel,
   hasTruth,
   hideAgent,
+  allowSplit,
 }: {
   view: PatchView
   onViewChange: (view: PatchView) => void
@@ -916,6 +934,8 @@ function PatchViewToggle({
   hasTruth: boolean
   /** An exploit or detect run that changed nothing has no patch to show */
   hideAgent: boolean
+  /** Two columns do not fit a phone */
+  allowSplit: boolean
 }) {
   const segments: { view: PatchView; label: string }[] = [
     ...(deliverableLabel
@@ -925,7 +945,9 @@ function PatchViewToggle({
     ...(hasTruth
       ? [
           { view: "truth" as const, label: "Truth" },
-          ...(hideAgent ? [] : [{ view: "split" as const, label: "Split" }]),
+          ...(hideAgent || !allowSplit
+            ? []
+            : [{ view: "split" as const, label: "Split" }]),
         ]
       : []),
   ]
@@ -989,7 +1011,7 @@ function CopyButton({ text }: { text: string }) {
           })
           .catch(() => {})
       }}
-      className="text-fg-4 hover:text-fg-0 hover:bg-bg-2 rounded-md px-2 py-0.5 text-xs transition-colors"
+      className="text-fg-3 hover:text-fg-0 bg-bg-1 border-border-subtle hover:bg-bg-2 rounded-md border px-2 py-0.5 text-xs transition-colors"
     >
       {copied ? "Copied" : "Copy"}
     </button>
@@ -1064,7 +1086,9 @@ function DeliverableView({
           {sections.map(([label, text]) =>
             text ? (
               <div key={label}>
-                <dt className="text-fg-3 text-xs font-medium">{label}</dt>
+                <dt className="text-fg-4 text-[11px] font-medium tracking-wider uppercase">
+                  {label}
+                </dt>
                 <dd className="text-fg-1 mt-0.5 leading-relaxed">{text}</dd>
               </div>
             ) : null
@@ -1369,6 +1393,7 @@ export function DiffWorkspace() {
               }
               hasTruth={!!groundTruthPatch}
               hideAgent={hideAgent}
+              allowSplit={!narrow}
             />
           )}
           {displayFiles.length > 0 && patchView !== "split" && (

@@ -163,6 +163,14 @@ export function ProjectInfoBar() {
                 </div>
               )}
 
+              {actor.model && (
+                <span
+                  className="text-fg-4 -mx-1.5 hidden md:inline"
+                  aria-hidden="true"
+                >
+                  ·
+                </span>
+              )}
               {/* Agent name */}
               <div className="hidden min-w-0 items-center gap-2 md:flex">
                 {/* The vendor's logo is the model's; on a model-less run it marks the agent */}

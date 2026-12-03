@@ -133,7 +133,8 @@ agent writes none.
 vulnerable commit, with the files collapsible, the added and removed lines
 counted, and syntax highlighting. **Parsed** and **Raw** switch between the
 cards and the plain diff, which you can download as `patch.diff`, and **Wrap**
-wraps long lines (on by default on a narrow screen and in **Split**). Clicking a file in
+wraps long lines, each continuing under its own indent (on by default on a
+narrow screen, which has no **Split**, and in **Split**). Clicking a file in
 **Files** opens its card in **Changes**. **Files** lists
 the changed files with `A`, `M`, `D` or `R`, their paths and their line counts,
 with the totals in its header.
