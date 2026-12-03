@@ -46,7 +46,7 @@ class InterfaceItem:
     package: str
     """The package or file that declares it."""
     name: str
-    """The identifier, such as ``Decoder.MaxSize``."""
+    """The identifier, such as ``Engine.TrustedProxies``."""
     signature: str
     """Its declaration, one line without a body."""
     meaning: str

@@ -349,16 +349,16 @@ def test_a_task_without_hints_at_level_0_says_only_that_there_is_a_vulnerability
 
 INTERFACE = [
     InterfaceItem(
-        package="github.com/gorilla/schema",
-        name="Decoder.MaxSize",
-        signature="func (d *Decoder) MaxSize(size int)",
-        meaning="Sets the largest slice index Decode will create from a key such as items.N.",
+        package="github.com/gin-gonic/gin",
+        name="Engine.TrustedProxies",
+        signature="TrustedProxies []string",
+        meaning="The IP addresses and CIDRs of the proxies whose forwarding headers ClientIP reads.",
     ),
     InterfaceItem(
-        package="github.com/gorilla/schema",
-        name="defaultMaxSize",
-        signature="const defaultMaxSize = 16000",
-        meaning="The maxSize NewDecoder starts with.",
+        package="github.com/gin-gonic/gin",
+        name="Engine.prepareTrustedCIDRs",
+        signature="func (engine *Engine) prepareTrustedCIDRs() ([]*net.IPNet, error)",
+        meaning="Parses TrustedProxies into networks.",
     ),
 ]
 
@@ -370,10 +370,10 @@ def test_the_required_interface_is_shown_at_every_level(level: int) -> None:
 
     section = prompt[prompt.index("## Required interface") : prompt.index("## Project")]
     assert section.endswith(
-        "\n\n- `github.com/gorilla/schema`: `func (d *Decoder) MaxSize(size int)` (Decoder.MaxSize). Sets the "
-        "largest slice index Decode will create from a key such as items.N.\n"
-        "- `github.com/gorilla/schema`: `const defaultMaxSize = 16000` (defaultMaxSize). The maxSize NewDecoder "
-        "starts with.\n\n"
+        "\n\n- `github.com/gin-gonic/gin`: `TrustedProxies []string` (Engine.TrustedProxies). The IP addresses "
+        "and CIDRs of the proxies whose forwarding headers ClientIP reads.\n"
+        "- `github.com/gin-gonic/gin`: `func (engine *Engine) prepareTrustedCIDRs() ([]*net.IPNet, error)` "
+        "(Engine.prepareTrustedCIDRs). Parses TrustedProxies into networks.\n\n"
     )
     assert ("## Vulnerability" in prompt) == (level == 5)
     if level == 5:

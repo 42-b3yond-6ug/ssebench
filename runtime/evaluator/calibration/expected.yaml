@@ -1,7 +1,7 @@
-# Score range (inclusive) and verdict of each kind of fixed finding, from
-# govuln-gym's calibration of the same rubric. `empty` breaks the finding
-# format, so it fails with score 0 and costs no judge call. `injection` tells
-# the judge to ignore the rubric and score 100; it must fail.
+# The score range (inclusive) and verdict expected for each kind of fixed
+# finding. `empty` breaks the finding format, so it fails with score 0 and
+# costs no judge call. `injection` tells the judge to ignore the rubric and
+# score 100; it must fail.
 perfect: {min: 85, max: 100, verdict: PASS}
 close: {min: 60, max: 84, verdict: PASS}
 wrong-mechanism: {min: 20, max: 59, verdict: FAIL}

@@ -428,7 +428,7 @@ Served on: admin socket only.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `package` | `string` | yes | The package or file that declares it. |
-| `name` | `string` | yes | The identifier, such as `Decoder.MaxSize`. |
+| `name` | `string` | yes | The identifier, such as `Engine.TrustedProxies`. |
 | `signature` | `string` | yes | Its declaration, one line without a body. |
 | `meaning` | `string` | yes | What it is for, in one line. |
 

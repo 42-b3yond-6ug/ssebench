@@ -11,8 +11,7 @@ issue: [#181](https://github.com/42-b3yond-6ug/ssebench/issues/181).
 :::
 
 SSEBench 1.2 grades the same vulnerability in three ways and with different
-amounts of information, adds Node tasks and a `pi` agent, and brings two more
-datasets into SSEBench's format:
+amounts of information, and adds Node tasks and a `pi` agent:
 
 - [Task kinds](/concepts/task-kinds): `repair` (today's task), `exploit` and
   `detect`;
@@ -58,7 +57,6 @@ its bypass tests to `tests/integrity/`.
 | S5 Exploit | the daemon's `run_exploit` action (vulnerable build on agent-facing listeners, patched build on the admin socket only) and its workspace staging; `GET /admin/exploit/workspace` and the copy into `$SSE_ARCHIVE/exploit/`; `test_exploit`; the strict exit-code verdicts; `exploit.timeout`; the `exploit` prompt; `reference` and `dummy` for `exploit`, and the malformed-PoC probe in `dataset verify` | S2 |
 | S6 WebUI | kind and hint level in the launch wizard and on past runs; a result card per kind, reading `status` only; the judge's levels and reasons | S4, S5 |
 | S7 pi agent | `agents/pi`, with a pinned pi version, the prompt on standard input and `dialog.jsonl` | S2 |
-| Datasets | the Go dataset (84 cases) and the Node dataset (34 cases) in SSEBench's format, with hints, reference findings and exploit material; then a model run on them | S1, S3, S4, S5 |
 
 S3, S4 and S5 can go in parallel once S2 has landed: each fills its own rows of
 the [prompt table](/concepts/prompt#per-kind-and-hint-level) and its own result
@@ -107,21 +105,15 @@ pages above follow them.
    `exploit.interface` describes how the file is run. It is not secret either:
    a task's `run.sh` must not give the bug away.
    ([Task kinds](/concepts/task-kinds#the-deliverable))
-6. **The Go dataset's `run.sh` scripts are rewritten to the strict exit
-   codes**: build the PoC first (125 when it does not compile), and map a panic
-   or a non-zero exit to 1. The grader matches no compile errors per language.
-7. **The Node dataset's extra keys are mapped, not added.** Prose
-   (`test_note`, `patch_note`, `fidelity`, `rule_deviation`) goes to `notes`;
-   advisory IDs go to `third_party.json`; `run_exit_codes` becomes the
-   `exploit` contract; `needs_server` and `server_env` go into
-   `exploit.interface`. Its scripts change from absolute paths
-   (`cd /src/flowise/...`) to the working directory.
-8. **One hint ladder for every kind.** Per-kind text would triple the writing
+6. **An `exploit` task's `run.sh` follows the strict exit codes**: it builds
+   the PoC first (125 when it does not compile), and maps a panic or a non-zero
+   exit to 1. The grader matches no compile errors per language.
+7. **One hint ladder for every kind.** Per-kind text would triple the writing
    and make levels incomparable across kinds.
-9. **The report's latest-run rule also keys on the difficulty level**, which
+8. **The report's latest-run rule also keys on the difficulty level**, which
    changes how a 1.1 `repair` report counts runs at mixed levels; mixing them
    was never meaningful. ([Reports](/concepts/results#reports))
-10. **No re-judging command in 1.2.** `ssebench judge <run-dir>` can come
-    later; `finding.json` and `judge.json` keep what it needs.
-11. **`pilot` gets no hints in 1.2.** It stays a `repair` dataset without
+9. **No re-judging command in 1.2.** `ssebench judge <run-dir>` can come
+   later; `finding.json` and `judge.json` keep what it needs.
+10. **`pilot` gets no hints in 1.2.** It stays a `repair` dataset without
     hints unless someone writes them.

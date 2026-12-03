@@ -181,8 +181,8 @@ And per level:
   property assigned a function or an arrow (`const f = async (`,
   `const f: T = x =>`), or a method (`async handle(`).
 
-The checks were tuned on the 118 audited cases of govuln-gym, where they flag
-one: a `class` that says a URL should not *match* a route, in a task whose
+The checks catch a name, not its meaning, so they can flag an ordinary word,
+such as a `class` that says a URL should not *match* a route, in a task whose
 patch changes `match`. Reword such a text; the check cannot tell the word from
 the name.
 
@@ -201,10 +201,10 @@ or rediscovers an application's login convention, at every level. They follow
 the same leak checks as the hints. `repair.interface` is a YAML list:
 
 ```yaml
-- package: github.com/gorilla/schema
-  name: Decoder.MaxSize
-  signature: func (d *Decoder) MaxSize(size int)
-  meaning: Sets the largest slice index the decoder accepts.
+- package: github.com/gin-gonic/gin
+  name: Engine.TrustedProxies
+  signature: TrustedProxies []string
+  meaning: The IP addresses and CIDRs of the proxies whose forwarding headers ClientIP reads.
 ```
 
 `ssebench dataset validate` also checks that each `name` is `Ident` or

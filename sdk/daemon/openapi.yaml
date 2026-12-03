@@ -715,7 +715,7 @@ components:
           description: The package or file that declares it.
         name:
           type: string
-          description: The identifier, such as `Decoder.MaxSize`.
+          description: The identifier, such as `Engine.TrustedProxies`.
         signature:
           type: string
           description: Its declaration, one line without a body.

@@ -1,8 +1,7 @@
 """The checks of a task's hints file and contract text against the reference material.
 
 They are deterministic and catch quotes, not paraphrases: a backstop for the author, who must still
-read each level for what it gives away. Ported from govuln-gym's annotation checks (its invariants
-I17, I19 and I20) and extended with the per-level rules of docs/concepts/hint-levels.md.
+read each level for what it gives away. They follow the per-level rules of docs/concepts/hint-levels.md.
 """
 
 import re

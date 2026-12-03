@@ -1,5 +1,5 @@
 # The reference finding of this detect task: the hidden ground truth the judge compares a
-# finding with. Converted from govuln-gym's annotation of the same case.
+# finding with.
 cwe: CWE-783
 confidence: high
 root_cause: unwrap's guard is written as len(json) >= 2 && json[0] == '[' || json[0] == '{', which Go
