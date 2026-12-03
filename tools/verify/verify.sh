@@ -397,6 +397,9 @@ run_part() {
 		# A subshell resets the parent's traps; the exit status makes the EXIT trap run on a signal.
 		trap 'exit 143' TERM INT HUP
 		docker info >/dev/null 2>&1 && remove_part_objects "$PART"
+		# A part fails at the first step that fails, not only when its last one does. A step whose failure
+		# the part handles itself is in a condition or after ||.
+		set -e
 		"part_$PART"
 	) >"$LOGDIR/$part.log" 2>&1
 	rc=$?
