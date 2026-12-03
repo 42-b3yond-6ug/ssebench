@@ -87,6 +87,8 @@ What the runs ask of the selected tasks:
 | Judge model, judge budget | `detect` only: a model from `models/` and a budget in US dollars, as `--judge-model` and `--judge-budget`; see [Grading a finding](/concepts/grading#grading-a-finding) | No model, so you have to choose one; 0.50 |
 | Hint level | 0 to 5, as in [Hint levels](/concepts/hint-levels), for any kind; levels 1 to 4 only when every selected task has a hints file | 5, `REPORT` |
 
+![The Kind step with detect chosen, hint level 2 and the judge's fields](/images/webui/launch-kind.png)
+
 ### 3. Agent
 
 One card per directory under `agents/`: `claude-code`, `codex`, `dummy`,
