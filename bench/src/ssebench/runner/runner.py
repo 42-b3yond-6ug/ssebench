@@ -16,11 +16,13 @@ from ssebench.agents import Agent
 from ssebench.backends import (
     AGENT_LABEL,
     ARCHIVE_PATH,
+    DIFFICULTY_LABEL,
     JUDGE_SETTINGS_FILE,
     MODEL_LABEL,
     RESULTS_LABEL,
     RESULTS_PATH,
     RUN_ID_LABEL,
+    TASK_KIND_LABEL,
     TASK_LABEL,
     WEBUI_LABEL,
     Backend,
@@ -334,6 +336,8 @@ class BenchmarkRunner(ABC):
             AGENT_LABEL: self.agent.agent_name,
             **reference_run_labels(self.agent.agent_name),
             RUN_ID_LABEL: self.run_id,
+            TASK_KIND_LABEL: self.task_kind,
+            DIFFICULTY_LABEL: str(self.difficulty),
         }
 
     def _judge_settings(self) -> str | None:

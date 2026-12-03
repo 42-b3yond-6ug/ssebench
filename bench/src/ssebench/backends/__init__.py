@@ -1,6 +1,7 @@
 from .base import (
     AGENT_LABEL,
     ARCHIVE_PATH,
+    DIFFICULTY_LABEL,
     JUDGE_SETTINGS_FILE,
     MODEL_LABEL,
     PAIR_LABEL,
@@ -10,6 +11,7 @@ from .base import (
     SIDECAR_DAEMON_SOCKET,
     SIDECAR_SOCKET_DIR,
     STOP_GRACE_SECONDS,
+    TASK_KIND_LABEL,
     TASK_LABEL,
     WEBUI_LABEL,
     Backend,
@@ -34,6 +36,7 @@ from .kubernetes import KubernetesBackend, KubernetesRun
 
 __all__ = [
     "AGENT_LABEL",
+    "DIFFICULTY_LABEL",
     "ARCHIVE_PATH",
     "JUDGE_SETTINGS_FILE",
     "MODEL_LABEL",
@@ -44,6 +47,7 @@ __all__ = [
     "SIDECAR_DAEMON_SOCKET",
     "SIDECAR_SOCKET_DIR",
     "STOP_GRACE_SECONDS",
+    "TASK_KIND_LABEL",
     "TASK_LABEL",
     "WEBUI_LABEL",
     "Backend",

@@ -9,7 +9,15 @@ from typing import Any
 import pytest
 
 from ssebench.agents import Agent
-from ssebench.backends import ARCHIVE_PATH, RESULTS_LABEL, RESULTS_PATH, DockerBackend, Images
+from ssebench.backends import (
+    ARCHIVE_PATH,
+    DIFFICULTY_LABEL,
+    RESULTS_LABEL,
+    RESULTS_PATH,
+    TASK_KIND_LABEL,
+    DockerBackend,
+    Images,
+)
 from ssebench.errors import UserError
 from ssebench.models import NoModel
 from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner
@@ -109,6 +117,16 @@ def test_a_staged_run_never_reuses_a_run_directory(tmp_path: Path) -> None:
         _ = prepare_run_directory(run_dir, staging_dir(tmp_path))
 
     assert not (tmp_path / ".staging").exists() or not list((tmp_path / ".staging").iterdir())
+
+
+def test_the_container_labels_name_the_task_kind_and_the_difficulty(task: LocalTask, tmp_path: Path) -> None:
+    # The web UI shows a running run's settings from its labels: the summary comes only when the run ends.
+    runner = BenchmarkSandboxRunner(NoModel(), Agent("dummy", task_name=TASK), task, 60, 3)
+    runner.images = Images(agent="registry.test/image")
+
+    labels = options(DockerBackend().run_command(runner.run_spec(tmp_path / "run", None)), "--label")
+
+    assert {f"{TASK_KIND_LABEL}=repair", f"{DIFFICULTY_LABEL}=3"} <= set(labels)
 
 
 def test_the_reference_patch_is_saved_from_the_task_folder(task: LocalTask, tmp_path: Path) -> None:
