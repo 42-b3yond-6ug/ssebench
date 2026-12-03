@@ -6,7 +6,7 @@ outline: deep
 
 `pilot` is the dataset that ships with SSEBench, in `datasets/pilot/`. It has 55
 tasks. Each one is a publicly disclosed vulnerability in an open-source project,
-with a public advisory or issue and an upstream fix. Its version is `pilot-v1`.
+with a public advisory or issue and an upstream fix. Its version is `pilot-v2`.
 
 The [dataset card](https://github.com/42-b3yond-6ug/ssebench/blob/main/datasets/pilot/README.md)
 in the dataset folder is the full description; this page summarizes it.
@@ -77,7 +77,7 @@ also has a prebuilt case image on GitHub Container Registry, so a machine can
 run any task without building it:
 
 ```
-ghcr.io/42-b3yond-6ug/ssebench/case/pilot/<task-id>:pilot-v1
+ghcr.io/42-b3yond-6ug/ssebench/case/pilot/<task-id>:pilot-v2
 ```
 
 `ssebench run` pulls it by default, and needs neither the task folder nor the
@@ -100,15 +100,15 @@ images are for `linux/amd64`.
 
 Each image has two tags, and a digest:
 
-- `pilot-v1`, the [dataset version](/dataset/manifest#dataset-version), the
+- `pilot-v2`, the [dataset version](/dataset/manifest#dataset-version), the
   image published last for the task. It moves only when a release or a manual
   run publishes.
-- `pilot-v1-<commit>`, with the first seven characters of the commit it was built
+- `pilot-v2-<commit>`, with the first seven characters of the commit it was built
   and verified at. It is never used for another commit.
 - `datasets/pilot/images.lock.json` lists the digest of every published image.
   `ssebench run` pulls by that digest when the lock covers the task, so a
   release always runs the images it was published with, and a run does not
-  change when `pilot-v1` moves. The lock is also attached to each
+  change when `pilot-v2` moves. The lock is also attached to each
   [release](https://github.com/42-b3yond-6ug/ssebench/releases) as
   `images.lock.json`, and `SSEBENCH_IMAGES_LOCK` makes the CLI use another
   copy of it.
