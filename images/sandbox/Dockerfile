@@ -1,4 +1,4 @@
-FROM ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
 
 # The evaluator and the MCP server are members of the uv workspace at the
 # repository root. Each venv is synced from a copy of just the workspace files
@@ -44,7 +44,7 @@ RUN mkdir -p /plugins && \
 # Only unpacks a download, so it runs on the build platform; TARGETARCH picks the
 # build to fetch. To bump OPENCODE_VERSION, update both checksums from the
 # release's assets.
-FROM --platform=$BUILDPLATFORM alpine:3.24@sha256:be2656061b536c1883c4034790e21d0a09c5aaaf51968b89368a3c0371ea2c9a AS opencode-downloader
+FROM --platform=$BUILDPLATFORM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS opencode-downloader
 RUN apk add --no-cache wget ca-certificates
 ARG TARGETARCH
 ARG OPENCODE_VERSION=1.18.33
