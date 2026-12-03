@@ -3,7 +3,7 @@
 # sum(weight * level / 4), with weights summing to 100, and applies the pass
 # rule. The judge prompt is rendered from this file, so the model and the
 # arithmetic stay in sync. result.json records its SHA-256: re-run the
-# calibration set (judge/calibrate.py) after changing it.
+# calibration set (calibration/calibrate.py) after changing it.
 
 pass:
   # A finding passes when its score reaches min_score and every dimension
