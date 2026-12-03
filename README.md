@@ -25,7 +25,7 @@ the fix or changes how it is graded
 - **A web UI** to launch runs and watch them live: the agent dialog, the diff,
   a terminal into the container, and the grade.
 
-![Claude Opus fixing RUSTSEC-2021-0033 in the SSEBench web UI: the agent dialog, its patch, and the grade](docs/public/images/readme-run.png)
+![pi with glm-5.3-flash repairing gjson-196-bf4efcb in the SSEBench web UI: the agent dialog, its patch, which matches the upstream fix, and the passing grade](docs/public/images/readme-run.png)
 
 ## Try it
 
