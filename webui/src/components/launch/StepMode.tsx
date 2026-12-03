@@ -39,7 +39,7 @@ export function StepMode({ selectedMode, onModeSelect }: StepModeProps) {
         {/* Sidecar card */}
         <OptionCard
           name="Sidecar"
-          description="Agent and SDK run in separate containers"
+          description="Agent and SDK run in separate containers. Experimental."
           isSelected={selectedMode === "sidecar"}
           onSelect={() => onModeSelect("sidecar")}
           visualContent={

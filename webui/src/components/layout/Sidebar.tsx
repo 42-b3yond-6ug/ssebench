@@ -338,11 +338,14 @@ function ContainerCard({
           </span>
         </div>
         {(model || settings.length > 0) && (
-          <div className="text-fg-4 mt-1 flex min-w-0 items-baseline gap-1.5 text-xs">
-            {model && <span className="text-fg-3 flex-shrink-0">{agent}</span>}
-            <span className="truncate font-mono">
-              {settings.map((setting) => setting.tiny).join(" · ")}
-            </span>
+          // The default difficulty is left out for room; the tooltip has it
+          <div className="text-fg-4 mt-1 truncate text-xs">
+            {[
+              ...(model ? [agent] : []),
+              ...settings
+                .filter((setting) => !setting.isDefault)
+                .map((setting) => setting.short),
+            ].join(" · ")}
           </div>
         )}
       </div>

@@ -144,8 +144,10 @@ CLI in `SSEBENCH_CLI`.
 
 ![The review step, with the command the launch corresponds to](/images/webui/launch-review.png)
 
-The summary lists the choices, and the preview shows the command each task
-corresponds to, with the options you changed. The button reads **Launch Task**,
+The summary lists the choices, every option's value included, and the preview
+shows the command each task corresponds to, with the options you changed. The
+Model row repeats a missing provider key, and the Judge row warns when the judge
+comes from the same provider as the model under test. The button reads **Launch Task**,
 or **Launch N Tasks** when you selected several.
 
 Launching several tasks starts all their `ssebench run` processes at once, with

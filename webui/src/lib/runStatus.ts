@@ -3,6 +3,7 @@
  */
 
 import type { DockerContainer } from "../types/container"
+import { DEFAULT_DIFFICULTY } from "./launchOptions"
 import {
   DIFFICULTY_NAMES,
   HINT_LEVEL_NAMES,
@@ -90,32 +91,30 @@ export function runActor(container: DockerContainer): {
 }
 
 /**
- * A run's task kind, hint level and difficulty level, for those it records:
- * `short` for labels, `tiny` where space is tight (a sidebar card), `long`
- * for tooltips
+ * A run's task kind, hint level and difficulty level, short and long, for
+ * those it records. `isDefault` marks a difficulty at the default, which a
+ * tight list can leave out.
  */
 export function runSettings(
   container: DockerContainer
-): { short: string; tiny: string; long: string }[] {
-  const settings: { short: string; tiny: string; long: string }[] = []
+): { short: string; long: string; isDefault?: boolean }[] {
+  const settings: { short: string; long: string; isDefault?: boolean }[] = []
   if (container.taskKind) {
     settings.push({
       short: container.taskKind,
-      tiny: container.taskKind,
       long: `Task kind: ${kindName(container.taskKind)}`,
     })
   }
   if (container.hintLevel !== undefined) {
     settings.push({
       short: `hint ${container.hintLevel}`,
-      tiny: `h${container.hintLevel}`,
       long: `Hint level ${container.hintLevel} (${HINT_LEVEL_NAMES[container.hintLevel] ?? "unknown"})`,
     })
   }
   if (container.difficulty !== undefined) {
     settings.push({
       short: `diff ${container.difficulty}`,
-      tiny: `d${container.difficulty}`,
+      isDefault: container.difficulty === DEFAULT_DIFFICULTY,
       long: `Difficulty ${container.difficulty} (${DIFFICULTY_NAMES[container.difficulty] ?? "unknown"})`,
     })
   }

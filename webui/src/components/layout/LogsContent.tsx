@@ -12,14 +12,9 @@ import { useContainers } from "../../context/useContainers"
 interface LogsContentProps {
   /** Container ID to show logs for */
   containerId: string | null
-  /** Callback when log count changes (for parent badge) */
-  onLogCountChange?: (count: number) => void
 }
 
-export function LogsContent({
-  containerId,
-  onLogCountChange,
-}: LogsContentProps) {
+export function LogsContent({ containerId }: LogsContentProps) {
   const [isAtBottom, setIsAtBottom] = useState(true)
   const logsEndRef = useRef<HTMLDivElement>(null)
   const logsContainerRef = useRef<HTMLDivElement>(null)
@@ -28,13 +23,6 @@ export function LogsContent({
   // A run that is not running has all the logs it will have: nothing streams
   const isLive =
     containers.find((c) => c.id === containerId)?.status === "running"
-
-  // Update parent with log count
-  useEffect(() => {
-    if (onLogCountChange) {
-      onLogCountChange(logs.length)
-    }
-  }, [logs.length, onLogCountChange])
 
   // Auto-scroll to bottom when logs update ONLY if user is at bottom
   useEffect(() => {

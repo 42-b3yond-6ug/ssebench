@@ -6,6 +6,7 @@
 
 import { useSDKDataContext } from "../../context/useSDKDataContext"
 import { ViewContainer } from "./ViewContainer"
+import { useDock } from "../dock/useDock"
 import type { ChangedFile } from "../../types/container"
 
 // File item component
@@ -39,7 +40,7 @@ function FileItem({
     <button
       onClick={onClick}
       className="hover:bg-bg-1 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors"
-      title={file.path}
+      title={`Show ${file.path} in Changes`}
     >
       <span
         className={`font-mono text-xs ${statusColors[file.status] || "text-fg-4"}`}
@@ -117,6 +118,17 @@ export function FileListView() {
     isInitializing,
     retryAttempt,
   } = useSDKDataContext()
+  const { setActivePanel } = useDock()
+
+  // A file opens on its card in Changes, once that tab has rendered
+  const showInDiff = (path: string) => {
+    setActivePanel("center", "changes")
+    setTimeout(() => {
+      document
+        .querySelector(`[data-diff-file="${CSS.escape(path)}"]`)
+        ?.scrollIntoView({ behavior: "smooth", block: "start" })
+    }, 100)
+  }
 
   return (
     <ViewContainer className="bg-bg">
@@ -145,7 +157,11 @@ export function FileListView() {
         ) : (
           <div className="flex flex-col gap-0.5">
             {files.map((file) => (
-              <FileItem key={file.path} file={file} />
+              <FileItem
+                key={file.path}
+                file={file}
+                onClick={() => showInDiff(file.path)}
+              />
             ))}
           </div>
         )}

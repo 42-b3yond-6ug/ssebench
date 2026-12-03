@@ -9,7 +9,12 @@ import { useState, useCallback, forwardRef, useImperativeHandle } from "react"
 import type { TaskSource, LaunchMode, LaunchConfig } from "../../types/launch"
 import type { StepId } from "./WizardSteps"
 import { launchTask } from "../../lib/api"
-import { DEFAULT_EGRESS } from "../../lib/launchOptions"
+import {
+  DEFAULT_DIFFICULTY,
+  DEFAULT_EGRESS,
+  DEFAULT_TIMEOUT_MINUTES,
+} from "../../lib/launchOptions"
+import { getVendorFromName } from "../../lib/modelUtils"
 import {
   DEFAULT_HINT_LEVEL,
   DEFAULT_TASK_KIND,
@@ -22,6 +27,8 @@ interface StepReviewProps {
   tasks: string[]
   /** Empty for the reference agent */
   model: string
+  /** Provider keys the model needs that `.env` has no value for */
+  modelMissingKeys?: string[]
   agent: string
   mode: LaunchMode
   source: TaskSource
@@ -54,6 +61,7 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
     {
       tasks,
       model,
+      modelMissingKeys = [],
       agent,
       mode,
       source,
@@ -120,13 +128,12 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
     const taskKind = options.taskKind ?? DEFAULT_TASK_KIND
     const hintLevel = options.hintLevel ?? DEFAULT_HINT_LEVEL
     const settings = Object.entries(options.agentSettings ?? {})
-    const changedOptions = [
-      options.difficulty !== undefined &&
-        `difficulty ${options.difficulty} (${DIFFICULTY_NAMES[options.difficulty]})`,
-      options.timeout !== undefined && `timeout ${options.timeout / 60} min`,
-      options.egress &&
-        options.egress !== DEFAULT_EGRESS &&
-        `egress ${options.egress}`,
+    // Every option's value, the defaults too: "defaults" would say nothing
+    const difficulty = options.difficulty ?? DEFAULT_DIFFICULTY
+    const optionValues = [
+      `difficulty ${difficulty} (${DIFFICULTY_NAMES[difficulty]})`,
+      `timeout ${(options.timeout ?? DEFAULT_TIMEOUT_MINUTES * 60) / 60} min`,
+      `egress ${options.egress ?? DEFAULT_EGRESS}`,
       options.plugins && `plugins ${options.plugins.join(", ") || "none"}`,
       options.judgeBudget !== undefined &&
         `judge budget ${options.judgeBudget} USD`,
@@ -185,7 +192,8 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
               </div>
               <button
                 onClick={() => onEdit("task")}
-                className="text-gruvbox-aqua hover:text-gruvbox-aqua/80 flex-shrink-0 text-xs font-medium transition-colors"
+                className="text-fg-4 hover:text-gruvbox-orange flex-shrink-0 text-xs font-medium transition-colors"
+                aria-label="Edit tasks"
               >
                 Edit
               </button>
@@ -201,6 +209,11 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
                 label="Judge"
                 value={options.judgeModel}
                 onEdit={() => onEdit("kind")}
+                warning={
+                  sameVendor(options.judgeModel, model)
+                    ? "The judge comes from the same provider as the model under test; use another model family."
+                    : undefined
+                }
               />
             )}
             <SummaryRow
@@ -217,6 +230,16 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
               label="Model"
               value={model || "none (no model calls)"}
               onEdit={() => onEdit("model")}
+              warning={
+                modelMissingKeys.length > 0 ? (
+                  <>
+                    Needs {modelMissingKeys.join(", ")} in{" "}
+                    <code className="font-mono">.env</code>; without it the run
+                    fails at the agent&apos;s first model call. Add it, then{" "}
+                    <code className="font-mono">ssebench proxy up</code>.
+                  </>
+                ) : undefined
+              }
             />
             <SummaryRow
               label="Mode"
@@ -225,9 +248,7 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
             />
             <SummaryRow
               label="Options"
-              value={
-                changedOptions.length ? changedOptions.join(" · ") : "defaults"
-              }
+              value={optionValues.join(" · ")}
               onEdit={() => onEdit("options")}
             />
           </div>
@@ -263,25 +284,43 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
   }
 )
 
+/** Whether two models are known to come from the same provider */
+function sameVendor(a: string, b: string): boolean {
+  // The model name without a router prefix such as "google/"
+  const vendor = (name: string) =>
+    getVendorFromName(name.slice(name.lastIndexOf("/") + 1))
+  return !!a && !!b && vendor(a) !== "unknown" && vendor(a) === vendor(b)
+}
+
 interface SummaryRowProps {
   label: string
   value: string
   onEdit: () => void
+  /** What is wrong with the value, shown under it */
+  warning?: React.ReactNode
 }
 
-function SummaryRow({ label, value, onEdit }: SummaryRowProps) {
+function SummaryRow({ label, value, onEdit, warning }: SummaryRowProps) {
   return (
-    <div className="flex items-center justify-between px-4 py-3">
-      <div className="flex items-center gap-3">
-        <span className="text-fg-4 w-20 text-sm">{label}:</span>
-        <span className="text-fg font-mono text-sm">{value}</span>
+    <div className="px-4 py-3">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <span className="text-fg-4 w-20 text-sm">{label}:</span>
+          <span className="text-fg font-mono text-sm">{value}</span>
+        </div>
+        <button
+          onClick={onEdit}
+          className="text-fg-4 hover:text-gruvbox-orange text-xs font-medium transition-colors"
+          aria-label={`Edit ${label.toLowerCase()}`}
+        >
+          Edit
+        </button>
       </div>
-      <button
-        onClick={onEdit}
-        className="text-gruvbox-aqua hover:text-gruvbox-aqua/80 text-xs font-medium transition-colors"
-      >
-        Edit
-      </button>
+      {warning && (
+        <p role="alert" className="text-gruvbox-yellow mt-1 ml-23 text-xs">
+          {warning}
+        </p>
+      )}
     </div>
   )
 }

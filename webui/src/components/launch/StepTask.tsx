@@ -215,7 +215,9 @@ export function StepTask({
             type="text"
             value={taskSearch}
             onChange={(e) => setTaskSearch(e.target.value)}
-            placeholder="Search tasks by ID, language, project, or kind..."
+            placeholder="Search tasks"
+            aria-label="Search tasks by ID, language, project or kind"
+            title="Search by ID, language, project or kind"
             className="bg-bg-hard text-fg placeholder:text-fg-4 focus:ring-gruvbox-orange w-full rounded-lg py-2 pr-4 pl-10 text-sm focus:ring-2 focus:outline-none"
           />
         </div>

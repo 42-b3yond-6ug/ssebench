@@ -7,6 +7,7 @@
 
 import { useState, useMemo } from "react"
 import { useSDKDataContext } from "../../context/useSDKDataContext"
+import { useNarrow } from "../../hooks/useNarrow"
 import { useContainers } from "../../context/useContainers"
 import hljs from "highlight.js/lib/core"
 import "../../styles/hljs-gruvbox.css"
@@ -238,9 +239,12 @@ function highlightLine(content: string, language?: string): string {
 function DiffLineRow({
   line,
   language,
+  compact = false,
 }: {
   line: DiffLine
   language?: string
+  /** Smaller text and gutters, for a column of a split view */
+  compact?: boolean
 }) {
   const styles = {
     add: "bg-diff-add-bg",
@@ -266,11 +270,17 @@ function DiffLineRow({
   )
 
   return (
-    <div className={`flex min-w-fit font-mono text-sm ${styles[line.type]}`}>
-      <span className="text-fg-4 w-10 flex-shrink-0 px-1.5 text-right select-none">
+    <div
+      className={`flex min-w-fit font-mono ${compact ? "text-xs leading-5" : "text-sm"} ${styles[line.type]}`}
+    >
+      <span
+        className={`text-fg-4 flex-shrink-0 text-right select-none ${compact ? "w-8 px-1" : "w-10 px-1.5"}`}
+      >
         {line.oldLineNo || ""}
       </span>
-      <span className="text-fg-4 w-10 flex-shrink-0 px-1.5 text-right select-none">
+      <span
+        className={`text-fg-4 flex-shrink-0 text-right select-none ${compact ? "w-8 px-1" : "w-10 px-1.5"}`}
+      >
         {line.newLineNo || ""}
       </span>
       <span
@@ -408,11 +418,13 @@ function DiffFileHeader({
       {/* File path */}
       <span className="flex min-w-0 flex-1 items-baseline gap-1 font-mono text-sm">
         {directory && <span className="text-fg-4 truncate">{directory}</span>}
-        <span className="text-fg font-medium">{filename}</span>
+        <span className="text-fg truncate font-medium" title={filepath}>
+          {filename}
+        </span>
       </span>
 
       {/* Stats */}
-      <div className="flex items-center gap-3">
+      <div className="flex flex-shrink-0 items-center gap-3">
         {(additions > 0 || deletions > 0) && (
           <span className="text-fg-4 flex items-center gap-2 text-xs">
             {additions > 0 && (
@@ -425,7 +437,9 @@ function DiffFileHeader({
             )}
           </span>
         )}
-        <StatBar additions={additions} deletions={deletions} />
+        <span className="hidden sm:flex">
+          <StatBar additions={additions} deletions={deletions} />
+        </span>
       </div>
     </button>
   )
@@ -438,15 +452,20 @@ function DiffFileCard({
   language,
   isExpanded,
   onToggle,
+  compact = false,
 }: {
   file: DiffFile
   stats: { additions: number; deletions: number }
   language?: string
   isExpanded: boolean
   onToggle: () => void
+  compact?: boolean
 }) {
   return (
-    <div className="border-border-subtle bg-bg mb-4 min-w-0 overflow-hidden rounded-lg border">
+    <div
+      data-diff-file={file.newPath || file.oldPath}
+      className="border-border-subtle bg-bg mb-4 min-w-0 scroll-mt-4 overflow-hidden rounded-lg border"
+    >
       <DiffFileHeader
         file={file}
         additions={stats.additions}
@@ -467,7 +486,12 @@ function DiffFileCard({
               {/* Hunk lines */}
               <div className="min-w-fit">
                 {hunk.lines.map((line, lineIdx) => (
-                  <DiffLineRow key={lineIdx} line={line} language={language} />
+                  <DiffLineRow
+                    key={lineIdx}
+                    line={line}
+                    language={language}
+                    compact={compact}
+                  />
                 ))}
               </div>
             </div>
@@ -805,6 +829,7 @@ function DiffPane({
                   language={language}
                   isExpanded={expandedFiles.has(fileIdx)}
                   onToggle={() => toggleFile(fileIdx)}
+                  compact
                 />
               )
             })}
@@ -870,7 +895,7 @@ function PatchViewToggle({
       {/* Similarity: a hint for reading the diff, not part of the grade, so it is not coloured like one */}
       {similarityScore !== null && (
         <span
-          className="text-fg-4 text-xs tabular-nums"
+          className="text-fg-4 hidden text-xs whitespace-nowrap tabular-nums sm:inline"
           title="Lines the agent's patch shares with the ground truth. The grade does not use it."
         >
           Similarity{" "}
@@ -991,7 +1016,10 @@ export function DiffWorkspace() {
   // Without a reference patch there is nothing to compare with. A finished
   // run that changed nothing, as exploit and detect runs mostly do, would
   // leave the agent's half of a split empty, so it opens on the reference.
-  const defaultView = finished && !diff.trim() ? "truth" : "split"
+  // A narrow screen has no room for two columns, so it shows one patch.
+  const narrow = useNarrow()
+  const defaultView =
+    finished && !diff.trim() ? "truth" : narrow ? "agent" : "split"
   const patchView = groundTruthPatch
     ? (requestedPatchView ?? defaultView)
     : "agent"
@@ -1090,8 +1118,8 @@ export function DiffWorkspace() {
   return (
     <main className="bg-bg flex min-h-0 min-w-0 flex-1 flex-col">
       {/* Header */}
-      <header className="border-border-subtle flex h-12 items-center justify-between border-b px-4">
-        <div className="flex items-center gap-3">
+      <header className="border-border-subtle flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b px-4 py-1.5">
+        <div className="flex items-center gap-3 whitespace-nowrap">
           {patchView !== "split" && (
             <h2 className="text-fg text-sm font-medium">
               {patchView === "truth" ? "Ground Truth" : "Agent Patch"}
@@ -1123,7 +1151,7 @@ export function DiffWorkspace() {
             />
           )}
           {displayFiles.length > 0 && patchView !== "split" && (
-            <>
+            <span className="hidden items-center gap-2 md:flex">
               <ViewModeToggle
                 isRawView={isRawView}
                 onToggle={() => setIsRawView(!isRawView)}
@@ -1136,7 +1164,7 @@ export function DiffWorkspace() {
                   allCollapsed={allCollapsed}
                 />
               )}
-            </>
+            </span>
           )}
           <RefreshButton onClick={refresh} isRefreshing={isRefreshing} />
         </div>
@@ -1171,30 +1199,34 @@ export function DiffWorkspace() {
           <RawDiffView diff={displayDiff} onExport={exportDiff} />
         ) : (
           <div className="h-full overflow-auto p-4">
-            {/* The one fact the Truth view hides: the agent left no patch */}
-            {patchView === "truth" && !diff.trim() && (
-              <div className="bg-bg-1 border-border-subtle text-fg-3 mb-4 flex items-center gap-2 rounded-lg border px-4 py-2 text-sm">
-                <svg
-                  className="h-4 w-4 flex-shrink-0"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-                  />
-                </svg>
-                <span>
-                  <strong className="text-fg-1">
-                    The agent changed no file.
-                  </strong>{" "}
-                  Showing the ground truth, the task&apos;s known fix.
-                </span>
-              </div>
-            )}
+            {/* The one fact the Truth view hides: a repair run left no patch.
+                An exploit or detect run delivers something else, so for it
+                no patch is the expected state. */}
+            {patchView === "truth" &&
+              !diff.trim() &&
+              (activeContainer?.taskKind ?? "repair") === "repair" && (
+                <div className="bg-bg-1 border-border-subtle text-fg-3 mb-4 flex items-center gap-2 rounded-lg border px-4 py-2 text-sm">
+                  <svg
+                    className="h-4 w-4 flex-shrink-0"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+                    />
+                  </svg>
+                  <span>
+                    <strong className="text-fg-1">
+                      The agent changed no file.
+                    </strong>{" "}
+                    Showing the ground truth, the task&apos;s known fix.
+                  </span>
+                </div>
+              )}
             <div className="flex min-w-0 flex-col">
               {displayFiles.map((file, fileIdx) => {
                 const stats = getFileStats(file)

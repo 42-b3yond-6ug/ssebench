@@ -17,7 +17,7 @@ import {
 } from "../lib/runStatus"
 import { useServerInfo } from "../lib/serverInfo"
 import { STATIC_SITE } from "../lib/staticSite"
-import { timeAgo } from "../lib/utils"
+import { shortTime } from "../lib/utils"
 
 export function HomePage() {
   const {
@@ -37,8 +37,15 @@ export function HomePage() {
     refreshContainers()
   }, [refreshContainers])
 
-  // Get recent containers for display
-  const recentContainers = getRecentContainers().slice(0, 5)
+  // The runs this browser opened last, else the newest runs there are
+  const opened = getRecentContainers()
+  const recentContainers = (
+    opened.length > 0
+      ? opened
+      : [...containers].sort((a, b) =>
+          (b.createdAt ?? "").localeCompare(a.createdAt ?? "")
+        )
+  ).slice(0, 5)
 
   return (
     <div className="bg-bg flex h-full w-full flex-col items-center overflow-auto">
@@ -116,22 +123,24 @@ export function HomePage() {
 
         {/* Recent Activity Section */}
         {recentContainers.length > 0 && (
-          <div className="mt-12 w-full max-w-4xl px-8">
-            <h3 className="text-fg-3 mb-3 text-sm font-medium">Recent</h3>
+          <div className="mt-12 w-full max-w-4xl px-4 md:px-8">
+            <h3 className="text-fg-3 mb-3 text-sm font-medium">
+              {opened.length > 0 ? "Recent" : "Latest runs"}
+            </h3>
             <div className="border-border-subtle divide-border-subtle divide-y rounded-lg border">
               {recentContainers.map((container) => (
                 <button
                   key={container.id}
                   onClick={() => attachContainer(container.id)}
-                  className="hover:bg-bg-1 flex w-full items-center gap-6 px-4 py-3 text-left transition-colors"
+                  className="hover:bg-bg-1 flex w-full items-center gap-3 px-4 py-3 text-left transition-colors md:gap-6"
                 >
                   {/* Task ID */}
-                  <span className="text-gruvbox-yellow w-[200px] flex-shrink-0 truncate font-mono text-sm font-medium">
+                  <span className="text-gruvbox-yellow w-32 flex-shrink-0 truncate font-mono text-sm font-medium md:w-[200px]">
                     {container.taskId}
                   </span>
 
                   {/* Kind, hint level, difficulty */}
-                  <span className="text-fg-4 w-[184px] flex-shrink-0 truncate font-mono text-xs">
+                  <span className="text-fg-4 hidden w-[184px] flex-shrink-0 truncate font-mono text-xs lg:block">
                     {runSettings(container)
                       .map((setting) => setting.short)
                       .join(" · ")}
@@ -158,8 +167,8 @@ export function HomePage() {
                   </span>
 
                   {/* Time ago */}
-                  <span className="text-fg-4 min-w-[100px] flex-shrink-0 text-right text-xs">
-                    {timeAgo(container.createdAt)}
+                  <span className="text-fg-4 hidden min-w-[100px] flex-shrink-0 text-right text-xs sm:block">
+                    {container.createdAt && shortTime(container.createdAt)}
                   </span>
                 </button>
               ))}

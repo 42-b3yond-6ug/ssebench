@@ -31,3 +31,24 @@ export function timeAgo(date: Date | string): string {
   const years = Math.floor(days / 365)
   return `${years} year${years !== 1 ? "s" : ""} ago`
 }
+
+/**
+ * When something happened, as a list shows it: relative within the last day
+ * ("5 mins ago"), else the date and time ("Oct 1, 02:55"), which tells apart
+ * runs that "1 month ago" would make look alike
+ */
+export function shortTime(iso: string): string {
+  const time = new Date(iso)
+  if (Number.isNaN(time.getTime())) return ""
+  if (Date.now() - time.getTime() < 24 * 60 * 60 * 1000) return timeAgo(time)
+  return time.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+    ...(time.getFullYear() !== new Date().getFullYear()
+      ? { year: "numeric" }
+      : {}),
+  })
+}

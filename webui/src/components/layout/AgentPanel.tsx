@@ -16,6 +16,7 @@ import remarkGfm from "remark-gfm"
 import { useSDKDataContext } from "../../context/useSDKDataContext"
 import { useContainers } from "../../context/useContainers"
 import { EvaluationResultCard } from "./EvaluationResultCard"
+import { EVALUATION_CARD_ID } from "../../lib/grades"
 import type {
   DialogEntry,
   InitEntry,
@@ -757,8 +758,16 @@ export function AgentDialogContent() {
   const [autoScroll, setAutoScroll] = useState(true)
 
   useEffect(() => {
-    if (autoScroll && scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+    const box = scrollRef.current
+    if (!autoScroll || !box) return
+    // A graded run opens on its grade: the top of the card, which can be
+    // taller than the panel, rather than the end of it
+    const card = box.querySelector<HTMLElement>(`#${EVALUATION_CARD_ID}`)
+    if (resultAvailable && card) {
+      box.scrollTop +=
+        card.getBoundingClientRect().top - box.getBoundingClientRect().top - 16
+    } else {
+      box.scrollTop = box.scrollHeight
     }
   }, [filteredEntries.length, resultAvailable, autoScroll])
 
