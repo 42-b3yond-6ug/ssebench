@@ -378,8 +378,9 @@ paths:
       summary: The task's reference finding, the ground truth of a `detect` run.
       description: >-
         The file that the task config names as `detect.reference`, read from
-        YAML and returned as JSON. Only the admin socket serves it, for the
-        evaluator's judge.
+        YAML and returned as JSON, with the hint text of every level of the
+        task's hints file, whatever the run's hint level. Only the admin socket
+        serves it, for the evaluator's judge.
       operationId: referenceFinding
       x-access: admin
       responses:
@@ -850,13 +851,20 @@ components:
           description: Whether grading hit its time limit.
     ReferenceFinding:
       type: object
-      required: [finding]
+      required: [finding, hints]
       properties:
         finding:
           type: object
           description: >-
             The reference finding in the format of `detect.reference`: `cwe`,
             `confidence`, `root_cause`, `trigger`, `notes` and `entries`.
+        hints:
+          type: [object, "null"]
+          additionalProperties:
+            type: string
+          description: >-
+            The text each level of the hints file adds, keyed by level from `1`
+            to `4`; null for a task without a hints file.
     SourceFile:
       type: object
       required: [path, content, size, truncated]

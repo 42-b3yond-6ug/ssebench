@@ -104,12 +104,14 @@ def grade_detect(
     rubric = rubric or load_rubric()
     daemon = admin()
     project = daemon.project()
+    reference = daemon.get("/admin/reference/finding")
     case = Case(
         project=str(project["project"]),
         language=str(project["language"]),
         source_dir=str(project["source"]),
-        reference=daemon.get("/admin/reference/finding")["finding"],
+        reference=reference["finding"],
         patch=str(daemon.get("/reference/patch").get("diff") or ""),
+        hints=reference.get("hints"),
     )
     tree = DaemonTree(case.source_dir, daemon)
     judgment = judge_finding(finding, case, tree, settings, log_dir=results, client=client, rubric=rubric)

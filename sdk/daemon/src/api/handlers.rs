@@ -469,7 +469,9 @@ async fn reference_finding(
     let finding = web::block(move || source::reference_finding(&path))
         .await
         .map_err(|e| anyhow!("reading the reference finding did not finish: {e}"))??;
-    Ok(HttpResponse::Ok().json(json!({ "finding": finding })))
+    // The judge reads the hint text of every level, whatever the run's level.
+    let hints = state.project.hints().map(|h| h.by_level());
+    Ok(HttpResponse::Ok().json(json!({ "finding": finding, "hints": hints })))
 }
 
 #[derive(Deserialize)]

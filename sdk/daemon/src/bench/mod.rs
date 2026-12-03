@@ -249,6 +249,11 @@ impl BenchCore {
         self.ground_truth_patch_file.as_deref()
     }
 
+    /// The hints file's levels, if the task has one.
+    pub fn hints(&self) -> Option<&Hints> {
+        self.hints.as_ref()
+    }
+
     /// The reference finding of a `detect` task, if the task has one. Like the
     /// reference patch, it must never reach the agent.
     pub fn reference_finding_file(&self) -> Option<PathBuf> {
