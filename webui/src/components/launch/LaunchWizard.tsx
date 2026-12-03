@@ -393,6 +393,7 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
             onJudgeModelChange={setJudgeModel}
             judgeBudget={judgeBudget}
             onJudgeBudgetChange={setJudgeBudget}
+            missingKeys={missingKeys}
           />
         )
 
@@ -459,6 +460,7 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
             modelMissingKeys={
               noModelNeeded ? [] : (missingKeys[selectedModel] ?? [])
             }
+            judgeMissingKeys={isDetect ? (missingKeys[judgeModel] ?? []) : []}
             agent={selectedAgent}
             mode={selectedMode}
             source={source}
@@ -506,7 +508,7 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
           role="alert"
           className="border-gruvbox-red/40 bg-gruvbox-red/10 max-w-md rounded-lg border p-4"
         >
-          <p className="text-gruvbox-red font-medium">
+          <p className="text-gruvbox-red-soft font-medium">
             Cannot load the launch options
           </p>
           <p className="text-fg-3 mt-1 text-sm">
@@ -515,7 +517,7 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
           </p>
           <button
             onClick={retryConfig}
-            className="border-gruvbox-red/40 text-gruvbox-red hover:bg-gruvbox-red/20 mt-3 rounded border px-3 py-1 text-sm font-medium"
+            className="border-gruvbox-red/40 text-gruvbox-red-soft hover:bg-gruvbox-red/20 mt-3 rounded border px-3 py-1 text-sm font-medium"
           >
             Retry
           </button>
@@ -570,6 +572,7 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
             ? "Launch Task"
             : `Launch ${selectedTasks.length} Tasks`
         }
+        waitingFor={WAITING_FOR[WIZARD_STEPS[currentStep]?.id]}
         summary={[
           ...(selectedTasks.length > 0 && currentStep > 0
             ? [
@@ -622,7 +625,12 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
                 label: "Change model",
                 onClick: () => handleJumpToStep("model"),
               }
-            : undefined
+            : isDetect && (missingKeys[judgeModel] ?? []).length > 0
+              ? {
+                  label: "Change judge",
+                  onClick: () => handleJumpToStep("kind"),
+                }
+              : undefined
         }
         onSkipToReview={
           // Every step before Review has an answer (the defaults count), so
@@ -666,4 +674,13 @@ function saveLastLaunch(last: LastLaunch): void {
   } catch {
     // A browser that stores nothing starts each launch from the defaults
   }
+}
+
+/** What a step needs before Next works, said where Next waits */
+const WAITING_FOR: Partial<Record<StepId, string>> = {
+  task: "Choose one or more tasks",
+  kind: "Choose a kind (and a judge for detect)",
+  agent: "Choose an agent",
+  model: "Choose a model",
+  options: "Fix the options marked in red",
 }

@@ -29,6 +29,8 @@ interface StepReviewProps {
   model: string
   /** Provider keys the model needs that `.env` has no value for */
   modelMissingKeys?: string[]
+  /** The same for the judge of a detect run */
+  judgeMissingKeys?: string[]
   agent: string
   mode: LaunchMode
   source: TaskSource
@@ -62,6 +64,7 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
       tasks,
       model,
       modelMissingKeys = [],
+      judgeMissingKeys = [],
       agent,
       mode,
       source,
@@ -210,9 +213,11 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
                 value={options.judgeModel}
                 onEdit={() => onEdit("kind")}
                 warning={
-                  sameVendor(options.judgeModel, model)
-                    ? "The judge comes from the same provider as the model under test; use another model family."
-                    : undefined
+                  judgeMissingKeys.length > 0
+                    ? `Key missing: ${judgeMissingKeys.join(", ")}; the judge cannot score the finding without it.`
+                    : sameVendor(options.judgeModel, model)
+                      ? "The judge comes from the same provider as the model under test; use another model family."
+                      : undefined
                 }
               />
             )}

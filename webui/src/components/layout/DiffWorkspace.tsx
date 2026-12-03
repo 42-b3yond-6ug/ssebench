@@ -486,7 +486,7 @@ function DiffFileCard({
                 {hunk.newCount} @@
               </div>
               {/* Hunk lines */}
-              <div className="min-w-fit">
+              <div className="diff-hunk min-w-fit">
                 {hunk.lines.map((line, lineIdx) => (
                   <DiffLineRow
                     key={lineIdx}
@@ -1388,14 +1388,17 @@ export function DiffWorkspace() {
             </span>
           )}
           {/* A finding card has prose, not lines of code to wrap */}
-          {!(patchView === "deliverable" && kind === "detect") && (
+          {!(
+            patchView === "deliverable" &&
+            (kind === "detect" || !deliverable)
+          ) && (
             <button
               onClick={() => setWrap(!wrap)}
               aria-pressed={wrap}
               title="Wrap long lines"
               className={`rounded-md border px-2 py-1 text-xs transition-colors ${
                 wrap
-                  ? "border-border bg-bg-2 text-fg-0"
+                  ? "border-gruvbox-orange/50 bg-gruvbox-orange/10 text-gruvbox-orange"
                   : "border-border-subtle text-fg-4 hover:text-fg"
               }`}
             >
@@ -1429,7 +1432,7 @@ export function DiffWorkspace() {
               <DeliverableView deliverable={deliverable} wrap={wrap} />
             ) : deliverable === null ? (
               // The run graded without one: say so where it would be
-              <div className="border-border bg-bg-1 surface-raised max-w-xl rounded-xl border p-5">
+              <div className="border-border bg-bg-1 surface-raised rounded-xl border p-5">
                 <h3 className="text-fg-0 font-semibold">
                   {kind === "exploit"
                     ? "No proof of concept submitted"
@@ -1444,7 +1447,7 @@ export function DiffWorkspace() {
                     onClick={() => setPatchView("truth")}
                     className="bg-bg-2 text-fg-1 hover:bg-bg-3 mt-4 rounded-lg px-3 py-1.5 text-sm font-medium"
                   >
-                    View the reference fix
+                    Show ground truth
                   </button>
                 )}
               </div>

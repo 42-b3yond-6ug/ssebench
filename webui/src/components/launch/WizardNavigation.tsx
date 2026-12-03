@@ -20,6 +20,8 @@ interface WizardNavigationProps {
   fix?: { label: string; onClick: () => void }
   /** The choices so far, each a way back to the step that made it */
   summary?: { label: string; title: string; onClick: () => void }[]
+  /** What the current step still needs before Next works */
+  waitingFor?: string
 }
 
 export function WizardNavigation({
@@ -36,6 +38,7 @@ export function WizardNavigation({
   onSkipToReview,
   fix,
   summary = [],
+  waitingFor,
 }: WizardNavigationProps) {
   const isFirstStep = currentStep === 0
   const isLastStep = currentStep === totalSteps - 1
@@ -75,12 +78,18 @@ export function WizardNavigation({
             <button
               key={item.title}
               onClick={item.onClick}
-              title={`${item.title}: change`}
-              className="bg-bg-1 text-fg-3 ring-border-subtle hover:text-fg-0 hover:ring-gruvbox-orange/40 min-w-0 truncate rounded-full px-2.5 py-0.5 text-xs ring-1 transition-colors"
+              title={`Change the ${item.title.toLowerCase()}`}
+              className="bg-bg-1 text-fg-2 ring-border hover:text-fg-0 hover:ring-gruvbox-orange/50 min-w-0 cursor-pointer truncate rounded-full px-2.5 py-0.5 text-xs ring-1 transition-colors"
             >
+              <span className="text-fg-4">{item.title} · </span>
               {item.label}
             </button>
           ))}
+          {!isCurrentStepValid && waitingFor && (
+            <span className="text-fg-4 ml-1 truncate text-xs">
+              {waitingFor}
+            </span>
+          )}
         </div>
       )}
 

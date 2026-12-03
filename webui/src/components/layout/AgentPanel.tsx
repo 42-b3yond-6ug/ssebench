@@ -223,7 +223,7 @@ function AssistantMessage({ entry }: { entry: MessageEntry }) {
             // Style tables (minimal borders)
             table: ({ children }) => (
               <div className="my-2 overflow-x-auto">
-                <table className="min-w-full border-collapse text-sm">
+                <table className="min-w-full border-collapse text-xs">
                   {children}
                 </table>
               </div>
@@ -238,12 +238,12 @@ function AssistantMessage({ entry }: { entry: MessageEntry }) {
               </tr>
             ),
             th: ({ children }) => (
-              <th className="text-fg px-3 py-2 text-left font-semibold">
+              <th className="text-fg px-2 py-1 text-left font-semibold">
                 {children}
               </th>
             ),
             td: ({ children }) => (
-              <td className="text-fg-3 px-3 py-2">{children}</td>
+              <td className="text-fg-3 px-2 py-1">{children}</td>
             ),
           }}
         >
@@ -474,8 +474,11 @@ function CompleteMessage({ entry }: { entry: CompleteEntry }) {
           <span>{formatDuration(entry.duration_ms)}</span>
         )}
         {entry.total_tokens.in + entry.total_tokens.out > 0 && (
-          <span title="Tokens in ↓, out ↑">
-            {entry.total_tokens.in}↓ {entry.total_tokens.out}↑ tokens
+          <span
+            title={`${entry.total_tokens.in.toLocaleString()} tokens in, ${entry.total_tokens.out.toLocaleString()} out`}
+          >
+            {compactNumber(entry.total_tokens.in)} in ·{" "}
+            {compactNumber(entry.total_tokens.out)} out
           </span>
         )}
       </div>
@@ -579,6 +582,14 @@ function formatTime(ts: string): string {
   } catch {
     return ts
   }
+}
+
+/** 1036 → "1k", 213147 → "213k", 10644 → "10.6k" */
+function compactNumber(n: number): string {
+  return new Intl.NumberFormat("en", {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(n)
 }
 
 function formatDuration(ms: number): string {

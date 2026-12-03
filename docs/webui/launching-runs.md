@@ -46,7 +46,7 @@ works. **Back**, the step tabs and the **Edit** links on the last step return to
 an earlier step. The wizard starts from the agent, model and mode of your last
 launch in this browser, and once every step before Review has an answer,
 **Skip to review** goes straight there. The footer lists the choices made so
-far; click one to go back to its step.
+far, each a way back to its step, and says what the current step still needs.
 
 ![The task step of the launch wizard, with a local task selected](/images/webui/launch-task.png)
 
@@ -151,8 +151,9 @@ CLI in `SSEBENCH_CLI`.
 
 The summary lists the choices, every option's value included, and the preview
 shows the command each task corresponds to, with the options you changed. A
-missing provider key shows right above the buttons; **Change model** then leads
-and the launch button reads **Launch anyway**. The Judge row warns when the
+missing provider key shows right above the buttons; **Change model** (or
+**Change judge**, when the judge lacks its key) then leads and the launch
+button reads **Launch anyway**. The Judge row warns when the
 judge comes from the same provider as the model under test. The button reads **Launch Task**,
 or **Launch N Tasks** when you selected several.
 

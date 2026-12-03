@@ -30,6 +30,8 @@
   /* Gruvbox Accent Colors (Dark variants) */
   --color-gruvbox-red: #fb4934;
   --color-gruvbox-red-dim: #cc241d;
+  /* For small text on a red-tinted surface, where the full red is too dark to read */
+  --color-gruvbox-red-soft: #fd8a7c;
   --color-gruvbox-green: #b8bb26;
   --color-gruvbox-green-dim: #98971a;
   --color-gruvbox-yellow: #fabd2f;
@@ -250,10 +252,15 @@ code,
 }
 
 /* Diff lines wrap when the Changes tab asks for it */
-[data-wrap] .diff-row {
+[data-wrap] .diff-row,
+[data-wrap] .diff-hunk {
   min-width: 0;
 }
+/* The code column takes the rest of the row and breaks between words, and
+   inside a word only when the word alone is wider than the column */
 [data-wrap] .diff-code {
+  flex: 1 1 0%;
+  min-width: 0;
   white-space: pre-wrap;
   overflow-wrap: break-word;
 }

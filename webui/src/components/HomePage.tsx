@@ -65,7 +65,7 @@ export function HomePage() {
         {offline && (
           <div
             role="alert"
-            className="border-gruvbox-red/40 bg-gruvbox-red/10 text-gruvbox-red mb-6 flex items-center gap-4 rounded-lg border px-4 py-2 text-sm"
+            className="border-gruvbox-red/40 bg-gruvbox-red/10 text-gruvbox-red-soft mb-6 flex items-center gap-4 rounded-lg border px-4 py-2 text-sm"
           >
             <span>
               Cannot reach the SSEBench server at {window.location.host}
