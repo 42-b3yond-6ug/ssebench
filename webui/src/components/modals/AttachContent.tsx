@@ -167,8 +167,21 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
           </svg>
           <input
             type="text"
+            data-autofocus
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              // Down from the filter goes to the first run it left
+              if (e.key === "ArrowDown") {
+                const first =
+                  document.querySelector<HTMLElement>("[data-run-row]")
+                if (first) {
+                  e.preventDefault()
+                  first.focus()
+                  first.click()
+                }
+              }
+            }}
             placeholder={
               narrow ? "Filter runs" : "Filter by task, model, agent or run ID"
             }
@@ -290,7 +303,32 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
           )}
 
         {!isLoading && !error && filteredContainers.length > 0 && (
-          <div>
+          <div
+            onKeyDown={(e) => {
+              // Arrow keys move through the runs; Enter on a run opens it
+              const rows = [
+                ...e.currentTarget.querySelectorAll<HTMLElement>(
+                  "[data-run-row]"
+                ),
+              ]
+              const at = rows.indexOf(document.activeElement as HTMLElement)
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault()
+                const next =
+                  at < 0
+                    ? 0
+                    : Math.min(
+                        rows.length - 1,
+                        Math.max(0, at + (e.key === "ArrowDown" ? 1 : -1))
+                      )
+                rows[next]?.focus()
+                rows[next]?.click()
+              } else if (e.key === "Enter" && at >= 0) {
+                e.preventDefault()
+                onAttach(rows[at].dataset.runRow!)
+              }
+            }}
+          >
             {/* The runs of a task under one header, as in the sidebar */}
             {filteredContainers.map((container, index) => (
               <div key={container.id}>
@@ -395,6 +433,7 @@ function ContainerRow({
       onClick={() => onClick(container)}
       onDoubleClick={() => onDoubleClick(container)}
       aria-pressed={isSelected}
+      data-run-row={container.id}
       className={`focus-visible:ring-gruvbox-orange/60 border-border-subtle flex w-full items-center gap-4 border-b px-4 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset ${
         isSelected
           ? "bg-gruvbox-orange/15 hover:bg-gruvbox-orange/20"

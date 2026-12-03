@@ -52,26 +52,17 @@ function SandboxDiagram() {
         width="160"
         height="50"
         rx="4"
-        className="fill-gruvbox-aqua/10 stroke-gruvbox-aqua"
+        className="fill-bg-2/70 stroke-fg-4/60"
         strokeWidth="2"
       />
       <text
         x="150"
-        y="72"
+        y="80"
         textAnchor="middle"
-        className="fill-gruvbox-aqua font-medium"
+        className="fill-fg-1 font-medium"
         style={{ fontSize: "12px" }}
       >
         Agent Process
-      </text>
-      <text
-        x="150"
-        y="88"
-        textAnchor="middle"
-        className="fill-fg-4"
-        style={{ fontSize: "9px" }}
-      >
-        (claude-code/codex)
       </text>
 
       {/* Bidirectional arrow */}
@@ -103,14 +94,14 @@ function SandboxDiagram() {
         width="160"
         height="40"
         rx="4"
-        className="fill-gruvbox-green/10 stroke-gruvbox-green"
+        className="fill-gruvbox-orange/10 stroke-gruvbox-orange/60"
         strokeWidth="2"
       />
       <text
         x="150"
         y="150"
         textAnchor="middle"
-        className="fill-gruvbox-green font-medium"
+        className="fill-gruvbox-orange font-medium"
         style={{ fontSize: "12px" }}
       >
         SDK Server
@@ -120,7 +111,7 @@ function SandboxDiagram() {
         y="162"
         textAnchor="middle"
         className="fill-fg-4"
-        style={{ fontSize: "9px" }}
+        style={{ fontSize: "10.5px" }}
       >
         (HTTP API)
       </text>
@@ -189,14 +180,14 @@ function SidecarDiagram() {
         width="100"
         height="70"
         rx="4"
-        className="fill-gruvbox-aqua/10 stroke-gruvbox-aqua"
+        className="fill-bg-2/70 stroke-fg-4/60"
         strokeWidth="2"
       />
       <text
         x="85"
         y="100"
         textAnchor="middle"
-        className="fill-gruvbox-aqua font-medium"
+        className="fill-fg-1 font-medium"
         style={{ fontSize: "12px" }}
       >
         Agent
@@ -206,7 +197,7 @@ function SidecarDiagram() {
         y="115"
         textAnchor="middle"
         className="fill-fg-4"
-        style={{ fontSize: "9px" }}
+        style={{ fontSize: "10.5px" }}
       >
         Process
       </text>
@@ -241,14 +232,14 @@ function SidecarDiagram() {
         width="100"
         height="70"
         rx="4"
-        className="fill-gruvbox-green/10 stroke-gruvbox-green"
+        className="fill-gruvbox-orange/10 stroke-gruvbox-orange/60"
         strokeWidth="2"
       />
       <text
         x="255"
         y="100"
         textAnchor="middle"
-        className="fill-gruvbox-green font-medium"
+        className="fill-gruvbox-orange font-medium"
         style={{ fontSize: "12px" }}
       >
         SDK
@@ -258,7 +249,7 @@ function SidecarDiagram() {
         y="115"
         textAnchor="middle"
         className="fill-fg-4"
-        style={{ fontSize: "9px" }}
+        style={{ fontSize: "10.5px" }}
       >
         Server
       </text>

@@ -12,8 +12,8 @@ import { useContainers } from "../../context/useContainers"
 interface LogsContentProps {
   /** Container ID to show logs for */
   containerId: string | null
-  /** Told the number of lines, which the Logs tab shows */
-  onLogCountChange?: (count: number) => void
+  /** Told the number of lines and whether they still stream, which the Logs tab shows */
+  onLogCountChange?: (count: number, live: boolean) => void
 }
 
 export function LogsContent({
@@ -30,15 +30,16 @@ export function LogsContent({
     containers.find((c) => c.id === containerId)?.status === "running"
 
   useEffect(() => {
-    onLogCountChange?.(logs.length)
-  }, [logs.length, onLogCountChange])
+    onLogCountChange?.(logs.length, isConnected && isLive)
+  }, [logs.length, isConnected, isLive, onLogCountChange])
 
-  // Auto-scroll to bottom when logs update ONLY if user is at bottom
+  // A live log follows its end while the user is there; a finished one
+  // opens at its start, as its end is only the grade the card already shows
   useEffect(() => {
-    if (logsEndRef.current && logs.length > 0 && isAtBottom) {
+    if (logsEndRef.current && logs.length > 0 && isAtBottom && isLive) {
       logsEndRef.current.scrollIntoView({ behavior: "smooth" })
     }
-  }, [logs, isAtBottom])
+  }, [logs, isAtBottom, isLive])
 
   // Handle scroll to detect if user is at bottom
   const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
@@ -63,16 +64,8 @@ export function LogsContent({
         <div className="pointer-events-auto flex items-center gap-2">
           {containerId && (
             <>
-              {isConnected && !isLive ? (
-                <span className="bg-bg-2 text-fg-3 rounded px-2 py-0.5 text-xs font-medium">
-                  Finished
-                </span>
-              ) : isConnected ? (
-                <span className="bg-gruvbox-green/20 text-gruvbox-green flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-medium">
-                  <span className="bg-gruvbox-green h-1.5 w-1.5 animate-pulse rounded-full" />
-                  Streaming
-                </span>
-              ) : error ? (
+              {/* A finished or streaming log says so on its tab; only trouble shows here */}
+              {isConnected ? null : error ? (
                 <span className="bg-gruvbox-red/20 text-gruvbox-red rounded px-2 py-0.5 text-xs font-medium">
                   Error
                 </span>
@@ -116,7 +109,7 @@ export function LogsContent({
       <div
         ref={logsContainerRef}
         onScroll={handleScroll}
-        className="bg-bg-hard flex-1 overflow-y-auto p-3 font-mono text-xs"
+        className="bg-bg-hard flex-1 overflow-y-auto [mask-image:linear-gradient(to_bottom,transparent,#000_14px)] p-3 font-mono text-xs"
       >
         {!containerId ? (
           <div className="text-fg-4 flex h-full flex-col items-center justify-center">

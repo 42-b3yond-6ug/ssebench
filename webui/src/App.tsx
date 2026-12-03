@@ -146,7 +146,7 @@ function ReviewIcon() {
 // Badge components for bottom dock tabs
 // =============================================================================
 
-function LogsBadge({ logCount }: { logCount: number }) {
+function LogsBadge({ logCount, live }: { logCount: number; live: boolean }) {
   const { hasActiveLaunches, allLaunches } = useLaunchContext()
 
   if (hasActiveLaunches) {
@@ -171,9 +171,15 @@ function LogsBadge({ logCount }: { logCount: number }) {
     )
   }
 
-  if (logCount > 0) {
+  if (logCount > 0 || live) {
     return (
-      <span className="text-fg-4 bg-bg-2 rounded-full px-2 py-0.5 text-xs tabular-nums">
+      <span
+        className="text-fg-4 bg-bg-2 flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs tabular-nums"
+        title={live ? "Streaming" : "Finished"}
+      >
+        {live && (
+          <span className="bg-gruvbox-green h-1.5 w-1.5 animate-pulse rounded-full" />
+        )}
         {logCount}
       </span>
     )
@@ -224,8 +230,13 @@ function ContainerLayout({ containerId }: { containerId: string }) {
   const showCenter =
     isDockVisible("center") && !(narrow && isDockVisible("left"))
 
-  // The number of log lines, for the Logs tab
+  // The number of log lines and whether they stream, for the Logs tab
   const [logCount, setLogCount] = useState(0)
+  const [logsLive, setLogsLive] = useState(false)
+  const onLogInfo = useCallback((count: number, live: boolean) => {
+    setLogCount(count)
+    setLogsLive(live)
+  }, [])
 
   // Panel resize hooks
   const agentPanel = useResizableRight({
@@ -294,7 +305,7 @@ function ContainerLayout({ containerId }: { containerId: string }) {
 
         {/* Center dock: Changes, Files, AI, Terminal */}
         {showCenter ? (
-          <Dock id="center" tabPosition={centerTabPosition}>
+          <Dock id="center" tabPosition={narrow ? "hidden" : centerTabPosition}>
             <Dock.Panel id="changes" name="Changes" icon={<ChangesIcon />}>
               <DiffWorkspace />
             </Dock.Panel>
@@ -355,11 +366,11 @@ function ContainerLayout({ containerId }: { containerId: string }) {
             id="logs"
             name="Logs"
             icon={<LogsIcon />}
-            badge={<LogsBadge logCount={logCount} />}
+            badge={<LogsBadge logCount={logCount} live={logsLive} />}
           >
             <LogsContent
               containerId={containerId}
-              onLogCountChange={setLogCount}
+              onLogCountChange={onLogInfo}
             />
           </Dock.Panel>
         </Dock>

@@ -164,7 +164,7 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
     ].join(" ")
 
     return (
-      <div className="flex h-full flex-col p-6">
+      <div className="flex min-h-full flex-col p-6">
         {/* Step header */}
         <h2 className="text-fg-0 mb-4 text-lg font-semibold">
           Review and launch
@@ -177,7 +177,7 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
             <div className="flex items-start justify-between px-4 py-3">
               <div className="flex items-start gap-3">
                 <span className="text-fg-4 w-20 flex-shrink-0 pt-0.5 text-sm">
-                  Tasks:
+                  Tasks
                 </span>
                 <div className="flex flex-wrap gap-1.5">
                   {tasks.map((task) => (
@@ -231,14 +231,9 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
               value={model || "none (no model calls)"}
               onEdit={() => onEdit("model")}
               warning={
-                modelMissingKeys.length > 0 ? (
-                  <>
-                    Needs {modelMissingKeys.join(", ")} in{" "}
-                    <code className="font-mono">.env</code>; without it the run
-                    fails at the agent&apos;s first model call. Add it, then{" "}
-                    <code className="font-mono">ssebench proxy up</code>.
-                  </>
-                ) : undefined
+                modelMissingKeys.length > 0
+                  ? `Key missing: ${modelMissingKeys.join(", ")}`
+                  : undefined
               }
             />
             <SummaryRow
@@ -254,31 +249,56 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
           </div>
         </div>
 
-        {/* Command preview */}
-        <div className="bg-bg-hard border-border rounded-lg border p-4">
-          <p className="text-fg-4 mb-2 text-xs font-medium">
-            {taskCount === 1 ? "Command Preview:" : `Commands (${taskCount}):`}
-          </p>
-          {taskCount <= 3 ? (
-            tasks.map((task) => (
-              <code
-                key={task}
-                className="text-fg-3 block font-mono text-xs leading-relaxed"
-              >
-                ssebench run --task {task} {flags}
-              </code>
-            ))
-          ) : (
-            <>
-              <code className="text-fg-3 block font-mono text-xs leading-relaxed">
-                ssebench run --task {tasks[0]} {flags}
-              </code>
-              <code className="text-fg-4 block font-mono text-xs leading-relaxed">
-                ... and {taskCount - 1} more
-              </code>
-            </>
-          )}
-        </div>
+        {/* The command, for those who want it; collapsed so the choices come first */}
+        <details className="bg-bg-hard border-border-subtle group rounded-lg border">
+          <summary className="text-fg-3 hover:text-fg-1 cursor-pointer px-4 py-2.5 text-xs font-medium select-none">
+            {taskCount === 1 ? "Command" : `Commands (${taskCount})`}
+          </summary>
+          <div className="border-border-subtle border-t px-4 py-3">
+            {taskCount <= 3 ? (
+              tasks.map((task) => (
+                <code
+                  key={task}
+                  className="text-fg-3 block font-mono text-xs leading-relaxed"
+                >
+                  ssebench run --task {task} {flags}
+                </code>
+              ))
+            ) : (
+              <>
+                <code className="text-fg-3 block font-mono text-xs leading-relaxed">
+                  ssebench run --task {tasks[0]} {flags}
+                </code>
+                <code className="text-fg-4 block font-mono text-xs leading-relaxed">
+                  ... and {taskCount - 1} more
+                </code>
+              </>
+            )}
+          </div>
+        </details>
+
+        {/* What stops the launch from working, right above the button that starts it */}
+        {modelMissingKeys.length > 0 && (
+          <div
+            role="alert"
+            className="border-gruvbox-yellow/40 bg-gruvbox-yellow/10 sticky bottom-0 mt-4 flex items-start gap-3 rounded-lg border px-4 py-3 text-sm backdrop-blur"
+          >
+            <span className="text-fg-2 flex-1">
+              <span className="text-gruvbox-yellow font-medium">
+                The run will fail at its first model call:
+              </span>{" "}
+              {modelMissingKeys.join(", ")} has no value in{" "}
+              <code className="font-mono">.env</code>. Add it, then run{" "}
+              <code className="font-mono">ssebench proxy up</code>.
+            </span>
+            <button
+              onClick={() => onEdit("model")}
+              className="border-gruvbox-yellow/40 text-gruvbox-yellow hover:bg-gruvbox-yellow/15 flex-shrink-0 rounded-md border px-2.5 py-1 text-xs font-medium"
+            >
+              Change model
+            </button>
+          </div>
+        )}
       </div>
     )
   }
@@ -305,7 +325,7 @@ function SummaryRow({ label, value, onEdit, warning }: SummaryRowProps) {
     <div className="px-4 py-3">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <span className="text-fg-4 w-20 text-sm">{label}:</span>
+          <span className="text-fg-4 w-20 text-sm">{label}</span>
           <span className="text-fg font-mono text-sm">{value}</span>
         </div>
         <button

@@ -248,3 +248,12 @@ code,
     color-mix(in oklab, var(--color-gruvbox-orange) 75%, transparent);
   outline-offset: 2px;
 }
+
+/* Diff lines wrap when the Changes tab asks for it */
+[data-wrap] .diff-row {
+  min-width: 0;
+}
+[data-wrap] .diff-code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -271,7 +271,7 @@ function DiffLineRow({
 
   return (
     <div
-      className={`flex min-w-fit font-mono ${compact ? "text-xs leading-5" : "text-sm"} ${styles[line.type]}`}
+      className={`diff-row flex min-w-fit font-mono ${compact ? "text-xs leading-5" : "text-sm"} ${styles[line.type]}`}
     >
       <span
         className={`text-fg-4 flex-shrink-0 text-right select-none ${compact ? "w-8 px-1" : "w-10 px-1.5"}`}
@@ -289,7 +289,7 @@ function DiffLineRow({
         {prefix[line.type]}
       </span>
       <span
-        className="hljs px-2 whitespace-pre"
+        className="diff-code hljs px-2 whitespace-pre"
         dangerouslySetInnerHTML={{ __html: highlightedContent }}
       />
     </div>
@@ -746,6 +746,7 @@ function RawDiffView({
 function DiffPane({
   title,
   titleColor,
+  tint,
   files,
   getFileStats,
   getLanguage,
@@ -753,6 +754,8 @@ function DiffPane({
 }: {
   title: string
   titleColor: string
+  /** The header's background, a faint wash of the pane's color */
+  tint: string
   files: DiffFile[]
   getFileStats: (file: DiffFile) => { additions: number; deletions: number }
   getLanguage: (filePath: string) => string | undefined
@@ -789,7 +792,9 @@ function DiffPane({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {/* Pane header */}
-      <div className="border-border-subtle bg-bg-hard/40 flex h-10 items-center justify-between border-b px-3">
+      <div
+        className={`border-border-subtle flex h-10 items-center justify-between border-b px-3 ${tint}`}
+      >
         <span className="text-fg-1 flex items-center gap-2 text-sm font-medium">
           <span
             aria-hidden="true"
@@ -862,6 +867,7 @@ function SplitDiffView({
       <DiffPane
         title="Agent Patch"
         titleColor="bg-gruvbox-aqua"
+        tint="bg-gruvbox-aqua/[0.06]"
         files={agentFiles}
         getFileStats={getFileStats}
         getLanguage={getLanguage}
@@ -875,6 +881,7 @@ function SplitDiffView({
       <DiffPane
         title="Ground Truth"
         titleColor="bg-gruvbox-purple"
+        tint="bg-gruvbox-purple/[0.07]"
         files={truthFiles}
         getFileStats={getFileStats}
         getLanguage={getLanguage}
@@ -1002,6 +1009,9 @@ export function DiffWorkspace() {
     activeContainer?.status === "exited"
   const [expandedFiles, setExpandedFiles] = useState<Set<number>>(new Set())
   const [isRawView, setIsRawView] = useState(false)
+  // Long lines wrap on a narrow screen, where scrolling sideways hides their ends
+  const [requestedWrap, setWrap] = useState<boolean | null>(null)
+
   // Null until the user picks a view
   const [requestedPatchView, setPatchView] = useState<
     "agent" | "truth" | "split" | null
@@ -1022,6 +1032,7 @@ export function DiffWorkspace() {
   // leave the agent's half of a split empty, so it opens on the reference.
   // A narrow screen has no room for two columns, so it shows one patch.
   const narrow = useNarrow()
+  const wrap = requestedWrap ?? narrow
   const defaultView =
     finished && !diff.trim() ? "truth" : narrow ? "agent" : "split"
   const patchView = groundTruthPatch
@@ -1170,12 +1181,27 @@ export function DiffWorkspace() {
               )}
             </span>
           )}
+          <button
+            onClick={() => setWrap(!wrap)}
+            aria-pressed={wrap}
+            title="Wrap long lines"
+            className={`rounded-md border px-2 py-1 text-xs transition-colors ${
+              wrap
+                ? "border-gruvbox-orange/50 text-gruvbox-orange bg-gruvbox-orange/10"
+                : "border-border-subtle text-fg-4 hover:text-fg"
+            }`}
+          >
+            Wrap
+          </button>
           <RefreshButton onClick={refresh} isRefreshing={isRefreshing} />
         </div>
       </header>
 
       {/* Content */}
-      <div className="min-h-0 flex-1 overflow-hidden">
+      <div
+        className="min-h-0 flex-1 overflow-hidden"
+        data-wrap={wrap || undefined}
+      >
         {isInitializing ? (
           <div className="flex h-full items-center justify-center">
             <InitializingState retryAttempt={retryAttempt} />

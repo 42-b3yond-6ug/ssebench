@@ -158,17 +158,20 @@ export function ProjectInfoBar() {
                     className="text-fg-3 truncate font-mono text-xs"
                     title={activeContainer.model}
                   >
-                    {activeContainer.model}
+                    {actor.model}
                   </span>
                 </div>
               )}
 
               {/* Agent name */}
               <div className="hidden min-w-0 items-center gap-2 md:flex">
-                <VendorIcon
-                  vendor={getVendorFromName(activeContainer.agent)}
-                  size="sm"
-                />
+                {/* The vendor's logo is the model's; on a model-less run it marks the agent */}
+                {!actor.model && (
+                  <VendorIcon
+                    vendor={getVendorFromName(activeContainer.agent)}
+                    size="sm"
+                  />
+                )}
                 <span
                   className="text-fg-3 truncate font-mono text-xs"
                   title={activeContainer.agent}
@@ -278,11 +281,15 @@ function InfoIcon() {
 
 /** Dialog or the center area, for a screen that shows only one of them */
 function NarrowAreaSwitch() {
-  const { isDockVisible, toggleDock } = useDock()
+  const { isDockVisible, toggleDock, activePanels, setActivePanel } = useDock()
   const dialog = isDockVisible("left")
-  const show = (wantDialog: boolean) => {
-    if (dialog !== wantDialog) toggleDock("left")
-    if (!wantDialog && !isDockVisible("center")) toggleDock("center")
+  const centerPanel = activePanels.center
+  // The center area's own tabs are hidden on a narrow screen; this picks them
+  const show = (area: "dialog" | "changes" | "files") => {
+    if (dialog !== (area === "dialog")) toggleDock("left")
+    if (area === "dialog") return
+    if (!isDockVisible("center")) toggleDock("center")
+    setActivePanel("center", area)
   }
   return (
     <div
@@ -290,15 +297,26 @@ function NarrowAreaSwitch() {
       aria-label="Area"
       className="border-border-subtle bg-bg-hard flex border-b px-3 pb-2"
     >
-      {[
-        { label: "Dialog", active: dialog, onClick: () => show(true) },
-        { label: "Changes", active: !dialog, onClick: () => show(false) },
-      ].map((item) => (
+      {(
+        [
+          { area: "dialog", label: "Dialog", active: dialog },
+          {
+            area: "changes",
+            label: "Changes",
+            active: !dialog && centerPanel !== "files",
+          },
+          {
+            area: "files",
+            label: "Files",
+            active: !dialog && centerPanel === "files",
+          },
+        ] as const
+      ).map((item) => (
         <button
-          key={item.label}
-          onClick={item.onClick}
+          key={item.area}
+          onClick={() => show(item.area)}
           aria-pressed={item.active}
-          className={`border-border-subtle flex-1 border py-1.5 text-sm font-medium first:rounded-l-md last:rounded-r-md ${
+          className={`border-border-subtle flex-1 border py-1 text-sm font-medium first:rounded-l-md last:rounded-r-md ${
             item.active
               ? "bg-gruvbox-orange text-bg-hard border-gruvbox-orange"
               : "text-fg-3"

@@ -97,7 +97,7 @@ bottom areas, and the SDK version follows once the run's daemon has answered.
 
 The dividers between the areas can be dragged. On a screen narrower than 768
 pixels the sidebar becomes a drawer behind the menu button, and the run shows
-one area at a time: **Dialog** or **Changes**, chosen in the bar above it. **Settings** in the sidebar moves
+one area at a time: **Dialog**, **Changes** or **Files**, chosen in the bar above it. **Settings** in the sidebar moves
 the tab bars and changes the terminal colors.
 
 While the container starts, the panels read `Initializing SDK...`. The web UI
@@ -132,7 +132,9 @@ agent writes none.
 **Changes** shows the agent's diff: every change in the source tree since the
 vulnerable commit, with the files collapsible, the added and removed lines
 counted, and syntax highlighting. **Parsed** and **Raw** switch between the
-cards and the plain diff, which you can download as `patch.diff`. **Files** lists
+cards and the plain diff, which you can download as `patch.diff`, and **Wrap**
+wraps long lines (on by default on a narrow screen). Clicking a file in
+**Files** opens its card in **Changes**. **Files** lists
 the changed files with `A`, `M`, `D` or `R`, their paths and their line counts,
 with the totals in its header.
 
@@ -221,9 +223,10 @@ works on a [hosted](/webui/security#hosted-mode) server too.
 
 The **Logs** tab streams the container's output from its start
 (`ssebench runs logs --follow`): the entrypoint, the daemon, the MCP server, the
-agent and the evaluator. It follows the end unless you scroll up; **Bottom**
-jumps back. A finished run without a container shows the `agent.log` and
-`evaluator.log` that its run directory kept, marked **Finished**.
+agent and the evaluator. While the run is live it follows the end unless you
+scroll up, **Bottom** jumps back, and the tab shows a pulsing dot next to its
+line count. A finished run's log opens at its start; one without a container
+shows the `agent.log` and `evaluator.log` that its run directory kept.
 
 ## Terminal
 

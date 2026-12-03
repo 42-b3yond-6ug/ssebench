@@ -71,7 +71,11 @@ export function BaseModal({
   useEffect(() => {
     if (!isOpen) return
     const opener = document.activeElement as HTMLElement | null
-    modalRef.current?.focus()
+    // A field marked data-autofocus takes it (so typing filters at once), else the dialog
+    ;(
+      modalRef.current?.querySelector<HTMLElement>("[data-autofocus]") ??
+      modalRef.current
+    )?.focus()
 
     const trapTab = (e: KeyboardEvent) => {
       if (e.key !== "Tab" || !modalRef.current) return

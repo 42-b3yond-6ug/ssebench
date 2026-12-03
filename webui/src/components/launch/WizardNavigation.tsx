@@ -14,6 +14,8 @@ interface WizardNavigationProps {
   nextLabel?: string
   /** The launch button's label, which says how many tasks it launches */
   launchLabel?: string
+  /** Jump to the last step, when every step on the way already has an answer */
+  onSkipToReview?: () => void
 }
 
 export function WizardNavigation({
@@ -27,6 +29,7 @@ export function WizardNavigation({
   backLabel,
   nextLabel,
   launchLabel = "Launch Task",
+  onSkipToReview,
 }: WizardNavigationProps) {
   const isFirstStep = currentStep === 0
   const isLastStep = currentStep === totalSteps - 1
@@ -59,70 +62,80 @@ export function WizardNavigation({
         {backLabel || "Back"}
       </button>
 
-      {/* Next/Launch button */}
-      {isLastStep && onLaunch ? (
-        <button
-          onClick={onLaunch}
-          disabled={!isCurrentStepValid || isLaunching}
-          className={`flex h-9 items-center gap-2 rounded-lg px-5 text-sm font-semibold transition-colors ${
-            isCurrentStepValid && !isLaunching
-              ? "bg-gruvbox-orange text-bg-hard hover:bg-gruvbox-orange/90 shadow-[0_1px_0_rgb(255_255_255/0.25)_inset,0_6px_16px_-6px_rgb(254_128_25/0.55)] active:scale-[0.98]"
-              : "bg-bg-2 text-fg-4 cursor-not-allowed"
-          }`}
-        >
-          {isLaunching ? (
-            <>
-              <svg
-                className="h-4 w-4 animate-spin"
-                fill="none"
-                viewBox="0 0 24 24"
-              >
-                <circle
-                  className="opacity-25"
-                  cx="12"
-                  cy="12"
-                  r="10"
-                  stroke="currentColor"
-                  strokeWidth="4"
-                />
-                <path
-                  className="opacity-75"
-                  fill="currentColor"
-                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                />
-              </svg>
-              Launching...
-            </>
-          ) : (
-            <>{launchLabel}</>
-          )}
-        </button>
-      ) : (
-        <button
-          onClick={onNext}
-          disabled={!isCurrentStepValid}
-          className={`flex h-9 items-center gap-2 rounded-lg px-4 text-sm font-semibold transition-colors ${
-            isCurrentStepValid
-              ? "bg-gruvbox-orange text-bg-hard hover:bg-gruvbox-orange/90 shadow-[0_1px_0_rgb(255_255_255/0.25)_inset,0_6px_16px_-6px_rgb(254_128_25/0.55)] active:scale-[0.98]"
-              : "bg-bg-2 text-fg-4 cursor-not-allowed"
-          }`}
-        >
-          {nextLabel || "Next"}
-          <svg
-            className="h-4 w-4"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
+      <div className="flex items-center gap-2">
+        {onSkipToReview && (
+          <button
+            onClick={onSkipToReview}
+            className="text-fg-3 hover:text-fg-0 hover:bg-bg-2 h-9 rounded-lg px-3 text-sm font-medium transition-colors"
           >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M9 5l7 7-7 7"
-            />
-          </svg>
-        </button>
-      )}
+            Skip to review
+          </button>
+        )}
+        {/* Next/Launch button */}
+        {isLastStep && onLaunch ? (
+          <button
+            onClick={onLaunch}
+            disabled={!isCurrentStepValid || isLaunching}
+            className={`flex h-9 items-center gap-2 rounded-lg px-5 text-sm font-semibold transition-colors ${
+              isCurrentStepValid && !isLaunching
+                ? "bg-gruvbox-orange text-bg-hard hover:bg-gruvbox-orange/90 shadow-[0_1px_0_rgb(255_255_255/0.25)_inset,0_6px_16px_-6px_rgb(254_128_25/0.55)] active:scale-[0.98]"
+                : "bg-bg-2 text-fg-4 cursor-not-allowed"
+            }`}
+          >
+            {isLaunching ? (
+              <>
+                <svg
+                  className="h-4 w-4 animate-spin"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                >
+                  <circle
+                    className="opacity-25"
+                    cx="12"
+                    cy="12"
+                    r="10"
+                    stroke="currentColor"
+                    strokeWidth="4"
+                  />
+                  <path
+                    className="opacity-75"
+                    fill="currentColor"
+                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                  />
+                </svg>
+                Launching...
+              </>
+            ) : (
+              <>{launchLabel}</>
+            )}
+          </button>
+        ) : (
+          <button
+            onClick={onNext}
+            disabled={!isCurrentStepValid}
+            className={`flex h-9 items-center gap-2 rounded-lg px-4 text-sm font-semibold transition-colors ${
+              isCurrentStepValid
+                ? "bg-gruvbox-orange text-bg-hard hover:bg-gruvbox-orange/90 shadow-[0_1px_0_rgb(255_255_255/0.25)_inset,0_6px_16px_-6px_rgb(254_128_25/0.55)] active:scale-[0.98]"
+                : "bg-bg-2 text-fg-4 cursor-not-allowed"
+            }`}
+          >
+            {nextLabel || "Next"}
+            <svg
+              className="h-4 w-4"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M9 5l7 7-7 7"
+              />
+            </svg>
+          </button>
+        )}
+      </div>
     </div>
   )
 }

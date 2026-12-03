@@ -146,7 +146,7 @@ export function StepModel({
 
               {/* Model cards grid */}
               {isExpanded && (
-                <div className="border-border grid grid-cols-1 gap-3 border-t p-4 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="border-border-subtle grid grid-cols-2 gap-2 border-t p-3 sm:grid-cols-3 lg:grid-cols-4">
                   {group.models.map((model) => (
                     <OptionCard
                       key={model}
@@ -155,13 +155,14 @@ export function StepModel({
                         const own = (missingKeys[model] ?? []).filter(
                           (key) => !sharedMissing.includes(key)
                         )
+                        // The ID, which Review and the run header show
                         return own.length
-                          ? `Key missing: ${own.join(", ")}`
-                          : undefined
+                          ? `${model} · key missing: ${own.join(", ")}`
+                          : model
                       })()}
                       isSelected={selectedModel === model}
                       onSelect={() => onModelSelect(model)}
-                      size="normal"
+                      size="compact"
                     />
                   ))}
                 </div>

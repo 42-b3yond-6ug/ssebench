@@ -32,7 +32,7 @@ interface OptionCardProps {
   disabled?: boolean
 
   /** Size variant */
-  size?: "normal" | "large"
+  size?: "compact" | "normal" | "large"
 }
 
 export function OptionCard({
@@ -46,7 +46,8 @@ export function OptionCard({
   disabled = false,
   size = "normal",
 }: OptionCardProps) {
-  const sizeClasses = size === "large" ? "p-6" : "p-4"
+  const sizeClasses =
+    size === "large" ? "p-6" : size === "compact" ? "px-3 py-2.5" : "p-4"
 
   return (
     <button
@@ -76,32 +77,32 @@ export function OptionCard({
         </div>
       )}
 
-      {/* Badge (top-left) */}
-      {badge && <div className="absolute top-2 left-2">{badge}</div>}
-
-      {/* Icon (if no visual content) */}
-      {icon && !visualContent && (
-        <div className="text-fg-3 flex items-center justify-center text-3xl">
-          {icon}
-        </div>
-      )}
-
-      {/* Name and description */}
-      <div>
-        <h4
-          className={`font-medium ${
-            isSelected ? "text-gruvbox-orange" : "text-fg"
-          } ${size === "large" ? "text-base" : "text-sm"}`}
-        >
-          {name}
-        </h4>
-        {description && (
-          <p
-            className={`text-fg-4 ${size === "large" ? "text-sm" : "text-xs"} mt-1`}
+      {/* Icon beside the name, the badge after it, the description under both */}
+      <div className="flex min-w-0 items-start gap-3 pr-6">
+        {icon && !visualContent && (
+          <div
+            className={`mt-0.5 flex-shrink-0 ${isSelected ? "text-gruvbox-orange" : "text-fg-3"}`}
           >
-            {description}
-          </p>
+            {icon}
+          </div>
         )}
+        <div className="min-w-0">
+          <h4
+            className={`flex flex-wrap items-center gap-2 font-medium ${
+              isSelected ? "text-gruvbox-orange" : "text-fg"
+            } ${size === "large" ? "text-base" : "text-sm"}`}
+          >
+            {name}
+            {badge}
+          </h4>
+          {description && (
+            <p
+              className={`text-fg-4 ${size === "large" ? "text-sm" : size === "compact" ? "truncate font-mono text-[11px]" : "text-xs"} mt-1`}
+            >
+              {description}
+            </p>
+          )}
+        </div>
       </div>
 
       {/* Visual content (like color palette or diagrams) */}
