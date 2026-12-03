@@ -66,7 +66,7 @@ ssebench run [-h] [--model NAME] --agent NAME --task ID [--local DIR]
              [--tool-layer NAME] [--plugin NAME] [--run-id ID] [--require-pass]
              [--timeout SECONDS] [--agent-setting NAME=VALUE] [--difficulty LEVEL]
              [--task-kind KIND] [--judge-model MODEL] [--judge-budget USD]
-             [--keep-container] [--egress POLICY]
+             [--hint-level LEVEL] [--keep-container] [--egress POLICY]
 ```
 
 | Option | Default | Description |
@@ -90,6 +90,7 @@ ssebench run [-h] [--model NAME] --agent NAME --task ID [--local DIR]
 | `--task-kind KIND` | `repair` | What the agent must deliver, and how it is graded: repair (fix the vulnerability), exploit (write a proof of concept) or detect (find and explain it). The task must declare the kind |
 | `--judge-model MODEL` |  | The model that judges a detect run's finding, one of `models/`; a key of its own is created for it, apart from the run's. Required for detect, unless `SSEBENCH_JUDGE_MODEL` names one; there is no default. We recommend `google/gemini-3.8-flash`, from another model family than the model under test |
 | `--judge-budget USD` | `0.50` | What the judge of a detect run may spend, in US dollars |
+| `--hint-level LEVEL` | `5` | What the prompt reveals about the vulnerability, from 0 (nothing) through 1 to 4 (the levels of the task's hints file) to 5 (the task's report). A task without a hints file supports 0 and 5 only. One of 0, 1, 2, 3, 4, 5 |
 | `--keep-container` | off | Keep the container after the run, for example to inspect it from the web UI |
 | `--egress POLICY` | `$SSEBENCH_EGRESS`, else restricted | Network egress of the run container: restricted reaches the LiteLLM proxy but not the internet; open also has internet access, for tasks that need network at test time |
 
@@ -191,6 +192,7 @@ uv run ssebench tasks list --json --catalog https://catalog.example.org
 
 ```sh
 ssebench tasks list [-h] [--catalog PATH|URL | --local DIR] [--json] [--task-kind KIND]
+                    [--hint-level LEVEL]
 ```
 
 | Option | Default | Description |
@@ -199,6 +201,7 @@ ssebench tasks list [-h] [--catalog PATH|URL | --local DIR] [--json] [--task-kin
 | `--local DIR` |  | Dataset directory: list its task folders instead |
 | `--json` | off | Print a JSON array of the tasks without files and metadata, with image names prefixed by the registry and the case image tagged with the dataset version, or named by its digest when the images lock pins it |
 | `--task-kind KIND` |  | List only the tasks that support this task kind: repair, exploit or detect |
+| `--hint-level LEVEL` |  | List only the tasks that support this hint level, from 0 to 5; a task without a hints file supports 0 and 5. One of 0, 1, 2, 3, 4, 5 |
 
 <!-- end generated -->
 
