@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from refdocs import PAGES, cli, env, sdk
-from refdocs.page import ROOT, Page, PageError
+from refdocs.page import ROOT, Page, PageError, prose
 from ssebench.agents.agent import AgentConfig
 
 # Built at run time, so that no source file mentions it.
@@ -83,3 +83,15 @@ def test_plugins_yaml_matches_its_schema() -> None:
 @pytest.mark.parametrize("path", sorted(ROOT.glob("agents/*/agent.yaml")), ids=lambda p: p.parent.name)
 def test_agent_yaml_matches_its_schema(path: Path) -> None:
     _ = AgentConfig.model_validate(yaml.safe_load(path.read_text()))
+
+
+@pytest.mark.parametrize(
+    ("text", "cell"),
+    [
+        ("Pass it with --agent-setting.", "Pass it with `--agent-setting`."),
+        ("From `ssebench run --agent-setting`, each with `name`.", "From `ssebench run --agent-setting`, each with `name`."),
+        ("A `a|b` span and --flag.", "A `a\\|b` span and `--flag`."),
+    ],
+)
+def test_prose_marks_code_words_and_keeps_existing_code_spans(text: str, cell: str) -> None:
+    assert prose(text) == cell
