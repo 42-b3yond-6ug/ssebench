@@ -356,7 +356,7 @@ function ToolMessage({ entry }: { entry: ToolEntry }) {
           {entry.args && (
             <div className="bg-bg-1 rounded p-2">
               <div className="text-fg-4 mb-1 text-[10px] uppercase">Args</div>
-              <pre className="text-fg-3 overflow-x-auto text-xs">
+              <pre className="text-fg-3 overflow-x-auto text-xs break-words whitespace-pre-wrap">
                 {JSON.stringify(entry.args, null, 2)}
               </pre>
             </div>

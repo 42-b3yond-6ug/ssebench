@@ -49,7 +49,7 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
     requestedTab ??
     (containers.some((c) => c.status === "running") ? "running" : "all")
   const [search, setSearch] = useState("")
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [pickedId, setSelectedId] = useState<string | null>(null)
   const [removeError, setRemoveError] = useState<string | null>(null)
 
   // Get containers based on active tab
@@ -97,6 +97,12 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
       recent: getRecentContainers().length,
     }
   }, [containers, getRecentContainers])
+
+  // A run the tab or the search hides is no longer selected: the buttons act
+  // only on what the list shows
+  const selectedId = filteredContainers.some((c) => c.id === pickedId)
+    ? pickedId
+    : null
 
   // Attach all acts on what the tab and the search show
   const unattachedIds = useMemo(
@@ -225,10 +231,12 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
-            className={`flex-1 border-b-2 px-4 py-2 text-sm font-medium transition-colors ${
+            className={`flex-1 border-b-2 px-2 py-2 text-sm font-medium whitespace-nowrap transition-colors md:px-4 ${
               activeTab === tab
                 ? "text-gruvbox-orange border-gruvbox-orange"
-                : "text-fg-4 hover:text-fg border-transparent"
+                : counts[tab] === 0
+                  ? "text-fg-4/50 hover:text-fg-3 border-transparent"
+                  : "text-fg-4 hover:text-fg border-transparent"
             }`}
           >
             {tab.charAt(0).toUpperCase() + tab.slice(1)}{" "}
@@ -364,7 +372,7 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
                 </span>
               </span>
             ) : (
-              "Select a run to attach"
+              <span className="hidden md:inline">Select a run to attach</span>
             )}
           </div>
           <div className="flex items-center gap-3">
@@ -382,7 +390,7 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
             <button
               onClick={handleAttachAll}
               disabled={unattachedIds.length === 0}
-              className={`rounded-lg border px-4 py-2 text-sm font-medium transition-colors ${
+              className={`rounded-lg border px-4 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
                 unattachedIds.length > 0
                   ? "border-border text-fg-3 hover:text-fg-0 hover:bg-bg-2"
                   : "border-border-subtle text-fg-4 cursor-not-allowed"
@@ -451,7 +459,7 @@ function ContainerRow({
         {runSettings(container).map((setting, i) => (
           <span
             key={setting.short}
-            className={setting.isDefault ? "text-fg-4/60" : undefined}
+            className={setting.isDefault ? "text-fg-4" : "text-fg-2"}
           >
             {i > 0 && " · "}
             {setting.short}

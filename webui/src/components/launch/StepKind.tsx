@@ -178,6 +178,12 @@ export function StepKind({
               Scores the finding against the hidden reference. Use another model
               family than the model under test.
             </p>
+            {judgeModel && missingKeys[judgeModel]?.length ? (
+              <p role="alert" className="text-gruvbox-yellow mt-1 text-xs">
+                Key missing: {missingKeys[judgeModel].join(", ")}; the judge
+                cannot score the finding without it.
+              </p>
+            ) : null}
           </div>
           <div>
             <label htmlFor="judge-budget" className={labelClass}>
@@ -191,7 +197,7 @@ export function StepKind({
               value={Number.isNaN(judgeBudget) ? "" : judgeBudget}
               onChange={(e) => onJudgeBudgetChange(e.target.valueAsNumber)}
               aria-invalid={!isValidJudgeBudget(judgeBudget)}
-              className={`${fieldClass} w-32`}
+              className={`${fieldClass} w-full`}
             />
             {!isValidJudgeBudget(judgeBudget) && (
               <p className="text-gruvbox-red mt-1 text-xs">

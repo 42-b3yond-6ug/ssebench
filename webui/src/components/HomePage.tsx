@@ -138,7 +138,7 @@ export function HomePage() {
                   className="hover:bg-bg-2/60 grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 px-4 py-3 text-left transition-colors md:flex md:gap-6"
                 >
                   {/* Task ID */}
-                  <span className="text-gruvbox-yellow min-w-0 truncate font-mono text-sm font-medium md:w-44 md:flex-shrink-0">
+                  <span className="text-gruvbox-yellow min-w-0 truncate font-mono text-sm font-medium md:w-56 md:flex-shrink-0">
                     {container.taskId}
                   </span>
 
@@ -162,6 +162,13 @@ export function HomePage() {
                     )}
                     <span className="text-fg-3 flex-shrink-0">
                       {container.agent}
+                    </span>
+                    {/* The settings column is gone on narrow screens; they follow the agent */}
+                    <span className="text-fg-4 ml-2 truncate text-xs leading-5 lg:hidden">
+                      {runSettings(container)
+                        .filter((setting) => !setting.isDefault)
+                        .map((setting) => setting.short)
+                        .join(" · ")}
                     </span>
                   </span>
 

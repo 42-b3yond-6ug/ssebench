@@ -212,12 +212,17 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
                 label="Judge"
                 value={options.judgeModel}
                 onEdit={() => onEdit("kind")}
+                // The missing key first, the provider advice after it: both
+                // are fixed on the Kind step
                 warning={
-                  judgeMissingKeys.length > 0
-                    ? `Key missing: ${judgeMissingKeys.join(", ")}; the judge cannot score the finding without it.`
-                    : sameVendor(options.judgeModel, model)
-                      ? "The judge comes from the same provider as the model under test; use another model family."
-                      : undefined
+                  [
+                    judgeMissingKeys.length > 0 &&
+                      `Key missing: ${judgeMissingKeys.join(", ")}; the judge cannot score the finding without it.`,
+                    sameVendor(options.judgeModel, model) &&
+                      "The judge comes from the same provider as the model under test; use another model family.",
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined
                 }
               />
             )}

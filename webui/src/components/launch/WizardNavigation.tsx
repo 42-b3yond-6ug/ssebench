@@ -85,11 +85,6 @@ export function WizardNavigation({
               {item.label}
             </button>
           ))}
-          {!isCurrentStepValid && waitingFor && (
-            <span className="text-fg-4 ml-1 truncate text-xs">
-              {waitingFor}
-            </span>
-          )}
         </div>
       )}
 
@@ -153,6 +148,7 @@ export function WizardNavigation({
         ) : (
           <button
             onClick={onNext}
+            title={!isCurrentStepValid ? waitingFor : undefined}
             disabled={!isCurrentStepValid}
             className={`flex h-9 items-center gap-2 rounded-lg px-4 text-sm font-semibold transition-colors ${
               isCurrentStepValid
