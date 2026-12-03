@@ -111,11 +111,25 @@ CODE_WORD = re.compile(
 )
 
 
+# A code span the text already has, such as one in a docstring or a schema description.
+CODE_SPAN = re.compile(r"(`+)[^`]+?\1")
+
+
 def prose(text: str) -> str:
     """Plain text, such as a --help string, as a table cell with its code words in code spans."""
     parts: list[str] = []
-    last = 0
     text = " ".join(text.split())
+    last = 0
+    for span in CODE_SPAN.finditer(text):
+        parts += [_code_words(text[last : span.start()]), span[0].replace("|", "\\|")]
+        last = span.end()
+    parts.append(_code_words(text[last:]))
+    return "".join(parts)
+
+
+def _code_words(text: str) -> str:
+    parts: list[str] = []
+    last = 0
     for m in CODE_WORD.finditer(text):
         parts += [cell(text[last : m.start()]), code(m[1])]
         last = m.end()
