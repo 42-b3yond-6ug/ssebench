@@ -66,6 +66,10 @@ async def wait_on_a_server_that_ignores_its_first_request(
 def test_a_probe_the_server_never_answers_is_tried_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # The client loads a CA bundle when it is made, and a build sandbox (Nix) points
+    # SSL_CERT_FILE at a file that is not there; the probe speaks plain HTTP.
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
     wrapper = load_wrapper(monkeypatch)
     monkeypatch.setattr(wrapper, "READY_PROBE_TIMEOUT", 0.5)
     ready, elapsed, connections = asyncio.run(
