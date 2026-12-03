@@ -385,7 +385,9 @@ def execute(command: str) -> ScriptResult
 
 Run `command` in the daemon's shell and wait for it to finish.
 
-The shell persists between calls, so `cd` and `export` carry over; `exit` ends it.
+The shell persists between calls, so `cd` and `export` carry over; standard input is
+`/dev/null`. `exit`, or a command that runs longer than 600 seconds (code 124), ends
+the shell, and the next call starts a fresh one.
 
 ## `sse.grading`
 
