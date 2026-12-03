@@ -40,7 +40,7 @@ export function WizardSteps({
   }
 
   return (
-    <div className="border-border flex border-b">
+    <div className="border-border flex overflow-x-auto border-b">
       {steps.map((step, index) => {
         const isCompleted = completedSteps.has(index)
         const isCurrent = index === currentStep
@@ -53,11 +53,12 @@ export function WizardSteps({
             key={step.id}
             onClick={() => handleStepClick(index)}
             disabled={!isClickable}
-            className={`flex flex-1 items-center justify-center gap-2 border-b-2 px-4 py-3 text-sm font-medium transition-colors ${
+            aria-current={isCurrent ? "step" : undefined}
+            className={`focus-visible:ring-gruvbox-orange/60 flex flex-shrink-0 items-center justify-center gap-2 border-b-2 px-3 py-3 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset md:flex-1 md:px-4 ${
               isCurrent
                 ? "text-gruvbox-orange border-gruvbox-orange"
                 : isCompleted
-                  ? "text-gruvbox-green hover:border-gruvbox-green/50 border-transparent"
+                  ? "text-fg-2 hover:border-border border-transparent"
                   : "text-fg-4 border-transparent"
             } ${isClickable ? "cursor-pointer" : "cursor-not-allowed"}`}
           >

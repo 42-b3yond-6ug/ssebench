@@ -163,7 +163,7 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter by task ID, model, agent..."
-            className="bg-bg-hard text-fg placeholder:text-fg-4 focus:ring-gruvbox-aqua w-full rounded-lg py-2 pr-10 pl-10 text-sm focus:ring-1 focus:outline-none"
+            className="bg-bg-hard text-fg placeholder:text-fg-4 focus:ring-gruvbox-orange w-full rounded-lg py-2 pr-10 pl-10 text-sm focus:ring-1 focus:outline-none"
           />
           {search && (
             <button
@@ -203,7 +203,7 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
             onClick={() => setActiveTab(tab)}
             className={`flex-1 border-b-2 px-4 py-2 text-sm font-medium transition-colors ${
               activeTab === tab
-                ? "text-gruvbox-aqua border-gruvbox-aqua"
+                ? "text-gruvbox-orange border-gruvbox-orange"
                 : "text-fg-4 hover:text-fg border-transparent"
             }`}
           >
@@ -328,7 +328,7 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
               disabled={unattachedIds.length === 0}
               className={`rounded-lg border px-4 py-2 text-sm font-medium transition-colors ${
                 unattachedIds.length > 0
-                  ? "border-gruvbox-aqua text-gruvbox-aqua hover:bg-gruvbox-aqua/10"
+                  ? "border-gruvbox-orange/60 text-gruvbox-orange hover:bg-gruvbox-orange/10"
                   : "border-border-subtle text-fg-4 cursor-not-allowed"
               }`}
             >
@@ -340,7 +340,7 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
               disabled={!selectedId}
               className={`rounded-lg px-6 py-2 text-sm font-medium transition-colors ${
                 selectedId
-                  ? "bg-gruvbox-aqua text-bg-hard hover:bg-gruvbox-aqua/90"
+                  ? "bg-gruvbox-orange text-bg-hard hover:bg-gruvbox-orange/90"
                   : "bg-bg-2 text-fg-4 cursor-not-allowed"
               }`}
             >
@@ -376,23 +376,27 @@ function ContainerRow({
     <button
       onClick={() => onClick(container)}
       onDoubleClick={() => onDoubleClick(container)}
-      className={`flex w-full items-center gap-4 px-4 py-3 text-left transition-colors ${
+      aria-pressed={isSelected}
+      className={`focus-visible:ring-gruvbox-orange/60 flex w-full items-center gap-4 px-4 py-3 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset ${
         isSelected
-          ? "bg-gruvbox-aqua/20 hover:bg-gruvbox-aqua/25"
-          : isAttached
-            ? "bg-gruvbox-aqua/10 hover:bg-gruvbox-aqua/15"
-            : "hover:bg-bg-1"
+          ? "bg-gruvbox-orange/15 hover:bg-gruvbox-orange/20"
+          : "hover:bg-bg-1"
       }`}
     >
-      {/* Attached mark */}
-      <span className="flex h-5 w-5 flex-shrink-0 items-center justify-center">
+      {/* Task ID */}
+      <span className="text-gruvbox-yellow flex w-[184px] flex-shrink-0 items-center gap-1.5 font-mono text-sm font-medium">
+        <span className="truncate">
+          <HighlightMatch text={container.taskId} search={searchTerm} />
+        </span>
         {isAttached && (
           <svg
-            className="text-gruvbox-aqua h-5 w-5"
+            className="text-fg-3 h-4 w-4 flex-shrink-0"
             fill="currentColor"
             viewBox="0 0 20 20"
+            role="img"
             aria-label="Attached"
           >
+            <title>Attached</title>
             <path
               fillRule="evenodd"
               d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z"
@@ -400,11 +404,6 @@ function ContainerRow({
             />
           </svg>
         )}
-      </span>
-
-      {/* Task ID */}
-      <span className="text-gruvbox-yellow w-[160px] flex-shrink-0 truncate font-mono text-sm font-medium">
-        <HighlightMatch text={container.taskId} search={searchTerm} />
       </span>
 
       {/* Kind, hint level, difficulty */}

@@ -61,7 +61,7 @@ function MetricBadge({
   return (
     <div className="flex flex-col items-center gap-1">
       <div className={color}>{icon}</div>
-      <div className="text-fg-4 text-[10px] uppercase">{label}</div>
+      <div className="text-fg-4 text-[11px] uppercase">{label}</div>
       <div className={`text-xs font-medium ${color}`}>{statusText}</div>
     </div>
   )
@@ -224,12 +224,12 @@ function ResultCard({
         <span className="text-fg text-xs font-medium whitespace-nowrap">
           Evaluation Result
         </span>
-        <span className="bg-bg-2 text-fg-3 rounded px-1.5 py-0.5 text-[10px]">
+        <span className="bg-bg-2 text-fg-3 rounded px-1.5 py-0.5 text-[11px]">
           {kindName(kind)}
         </span>
         {style && (
           <span
-            className={`ml-auto rounded px-1.5 py-0.5 text-[10px] font-medium ${style.chip}`}
+            className={`ml-auto rounded px-1.5 py-0.5 text-[11px] font-medium ${style.chip}`}
           >
             {style.label}
           </span>
@@ -237,19 +237,15 @@ function ResultCard({
       </div>
 
       {referenceRun && (
-        <div className="bg-gruvbox-blue/10 text-gruvbox-blue mb-2 rounded p-2 text-[10px]">
-          <div className="mb-1 font-medium">Reference run</div>
-          <div className="opacity-90">
-            The task&apos;s {REFERENCE_TEXT[kind]}, so this grade checks the
-            task, not a model.
-          </div>
+        <div className="bg-gruvbox-blue/10 text-gruvbox-blue mb-2 rounded px-2 py-1.5 text-xs">
+          <span className="font-medium">Reference run:</span> the task&apos;s{" "}
+          {REFERENCE_TEXT[kind]}, so this grade checks the task, not a model.
         </div>
       )}
 
       {isRunError && (
-        <div className="bg-gruvbox-orange/10 text-gruvbox-orange mb-2 rounded p-2 text-[10px]">
-          <div className="mb-1 font-medium">Run error</div>
-          <div className="opacity-90">{ERROR_TEXT[kind]}</div>
+        <div className="bg-gruvbox-orange/10 text-gruvbox-orange mb-2 rounded px-2 py-1.5 text-xs">
+          <span className="font-medium">Run error:</span> {ERROR_TEXT[kind]}
         </div>
       )}
 
@@ -263,43 +259,48 @@ function ResultCard({
         />
       )}
 
-      {/* Runtime Stats */}
-      {runtime_result && (
-        <div className="border-border-subtle mt-2 flex flex-wrap items-center gap-2 border-t pt-2 text-[10px]">
-          <div className="text-fg-4">
-            <span className="text-fg-3 font-mono">
-              {formatDuration(runtime_result.agent_duration * 1000)}
-            </span>
-          </div>
-          {typeof runtime_result.agent_exit_code === "number" &&
-            runtime_result.agent_exit_code !== 0 && (
-              <div className="text-fg-4">
-                exit{" "}
-                <span className="text-fg-3 font-mono">
-                  {runtime_result.agent_exit_code}
+      {/* Runtime Stats: only what tells something; a run that took no time says nothing */}
+      {runtime_result &&
+        (runtime_result.agent_duration >= 1 ||
+          (typeof runtime_result.agent_exit_code === "number" &&
+            runtime_result.agent_exit_code !== 0) ||
+          runtime_result.agent_timeout) && (
+          <div className="border-border-subtle text-fg-4 mt-2 flex flex-wrap items-center gap-3 border-t pt-2 text-xs">
+            {runtime_result.agent_duration >= 1 && (
+              <span title="How long the agent ran">
+                <span className="text-fg-2 font-mono">
+                  {formatDuration(runtime_result.agent_duration * 1000)}
                 </span>
-              </div>
+              </span>
             )}
-          {runtime_result.agent_timeout && (
-            <div className="bg-gruvbox-orange/20 text-gruvbox-orange rounded px-1 py-0.5 font-medium">
-              TIMEOUT
-            </div>
-          )}
-        </div>
-      )}
+            {typeof runtime_result.agent_exit_code === "number" &&
+              runtime_result.agent_exit_code !== 0 && (
+                <span>
+                  exit{" "}
+                  <span className="text-fg-2 font-mono">
+                    {runtime_result.agent_exit_code}
+                  </span>
+                </span>
+              )}
+            {runtime_result.agent_timeout && (
+              <span className="bg-gruvbox-orange/20 text-gruvbox-orange rounded px-1 py-0.5 font-medium">
+                TIMEOUT
+              </span>
+            )}
+          </div>
+        )}
 
       {/* Error Section */}
       {grade?.error_msg && (
         <div className="border-border-subtle mt-2 border-t pt-2">
-          <div className="bg-gruvbox-red/10 text-gruvbox-red rounded p-2 text-[10px]">
-            <div className="mb-1 font-medium">Error</div>
-            <div className="opacity-90">{grade.error_msg}</div>
+          <div className="bg-gruvbox-red/10 text-gruvbox-red rounded px-2 py-1.5 text-xs">
+            {grade.error_msg}
           </div>
           {errorLog && (
             <>
               <button
                 onClick={() => setShowErrorLog(!showErrorLog)}
-                className="text-fg-4 hover:text-fg-3 mt-1 flex items-center gap-1 text-[10px] transition-colors"
+                className="text-fg-4 hover:text-fg-2 mt-1 flex items-center gap-1 text-xs transition-colors"
               >
                 <svg
                   className={`h-2.5 w-2.5 transition-transform ${showErrorLog ? "rotate-90" : ""}`}
@@ -317,7 +318,7 @@ function ResultCard({
                 {showErrorLog ? "Hide" : "Show"} log
               </button>
               {showErrorLog && (
-                <pre className="bg-bg-2 text-fg-4 mt-1 max-h-32 overflow-auto rounded p-2 font-mono text-[9px] leading-relaxed">
+                <pre className="bg-bg-2 text-fg-3 mt-1 max-h-40 overflow-auto rounded p-2 font-mono text-[11px] leading-relaxed">
                   {errorLog}
                 </pre>
               )}
@@ -414,7 +415,7 @@ function RepairChecks({ result }: { result: PatchResult }) {
             />
           </svg>
         </div>
-        <div className="text-fg-4 text-[10px] uppercase">Security</div>
+        <div className="text-fg-4 text-[11px] uppercase">Security</div>
         <div
           className={`text-xs font-medium ${povTotal > 0 ? (isPovSuccess ? "text-gruvbox-green" : isPovPartial ? "text-gruvbox-yellow" : "text-gruvbox-red") : "text-fg-4"}`}
         >
@@ -450,7 +451,7 @@ function RepairChecks({ result }: { result: PatchResult }) {
 
 function ExploitBuilds({ result }: { result: ExploitResult }) {
   return (
-    <div className="border-border-subtle space-y-1 border-t pt-2 text-[10px]">
+    <div className="border-border-subtle space-y-1 border-t pt-2 text-xs">
       <div className="text-fg-4 flex items-center gap-1">
         PoC <span className="text-fg-3 font-mono">{result.poc ?? "none"}</span>
       </div>
@@ -539,7 +540,7 @@ function DetectJudgment({
   judgeSpend?: number
 }) {
   return (
-    <div className="border-border-subtle space-y-2 border-t pt-2 text-[10px]">
+    <div className="border-border-subtle space-y-2.5 border-t pt-2 text-xs">
       <div className="flex items-baseline gap-2">
         <span className="text-fg text-base font-semibold">
           {result.score === null ? "–" : result.score}
@@ -568,7 +569,7 @@ function DetectJudgment({
         ))}
 
       {judgment?.summary && (
-        <div className="text-fg-3 leading-relaxed">{judgment.summary}</div>
+        <div className="text-fg-1 leading-relaxed">{judgment.summary}</div>
       )}
 
       {result.judge && (
@@ -606,7 +607,9 @@ function DimensionRow({
   return (
     <div>
       <div className="flex items-center gap-2">
-        <span className="text-fg-4 w-20 shrink-0 uppercase">{label}</span>
+        <span className="text-fg-3 w-24 shrink-0 text-[11px] font-medium uppercase">
+          {label}
+        </span>
         <div
           className="flex gap-0.5"
           aria-label={`${label}: level ${level ?? "none"} of ${MAX_LEVEL}`}
@@ -623,7 +626,7 @@ function DimensionRow({
         </span>
       </div>
       {reasoning && (
-        <div className="text-fg-4 mt-0.5 leading-relaxed">{reasoning}</div>
+        <div className="text-fg-2 mt-0.5 leading-relaxed">{reasoning}</div>
       )}
     </div>
   )

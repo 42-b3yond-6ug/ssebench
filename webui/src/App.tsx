@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react"
+import { useState, useEffect, useRef, useCallback } from "react"
 import { Sidebar } from "./components/layout/Sidebar"
 import { ProjectInfoBar } from "./components/layout/ProjectInfoBar"
 import { AgentDialogContent } from "./components/layout/AgentPanel"
@@ -321,7 +321,8 @@ function ContainerLayout({ containerId }: { containerId: string }) {
       {isDockVisible("bottom") && (
         <Dock
           id="bottom"
-          tabPosition={bottomTabPosition}
+          // A side tab rail would take a third of a narrow screen
+          tabPosition={narrow ? "top" : bottomTabPosition}
           resize={{
             edge: "top",
             size: terminalPanel.size,
@@ -368,6 +369,71 @@ function ContainerLayout({ containerId }: { containerId: string }) {
 }
 
 // =============================================================================
+// The sidebar as a drawer, on a narrow screen
+// =============================================================================
+
+function SidebarDrawer({ onClose }: { onClose: () => void }) {
+  const panelRef = useRef<HTMLDivElement>(null)
+
+  // Focus goes into the drawer, Escape closes it, and focus returns to the
+  // menu button that opened it
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null
+    panelRef.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose()
+    }
+    document.addEventListener("keydown", onKey)
+    return () => {
+      document.removeEventListener("keydown", onKey)
+      opener?.focus()
+    }
+  }, [onClose])
+
+  return (
+    <>
+      <div
+        className="fixed inset-0 z-40 bg-black/60"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Runs"
+        tabIndex={-1}
+        className="fixed inset-y-0 left-0 z-50 flex shadow-2xl outline-none"
+      >
+        <Sidebar
+          width={Math.min(288, window.innerWidth - 48)}
+          onResizeStart={() => {}}
+          isResizing={false}
+        />
+        <button
+          onClick={onClose}
+          className="text-fg-3 hover:text-fg bg-bg-hard border-border-subtle absolute top-2 -right-11 rounded-md border p-1.5"
+          aria-label="Close the run list"
+        >
+          <svg
+            className="h-5 w-5"
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+          >
+            <path
+              strokeLinecap="round"
+              strokeWidth={2}
+              d="M6 18L18 6M6 6l12 12"
+            />
+          </svg>
+        </button>
+      </div>
+    </>
+  )
+}
+
+// =============================================================================
 // App Content
 // =============================================================================
 
@@ -399,6 +465,7 @@ function AppContent() {
   const viewKey = `${currentView}:${activeContainerId}:${activeLaunchId}`
   const [drawerOpenAt, setDrawerOpenAt] = useState<string | null>(null)
   const drawerOpen = narrow && drawerOpenAt === viewKey
+  const closeDrawer = useCallback(() => setDrawerOpenAt(null), [])
 
   return (
     <NewPanelContext.Provider value={{ openNewPanel }}>
@@ -412,22 +479,7 @@ function AppContent() {
               isResizing={sidebar.isResizing}
             />
           ) : (
-            drawerOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-40 bg-black/60"
-                  onClick={() => setDrawerOpenAt(null)}
-                  aria-hidden="true"
-                />
-                <div className="fixed inset-y-0 left-0 z-50 flex shadow-2xl">
-                  <Sidebar
-                    width={Math.min(288, window.innerWidth - 48)}
-                    onResizeStart={() => {}}
-                    isResizing={false}
-                  />
-                </div>
-              </>
-            )
+            drawerOpen && <SidebarDrawer onClose={closeDrawer} />
           )}
 
           {/* Right side container - content + terminal */}

@@ -70,7 +70,7 @@ export function StepOptions({
   const timeoutOk = isValidTimeout(timeoutMinutes)
   const labelClass = "text-fg mb-1 block text-sm font-medium"
   const fieldClass =
-    "bg-bg-2 border-border text-fg focus:border-gruvbox-aqua focus:ring-gruvbox-aqua rounded border px-3 py-2 text-sm focus:ring-1 focus:outline-none"
+    "bg-bg-2 border-border text-fg focus:border-gruvbox-orange focus:ring-gruvbox-orange rounded border px-3 py-2 text-sm focus:ring-1 focus:outline-none"
 
   const togglePlugin = (name: string) =>
     onPluginsChange(
@@ -134,7 +134,6 @@ export function StepOptions({
             Enter whole minutes from 1 to {MAX_TIMEOUT_MINUTES}.
           </p>
         )}
-        <p className="text-fg-4 mt-1 text-xs">How long the agent may run.</p>
       </div>
 
       <fieldset>
@@ -163,7 +162,7 @@ export function StepOptions({
               value={value}
               checked={egress === value}
               onChange={() => onEgressChange(value)}
-              className="mt-1"
+              className="accent-gruvbox-orange mt-1"
             />
             <span>
               <span className="text-fg">{name}</span>: {detail}
@@ -233,7 +232,7 @@ export function StepOptions({
                   type="checkbox"
                   checked={selectedPlugins.includes(plugin.name)}
                   onChange={() => togglePlugin(plugin.name)}
-                  className="mt-1"
+                  className="accent-gruvbox-orange mt-1"
                 />
                 <span>
                   <span className="text-fg font-mono">{plugin.name}</span>

@@ -52,7 +52,9 @@ export function Sidebar({ width, onResizeStart, isResizing }: SidebarProps) {
     refreshContainers,
   } = useContainers()
   const { openNewPanel } = useNewPanel()
-  const { isHealthy, runner, backend, error } = useBackendHealth()
+  const { isHealthy, runner, backend, error, lastCheck } = useBackendHealth()
+  // Launching and attaching need the server; a static showcase has none to lose
+  const offline = !STATIC_SITE && lastCheck !== null && !isHealthy
   const { terminalHint, readOnly } = useServerInfo()
   const {
     allLaunches,
@@ -216,7 +218,7 @@ export function Sidebar({ width, onResizeStart, isResizing }: SidebarProps) {
             onClick={showHome}
             className={`flex w-full items-center gap-2 px-4 py-3 text-sm transition-colors ${
               currentView === "home"
-                ? "bg-bg-1 text-gruvbox-aqua"
+                ? "bg-bg-1 text-fg-0"
                 : "text-fg-4 hover:bg-bg-1 hover:text-fg"
             }`}
           >
@@ -228,7 +230,9 @@ export function Sidebar({ width, onResizeStart, isResizing }: SidebarProps) {
           {!readOnly && (
             <button
               onClick={() => openNewPanel("launch")}
-              className="text-fg-4 hover:bg-bg-1 hover:text-gruvbox-yellow flex w-full items-center gap-2 px-4 py-3 text-sm transition-colors"
+              disabled={offline}
+              title={offline ? "The server cannot be reached" : undefined}
+              className="text-fg-4 hover:bg-bg-1 hover:text-gruvbox-orange flex w-full items-center gap-2 px-4 py-3 text-sm transition-colors disabled:pointer-events-none disabled:opacity-40"
             >
               <RocketIcon />
               <span className="font-medium">Launch New Test</span>
@@ -239,7 +243,9 @@ export function Sidebar({ width, onResizeStart, isResizing }: SidebarProps) {
           {!STATIC_SITE && (
             <button
               onClick={() => openNewPanel("attach")}
-              className="text-fg-4 hover:bg-bg-1 hover:text-gruvbox-aqua flex w-full items-center gap-2 px-4 py-3 text-sm transition-colors"
+              disabled={offline}
+              title={offline ? "The server cannot be reached" : undefined}
+              className="text-fg-4 hover:bg-bg-1 hover:text-fg flex w-full items-center gap-2 px-4 py-3 text-sm transition-colors disabled:pointer-events-none disabled:opacity-40"
             >
               <ContainerIcon />
               <span className="font-medium">
@@ -319,13 +325,7 @@ function ContainerCard({
           <span
             className={`min-w-0 truncate text-sm ${isActive ? "text-fg-0" : "text-fg-2"}`}
           >
-            {model && (
-              <>
-                {model}
-                <span className="text-fg-4"> · </span>
-              </>
-            )}
-            <span className={model ? "text-fg-3" : ""}>{agent}</span>
+            {model ?? agent}
           </span>
           <span
             className={`flex-shrink-0 rounded px-1.5 py-0.5 text-[11px] leading-none font-medium transition-opacity ${style.badge} ${
@@ -337,9 +337,12 @@ function ContainerCard({
             {outcome.label}
           </span>
         </div>
-        {settings.length > 0 && (
-          <div className="text-fg-4 mt-1 truncate font-mono text-xs">
-            {settings.map((setting) => setting.short).join(" · ")}
+        {(model || settings.length > 0) && (
+          <div className="text-fg-4 mt-1 flex min-w-0 items-baseline gap-1.5 text-xs">
+            {model && <span className="text-fg-3 flex-shrink-0">{agent}</span>}
+            <span className="truncate font-mono">
+              {settings.map((setting) => setting.tiny).join(" · ")}
+            </span>
           </div>
         )}
       </div>

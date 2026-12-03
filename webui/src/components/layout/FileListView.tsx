@@ -30,8 +30,10 @@ function FileItem({
     renamed: "R",
   }
 
-  // Extract filename from path
-  const filename = file.path.split("/").pop() || file.path
+  // The directory is context; the file name is what is read
+  const slash = file.path.lastIndexOf("/")
+  const dir = slash >= 0 ? file.path.slice(0, slash + 1) : ""
+  const filename = file.path.slice(slash + 1)
 
   return (
     <button
@@ -44,7 +46,10 @@ function FileItem({
       >
         {statusLabels[file.status] || "?"}
       </span>
-      <span className="text-fg-3 min-w-0 flex-1 truncate">{filename}</span>
+      <span className="min-w-0 flex-1 truncate font-mono text-xs">
+        <span className="text-fg-4">{dir}</span>
+        <span className="text-fg-1">{filename}</span>
+      </span>
       {(file.additions > 0 || file.deletions > 0) && (
         <span className="text-fg-4 flex-shrink-0 text-xs">
           {file.additions > 0 && (
@@ -97,8 +102,7 @@ function ErrorState({ message }: { message: string }) {
 function EmptyState() {
   return (
     <div className="text-fg-4 px-4 py-8 text-center text-sm">
-      <div className="mb-1 opacity-60">No changes yet</div>
-      <div className="text-xs opacity-40">Modified files will appear here</div>
+      No file changed
     </div>
   )
 }
@@ -118,10 +122,12 @@ export function FileListView() {
     <ViewContainer className="bg-bg">
       {/* Header */}
       <header className="border-border-subtle flex h-12 items-center border-b px-4">
-        <h2 className="text-fg text-sm font-medium">Files</h2>
+        <h2 className="text-fg text-sm font-medium">Changed files</h2>
         {files.length > 0 && (
-          <span className="bg-bg-2 text-fg-4 ml-2 rounded px-2 py-0.5 text-xs">
-            {files.length} changed
+          <span className="text-fg-4 ml-3 text-xs tabular-nums">
+            {files.length}
+            <span className="text-gruvbox-green ml-2">+{totalAdditions}</span>
+            <span className="text-gruvbox-red ml-1">-{totalDeletions}</span>
           </span>
         )}
       </header>
@@ -144,16 +150,6 @@ export function FileListView() {
           </div>
         )}
       </div>
-
-      {/* Footer stats */}
-      {files.length > 0 && (
-        <footer className="border-border-subtle border-t p-3">
-          <div className="text-fg-4 flex justify-between text-xs">
-            <span className="text-gruvbox-green">+{totalAdditions}</span>
-            <span className="text-gruvbox-red">-{totalDeletions}</span>
-          </div>
-        </footer>
-      )}
     </ViewContainer>
   )
 }

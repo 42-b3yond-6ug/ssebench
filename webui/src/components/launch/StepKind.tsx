@@ -75,7 +75,7 @@ export function StepKind({
 }: StepKindProps) {
   const labelClass = "text-fg mb-1 block text-sm font-medium"
   const fieldClass =
-    "bg-bg-2 border-border text-fg focus:border-gruvbox-aqua focus:ring-gruvbox-aqua rounded border px-3 py-2 text-sm focus:ring-1 focus:outline-none"
+    "bg-bg-2 border-border text-fg focus:border-gruvbox-orange focus:ring-gruvbox-orange rounded border px-3 py-2 text-sm focus:ring-1 focus:outline-none"
   const selected = taskCount === 1 ? "the selected task" : "every selected task"
 
   return (
@@ -110,70 +110,21 @@ export function StepKind({
               size="large"
               icon={<Icon className="h-10 w-10" strokeWidth={1.5} />}
               badge={
-                <span className="text-fg-4 bg-bg-2 rounded px-2 py-1 text-xs">
-                  {kind === "repair"
-                    ? "default"
-                    : offered
-                      ? kind
+                // A tag only where it adds something: the default, or why a kind is off
+                kind === "repair" || !offered ? (
+                  <span className="text-fg-4 bg-bg-2 rounded px-2 py-1 text-xs">
+                    {kind === "repair"
+                      ? "default"
                       : runOptions.taskKind
                         ? `not declared by ${selected}`
                         : "not offered by this ssebench"}
-                </span>
+                  </span>
+                ) : undefined
               }
             />
           )
         })}
       </div>
-
-      {taskKind === "detect" && runOptions.judge && (
-        <div className="border-border-subtle space-y-3 rounded-lg border p-3">
-          <div>
-            <label htmlFor="judge-model" className={labelClass}>
-              Judge model
-            </label>
-            <select
-              id="judge-model"
-              value={judgeModel}
-              onChange={(e) => onJudgeModelChange(e.target.value)}
-              aria-invalid={!judgeModel}
-              className={fieldClass}
-            >
-              <option value="">Choose the judge&apos;s model</option>
-              {models.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                  {m === RECOMMENDED_JUDGE ? " (recommended)" : ""}
-                </option>
-              ))}
-            </select>
-            <p className="text-fg-4 mt-1 text-xs">
-              Scores the finding against the hidden reference, with a key of its
-              own. There is no default; pick one from another model family than
-              the model under test.
-            </p>
-          </div>
-          <div>
-            <label htmlFor="judge-budget" className={labelClass}>
-              Judge budget (USD)
-            </label>
-            <input
-              id="judge-budget"
-              type="number"
-              min={0.01}
-              step={0.05}
-              value={Number.isNaN(judgeBudget) ? "" : judgeBudget}
-              onChange={(e) => onJudgeBudgetChange(e.target.valueAsNumber)}
-              aria-invalid={!isValidJudgeBudget(judgeBudget)}
-              className={`${fieldClass} w-32`}
-            />
-            {!isValidJudgeBudget(judgeBudget) && (
-              <p className="text-gruvbox-red mt-1 text-xs">
-                Enter an amount above 0.
-              </p>
-            )}
-          </div>
-        </div>
-      )}
 
       {runOptions.hintLevel && (
         <div>
@@ -197,14 +148,60 @@ export function StepKind({
             ))}
           </select>
           <p className="text-fg-4 mt-1 text-xs">
-            What the prompt reveals about the vulnerability, for any kind.
-            Levels 1 to 4 need a hints file, which{" "}
-            {availableHintLevels.length > 2
-              ? `${selected} has.`
-              : taskCount === 1
-                ? "the selected task does not have."
-                : "not every selected task has."}
+            What the prompt reveals about the vulnerability.
+            {availableHintLevels.length <= 2 &&
+              (taskCount === 1
+                ? " Levels 1 to 4 need a hints file, which the selected task does not have."
+                : " Levels 1 to 4 need a hints file, which not every selected task has.")}
           </p>
+        </div>
+      )}
+      {taskKind === "detect" && runOptions.judge && (
+        <div className="border-border-subtle grid grid-cols-1 gap-3 rounded-lg border p-3 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+          <div>
+            <label htmlFor="judge-model" className={labelClass}>
+              Judge model
+            </label>
+            <select
+              id="judge-model"
+              value={judgeModel}
+              onChange={(e) => onJudgeModelChange(e.target.value)}
+              aria-invalid={!judgeModel}
+              className={fieldClass}
+            >
+              <option value="">Choose the judge&apos;s model</option>
+              {models.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                  {m === RECOMMENDED_JUDGE ? " (recommended)" : ""}
+                </option>
+              ))}
+            </select>
+            <p className="text-fg-4 mt-1 text-xs">
+              Scores the finding against the hidden reference. Use another model
+              family than the model under test.
+            </p>
+          </div>
+          <div>
+            <label htmlFor="judge-budget" className={labelClass}>
+              Judge budget (USD)
+            </label>
+            <input
+              id="judge-budget"
+              type="number"
+              min={0.01}
+              step={0.05}
+              value={Number.isNaN(judgeBudget) ? "" : judgeBudget}
+              onChange={(e) => onJudgeBudgetChange(e.target.valueAsNumber)}
+              aria-invalid={!isValidJudgeBudget(judgeBudget)}
+              className={`${fieldClass} w-32`}
+            />
+            {!isValidJudgeBudget(judgeBudget) && (
+              <p className="text-gruvbox-red mt-1 text-xs">
+                Enter an amount above 0.
+              </p>
+            )}
+          </div>
         </div>
       )}
     </div>

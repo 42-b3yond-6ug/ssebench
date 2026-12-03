@@ -162,7 +162,7 @@ export function StepTask({
             !catalogConfigured
               ? "text-fg-4/50 cursor-not-allowed"
               : source === "remote"
-                ? "bg-gruvbox-aqua/10 text-gruvbox-aqua"
+                ? "bg-gruvbox-orange/10 text-gruvbox-orange"
                 : "text-fg-4 hover:bg-bg-2 hover:text-fg"
           }`}
           title={
@@ -183,7 +183,7 @@ export function StepTask({
             !hasLocalBenchmarks
               ? "text-fg-4/50 cursor-not-allowed"
               : source === "local"
-                ? "bg-gruvbox-aqua/10 text-gruvbox-aqua"
+                ? "bg-gruvbox-orange/10 text-gruvbox-orange"
                 : "text-fg-4 hover:bg-bg-2 hover:text-fg"
           }`}
           title={!hasLocalBenchmarks ? "No local tasks found" : undefined}
@@ -216,7 +216,7 @@ export function StepTask({
             value={taskSearch}
             onChange={(e) => setTaskSearch(e.target.value)}
             placeholder="Search tasks by ID, language, project, or kind..."
-            className="bg-bg-hard text-fg placeholder:text-fg-4 focus:ring-gruvbox-aqua w-full rounded-lg py-2 pr-4 pl-10 text-sm focus:ring-2 focus:outline-none"
+            className="bg-bg-hard text-fg placeholder:text-fg-4 focus:ring-gruvbox-orange w-full rounded-lg py-2 pr-4 pl-10 text-sm focus:ring-2 focus:outline-none"
           />
         </div>
 
@@ -224,7 +224,7 @@ export function StepTask({
         {filteredTasks.length > 0 && (
           <button
             onClick={toggleAll}
-            className="text-fg-4 hover:text-gruvbox-aqua text-xs font-medium whitespace-nowrap transition-colors"
+            className="text-fg-4 hover:text-gruvbox-orange text-xs font-medium whitespace-nowrap transition-colors"
           >
             {allVisibleSelected ? "Deselect all" : "Select all"}
           </button>
@@ -284,9 +284,11 @@ export function StepTask({
                 <button
                   key={task.id}
                   onClick={() => toggleTask(task.id)}
-                  className={`flex w-full items-center gap-3 px-4 py-3 text-left text-sm transition-colors ${
+                  role="checkbox"
+                  aria-checked={isSelected}
+                  className={`focus-visible:ring-gruvbox-orange/60 flex w-full flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3 text-left text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset ${
                     isSelected
-                      ? "bg-gruvbox-aqua/10 text-gruvbox-aqua"
+                      ? "bg-gruvbox-orange/10 text-fg-0"
                       : "hover:bg-bg-2 text-fg"
                   }`}
                 >
@@ -294,7 +296,7 @@ export function StepTask({
                   <span
                     className={`flex h-4 w-4 flex-shrink-0 items-center justify-center rounded border transition-colors ${
                       isSelected
-                        ? "border-gruvbox-aqua bg-gruvbox-aqua"
+                        ? "border-gruvbox-orange bg-gruvbox-orange"
                         : "border-fg-4/40"
                     }`}
                   >

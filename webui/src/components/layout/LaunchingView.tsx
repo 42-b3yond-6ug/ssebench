@@ -203,7 +203,7 @@ export function LaunchingView({ launchId }: LaunchingViewProps) {
         {!isAtBottom && logs.length > 0 && (
           <button
             onClick={jumpToBottom}
-            className="bg-gruvbox-aqua text-bg-hard hover:bg-gruvbox-aqua/90 absolute right-6 bottom-6 rounded-full px-4 py-2 text-sm font-medium shadow-lg transition-colors"
+            className="bg-gruvbox-orange text-bg-hard hover:bg-gruvbox-orange/90 absolute right-6 bottom-6 rounded-full px-4 py-2 text-sm font-medium shadow-lg transition-colors"
           >
             Jump to Bottom
           </button>
