@@ -67,6 +67,27 @@ pub fn kill_live_groups() {
     }
 }
 
+/// How long [`spawn`] keeps trying a script that is "busy".
+const BUSY_RETRIES: u32 = 50;
+const BUSY_WAIT: Duration = Duration::from_millis(10);
+
+/// Start `cmd`. A script that root has just staged can be "busy" for a moment
+/// (ETXTBSY): a process that another thread forks while the script was open
+/// for writing holds that descriptor until it execs. Once that exec happens
+/// the script can run, so a busy script is tried again.
+fn spawn(cmd: &mut Command) -> io::Result<std::process::Child> {
+    let mut tries = 0;
+    loop {
+        match cmd.spawn() {
+            Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) && tries < BUSY_RETRIES => {
+                tries += 1;
+                thread::sleep(BUSY_WAIT);
+            }
+            result => return result,
+        }
+    }
+}
+
 /// Run `cmd` to completion and capture its output.
 ///
 /// The command runs in a new process group with stdin closed. Once it exits,
@@ -79,7 +100,7 @@ pub fn run_captured(mut cmd: Command, reap: Option<&Account>) -> io::Result<Scri
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
-    let mut child = cmd.spawn()?;
+    let mut child = spawn(&mut cmd)?;
     let _group = TrackedGroup::new(child.id());
     let stdout = child.stdout.take().map(drain);
     let stderr = child.stderr.take().map(drain);
