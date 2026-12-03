@@ -2,12 +2,13 @@
 outline: deep
 ---
 
-# Plan for 1.2
+# 1.2 design record
 
-::: info Status: planned in 1.2
-This page is the implementation plan for the features that the pages marked
-"planned in 1.2" describe. It goes away once they have all landed. Tracking
-issue: [#181](https://github.com/42-b3yond-6ug/ssebench/issues/181).
+::: info Status: landed in 1.2.0
+This page is the plan the 1.2 features were built from, kept as the record of
+the decisions behind them. The concept and guide pages it links describe the
+features as they are today; where the two differ, those pages are right.
+Tracking issue: [#181](https://github.com/42-b3yond-6ug/ssebench/issues/181).
 :::
 
 SSEBench 1.2 grades the same vulnerability in three ways and with different

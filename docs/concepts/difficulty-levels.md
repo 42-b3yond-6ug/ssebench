@@ -5,9 +5,10 @@ outline: deep
 # Difficulty levels
 
 The difficulty level decides how much the agent can check its own work while
-it runs. It limits the checks that the agent's `test_patch` tool runs, and
-nothing else: the [grader](/concepts/grading) always runs every check the task
-has, whatever the level.
+it runs. It limits the checks that the agent's tools run on its work
+(`test_patch` in a `repair` run; see [Per task kind](#per-task-kind) for the
+others), and nothing else: the [grader](/concepts/grading) always runs every
+check the task has, whatever the level.
 
 Set it with `ssebench run --difficulty LEVEL`; the default is 2. The CLI
 passes it to the container as `SSE_DIFFICULTY`, and the run summary records it
@@ -120,12 +121,9 @@ See the [integrity model](/concepts/integrity) for the two kinds of socket.
 
 ## Per task kind
 
-::: info Status: planned in 1.2
-Everything above describes `repair` runs, which 1.2 keeps as they are. The
-daemon refuses `run_poc` and `intent_test` in `exploit` and `detect` runs, the
-MCP server offers `test_patch` in `repair` runs, `test_exploit` in `exploit`
-runs and `check_finding` in `detect` runs, as the table below says.
-:::
+Everything above describes `repair` runs. In `exploit` and `detect` runs the
+daemon refuses `run_poc` and `intent_test` at every level, and the MCP server
+offers a tool of the kind in place of `test_patch`.
 
 The difficulty level means the same in every kind: how much the agent can
 check its own work. What it can check depends on the kind, and so do the MCP

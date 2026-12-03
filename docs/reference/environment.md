@@ -192,6 +192,11 @@ defaults:
 
 <!-- end generated -->
 
+Values for the settings that an agent declares in its `agent.yaml`, which
+`ssebench run --agent-setting` gives, are not environment variables: the agent
+reads them from `/run/ssebench-agent/agent-settings.json`. See
+[Settings](/guides/add-an-agent#settings).
+
 ## Difficulty levels
 
 `SSE_DIFFICULTY` decides which checks the agent's `test_patch` tool runs. Final
@@ -287,6 +292,8 @@ model = os.environ["SSE_MODEL_NAME"]
 # Run settings
 difficulty = int(os.environ.get("SSE_DIFFICULTY", "2"))
 timeout = int(os.environ.get("TIMEOUT", "3600"))
+task_kind = os.environ.get("SSE_TASK_KIND", "repair")
+hint_level = int(os.environ.get("SSE_HINT_LEVEL", "5"))
 archive_path = os.environ.get("SSE_ARCHIVE", "/tmp/sse-archive")
 ```
 
@@ -296,6 +303,7 @@ archive_path = os.environ.get("SSE_ARCHIVE", "/tmp/sse-archive")
 #!/bin/bash
 echo "Model: $SSE_MODEL_NAME"
 echo "Difficulty: $SSE_DIFFICULTY"
+echo "Task kind: ${SSE_TASK_KIND:-repair}"
 
 # List the models this run's key can use
 curl -H "Authorization: Bearer $SSE_API_KEY" "$SSE_BASE_URL/models"
@@ -317,5 +325,5 @@ curl -H "Authorization: Bearer $SSE_API_KEY" "$SSE_BASE_URL/models"
 - [Configuration files](/reference/configuration): `.env`, the model, agent,
   plugin and task files
 - [Add a model](/guides/add-a-model): configure model providers
-- [MCP server](/reference/mcp-server): the `test_patch` tool
+- [MCP server](/reference/mcp-server): the `test_patch`, `test_exploit` and `check_finding` tools
 - [CLI](/reference/cli): the options of `ssebench run`

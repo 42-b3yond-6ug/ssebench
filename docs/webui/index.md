@@ -79,15 +79,18 @@ to see them. To build the image yourself, run
 
 ## What it does
 
-- **Launch wizard:** pick a task, an agent, a model and an execution mode, then
-  follow the launch output. See [Launching runs](/webui/launching-runs).
+- **Launch wizard:** pick tasks, the [task kind](/concepts/task-kinds) and
+  [hint level](/concepts/hint-levels), an agent, a model and an execution mode,
+  set the other run options, then follow the launch output. See
+  [Launching runs](/webui/launching-runs).
 - **Runs:** the web UI lists the task containers that SSEBench started, and the
   finished runs in `results/` whose containers are gone. Runs it launches keep
   their container after they finish, so you can still inspect them.
 - **Run view:** the agent's dialog and tool calls, the diff of its changes, a
-  terminal into the container, the component logs, and the evaluation result.
-  A finished run shows all of it except the terminal and the assistant, from its
-  run directory. See [Watching a run](/webui/run-view).
+  terminal into the container, the component logs, and the evaluation result,
+  as a card that fits the run's task kind. A finished run shows all of it except
+  the terminal and the assistant, from its run directory. See
+  [Watching a run](/webui/run-view).
 
 The dialog view reads the `dialog.jsonl` file that each agent writes; see the
 [dialog protocol](/reference/dialog-protocol).

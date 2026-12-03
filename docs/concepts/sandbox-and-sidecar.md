@@ -75,9 +75,11 @@ A sidecar run:
    keeps the task container, the volumes and the agent container.
 
 Both containers join the same network, chosen by `--egress`, and get the same
-`--difficulty`. Both containers and the volumes carry the label
-`ssebench.run=<run id>`; the CLI logs the run ID when it starts the task
-container. Remove a kept run with
+difficulty level, task kind and hint level. Both containers and the volumes
+carry the label `ssebench.run=<run id>`; the CLI logs the run ID when it starts
+the task container. That container is named `ssebench-env-<run id>`: the agent
+container can resolve the name, so it leaves out the task ID, which can name
+the bug. Remove a kept run with
 `docker rm -f $(docker ps -aq --filter label=ssebench.run=<run id>)` and then
 `docker volume rm $(docker volume ls -q --filter label=ssebench.run=<run id>)`.
 
@@ -116,6 +118,13 @@ their limits, in full. In both modes:
 - The grade and the logs go to a root-only results directory; the agent's own
   files (its dialog) go to a separate archive directory.
 - The project's git history is replaced by a single commit.
+- When the agent phase ends, the daemon closes the agent's source tree,
+  archive and home to `sse-runner`, so grading reaches only a copy of
+  `/ssebench-repo` with the agent's patch applied.
+- Below hint level 5 the agent gets an opaque per-run task ID and no report;
+  the daemon filters `GET /project` on the agent-facing listeners.
+- A `detect` run's judge settings reach the evaluator alone, and the agent's
+  settings reach the agent as a file, never through an environment variable.
 - The daemon's agent-facing Unix socket (mode 0666) and HTTP listener (port
   4263) refuse the checks the [difficulty level](/concepts/difficulty-levels)
   withholds, and every tool once the agent phase ends. Grading and the
@@ -127,8 +136,8 @@ their limits, in full. In both modes:
 In sidecar mode, also:
 
 - `/ssebench` and `/ssebench-repo` never reach the agent container; they exist
-  only in the task container. The agent acts there only through the daemon,
-  whose `bash` tool runs commands as `model`.
+  only in the task container, whose name carries no task ID. The agent acts
+  there only through the daemon, whose `bash` tool runs commands as `model`.
 - Both daemon sockets are in `/run/ssebench`, on a volume that is owned by root
   and not writable by anyone else. The agent can connect to the agent-facing
   socket, but cannot connect to the admin socket, or move or replace either
@@ -136,9 +145,11 @@ In sidecar mode, also:
   cannot put a server of its own in the daemon's place.
 - The results directory is mounted root-only in both containers; only the
   agent's archive directory is writable by the agent.
-- The task container runs with the run's difficulty level and on the run's
-  network, so the difficulty gate and the egress policy also apply to what the
-  agent runs through the daemon.
+- The task container runs with the run's difficulty level, task kind and hint
+  level and on the run's network, so the difficulty gate, the task kind's gate
+  and the egress policy also apply to what the agent runs through the daemon.
+  The daemon closes the source volume to `sse-runner` there, as in sandbox
+  mode.
 
 What the agent shares with the task container is the project's source tree,
 which it is meant to edit, and its archive directory, which is writable by the
@@ -151,6 +162,8 @@ admin socket, move the sockets, run withheld checks, read the reference patch
 and reach the internet, and that `model` has no supplementary groups. A second
 test commits a malicious build/test hook and confirms it runs as `sse-runner`,
 reaches neither the hidden material nor the grade in `test_patch` or grading,
-and leaves no process behind; another confirms a second run on the network
-cannot fetch the first's reference patch. `tests/e2e/smoke.sh sidecar` runs the
+uses a private `TMPDIR`, and leaves no process behind; another confirms the
+runner cannot read the agent's source tree once the agent phase has ended;
+and another confirms a second run on the network cannot fetch the first's
+reference patch. `tests/e2e/smoke.sh sidecar` runs the
 `dummy` agent end to end in sidecar mode and checks its grade.

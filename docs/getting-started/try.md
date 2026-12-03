@@ -123,6 +123,7 @@ curl -s http://127.0.0.1:3001/api/containers/<id>/result
 | `--task ID` | Run another pilot task; `uvx ssebench tasks list` shows them. Choose one that builds quickly; C tasks take longer. |
 | `--agent NAME`, `--model NAME` | The agent and its model. `--model` is optional for `reference` only. |
 | `--timeout SECONDS` | How long the agent may run. |
+| `--build` | Build every image from a checkout instead of pulling the published ones; see [Quickstart](/getting-started/quickstart#run-the-demo). |
 
 `demo up` again replaces the earlier run in the web UI. The
 [CLI reference](/reference/cli#ssebench-demo) lists the options.
@@ -163,8 +164,11 @@ A real agent works until it stops or reaches the timeout (one hour by default,
 [image layers](/concepts/image-layers) on top of it, runs the agent and grades
 what it left behind. The proxy reads provider keys from `.env` only, not from
 your shell. Edit `models/` to add or change a model; `ssebench run` rebuilds
-the proxy image when a file changes. `--difficulty` sets how much the agent may
-check while it works; see [Difficulty levels](/concepts/difficulty-levels).
+the proxy image when a file changes. `--task-kind` and `--hint-level` change what
+the run asks of the agent, and `--difficulty` how much it may check while it
+works; see [Task kinds](/concepts/task-kinds), [Hint levels](/concepts/hint-levels)
+and [Difficulty levels](/concepts/difficulty-levels). The pilot tasks support the
+`repair` kind and hint levels 0 and 5 only.
 
 ::: tip Without a key
 `uvx ssebench run --task gjson-196-bf4efcb --agent reference` applies the

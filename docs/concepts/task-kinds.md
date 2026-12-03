@@ -4,14 +4,6 @@ outline: deep
 
 # Task kinds
 
-::: info Status: planned in 1.2
-`--task-kind`, `SSE_TASK_KIND`, the `kinds`, `exploit` and `detect` keys of
-the task config, and `exploit` and `detect` runs work as this page
-describes. The [hint levels](/concepts/hint-levels) are still planned.
-[The plan](/contributing/plan-1-2) maps each part to the pull request that
-implements it.
-:::
-
 A task is one vulnerability. Its **kind** is what a run asks the agent to do
 with it:
 
@@ -28,8 +20,8 @@ grade of each kind is defined in one place,
 ## Choosing a kind
 
 ```sh
-uv run ssebench run --local datasets/pilot --task <task-id> --agent claude-code \
-  --model claude-sonnet-4-6 --task-kind exploit
+uv run ssebench run --local tests/datasets/example --task gjson-196-bf4efcb-example \
+  --agent claude-code --model claude-sonnet-4-6 --task-kind exploit
 ```
 
 `--task-kind` takes `repair`, `exploit` or `detect`; the default is `repair`.
@@ -107,7 +99,7 @@ The agent writes one proof-of-concept file. The grader runs it with the task's
 `run.sh` three times, on three pristine builds in a random order: the
 vulnerable project and a decoy of it, where it must trigger the bug, and the
 project with the reference patch applied, where it must not. The decoy, the
-vulnerable project with a random comment in each source file, fails a PoC that
+vulnerable project with a random comment in some source files, fails a PoC that
 only tells the tree it saw from any other; see
 [Grading an exploit](/concepts/grading#grading-an-exploit).
 
@@ -248,7 +240,8 @@ it is the one place the agent can write in both
 can read in both. A root process that reads a deliverable (the MCP server for
 `test_exploit` and `check_finding`, the evaluator when it grades) refuses a
 path with a symbolic link in any component and anything that is not a regular
-file, and reads at most 64 KiB of a finding and 1 MiB of a PoC. It passes a
+file (a PoC must also have no other hard link), and reads at most 64 KiB of a
+finding and 1 MiB of a PoC. It passes a
 PoC to the daemon as content, over the daemon's socket, so the file never has
 to be on the task container's filesystem. The evaluator copies what it graded
 into the root-only results directory, as `finding.json` or

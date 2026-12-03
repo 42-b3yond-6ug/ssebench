@@ -204,6 +204,14 @@ decides which of them the agent's `test_patch` tool can run while it works; the
 default is `NO_FUTURE_TEST`. Final grading runs all four whatever the level; see
 [Grading pipeline](/concepts/grading).
 
+## Task kinds and hint levels
+
+Every `pilot` task is a `repair` task without a hints file, so `--task-kind
+exploit` and `detect` are refused for it, and `--hint-level` accepts 0 and 5
+only; see [Task kinds](/concepts/task-kinds) and
+[Hint levels](/concepts/hint-levels). The fixture
+`tests/datasets/example` shows a task with every kind.
+
 ## Validation
 
 `ssebench dataset verify` grades every task with the `reference` agent, which

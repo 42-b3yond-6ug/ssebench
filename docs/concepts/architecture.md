@@ -143,20 +143,26 @@ Sidecar mode is experimental. See [Sandbox and sidecar](/concepts/sandbox-and-si
 
 ## What happens during a run
 
-1. **Select.** You choose a task, an agent, a model, a mode and a difficulty
-   level.
+1. **Select.** You choose a task, an agent, a model, a mode, and three
+   settings: the [task kind](/concepts/task-kinds) (what the agent delivers),
+   the [hint level](/concepts/hint-levels) (what the prompt reveals about the
+   bug) and the [difficulty level](/concepts/difficulty-levels) (which checks
+   the agent may run).
 2. **Prepare.** The CLI starts the LiteLLM proxy if needed, creates a key for
-   the run, and builds the image layers.
-3. **Start.** The task container starts. The entrypoint starts the daemon and
-   the MCP server.
+   the run (a `detect` run also gets a key for its judge), and builds the
+   image layers.
+3. **Start.** The task container starts. Before it starts anything else, the
+   entrypoint takes the agent's settings and the judge's settings from the
+   results directory (see [Settings files](#settings-files)). Then it starts
+   the daemon and the MCP server.
 4. **Work.** The agent runs as the user `model` with a prompt built from the
-   task's report and scripts, until it stops or reaches the timeout.
+   task, as far as the hint level allows, until it stops or reaches the
+   timeout.
 5. **Check.** While it works, the agent may call `test_patch` to build and test
-   its changes, within the limits of the
-   [difficulty level](/concepts/difficulty-levels).
-6. **Grade.** The evaluator applies the agent's changes to a clean copy of the
-   project and runs every check the task has. See
-   [Grading pipeline](/concepts/grading).
+   its work, within the limits of the difficulty level and the task kind.
+6. **Grade.** The entrypoint ends the agent phase, and the evaluator grades a
+   clean copy of the project with the agent's changes applied. It runs every
+   check the task kind needs. See [Grading pipeline](/concepts/grading).
 7. **Collect.** The grade, the agent's dialog, a snapshot of the source tree
    and the logs are written to `results/`, along with a summary of the run.
    See [Results format](/concepts/results).
@@ -164,7 +170,7 @@ Sidecar mode is experimental. See [Sandbox and sidecar](/concepts/sandbox-and-si
 ## Benchmark integrity
 
 The agent must not be able to find the answer instead of working it out. The
-[integrity model](/concepts/integrity) describes the protections in full; two
+[integrity model](/concepts/integrity) describes the protections in full; three
 of them shape the container itself.
 
 ### User isolation
@@ -184,14 +190,38 @@ Accessible to the agent (model):
   /src/<project>/              the project's source tree
   /home/model/                 the agent's home directory
   /tmp/sse-archive/            the agent's archive directory
+  /run/ssebench-agent/         the agent's settings, read-only
 
 The task runner (sse-runner) only:
   /var/lib/ssebench-runner/    a scratch copy of the project, per check
+  /tmp/sse-<12 hex digits>     its private TMPDIR, new for each session
 ```
 
 The agent gets the task through its prompt, and `test_patch` runs the checks
 on its behalf; the daemon runs each check's scripts as `sse-runner` in a
 scratch copy.
+
+When the agent phase ends, the daemon kills the agent's processes and closes
+the agent's source tree, archive and home to everyone but their owner.
+Grading then reaches only a copy of `/ssebench-repo` with the agent's patch
+applied, so a script must work from its working directory, not from
+`/src/<project>`. See
+[Task scripts run as a third, unprivileged user](/concepts/integrity#task-scripts-run-as-a-third-unprivileged-user).
+
+### Settings files
+
+Two kinds of run-specific settings travel from the CLI to the container as
+files, not as environment variables or arguments, which every process of the
+container could read:
+
+- the agent's settings (`--agent-setting`, declared in the agent's
+  `agent.yaml`) reach the agent as `/run/ssebench-agent/agent-settings.json`,
+  a file that root creates afresh before anything starts;
+- a `detect` run's judge settings (the judge's model, key and budget) reach
+  the evaluator alone, through a root-only file.
+
+The entrypoint reads and deletes both files from the results directory before
+it starts any other process. See [The judge's key](/concepts/integrity#the-judge-s-key).
 
 ### Git history reset
 

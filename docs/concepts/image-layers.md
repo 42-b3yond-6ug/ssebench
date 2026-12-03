@@ -116,6 +116,11 @@ on top of the case image:
 Steps 1 to 3 are what keep the answer away from the agent; see the
 [integrity model](/concepts/integrity).
 
+The image carries the label `ssebench.agent-settings=1` when its entrypoint
+gives the agent its [settings](/concepts/architecture#settings-files). The
+label is `0` when the runtime was taken from an older `runtime` image, whose
+entrypoint would ignore them, and `ssebench run` then refuses `--agent-setting`.
+
 The daemon and the entrypoint are compiled from source into a stage named
 `runtime`, laid out like the published `runtime` image. To take them from that
 image instead of compiling them, build with
@@ -129,8 +134,10 @@ records the layer as `config.tool_layer`.
 
 ### Agent
 
-The agent under test, from `agents/<name>/`. `agent.yaml` names the agent and
-may set its image version, which defaults to the SSEBench version. The
+The agent under test, from `agents/<name>/`. `agent.yaml` names the agent, may
+set its image version, which defaults to the SSEBench version, and may declare
+settings that `--agent-setting` gives values to (see
+[Add an agent](/guides/add-an-agent#settings)). The
 Dockerfile starts `FROM ssebench-agent`, a build context that the CLI points at
 the tool image; a second build context, `workspace`, is the SSEBench home, so
 agent wrappers can install the SDK from it:

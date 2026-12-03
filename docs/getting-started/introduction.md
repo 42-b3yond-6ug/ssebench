@@ -8,14 +8,19 @@ SSEBench is a framework of reinforcement-learning environments for AI coding
 agents on real security vulnerabilities, with verifiable rewards. The same
 environments make a benchmark.
 
-Every task is a publicly disclosed bug in an open-source C, Go or Rust project,
-paired with its upstream fix, and packaged as a self-contained Docker
-environment. SSEBench drops an agent into the container with the vulnerable
-source tree and a tool for building and testing it, lets it work until it stops
-or times out, and then grades the patch it leaves behind: does the project still
-build, does the proof of concept stop reproducing, and do the project's tests
-pass, including the tests that came with the upstream fix? The grade comes from
-running code, not from a judge model.
+Every task is a publicly disclosed bug in an open-source project written in C,
+Go, Rust, TypeScript or JavaScript, paired with its upstream fix, and packaged
+as a self-contained Docker environment. SSEBench drops an agent into the
+container with the vulnerable source tree and a tool for building and testing
+it, lets it work until it stops or times out, and then grades the patch it
+leaves behind: does the project still build, does the proof of concept stop
+reproducing, and do the project's tests pass, including the tests that came
+with the upstream fix? That is the default [task kind](/concepts/task-kinds),
+`repair`. The agent can instead be asked to write a proof of concept
+(`exploit`) or to report the bug (`detect`). Repair and exploit grades come
+from running code; only a `detect` finding is scored by a judge model. The
+[pilot dataset](/dataset/pilot) has C, Go and Rust tasks, all of them `repair`
+tasks.
 
 ## Environments, episodes and rewards
 
@@ -23,7 +28,7 @@ running code, not from a judge model.
 |---|---|
 | a [task](/concepts/tasks-and-datasets): case image, build, PoC and test scripts, hidden tests | environment |
 | a model driving an agent harness (Claude Code, Codex, OpenCode, pi, your own) | policy |
-| the issue or crash report the agent receives | initial observation |
+| the issue or crash report the agent receives, or less of it at a lower [hint level](/concepts/hint-levels) | initial observation |
 | one run of agent × model × task | episode (rollout) |
 | the `test_patch` tool, gated by the [difficulty level](/concepts/difficulty-levels) | feedback during the episode |
 | `result.json`: build, each PoC, functional tests, intent tests ([grading](/concepts/grading)) | reward |
@@ -60,6 +65,9 @@ See [the integrity model](/concepts/integrity).
 - **Vary the feedback.** The [difficulty level](/concepts/difficulty-levels)
   controls how much checking the agent may do while it works, so you can see
   how much an agent relies on test feedback.
+- **Vary the hint.** The [hint level](/concepts/hint-levels) controls how much
+  the prompt says about the bug, from nothing to the full report, on tasks that
+  provide hints.
 
 A report can be built from the results of many runs.
 
@@ -89,7 +97,7 @@ The container image for a run is assembled from four
 
 | Layer | Contents |
 |-------|----------|
-| **Base** | Toolchain for the task's language (C, Go or Rust), shared across tasks |
+| **Base** | Toolchain for the task's language (C, Go, Rust, or Node for TypeScript and JavaScript), shared across tasks |
 | **Case** | The project at the vulnerable commit, with its build dependencies and the task's scripts |
 | **Tool** | The SSEBench runtime: entrypoint, daemon, SDK, MCP server and evaluator |
 | **Agent** | The agent under test |
@@ -99,7 +107,8 @@ The container image for a run is assembled from four
 - **Claude Code**: Anthropic's command-line coding agent.
 - **Codex**: OpenAI's command-line coding agent.
 - **OpenCode**: an open-source terminal coding agent.
-- **pi**: the pi coding agent, with an optional limit on model calls.
+- **pi**: the pi coding agent. `--agent-setting PI_MAX_CALLS=<n>` caps the
+  model calls it makes.
 - **dummy**: does nothing and makes no model calls; for testing the pipeline.
 - **reference**: applies the task's known fix and makes no model calls; its
   runs check a task, and never count as a model's score. See

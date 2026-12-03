@@ -33,7 +33,9 @@ A task is a folder named after its task ID, for example
     ├── test.sh             runs the project's tests
     ├── reports/            what the agent is told
     ├── pocs/               proof-of-concept inputs
-    └── diffs/              the upstream fix and the hidden tests
+    ├── diffs/              the upstream fix and the hidden tests
+    ├── hints.yaml          optional: hint levels 1 to 4
+    └── reference/          optional: the reference finding of a detect task
 ```
 
 The config, `sse/config.yaml`, ties these together. It names the project, its
@@ -52,7 +54,7 @@ uses.
 | The agent gets | The agent never gets |
 |---|---|
 | The project's source tree at `source`, owned by the agent's user, with the git history replaced by a single commit | The upstream fix (`files.patch`) and the upstream history |
-| A [prompt](/concepts/prompt) built from the project's name and language, every field of `task_description`, the path of the source tree, and the build and test scripts | The hidden tests (`files.future_test`) |
+| A [prompt](/concepts/prompt) built from the project's name and language, the path of the source tree, the build and test scripts, and the description in `task_description`, as far as the run's [hint level](/concepts/hint-levels) allows (all of it at the default level) | The hidden tests (`files.future_test`) |
 | The `test_patch` tool, which runs the checks its [difficulty level](/concepts/difficulty-levels) allows | The proof-of-concept inputs, and any check its difficulty level withholds |
 
 The bundled agents build their prompt with `sse.prompt.task_prompt()` from the
@@ -61,23 +63,30 @@ Everything under `/ssebench` is readable by root only, so the agent reads the
 report through its prompt and runs checks through `test_patch`; see the
 [integrity model](/concepts/integrity).
 
-::: info Status: planned in 1.2
-From 1.2 a run also has a [task kind](/concepts/task-kinds), which a task
-declares in its config (`kinds`): `repair`, the fix described on this page,
-`exploit`, a proof of concept, or `detect`, a written finding. A task may also
-have a hints file, `sse/hints.yaml`, and a reference finding,
-`sse/reference/finding.yaml`, both root-only. The run's
-[hint level](/concepts/hint-levels) decides how much of the description the
-agent gets: from nothing, through the hint levels, to the full report at the
-default level. The agent never gets the reference finding, and in `exploit`
-and `detect` runs it never gets the result of a reference PoC or the hidden
-tests.
-:::
+A run also has a [task kind](/concepts/task-kinds), which says what the agent
+delivers. This page describes `repair`, the default: a fix. The other kinds
+are `exploit`, a proof of concept, and `detect`, a written finding. A task
+lists the kinds it supports in its config (`kinds`); without it, a task
+supports `repair` only.
+
+A task may also have two optional files. Both are root-only in the container,
+and the agent never reads them:
+
+- the hints file (`hints`), which the hint level uses to show part of the
+  description, from nothing at level 0 to the full report at the default
+  level 5;
+- the reference finding (`detect.reference`), which the judge of a `detect`
+  run compares the agent's finding with.
+
+In `exploit` and `detect` runs the agent also never gets the result of a
+reference proof of concept or of the hidden tests.
 
 ## The checks a task defines
 
 The scripts and files in the config decide which checks exist for the task.
-The [grader](/concepts/grading) runs every one of them after the agent stops.
+In a `repair` run, the [grader](/concepts/grading) runs every one of them after
+the agent stops; the other kinds are graded as
+[The verdict of each kind](/concepts/grading#the-verdict-of-each-kind) says.
 
 | Check | Needs | Passes when |
 |---|---|---|
@@ -93,6 +102,12 @@ as a program and fail when it panics or exits non-zero; the Rust tasks build
 and run a harness, kept in `/ssebench/harness`, that uses the project and
 fails when the bug shows.
 
+The daemon runs these scripts as the unprivileged user `sse-runner`, in a
+scratch copy of the source tree; in grading, in a copy of the original tree
+with the agent's patch applied. A script therefore refers to the project
+through its working directory, never through the absolute `source` path; see
+[The scripts](/guides/add-a-task#the-scripts).
+
 The manifest lists each task's checks in `tasks[].checks`. All 55 pilot tasks
 have all four.
 
@@ -101,7 +116,7 @@ have all four.
 A dataset is a folder under `datasets/` with one folder per task, plus three
 files:
 
-- `dataset.yaml` holds the dataset version, such as `pilot-v1`. It changes
+- `dataset.yaml` holds the dataset version, such as `pilot-v2`. It changes
   whenever tasks are added, removed or changed in a way that can change their
   results. Dataset versions are separate from the SSEBench version; see
   [Releasing and versioning](/contributing/releasing).

@@ -9,17 +9,23 @@
 Reinforcement-learning environments and a benchmark for AI coding agents on
 real security vulnerabilities, with verifiable rewards.
 
-Every task is a publicly disclosed bug in an open-source C, Go or Rust project,
-paired with its upstream fix and packaged as a Docker environment. SSEBench
-drops an agent into the container with the vulnerable source tree, lets it
-work, and grades the patch it leaves behind: does the project still build, does
-the proof of concept stop reproducing, and do the project's tests pass,
-including the tests that came with the upstream fix? The grade comes from
-running code, not from a judge model, and nothing the agent can reach reveals
-the fix or changes how it is graded
+Every task is a publicly disclosed bug in an open-source project, paired with
+its upstream fix and packaged as a Docker environment. SSEBench drops an agent
+into the container with the vulnerable source tree, lets it work, and grades
+the patch it leaves behind: does the project still build, does the proof of
+concept stop reproducing, and do the project's tests pass, including the tests
+that came with the upstream fix? The grade comes from running code, and nothing
+the agent can reach reveals the fix or changes how it is graded
 ([integrity model](https://ssebench.b3yond.ai/concepts/integrity)).
 
-- **55 tasks** in the pilot dataset: 27 Go, 20 C, 8 Rust.
+That is the default [task kind](https://ssebench.b3yond.ai/concepts/task-kinds),
+`repair`. An agent can also be asked to write a proof of concept (`exploit`) or
+to report the bug (`detect`, scored by a judge model), and the
+[hint level](https://ssebench.b3yond.ai/concepts/hint-levels) sets how much of
+the bug report it is given.
+
+- **55 tasks** in the pilot dataset: 27 Go, 20 C, 8 Rust. The framework also
+  runs TypeScript and JavaScript tasks.
 - **Any agent, any model:** Claude Code, Codex, OpenCode, pi or your own harness,
   against any model behind a LiteLLM proxy.
 - **A web UI** to launch runs and watch them live: the agent dialog, the diff,

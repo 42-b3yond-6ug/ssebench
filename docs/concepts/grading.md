@@ -17,6 +17,10 @@ left behind during `test_patch` takes part in it; see
 The grade the evaluator writes, `result.json`, and the logs go to the root-only
 results directory, which neither the agent nor the runner can reach.
 
+The runner cannot read the agent's source tree, so a task's scripts must work
+from their working directory, not from the tree's absolute path; see
+[Add a task](/guides/add-a-task).
+
 ## Overview
 
 ```
@@ -128,16 +132,14 @@ the agent's patch behaves as the project's maintainers intended, beyond the
 known proof of concept. The config keys `files.security_test` and
 `files.intent_test` are kept for reference; the grader does not use them.
 
-::: info Status: planned in 1.2
-From 1.2 the two test checks have settled meanings, which new tasks follow.
-`test.sh` runs the project's existing functional test suite, broadly, and says
-nothing about the bug; the agent sees its text. `files.future_test` holds
-hidden behavioural tests of the vulnerability that accept any correct fix:
-tests written for the task are preferred, and upstream's tests are used only
-when they test behaviour rather than the fix's own API. Upstream's tests that a
-task's own replace are kept as `files.upstream_test`, which the grader does not
-use. See [Task kinds](/concepts/task-kinds#repair).
-:::
+The two test checks have settled meanings. `test.sh` runs the project's
+existing functional test suite, broadly, and says nothing about the bug; the
+agent sees its text. `files.future_test` holds hidden behavioural tests of the
+vulnerability that accept any correct fix: tests written for the task are
+preferred, and upstream's tests are used only when they test behaviour rather
+than the fix's own API. Upstream's tests that a task's own replace are kept as
+`files.upstream_test`, which the grader does not use. See
+[Task kinds](/concepts/task-kinds#repair).
 
 ## The result
 
@@ -213,11 +215,9 @@ preview of the grade:
 
 ## Grading the other task kinds
 
-::: info Status: planned in 1.2
-The [task kinds](/concepts/task-kinds) `exploit` and `detect` come with 1.2.
-Everything above is the `repair` grader, which 1.2 keeps as it is. Grading an
-exploit and grading a finding work as described below.
-:::
+Everything above is the grader of a `repair` run. The [task
+kinds](/concepts/task-kinds) `exploit` and `detect` have graders of their own,
+described below.
 
 The evaluator grades the kind the run was started with, `SSE_TASK_KIND`, still
 as root and through the admin socket. A deliverable is read from the agent's
@@ -260,7 +260,9 @@ evaluator, through the admin socket:
   and copies the tree into the runner's workspace in sorted order, which
   writes every file anew in the same order. A project that had a repository
   gets a fresh one of a single commit with fixed names and dates, so git
-  shows no change in any build. After the build every file of the tree gets
+  shows no change in any build. Its history is not the original's, so a
+  build script must not compare the tree with the original commit, with
+  `git diff HEAD` say. After the build every file of the tree gets
   the same access and modification time.
 - **Nothing passes from one build to the next.** Each session's home,
   workspace and `TMPDIR` have random names; before each session the daemon kills the
@@ -319,7 +321,7 @@ evaluator, through the admin socket:
    3. judge            the judge model, with read-only tools on the pristine tree,
                        ends by calling submit_judgment
    4. score            from the judge's levels, by the rubric
-   5. write result.json and judge.json
+   5. write result.json, with finding.json, judge.json and judge.jsonl beside it
 ```
 
 The **judge** is a tool loop that the evaluator runs against the
@@ -389,11 +391,6 @@ OPENROUTER_API_KEY=... uv run python runtime/evaluator/calibration/calibrate.py 
 ```
 
 ## The verdict of each kind
-
-::: info Status: planned in 1.2
-`sse.verdict` holds the rule of every row, and the evaluator writes the grade
-object of the run's kind for every kind.
-:::
 
 This is the one definition of `status`. The evaluator computes it with
 `sse.verdict` in the [Python SDK](/reference/python-sdk) and writes it into
