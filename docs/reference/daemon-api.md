@@ -435,7 +435,7 @@ The argument of `bash`.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `command` | `string` | yes | Shell command. It runs in the persistent shell, so `cd` and `export` carry over to the next command. |
+| `command` | `string` | yes | Shell command. It runs in the persistent shell, so `cd` and `export` carry over to the next command, with standard input from `/dev/null`. The output comes back exactly as printed, with bytes that are not UTF-8 replaced by U+FFFD. A command that exits the shell, or runs longer than 600 seconds, ends it: the call returns the shell's exit code, or 124 with a note on stderr, and the next command starts in a fresh shell. |
 
 ### ScriptResult
 
