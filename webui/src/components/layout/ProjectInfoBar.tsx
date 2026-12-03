@@ -61,7 +61,7 @@ export function ProjectInfoBar() {
     requestAnimationFrame(() =>
       document
         .getElementById(EVALUATION_CARD_ID)
-        ?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+        ?.scrollIntoView({ behavior: "smooth", block: "start" })
     )
   }
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -193,11 +193,11 @@ export function ProjectInfoBar() {
           {/* More Details button */}
           <button
             onClick={() => setIsModalOpen(true)}
-            className="text-fg-4 hover:bg-bg-2 hover:text-gruvbox-aqua flex-shrink-0 rounded p-1 transition-colors"
-            title="More details: the task's description, crash reports and PoC files"
-            aria-label="More details"
+            className="text-fg-4 hover:bg-bg-2 hover:text-gruvbox-orange flex flex-shrink-0 items-center gap-1.5 rounded p-1 text-xs transition-colors xl:px-2"
+            title="The task's description, crash reports and PoC files"
           >
             <InfoIcon />
+            <span className="sr-only xl:not-sr-only">More Details</span>
           </button>
         </div>
 

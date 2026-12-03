@@ -10,7 +10,7 @@
 import { useState } from "react"
 import { useContainers } from "../../context/useContainers"
 import { useSDKDataContext } from "../../context/useSDKDataContext"
-import { kindName, type TaskKind } from "../../lib/taskKinds"
+import type { TaskKind } from "../../lib/taskKinds"
 import { EVALUATION_CARD_ID, exploitBuildRows } from "../../lib/grades"
 import type {
   DetectResult,
@@ -24,20 +24,6 @@ import type {
 } from "../../types/container"
 
 // =============================================================================
-
-function formatDuration(ms: number): string {
-  const seconds = Math.floor(ms / 1000)
-  const minutes = Math.floor(seconds / 60)
-  const hours = Math.floor(minutes / 60)
-
-  if (hours > 0) {
-    return `${hours}h ${minutes % 60}m`
-  }
-  if (minutes > 0) {
-    return `${minutes}m ${seconds % 60}s`
-  }
-  return `${seconds}s`
-}
 
 function MetricBadge({
   label,
@@ -90,17 +76,17 @@ const STATUS_STYLE: Record<
   passed: {
     border: "border-gruvbox-green",
     chip: "bg-gruvbox-green/20 text-gruvbox-green",
-    label: "PASSED",
+    label: "Passed",
   },
   failed: {
     border: "border-gruvbox-red",
     chip: "bg-gruvbox-red/20 text-gruvbox-red",
-    label: "FAILED",
+    label: "Failed",
   },
   error: {
     border: "border-gruvbox-orange",
     chip: "bg-gruvbox-orange/20 text-gruvbox-orange",
-    label: "ERROR",
+    label: "Error",
   },
 }
 
@@ -224,9 +210,6 @@ function ResultCard({
         <span className="text-fg text-xs font-medium whitespace-nowrap">
           Evaluation Result
         </span>
-        <span className="bg-bg-2 text-fg-3 rounded px-1.5 py-0.5 text-[11px]">
-          {kindName(kind)}
-        </span>
         {style && (
           <span
             className={`ml-auto rounded px-1.5 py-0.5 text-[11px] font-medium ${style.chip}`}
@@ -259,24 +242,16 @@ function ResultCard({
         />
       )}
 
-      {/* Runtime Stats: only what tells something; a run that took no time says nothing */}
+      {/* Runtime Stats: only what tells something; the duration is the session card's */}
       {runtime_result &&
-        (runtime_result.agent_duration >= 1 ||
-          (typeof runtime_result.agent_exit_code === "number" &&
-            runtime_result.agent_exit_code !== 0) ||
+        ((typeof runtime_result.agent_exit_code === "number" &&
+          runtime_result.agent_exit_code !== 0) ||
           runtime_result.agent_timeout) && (
           <div className="border-border-subtle text-fg-4 mt-2 flex flex-wrap items-center gap-3 border-t pt-2 text-xs">
-            {runtime_result.agent_duration >= 1 && (
-              <span title="How long the agent ran">
-                <span className="text-fg-2 font-mono">
-                  {formatDuration(runtime_result.agent_duration * 1000)}
-                </span>
-              </span>
-            )}
             {typeof runtime_result.agent_exit_code === "number" &&
               runtime_result.agent_exit_code !== 0 && (
                 <span>
-                  exit{" "}
+                  agent exit{" "}
                   <span className="text-fg-2 font-mono">
                     {runtime_result.agent_exit_code}
                   </span>
@@ -450,10 +425,12 @@ function RepairChecks({ result }: { result: PatchResult }) {
 // =============================================================================
 
 function ExploitBuilds({ result }: { result: ExploitResult }) {
+  // Without a PoC nothing ran; the error line below says so
+  if (!result.poc) return null
   return (
     <div className="border-border-subtle space-y-1 border-t pt-2 text-xs">
       <div className="text-fg-4 flex items-center gap-1">
-        PoC <span className="text-fg-3 font-mono">{result.poc ?? "none"}</span>
+        PoC <span className="text-fg-3 font-mono">{result.poc}</span>
       </div>
       {exploitBuildRows(result).map((row) => (
         <BuildRow
@@ -539,6 +516,11 @@ function DetectJudgment({
   judgment?: Judgment
   judgeSpend?: number
 }) {
+  // The scores fit in a glance; the judge's reasons for each are opened on demand
+  const [showReasons, setShowReasons] = useState(false)
+  const hasReasons = DIMENSIONS.some(
+    ({ key }) => judgment?.dimensions[key]?.reasoning
+  )
   return (
     <div className="border-border-subtle space-y-2.5 border-t pt-2 text-xs">
       <div className="flex items-baseline gap-2">
@@ -564,9 +546,37 @@ function DetectJudgment({
             key={key}
             label={label}
             level={result.levels?.[key] ?? null}
-            reasoning={judgment?.dimensions[key]?.reasoning ?? null}
+            reasoning={
+              showReasons
+                ? (judgment?.dimensions[key]?.reasoning ?? null)
+                : null
+            }
           />
         ))}
+
+      {hasReasons && (
+        <button
+          onClick={() => setShowReasons(!showReasons)}
+          aria-expanded={showReasons}
+          className="text-fg-3 hover:text-fg-1 flex items-center gap-1 transition-colors"
+        >
+          <svg
+            className={`h-3 w-3 transition-transform ${showReasons ? "rotate-90" : ""}`}
+            fill="none"
+            stroke="currentColor"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M9 5l7 7-7 7"
+            />
+          </svg>
+          Judge reasoning
+        </button>
+      )}
 
       {judgment?.summary && (
         <div className="text-fg-1 leading-relaxed">{judgment.summary}</div>

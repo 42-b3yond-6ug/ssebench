@@ -12,6 +12,8 @@ interface WizardNavigationProps {
   onLaunch?: () => void
   backLabel?: string
   nextLabel?: string
+  /** The launch button's label, which says how many tasks it launches */
+  launchLabel?: string
 }
 
 export function WizardNavigation({
@@ -24,6 +26,7 @@ export function WizardNavigation({
   onLaunch,
   backLabel,
   nextLabel,
+  launchLabel = "Launch Task",
 }: WizardNavigationProps) {
   const isFirstStep = currentStep === 0
   const isLastStep = currentStep === totalSteps - 1
@@ -91,7 +94,7 @@ export function WizardNavigation({
               Launching...
             </>
           ) : (
-            <>Launch Task</>
+            <>{launchLabel}</>
           )}
         </button>
       ) : (

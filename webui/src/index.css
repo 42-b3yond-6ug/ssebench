@@ -161,3 +161,18 @@ code,
 .terminal-container .xterm .xterm-screen {
   background-color: transparent !important;
 }
+
+/* One visible focus ring for keyboard users, in the accent, wherever a
+   control does not draw its own */
+:where(
+  button,
+  a[href],
+  [role="button"],
+  [role="tab"],
+  select,
+  summary
+):focus-visible {
+  outline: 2px solid
+    color-mix(in srgb, var(--color-gruvbox-orange) 70%, transparent);
+  outline-offset: 1px;
+}

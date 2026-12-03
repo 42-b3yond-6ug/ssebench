@@ -76,20 +76,20 @@ function SandboxDiagram() {
 
       {/* Bidirectional arrow */}
       <path
-        d="M 150 105 L 150 120"
+        d="M 150 104 L 150 124"
         className="stroke-gruvbox-orange"
         strokeWidth="2"
         markerEnd="url(#arrowdown)"
       />
       <path
-        d="M 150 145 L 150 130"
+        d="M 150 126 L 150 106"
         className="stroke-gruvbox-orange"
         strokeWidth="2"
         markerEnd="url(#arrowup)"
       />
       <text
-        x="165"
-        y="127"
+        x="160"
+        y="119"
         className="fill-gruvbox-orange"
         style={{ fontSize: "10px" }}
       >

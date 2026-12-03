@@ -96,7 +96,8 @@ const defaultSettings: Settings = {
   terminalTheme: "gruvbox",
   anthropicApiKey: null,
   centerTabPosition: "top",
-  bottomTabPosition: "right",
+  // A side rail for the two or three bottom tabs wastes a column of the logs
+  bottomTabPosition: "top",
 }
 
 export function SettingsProvider({ children }: { children: ReactNode }) {

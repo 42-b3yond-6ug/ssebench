@@ -16,7 +16,7 @@ import {
   runOutcome,
   runSettings,
 } from "../../lib/runStatus"
-import { timeAgo } from "../../lib/utils"
+import { shortTime } from "../../lib/utils"
 
 interface AttachContentProps {
   onAttach: (id: string) => void
@@ -37,10 +37,14 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
 
   const { readOnly } = useServerInfo()
 
-  // A read-only server has runs to browse, not to watch
-  const [activeTab, setActiveTab] = useState<FilterTab>(
-    readOnly ? "all" : "running"
+  // A read-only server has runs to browse, not to watch; nor does one that
+  // runs nothing right now. Null until the user picks a tab.
+  const [requestedTab, setActiveTab] = useState<FilterTab | null>(
+    readOnly ? "all" : null
   )
+  const activeTab: FilterTab =
+    requestedTab ??
+    (containers.some((c) => c.status === "running") ? "running" : "all")
   const [search, setSearch] = useState("")
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [removeError, setRemoveError] = useState<string | null>(null)
@@ -162,7 +166,9 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter by task ID, model, agent..."
+            placeholder="Filter runs"
+            aria-label="Filter runs by task, model, agent or run ID"
+            title="Filter by task, model, agent or run ID"
             className="bg-bg-hard text-fg placeholder:text-fg-4 focus:ring-gruvbox-orange w-full rounded-lg py-2 pr-10 pl-10 text-sm focus:ring-1 focus:outline-none"
           />
           {search && (
@@ -279,17 +285,24 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
           )}
 
         {!isLoading && !error && filteredContainers.length > 0 && (
-          <div className="divide-border-subtle divide-y">
-            {filteredContainers.map((container) => (
-              <ContainerRow
-                key={container.id}
-                container={container}
-                isAttached={isAttached(container.id)}
-                isSelected={selectedId === container.id}
-                onClick={handleRowClick}
-                onDoubleClick={handleRowDoubleClick}
-                searchTerm={search}
-              />
+          <div>
+            {/* The runs of a task under one header, as in the sidebar */}
+            {filteredContainers.map((container, index) => (
+              <div key={container.id}>
+                {filteredContainers[index - 1]?.taskId !== container.taskId && (
+                  <div className="bg-bg-1 border-border-subtle text-gruvbox-yellow sticky top-0 z-10 border-b px-4 py-1.5 font-mono text-xs">
+                    <HighlightMatch text={container.taskId} search={search} />
+                  </div>
+                )}
+                <ContainerRow
+                  container={container}
+                  isAttached={isAttached(container.id)}
+                  isSelected={selectedId === container.id}
+                  onClick={handleRowClick}
+                  onDoubleClick={handleRowDoubleClick}
+                  searchTerm={search}
+                />
+              </div>
             ))}
           </div>
         )}
@@ -308,7 +321,7 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
                 </span>
               </span>
             ) : (
-              "Select a container to attach"
+              "Select a run to attach"
             )}
           </div>
           <div className="flex items-center gap-3">
@@ -377,20 +390,17 @@ function ContainerRow({
       onClick={() => onClick(container)}
       onDoubleClick={() => onDoubleClick(container)}
       aria-pressed={isSelected}
-      className={`focus-visible:ring-gruvbox-orange/60 flex w-full items-center gap-4 px-4 py-3 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset ${
+      className={`focus-visible:ring-gruvbox-orange/60 border-border-subtle flex w-full items-center gap-4 border-b px-4 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset ${
         isSelected
           ? "bg-gruvbox-orange/15 hover:bg-gruvbox-orange/20"
           : "hover:bg-bg-1"
       }`}
     >
-      {/* Task ID */}
-      <span className="text-gruvbox-yellow flex w-[184px] flex-shrink-0 items-center gap-1.5 font-mono text-sm font-medium">
-        <span className="truncate">
-          <HighlightMatch text={container.taskId} search={searchTerm} />
-        </span>
+      {/* Attached mark */}
+      <span className="flex w-4 flex-shrink-0 justify-center">
         {isAttached && (
           <svg
-            className="text-fg-3 h-4 w-4 flex-shrink-0"
+            className="text-fg-3 h-4 w-4"
             fill="currentColor"
             viewBox="0 0 20 20"
             role="img"
@@ -433,14 +443,14 @@ function ContainerRow({
 
       {/* When it started */}
       <span
-        className="text-fg-4 w-[92px] flex-shrink-0 text-right text-xs tabular-nums"
+        className="text-fg-4 w-[112px] flex-shrink-0 text-right text-xs tabular-nums"
         title={
           container.createdAt
             ? `${new Date(container.createdAt).toLocaleString()}\nRun ${container.runId}`
             : `Run ${container.runId}`
         }
       >
-        {container.createdAt && timeAgo(container.createdAt)}
+        {container.createdAt && shortTime(container.createdAt)}
       </span>
 
       {/* Grade, or state while it has none */}

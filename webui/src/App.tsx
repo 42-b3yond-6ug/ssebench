@@ -146,7 +146,7 @@ function ReviewIcon() {
 // Badge components for bottom dock tabs
 // =============================================================================
 
-function LogsBadge({ logCount }: { logCount: number }) {
+function LogsBadge() {
   const { hasActiveLaunches, allLaunches } = useLaunchContext()
 
   if (hasActiveLaunches) {
@@ -167,14 +167,6 @@ function LogsBadge({ logCount }: { logCount: number }) {
     return (
       <span className="bg-gruvbox-red/20 text-gruvbox-red rounded-full px-2 py-0.5 text-xs">
         {failedCount} Failed
-      </span>
-    )
-  }
-
-  if (logCount > 0) {
-    return (
-      <span className="text-fg-4 bg-bg-2 rounded-full px-2 py-0.5 text-xs">
-        {logCount}
       </span>
     )
   }
@@ -236,9 +228,6 @@ function ContainerLayout({ containerId }: { containerId: string }) {
     minSize: 100,
     maxSize: 500,
   })
-
-  // Bottom dock: log count for badge
-  const [logCount, setLogCount] = useState(0)
 
   // A run with a reviewer's note opens on it, not on the logs
   const review = useReview(containerId)
@@ -355,12 +344,9 @@ function ContainerLayout({ containerId }: { containerId: string }) {
             id="logs"
             name="Logs"
             icon={<LogsIcon />}
-            badge={<LogsBadge logCount={logCount} />}
+            badge={<LogsBadge />}
           >
-            <LogsContent
-              containerId={containerId}
-              onLogCountChange={setLogCount}
-            />
+            <LogsContent containerId={containerId} />
           </Dock.Panel>
         </Dock>
       )}

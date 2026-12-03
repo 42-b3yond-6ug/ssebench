@@ -22,16 +22,16 @@ runs](#finished-runs).
 The sidebar has one tab per attached container, grouped under the task ID, since
 the runs of one task can ask different things of it. Each tab shows the run's
 [task kind](/concepts/task-kinds), [hint level](/concepts/hint-levels) and
-[difficulty level](/concepts/difficulty-levels), such as `detect · h0 · d2`
-(`hint 0`, `diff 2` in full where there is room), the model and the agent (the
-agent alone for a run without a model, such as the reference agent's), and the
-run's outcome: its
+[difficulty level](/concepts/difficulty-levels), such as `detect · hint 0`
+(the difficulty only when it is not the default, 2), the model and the agent
+(the agent alone for a run without a model, such as the reference agent's), and
+the run's outcome: its
 grade (**Passed**, **Failed** or **Error**, with an edge of the same color) once
 it has one, else **Running**, **Stopped** or **Finished**. Hover a tab for its run
 ID and start time. Within a task the tabs are ordered by kind, then hint level, then
 difficulty. The bar above the run shows the same three settings, and the
 **Attach to Container** list has them in a column of their own and groups its
-runs by task the same way. A
+runs under a header per task the same way. A
 running container has the kind and the difficulty from its labels
 `ssebench.task-kind` and `ssebench.difficulty`, and a finished run all three
 from its summary; a setting the run does not record is not shown.
@@ -39,9 +39,11 @@ from its summary; a setting the run does not record is not shown.
 - When the page loads, the web UI attaches **every running container** that
   carries the label `ssebench.webui`. Containers that exited are not attached.
 - **Attach to Container** lists all such containers, and the finished runs in
-  `results/` that have no container any more, with when each started and its
-  outcome as the sidebar shows it, in four tabs: **Running**, **Exited**, **All**, and **Recent** for the last ten you
-  attached in this browser. Filter by task, model, agent, image or container
+  `results/` that have no container any more, with when each started (the date
+  and time beyond a day) and its outcome as the sidebar shows it, in four tabs:
+  **Running**, **Exited**, **All**, and **Recent** for the last ten you
+  attached in this browser. It opens on **Running**, or on **All** when nothing
+  runs. Filter by task, model, agent, image or container
   name, select a row and click **Attach**.
 - A container you launch from the wizard is attached for you; see
   [Launching runs](/webui/launching-runs).
@@ -154,10 +156,10 @@ The grade is a card at the end of the [agent dialog](#agent-dialog), after the
 session card. It is missing until the evaluator has started grading, reads
 `Evaluating patch...` (or `Evaluating exploit...`, `Judging finding...`) while
 it runs, and then shows the grade of the run's
-[task kind](/concepts/task-kinds). Its header names the kind, and whether the
-run passed comes from the grade's `status` alone, as
+[task kind](/concepts/task-kinds); the dialog then opens on the top of the card.
+Whether the run passed comes from the grade's `status` alone, as
 [The verdict of each kind](/concepts/grading#the-verdict-of-each-kind) defines
-it: `PASSED` with a green border, `FAILED` red, `ERROR` orange, and a grey
+it: **Passed** with a green border, **Failed** red, **Error** orange, and a grey
 border for a result from before `status`. The rest of the card is detail.
 
 A `repair` run shows the checks of the
@@ -178,8 +180,8 @@ red when not, `not run` for a build that did not run.
 
 A `detect` run shows the judge's score out of 100 and its band, whether the
 finding was valid, the level from 0 to 4 of each dimension (location, root
-cause, trigger) with the judge's reason for it, the judge's summary, and the
-judge's model, calls and spend. The reasons and the summary come from
+cause, trigger), the judge's summary, and the judge's model, calls and spend;
+**Judge reasoning** opens the judge's reason for each level. The reasons and the summary come from
 `judge.json` in the run directory, and the spend from `judge_spend` in the
 summary, which the CLI writes when the container stops.
 
@@ -215,7 +217,7 @@ The **Logs** tab streams the container's output from its start
 (`ssebench runs logs --follow`): the entrypoint, the daemon, the MCP server, the
 agent and the evaluator. It follows the end unless you scroll up; **Bottom**
 jumps back. A finished run without a container shows the `agent.log` and
-`evaluator.log` that its run directory kept.
+`evaluator.log` that its run directory kept, marked **Finished**.
 
 ## Terminal
 

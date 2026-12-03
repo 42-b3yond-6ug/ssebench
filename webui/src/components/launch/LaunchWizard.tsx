@@ -436,6 +436,9 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
             ref={stepReviewRef}
             tasks={selectedTasks}
             model={noModelNeeded ? "" : selectedModel}
+            modelMissingKeys={
+              noModelNeeded ? [] : (missingKeys[selectedModel] ?? [])
+            }
             agent={selectedAgent}
             mode={selectedMode}
             source={source}
@@ -542,8 +545,10 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
             ? handleLaunchFromNavigation
             : undefined
         }
-        nextLabel={
-          WIZARD_STEPS[currentStep].id === "review" ? undefined : undefined
+        launchLabel={
+          selectedTasks.length === 1
+            ? "Launch Task"
+            : `Launch ${selectedTasks.length} Tasks`
         }
       />
     </div>
