@@ -1,6 +1,6 @@
 [project]
 name = "ssebench-sdk"
-version = "1.2.0"
+version = "1.3.0.dev0"
 description = "Python SDK of SSEBench, a benchmark for AI coding agents on real security vulnerabilities"
 readme = "README.md"
 requires-python = ">=3.12"

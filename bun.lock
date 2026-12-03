@@ -7,14 +7,14 @@
     },
     "docs": {
       "name": "ssebench-docs",
-      "version": "1.2.0",
+      "version": "1.3.0-dev",
       "devDependencies": {
         "vitepress": "^2.0.0-alpha.21",
       },
     },
     "webui": {
       "name": "ssebench-webui",
-      "version": "1.2.0",
+      "version": "1.3.0-dev",
       "dependencies": {
         "@hono/node-server": "^2.1.5",
         "@opencode-ai/sdk": "^1.19.5",
