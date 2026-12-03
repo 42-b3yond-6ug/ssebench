@@ -126,6 +126,12 @@ impl Baseline {
 
     /// The agent's changes: a patch from the base commit to the working tree,
     /// with binary changes and new files that are not ignored.
+    /// The private directory that holds the baseline repository; it belongs
+    /// to the tree's owner.
+    pub fn dir(&self) -> &Path {
+        self.dir.path()
+    }
+
     pub fn diff(&self) -> Result<Vec<u8>> {
         let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
         self.stage_working_tree()?;

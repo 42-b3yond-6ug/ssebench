@@ -504,10 +504,13 @@ async fn agent_exited(
                 .context("failed to stop the agent's processes")?;
             let archive = archive_dir();
             let home = agent_account().home.clone();
-            router.seal(
-                &[archive.as_path(), source.as_path(), home.as_path()],
-                agent_account(),
-            )
+            // The baseline of the agent's diff belongs to the tree's owner, in
+            // /tmp, and grading a repair run still reads it: it is kept, and
+            // closed like the agent's other directories.
+            let baseline = baseline().ok().map(|b| b.dir().to_path_buf());
+            let mut dirs = vec![archive.as_path(), source.as_path(), home.as_path()];
+            dirs.extend(baseline.as_deref());
+            router.seal(&dirs, agent_account())
         })
         .await
         .map_err(|e| anyhow!("closing the agent's directories did not finish: {e}"))??;
