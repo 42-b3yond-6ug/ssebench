@@ -43,7 +43,9 @@ ready first:
 Click **Launch New Test** in the sidebar or on the home page, or press <kbd>N</kbd>. The **Launch**
 tab of the dialog has seven steps, and a step needs a choice before **Next**
 works. **Back**, the step tabs and the **Edit** links on the last step return to
-an earlier step.
+an earlier step. The wizard starts from the agent, model and mode of your last
+launch in this browser, and once every step before Review has an answer,
+**Skip to review** goes straight there.
 
 ![The task step of the launch wizard, with a local task selected](/images/webui/launch-task.png)
 
@@ -120,7 +122,7 @@ and only a value you change is passed on:
 
 | Option | Choices | Default |
 |---|---|---|
-| Difficulty | 0 to 4, as in [Difficulty levels](/concepts/difficulty-levels) | 2, `NO_FUTURE_TEST` |
+| Difficulty | 0 to 4, as in [Difficulty levels](/concepts/difficulty-levels); the step shows which checks `test_patch` runs at the chosen level | 2, `NO_FUTURE_TEST` |
 | Timeout | Whole minutes, 1 to 10080 | 60 (`--timeout` takes seconds; the wizard converts) |
 | Network egress | **Restricted** reaches the LiteLLM proxy but not the internet; **Open** also reaches the internet | Restricted; see [Integrity and egress](/deployment/integrity-and-egress) |
 | Plugins | The plugins that `runtime/plugins/plugins.yaml` declares | The plugins that file enables |

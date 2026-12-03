@@ -115,7 +115,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
             autoFocus
             value={tokenInput}
             onChange={(e) => setTokenInput(e.target.value)}
-            className="bg-bg-2 border-border text-fg placeholder:text-fg-4 focus:border-gruvbox-orange focus:ring-gruvbox-orange w-full rounded border px-3 py-2 font-mono text-sm focus:ring-1 focus:outline-none"
+            className="bg-bg-hard/70 border-border text-fg placeholder:text-fg-4 hover:border-fg-4/40 focus:border-gruvbox-orange/70 focus:ring-gruvbox-orange/25 h-9 w-full rounded-lg border px-3 font-mono text-sm transition-colors focus:ring-2 focus:outline-none"
           />
           {error && <p className="text-gruvbox-red mt-2 text-xs">{error}</p>}
           <button

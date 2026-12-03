@@ -151,7 +151,19 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
 
         // The model is the user's choice; no model is a better default than
         // an arbitrary one.
-        if (agentsData.length > 0) setSelectedAgent(agentsData[0])
+        // The last launch's agent, model and mode, while they still exist
+        const last = readLastLaunch()
+        setSelectedAgent(
+          last?.agent && agentsData.includes(last.agent)
+            ? last.agent
+            : (agentsData[0] ?? "")
+        )
+        if (last?.model && modelsData.includes(last.model)) {
+          setSelectedModel(last.model)
+        }
+        if (last?.mode === "sandbox" || last?.mode === "sidecar") {
+          setSelectedMode(last.mode)
+        }
       } catch (err) {
         setConfigError(
           err instanceof Error ? err.message : "Failed to load config"
@@ -306,6 +318,8 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
     }
   }, [currentStep])
 
+  const reviewIndex = WIZARD_STEPS.findIndex((s) => s.id === "review")
+
   const handleStepClick = useCallback((index: number) => {
     setCurrentStep(index)
   }, [])
@@ -327,9 +341,14 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
   // Called by StepReview after all POST requests succeed
   const handleLaunched = useCallback(() => {
     setIsLaunching(false)
+    saveLastLaunch({
+      agent: selectedAgent,
+      model: selectedModel,
+      mode: selectedMode,
+    })
     // Close wizard — status will be tracked in sidebar
     onLaunch()
-  }, [onLaunch])
+  }, [onLaunch, selectedAgent, selectedModel, selectedMode])
 
   // Handle launch error
   const handleLaunchError = useCallback((errorMsg: string) => {
@@ -550,7 +569,46 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
             ? "Launch Task"
             : `Launch ${selectedTasks.length} Tasks`
         }
+        onSkipToReview={
+          // Every step before Review has an answer (the defaults count), so
+          // there is nothing left to choose on the way
+          currentStep < reviewIndex - 1 &&
+          WIZARD_STEPS.every((_, i) => i >= reviewIndex || isStepValid(i))
+            ? () => {
+                setCompletedSteps(
+                  new Set(WIZARD_STEPS.map((_, i) => i).slice(0, reviewIndex))
+                )
+                setCurrentStep(reviewIndex)
+              }
+            : undefined
+        }
       />
     </div>
   )
+}
+
+/** What the last launch chose, which the next one starts from */
+interface LastLaunch {
+  agent?: string
+  model?: string
+  mode?: string
+}
+
+const LAST_LAUNCH_KEY = "ssebench-last-launch"
+
+function readLastLaunch(): LastLaunch | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(LAST_LAUNCH_KEY) ?? "null")
+    return value && typeof value === "object" ? (value as LastLaunch) : null
+  } catch {
+    return null
+  }
+}
+
+function saveLastLaunch(last: LastLaunch): void {
+  try {
+    localStorage.setItem(LAST_LAUNCH_KEY, JSON.stringify(last))
+  } catch {
+    // A browser that stores nothing starts each launch from the defaults
+  }
 }

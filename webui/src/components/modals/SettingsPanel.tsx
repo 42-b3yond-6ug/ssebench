@@ -118,7 +118,7 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                       value={apiKeyInput}
                       onChange={(e) => setApiKeyInput(e.target.value)}
                       placeholder="sk-ant-..."
-                      className="bg-bg-2 border-border text-fg placeholder:text-fg-4 focus:border-gruvbox-orange focus:ring-gruvbox-orange w-full rounded border px-3 py-2 font-mono text-sm focus:ring-1 focus:outline-none"
+                      className="bg-bg-hard/70 border-border text-fg placeholder:text-fg-4 hover:border-fg-4/40 focus:border-gruvbox-orange/70 focus:ring-gruvbox-orange/25 h-9 w-full rounded-lg border px-3 font-mono text-sm transition-colors focus:ring-2 focus:outline-none"
                     />
                     <button
                       onClick={() => setShowApiKey(!showApiKey)}
@@ -168,9 +168,14 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
                       setAnthropicApiKey(key || null)
                       setApiKeyInput(key)
                     }}
-                    className="bg-gruvbox-orange hover:bg-gruvbox-orange/80 text-bg-hard rounded px-4 py-2 text-sm font-medium transition-colors"
+                    // Nothing to save once the field holds the saved key
+                    disabled={apiKeyInput.trim() === (anthropicApiKey || "")}
+                    className="bg-gruvbox-orange hover:bg-gruvbox-orange/90 text-bg-hard disabled:bg-bg-2 disabled:text-fg-4 h-9 rounded-lg px-4 text-sm font-semibold transition-colors"
                   >
-                    Save
+                    {apiKeyInput.trim() &&
+                    apiKeyInput.trim() === (anthropicApiKey || "")
+                      ? "Saved"
+                      : "Save"}
                   </button>
                 </div>
                 <p className="text-fg-4 mt-2 text-xs">
@@ -366,17 +371,18 @@ function TabPositionPicker({
   ]
 
   return (
-    <div className="flex gap-2">
+    <div className="bg-bg-hard/70 border-border inline-flex rounded-lg border p-0.5">
       {positions.map(({ pos, label }) => {
         const isActive = value === pos
         return (
           <button
             key={pos}
             onClick={() => onChange(pos)}
-            className={`rounded px-4 py-2 text-sm font-medium transition-colors ${
+            aria-pressed={isActive}
+            className={`h-8 rounded-md px-4 text-sm font-medium transition-colors ${
               isActive
-                ? "bg-gruvbox-orange text-bg-hard"
-                : "bg-bg-2 text-fg-4 hover:text-fg hover:bg-bg-3"
+                ? "bg-gruvbox-orange text-bg-hard shadow-sm"
+                : "text-fg-3 hover:bg-bg-2 hover:text-fg-0"
             }`}
           >
             {label}

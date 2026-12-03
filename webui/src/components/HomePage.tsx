@@ -52,11 +52,11 @@ export function HomePage() {
       {/* Main content - centered vertically */}
       <div className="flex w-full min-w-0 flex-1 flex-col items-center justify-center py-12">
         {/* Logo Section */}
-        <div className="mb-10 flex flex-col items-center">
+        <div className="mb-8 flex flex-col items-center">
           {/* ASCII Art Logo */}
           <pre
             aria-label="SSEBench"
-            className="from-gruvbox-yellow to-gruvbox-orange bg-gradient-to-b bg-clip-text text-[7px] leading-tight text-transparent drop-shadow-[0_0_28px_rgb(254_128_25/0.25)] select-none sm:text-xs md:text-sm lg:text-base"
+            className="from-gruvbox-yellow to-gruvbox-orange bg-gradient-to-b bg-clip-text text-[6px] leading-tight text-transparent drop-shadow-[0_0_28px_rgb(254_128_25/0.25)] select-none sm:text-[9px] md:text-[11px] lg:text-xs"
           >
             {`
 ███████╗███████╗███████╗██████╗ ███████╗███╗   ██╗ ██████╗██╗  ██╗
@@ -87,7 +87,7 @@ export function HomePage() {
         )}
 
         {/* Action Cards - Side by Side */}
-        <div className="flex flex-wrap justify-center gap-6 px-6">
+        <div className="flex w-full flex-col justify-center gap-3 px-4 sm:w-auto sm:flex-row sm:gap-4 sm:px-6">
           {/* Launch Card (Primary action) */}
           {!readOnly && (
             <ActionCard
@@ -125,10 +125,20 @@ export function HomePage() {
 
         {/* Recent Activity Section */}
         {recentContainers.length > 0 && (
-          <div className="mt-12 w-full max-w-4xl min-w-0 px-4 md:px-8">
-            <h3 className="text-fg-3 mb-3 text-sm font-medium">
-              {opened.length > 0 ? "Recent" : "Latest runs"}
-            </h3>
+          <div className="mt-10 w-full max-w-4xl min-w-0 px-4 md:px-8">
+            <div className="mb-3 flex items-baseline justify-between">
+              <h3 className="text-fg-3 text-sm font-medium">
+                {opened.length > 0 ? "Recent" : "Latest runs"}
+              </h3>
+              {!STATIC_SITE && containers.length > recentContainers.length && (
+                <button
+                  onClick={() => openNewPanel("attach")}
+                  className="text-fg-4 hover:text-gruvbox-orange text-xs font-medium"
+                >
+                  All runs ({containers.length}) →
+                </button>
+              )}
+            </div>
             <div className="border-border divide-border-subtle bg-bg-1/60 surface-raised divide-y overflow-hidden rounded-xl border">
               {recentContainers.map((container) => (
                 <button
@@ -212,36 +222,37 @@ function ActionCard({
       onClick={onClick}
       disabled={disabled}
       aria-keyshortcuts={shortcut}
-      className={`group surface-raised flex h-40 w-60 flex-col items-start justify-between rounded-2xl border p-5 text-left transition-[border-color,box-shadow,translate] outline-none hover:-translate-y-0.5 hover:shadow-lg focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40 ${
+      className={`group surface-raised flex h-16 w-full items-center gap-4 rounded-2xl border px-4 text-left transition-[border-color,box-shadow,translate] outline-none hover:-translate-y-0.5 hover:shadow-lg focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40 sm:h-20 sm:w-72 sm:px-5 ${
         primary
           ? "border-gruvbox-orange/35 bg-gruvbox-orange/[0.06] hover:border-gruvbox-orange/70 focus-visible:ring-gruvbox-orange/60"
           : "border-border bg-bg-1/70 hover:border-fg-4/40 focus-visible:ring-gruvbox-orange/60"
       }`}
     >
-      <span className="flex w-full items-start justify-between">
-        <span
-          className={`flex h-10 w-10 items-center justify-center rounded-xl ${
-            primary
-              ? "bg-gruvbox-orange text-bg-hard shadow-[0_6px_16px_-6px_rgb(254_128_25/0.6)]"
-              : "bg-bg-2 text-fg-2"
-          }`}
-        >
-          {icon}
+      <span
+        className={`flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl ${
+          primary
+            ? "bg-gruvbox-orange text-bg-hard shadow-[0_6px_16px_-6px_rgb(254_128_25/0.6)]"
+            : "bg-bg-2 text-fg-2"
+        }`}
+      >
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="text-fg-0 block truncate text-[15px] font-semibold">
+          {title}
         </span>
-        {shortcut && (
-          <kbd
-            aria-hidden="true"
-            className="text-fg-4 bg-bg-hard/60 ring-border-subtle rounded px-1.5 font-sans text-[11px] ring-1"
-          >
-            {shortcut}
-          </kbd>
+        {detail && (
+          <span className="text-fg-4 block text-[13px]">{detail}</span>
         )}
       </span>
-      <span>
-        <span className="text-fg-0 block text-base font-semibold">{title}</span>
-        {/* The line is kept when empty, so cards side by side stay aligned */}
-        <span className="text-fg-4 mt-0.5 block h-5 text-sm">{detail}</span>
-      </span>
+      {shortcut && (
+        <kbd
+          aria-hidden="true"
+          className="text-fg-4 bg-bg-hard/60 ring-border-subtle hidden rounded px-1.5 font-sans text-[11px] ring-1 sm:inline"
+        >
+          {shortcut}
+        </kbd>
+      )}
     </button>
   )
 }

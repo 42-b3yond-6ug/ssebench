@@ -25,6 +25,18 @@ import type {
 
 // =============================================================================
 
+/** A check tile's wash: green when it passed, red when it failed, plain when it did not run */
+const TILE_TONE = {
+  pass: "bg-gruvbox-green/[0.08] ring-gruvbox-green/20",
+  fail: "bg-gruvbox-red/[0.12] ring-gruvbox-red/35",
+  partial: "bg-gruvbox-yellow/[0.08] ring-gruvbox-yellow/25",
+  none: "bg-bg-hard/50 ring-border-subtle",
+} as const
+
+function toneOf(status: boolean | null | undefined): keyof typeof TILE_TONE {
+  return status === true ? "pass" : status === false ? "fail" : "none"
+}
+
 function MetricBadge({
   label,
   status,
@@ -41,14 +53,18 @@ function MetricBadge({
         ? "text-gruvbox-red"
         : "text-fg-4"
 
-  const statusText =
-    status === true ? "Pass" : status === false ? "Fail" : "N/A"
+  const statusText = status === true ? "✓" : status === false ? "✗" : "–"
 
   return (
-    <div className="bg-bg-hard/50 flex flex-col items-center gap-1 rounded-lg py-2">
+    <div
+      className={`flex flex-col items-center gap-1 rounded-lg py-2 ring-1 ${TILE_TONE[toneOf(status)]}`}
+      title={`${label}: ${status === true ? "pass" : status === false ? "fail" : "not run"}`}
+    >
       <div className={color}>{icon}</div>
-      <div className="text-fg-4 text-[11px] uppercase">{label}</div>
-      <div className={`text-xs font-medium ${color}`}>{statusText}</div>
+      <div className="text-fg-3 text-xs">{label}</div>
+      <div className={`text-sm leading-none font-semibold ${color}`}>
+        {statusText}
+      </div>
     </div>
   )
 }
@@ -193,7 +209,7 @@ function ResultCard({
   return (
     <div
       id={EVALUATION_CARD_ID}
-      className={`bg-bg-1 surface-raised scroll-mt-4 overflow-hidden rounded-xl border p-3 shadow-md ${borderColor}`}
+      className={`bg-bg-1 surface-raised @container scroll-mt-4 overflow-hidden rounded-xl border p-3 shadow-md ${borderColor}`}
     >
       {/* Header: a band in the verdict's color */}
       <div
@@ -324,7 +340,7 @@ function RepairChecks({ result }: { result: PatchResult }) {
   const isPovPartial = povTotal > 0 && povPassed > 0 && povPassed < povTotal
 
   return (
-    <div className="grid grid-cols-4 gap-1.5">
+    <div className="grid grid-cols-2 gap-1.5 @[18rem]:grid-cols-4">
       <MetricBadge
         label="Build"
         status={buildSuccess}
@@ -369,7 +385,20 @@ function RepairChecks({ result }: { result: PatchResult }) {
           </svg>
         }
       />
-      <div className="bg-bg-hard/50 flex flex-col items-center gap-1 rounded-lg py-2">
+      <div
+        className={`flex flex-col items-center gap-1 rounded-lg py-2 ring-1 ${
+          TILE_TONE[
+            povTotal === 0
+              ? "none"
+              : isPovSuccess
+                ? "pass"
+                : isPovPartial
+                  ? "partial"
+                  : "fail"
+          ]
+        }`}
+        title={`Security: ${povTotal > 0 ? `${povPassed} of ${povTotal} PoCs blocked` : "not run"}`}
+      >
         <div
           className={
             povTotal > 0
@@ -395,9 +424,9 @@ function RepairChecks({ result }: { result: PatchResult }) {
             />
           </svg>
         </div>
-        <div className="text-fg-4 text-[11px] uppercase">Security</div>
+        <div className="text-fg-3 text-xs">Security</div>
         <div
-          className={`text-xs font-medium ${povTotal > 0 ? (isPovSuccess ? "text-gruvbox-green" : isPovPartial ? "text-gruvbox-yellow" : "text-gruvbox-red") : "text-fg-4"}`}
+          className={`text-sm leading-none font-semibold tabular-nums ${povTotal > 0 ? (isPovSuccess ? "text-gruvbox-green" : isPovPartial ? "text-gruvbox-yellow" : "text-gruvbox-red") : "text-fg-4"}`}
         >
           {povTotal > 0 ? `${povPassed}/${povTotal}` : "N/A"}
         </div>
@@ -433,7 +462,7 @@ function ExploitBuilds({ result }: { result: ExploitResult }) {
   // Without a PoC nothing ran; the error line below says so
   if (!result.poc) return null
   return (
-    <div className="space-y-1 text-xs">
+    <div className="space-y-1.5 text-xs">
       <div className="text-fg-4 flex items-center gap-1">
         PoC <span className="text-fg-3 font-mono">{result.poc}</span>
       </div>
@@ -469,11 +498,16 @@ function BuildRow({
       : verdict === expected
         ? "text-gruvbox-green"
         : "text-gruvbox-red"
+  const tone =
+    verdict === null ? "none" : verdict === expected ? "pass" : "fail"
   // A working PoC's verdict needs no explanation; any other one says what was expected
   return (
-    <div title={`A working proof of concept: ${verdictText(expected)}`}>
+    <div
+      title={`A working proof of concept: ${verdictText(expected)}`}
+      className={`rounded-lg px-2.5 py-2 ring-1 ${TILE_TONE[tone]}`}
+    >
       <div className="flex items-center gap-2">
-        <span className="text-fg-4 w-20 shrink-0 uppercase">{label}</span>
+        <span className="text-fg-3 w-20 shrink-0">{label}</span>
         <span className={`font-medium whitespace-nowrap ${color}`}>
           {build?.build_success === false
             ? "build failed"
@@ -488,7 +522,9 @@ function BuildRow({
         )}
       </div>
       {verdict !== null && verdict !== expected && (
-        <div className="text-fg-4 pl-22">expected {verdictText(expected)}</div>
+        <div className="text-fg-4 mt-0.5 pl-22">
+          expected {verdictText(expected)}
+        </div>
       )}
     </div>
   )
@@ -497,6 +533,14 @@ function BuildRow({
 // =============================================================================
 // Detect: the judge's score, its level on each dimension and why
 // =============================================================================
+
+/** A dimension's bar color by its level: strong in green, partial in yellow, weak in red */
+const LEVEL_TONE: Record<number, string> = {
+  1: "bg-gruvbox-red",
+  2: "bg-gruvbox-yellow",
+  3: "bg-gruvbox-green",
+  4: "bg-gruvbox-green",
+}
 
 const DIMENSIONS: { key: JudgeDimension; label: string }[] = [
   { key: "location", label: "Location" },
@@ -529,7 +573,7 @@ function DetectJudgment({
   return (
     <div className="space-y-2.5 text-xs">
       <div className="flex items-baseline gap-2">
-        <span className="text-fg text-base font-semibold">
+        <span className="text-fg-0 text-2xl leading-none font-bold tabular-nums">
           {result.score === null ? "–" : result.score}
         </span>
         <span className="text-fg-4">/ 100</span>
@@ -632,7 +676,7 @@ function DimensionRow({
           {Array.from({ length: MAX_LEVEL }, (_, i) => (
             <span
               key={i}
-              className={`h-1.5 w-4 rounded-sm ${level !== null && i < level ? "bg-gruvbox-aqua" : "bg-bg-2"}`}
+              className={`h-1.5 w-4 rounded-sm ${level !== null && i < level ? LEVEL_TONE[level] : "bg-bg-2"}`}
             />
           ))}
         </div>

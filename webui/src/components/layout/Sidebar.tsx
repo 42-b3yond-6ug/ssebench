@@ -222,13 +222,15 @@ export function Sidebar({ width, onResizeStart, isResizing }: SidebarProps) {
               title={
                 offline ? "The server cannot be reached" : "Launch New Test (N)"
               }
-              className="bg-gruvbox-orange text-bg-hard hover:bg-gruvbox-orange/90 flex h-9 w-full items-center gap-2 rounded-lg px-3 text-sm font-semibold shadow-[0_1px_0_rgb(255_255_255/0.25)_inset,0_6px_16px_-6px_rgb(254_128_25/0.55)] transition-colors active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40"
+              // Quiet: the home page's card is the solid call to action, and
+              // beside a run nothing should outshine the run's grade
+              className="bg-bg-1 text-fg-1 ring-gruvbox-orange/35 hover:bg-gruvbox-orange/10 [&_svg]:text-gruvbox-orange flex h-9 w-full items-center gap-2 rounded-lg px-3 text-sm font-semibold ring-1 transition-colors active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40"
             >
               <RocketIcon />
               <span>Launch New Test</span>
               <kbd
                 aria-hidden="true"
-                className="ml-auto rounded bg-black/15 px-1.5 font-sans text-[11px] font-medium"
+                className="text-fg-4 bg-bg-hard/60 ml-auto hidden rounded px-1.5 font-sans text-[11px] font-medium md:inline"
               >
                 N
               </kbd>
@@ -250,7 +252,7 @@ export function Sidebar({ width, onResizeStart, isResizing }: SidebarProps) {
               <span>{readOnly ? "Browse Runs" : "Attach to Container"}</span>
               <kbd
                 aria-hidden="true"
-                className="text-fg-4 bg-bg-hard/60 ml-auto rounded px-1.5 font-sans text-[11px] font-medium"
+                className="text-fg-4 bg-bg-hard/60 ml-auto hidden rounded px-1.5 font-sans text-[11px] font-medium md:inline"
               >
                 A
               </kbd>

@@ -7,6 +7,7 @@
  * an option the CLI lacks is hidden.
  */
 
+import { LevelPicker } from "../ui/LevelPicker"
 import { Bug, ScanSearch, Wrench } from "lucide-react"
 import { OptionCard } from "../modals/OptionCard"
 import type { RunOptions } from "../../types/launch"
@@ -75,7 +76,7 @@ export function StepKind({
 }: StepKindProps) {
   const labelClass = "text-fg mb-1 block text-sm font-medium"
   const fieldClass =
-    "bg-bg-2 border-border text-fg focus:border-gruvbox-orange focus:ring-gruvbox-orange rounded border px-3 py-2 text-sm focus:ring-1 focus:outline-none"
+    "bg-bg-hard/70 border-border text-fg placeholder:text-fg-4 hover:border-fg-4/40 focus:border-gruvbox-orange/70 focus:ring-gruvbox-orange/25 h-9 rounded-lg border px-3 text-sm transition-colors focus:ring-2 focus:outline-none"
   const selected = taskCount === 1 ? "the selected task" : "every selected task"
 
   return (
@@ -108,11 +109,11 @@ export function StepKind({
               onSelect={() => onTaskKindChange(kind)}
               disabled={!offered}
               size="large"
-              icon={<Icon className="h-10 w-10" strokeWidth={1.5} />}
+              icon={<Icon className="h-6 w-6" strokeWidth={1.75} />}
               badge={
                 // A tag only where it adds something: the default, or why a kind is off
                 kind === "repair" || !offered ? (
-                  <span className="text-fg-4 bg-bg-2 rounded px-2 py-1 text-xs">
+                  <span className="text-fg-4 bg-bg-2 rounded-full px-2 py-0.5 text-[11px] font-normal">
                     {kind === "repair"
                       ? "default"
                       : runOptions.taskKind
@@ -128,25 +129,17 @@ export function StepKind({
 
       {runOptions.hintLevel && (
         <div>
-          <label htmlFor="hint-level" className={labelClass}>
-            Hint level
-          </label>
-          <select
-            id="hint-level"
+          <LevelPicker
+            label="Hint level"
+            levels={HINT_LEVEL_NAMES.map((name, level) => ({
+              level,
+              name,
+              detail: HINT_DETAILS[level],
+              disabled: !availableHintLevels.includes(level),
+            }))}
             value={hintLevel}
-            onChange={(e) => onHintLevelChange(Number(e.target.value))}
-            className={fieldClass}
-          >
-            {HINT_LEVEL_NAMES.map((name, level) => (
-              <option
-                key={level}
-                value={level}
-                disabled={!availableHintLevels.includes(level)}
-              >
-                {level} · {name}: {HINT_DETAILS[level]}
-              </option>
-            ))}
-          </select>
+            onChange={onHintLevelChange}
+          />
           <p className="text-fg-4 mt-1 text-xs">
             What the prompt reveals about the vulnerability.
             {availableHintLevels.length <= 2 &&
