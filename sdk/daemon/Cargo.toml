@@ -16,7 +16,18 @@ name = "ssebench-daemon"
 path = "src/main.rs"
 
 [dependencies]
-actix-web = "4"
+# Every default except cookies: the daemon sets none, and actix-web's cookie
+# 0.16 has no release with the fix for GHSA-8wcq-xq25-7fhm.
+actix-web = { version = "4", default-features = false, features = [
+  "compat",
+  "compress-brotli",
+  "compress-gzip",
+  "compress-zstd",
+  "http2",
+  "macros",
+  "unicode",
+  "ws",
+] }
 anyhow = "1"
 base64 = "0.22"
 is_executable = "1.0"
