@@ -30,11 +30,11 @@ export function StepModel({
   // Group models by vendor
   const modelGroups = useMemo(() => groupModelsByVendor(models), [models])
 
-  // Open the selected model's provider, else the first whose key is set
+  // Open the selected model's provider, else the first with a model whose key is set
   const [expandedVendors, setExpandedVendors] = useState<Set<string>>(() => {
     const open =
       modelGroups.find((g) => g.models.includes(selectedModel)) ??
-      modelGroups.find((g) => g.models.every((m) => !missingKeys[m]?.length)) ??
+      modelGroups.find((g) => g.models.some((m) => !missingKeys[m]?.length)) ??
       modelGroups[0]
     return new Set(open ? [open.vendor] : [])
   })

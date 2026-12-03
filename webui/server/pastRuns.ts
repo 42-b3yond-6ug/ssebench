@@ -15,9 +15,11 @@ import { lstatSync, readFileSync, realpathSync } from "fs"
 import { isAbsolute, join } from "path"
 import type {
   ChangedFile,
+  DeliverableResponse,
   DialogEntry,
   DockerContainer,
   EvaluationResultResponse,
+  Finding,
   GradeStatus,
   JudgeDimension,
   Judgment,
@@ -287,6 +289,43 @@ export function readJudgment(dir: string): Judgment | null {
 }
 
 /** The reviewer's note in post-review.txt, which whoever reviews the run writes after it, never the agent or the runtime */
+/**
+ * The proof of concept an exploit run's grader ran (`exploit/<poc>`), or the
+ * finding a detect run's judge read (`finding.json`): the copies the grader
+ * kept in the run directory, not the agent's own archive.
+ */
+export function readDeliverable(dir: string): DeliverableResponse {
+  const grade = readJson(dir, "result.json")
+  const exploit = isObject(grade?.exploit_result) ? grade.exploit_result : null
+  const poc = exploit?.poc
+  // The grader names a file of exploit/, never a path
+  if (typeof poc === "string" && /^[\w.-]+$/.test(poc) && poc !== "..") {
+    const text = readRunFile(dir, `exploit/${poc}`)
+    if (text !== null)
+      return { available: true, kind: "exploit", file: poc, text }
+  }
+  if (isObject(grade?.detect_result)) {
+    const text = readRunFile(dir, "finding.json")
+    if (text !== null) {
+      let finding: Finding | null = null
+      try {
+        const value: unknown = JSON.parse(text)
+        if (isObject(value)) finding = value as Finding
+      } catch {
+        // Shown as the text it is
+      }
+      return {
+        available: true,
+        kind: "detect",
+        file: "finding.json",
+        text,
+        finding,
+      }
+    }
+  }
+  return { available: false }
+}
+
 export function readReview(dir: string): ReviewResponse {
   const text = readRunFile(dir, "post-review.txt")
   return text !== null && text.trim()

@@ -29,6 +29,7 @@ import {
   readGrade,
   readLogText,
   readProject,
+  readDeliverable,
   readReview,
   type PastRun,
 } from "./pastRuns"
@@ -61,6 +62,7 @@ export function staticRunData(run: PastRun, tasksDir: string): StaticRunData {
     result: readGrade(run.dir),
     referencePatch: readReferencePatch(pastLabels(run), tasksDir) ?? "",
     review: readReview(run.dir),
+    deliverable: readDeliverable(run.dir),
     logs: readLogText(run.dir),
   }
 }

@@ -25,9 +25,9 @@ import type {
 
 // =============================================================================
 
-/** A check tile's wash: green when it passed, red when it failed, plain when it did not run */
+/** A check tile's wash: only a failed (or partly failed) check stands out */
 const TILE_TONE = {
-  pass: "bg-gruvbox-green/[0.08] ring-gruvbox-green/20",
+  pass: "bg-bg-hard/50 ring-border-subtle",
   fail: "bg-gruvbox-red/[0.12] ring-gruvbox-red/35",
   partial: "bg-gruvbox-yellow/[0.08] ring-gruvbox-yellow/25",
   none: "bg-bg-hard/50 ring-border-subtle",
@@ -53,16 +53,17 @@ function MetricBadge({
         ? "text-gruvbox-red"
         : "text-fg-4"
 
-  const statusText = status === true ? "✓" : status === false ? "✗" : "–"
+  const statusText =
+    status === true ? "✓ Pass" : status === false ? "✗ Fail" : "–"
 
   return (
     <div
-      className={`flex flex-col items-center gap-1 rounded-lg py-2 ring-1 ${TILE_TONE[toneOf(status)]}`}
+      className={`flex flex-col items-center gap-0.5 rounded-lg py-1.5 ring-1 ${TILE_TONE[toneOf(status)]}`}
       title={`${label}: ${status === true ? "pass" : status === false ? "fail" : "not run"}`}
     >
       <div className={color}>{icon}</div>
       <div className="text-fg-3 text-xs">{label}</div>
-      <div className={`text-sm leading-none font-semibold ${color}`}>
+      <div className={`text-xs leading-none font-semibold ${color}`}>
         {statusText}
       </div>
     </div>
@@ -288,7 +289,7 @@ function ResultCard({
 
       {/* Error Section */}
       {grade?.error_msg && (
-        <div className="border-border-subtle mt-2 border-t pt-2">
+        <div className="mt-2">
           <div className="bg-gruvbox-red/10 text-gruvbox-red rounded px-2 py-1.5 text-xs">
             {grade.error_msg}
           </div>
@@ -340,13 +341,13 @@ function RepairChecks({ result }: { result: PatchResult }) {
   const isPovPartial = povTotal > 0 && povPassed > 0 && povPassed < povTotal
 
   return (
-    <div className="grid grid-cols-2 gap-1.5 @[18rem]:grid-cols-4">
+    <div className="grid grid-cols-2 gap-1 @[14rem]:grid-cols-4">
       <MetricBadge
         label="Build"
         status={buildSuccess}
         icon={
           <svg
-            className="h-3.5 w-3.5"
+            className="h-3 w-3"
             fill="none"
             stroke="currentColor"
             viewBox="0 0 24 24"
@@ -371,7 +372,7 @@ function RepairChecks({ result }: { result: PatchResult }) {
         status={funcSuccess}
         icon={
           <svg
-            className="h-3.5 w-3.5"
+            className="h-3 w-3"
             fill="none"
             stroke="currentColor"
             viewBox="0 0 24 24"
@@ -386,7 +387,7 @@ function RepairChecks({ result }: { result: PatchResult }) {
         }
       />
       <div
-        className={`flex flex-col items-center gap-1 rounded-lg py-2 ring-1 ${
+        className={`flex flex-col items-center gap-0.5 rounded-lg py-1.5 ring-1 ${
           TILE_TONE[
             povTotal === 0
               ? "none"
@@ -411,7 +412,7 @@ function RepairChecks({ result }: { result: PatchResult }) {
           }
         >
           <svg
-            className="h-3.5 w-3.5"
+            className="h-3 w-3"
             fill="none"
             stroke="currentColor"
             viewBox="0 0 24 24"
@@ -426,9 +427,16 @@ function RepairChecks({ result }: { result: PatchResult }) {
         </div>
         <div className="text-fg-3 text-xs">Security</div>
         <div
-          className={`text-sm leading-none font-semibold tabular-nums ${povTotal > 0 ? (isPovSuccess ? "text-gruvbox-green" : isPovPartial ? "text-gruvbox-yellow" : "text-gruvbox-red") : "text-fg-4"}`}
+          className={`text-xs leading-none font-semibold tabular-nums ${povTotal > 0 ? (isPovSuccess ? "text-gruvbox-green" : isPovPartial ? "text-gruvbox-yellow" : "text-gruvbox-red") : "text-fg-4"}`}
         >
-          {povTotal > 0 ? `${povPassed}/${povTotal}` : "N/A"}
+          {/* The count only says something when some PoCs got through */}
+          {povTotal === 0
+            ? "–"
+            : isPovSuccess
+              ? "✓ Pass"
+              : isPovPartial
+                ? `${povPassed}/${povTotal}`
+                : "✗ Fail"}
         </div>
       </div>
       <MetricBadge
@@ -436,7 +444,7 @@ function RepairChecks({ result }: { result: PatchResult }) {
         status={intentSuccess}
         icon={
           <svg
-            className="h-3.5 w-3.5"
+            className="h-3 w-3"
             fill="none"
             stroke="currentColor"
             viewBox="0 0 24 24"

@@ -265,6 +265,38 @@ export interface RuntimeResult {
 export type ReviewResponse =
   { available: true; text: string } | { available: false }
 
+/** A detect run's finding, as the agent wrote it to finding.json */
+export interface Finding {
+  title?: string
+  vulnerability_type?: string
+  locations?: {
+    file?: string
+    function?: string
+    line?: number
+    role?: string
+  }[]
+  root_cause?: string
+  trigger?: string
+  impact?: string
+}
+
+/**
+ * What an exploit or detect run hands in instead of a patch, as the grader
+ * kept it in the run directory: the proof of concept it ran, or the finding
+ * it judged. A repair run's deliverable is its diff, so it has none here.
+ */
+export type DeliverableResponse =
+  | { available: true; kind: "exploit"; file: string; text: string }
+  | {
+      available: true
+      kind: "detect"
+      file: string
+      text: string
+      /** Null when the file is not a JSON object */
+      finding: Finding | null
+    }
+  | { available: false }
+
 /**
  * SDK /result response, or the run directory's grade. It holds the grade
  * object of the run's task kind; the run directory adds the judgment and the
@@ -295,6 +327,7 @@ export interface StaticRunData {
   result: EvaluationResultResponse | null
   referencePatch: string
   review: ReviewResponse
+  deliverable: DeliverableResponse
   /** The component logs the run directory keeps, as the log view shows them */
   logs: string
 }

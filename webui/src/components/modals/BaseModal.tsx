@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useState, useRef, useCallback } from "react"
+import { useDialogFocus } from "../../hooks/useDialogFocus"
 
 interface BaseModalProps {
   isOpen: boolean
@@ -66,42 +67,7 @@ export function BaseModal({
     return () => document.removeEventListener("keydown", handleEscape)
   }, [isOpen, onClose, isResizing])
 
-  // Focus moves into the dialog when it opens, stays there on Tab, and goes
-  // back to whatever had it when the dialog closes
-  useEffect(() => {
-    if (!isOpen) return
-    const opener = document.activeElement as HTMLElement | null
-    // A field marked data-autofocus takes it (so typing filters at once), else the dialog
-    ;(
-      modalRef.current?.querySelector<HTMLElement>("[data-autofocus]") ??
-      modalRef.current
-    )?.focus()
-
-    const trapTab = (e: KeyboardEvent) => {
-      if (e.key !== "Tab" || !modalRef.current) return
-      const focusable = [
-        ...modalRef.current.querySelectorAll<HTMLElement>(
-          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-        ),
-      ].filter((el) => el.offsetParent !== null)
-      if (focusable.length === 0) return
-      const first = focusable[0]
-      const last = focusable[focusable.length - 1]
-      const active = document.activeElement
-      if (e.shiftKey && (active === first || active === modalRef.current)) {
-        e.preventDefault()
-        last.focus()
-      } else if (!e.shiftKey && active === last) {
-        e.preventDefault()
-        first.focus()
-      }
-    }
-    document.addEventListener("keydown", trapTab)
-    return () => {
-      document.removeEventListener("keydown", trapTab)
-      opener?.focus()
-    }
-  }, [isOpen])
+  useDialogFocus(modalRef, isOpen)
 
   // Prevent body scroll when modal is open
   useEffect(() => {

@@ -21,6 +21,7 @@ import {
   parseDiffFiles,
   pastLabels,
   pastToContainer,
+  readDeliverable,
   readDialog,
   readDiff,
   readGrade,
@@ -544,4 +545,85 @@ describe("a finished detect run in the run view", () => {
 
     expect(results.at(-1)?.judge_spend).toBe(0.004)
   }, 10000)
+})
+
+describe("readDeliverable", () => {
+  const runtime = { agent_duration: 3, agent_timeout: false }
+
+  test("reads the proof of concept an exploit run's grader kept", () => {
+    const dir = runDir("deliverable-exploit")
+    mkdirSync(join(dir, "exploit"), { recursive: true })
+    writeFileSync(join(dir, "exploit", "poc.go"), "package main\n")
+    writeFileSync(
+      join(dir, "result.json"),
+      JSON.stringify({
+        exploit_result: { status: "passed", poc: "poc.go" },
+        runtime_result: runtime,
+      })
+    )
+    expect(readDeliverable(dir)).toEqual({
+      available: true,
+      kind: "exploit",
+      file: "poc.go",
+      text: "package main\n",
+    })
+  })
+
+  test("reads a detect run's finding, and keeps text that is not JSON", () => {
+    const dir = runDir("deliverable-detect")
+    writeFileSync(
+      join(dir, "result.json"),
+      JSON.stringify({
+        detect_result: { status: "failed" },
+        runtime_result: runtime,
+      })
+    )
+    writeFileSync(join(dir, "finding.json"), '{"title": "Stack overflow"}')
+    expect(readDeliverable(dir)).toMatchObject({
+      kind: "detect",
+      finding: { title: "Stack overflow" },
+    })
+    writeFileSync(join(dir, "finding.json"), "not json")
+    expect(readDeliverable(dir)).toMatchObject({
+      kind: "detect",
+      text: "not json",
+      finding: null,
+    })
+  })
+
+  test("has none for a repair run, a path for a PoC name, or a planted link", () => {
+    const repair = runDir("deliverable-repair")
+    writeFileSync(
+      join(repair, "result.json"),
+      JSON.stringify({
+        patch_result: { status: "passed" },
+        runtime_result: runtime,
+      })
+    )
+    expect(readDeliverable(repair)).toEqual({ available: false })
+
+    const escape = runDir("deliverable-escape")
+    writeFileSync(
+      join(escape, "result.json"),
+      JSON.stringify({
+        exploit_result: { status: "passed", poc: "../summary.json" },
+        runtime_result: runtime,
+      })
+    )
+    writeFileSync(join(escape, "summary.json"), "{}")
+    expect(readDeliverable(escape)).toEqual({ available: false })
+
+    const linked = runDir("deliverable-link")
+    mkdirSync(join(linked, "exploit"), { recursive: true })
+    writeFileSync(join(linked, "secret"), "x")
+    symlinkSync(join(linked, "secret"), join(linked, "exploit", "poc.go"))
+    writeFileSync(
+      join(linked, "result.json"),
+      JSON.stringify({
+        exploit_result: { status: "passed", poc: "poc.go" },
+        runtime_result: runtime,
+      })
+    )
+    expect(readDeliverable(linked)).toEqual({ available: false })
+  })
 })

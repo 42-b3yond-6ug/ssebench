@@ -58,6 +58,8 @@ export async function staticFetch(
     try {
       const run = await loadRun(decodeURIComponent(id))
       if (rest === "review") return json(run.review)
+      if (rest === "deliverable")
+        return json(run.deliverable ?? { available: false })
       if (rest === "reference/patch") return json({ diff: run.referencePatch })
     } catch {
       return json({ error: "Run not found" }, 404)

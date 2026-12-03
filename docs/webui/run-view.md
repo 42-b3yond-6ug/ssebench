@@ -133,7 +133,7 @@ agent writes none.
 vulnerable commit, with the files collapsible, the added and removed lines
 counted, and syntax highlighting. **Parsed** and **Raw** switch between the
 cards and the plain diff, which you can download as `patch.diff`, and **Wrap**
-wraps long lines (on by default on a narrow screen). Clicking a file in
+wraps long lines (on by default on a narrow screen and in **Split**). Clicking a file in
 **Files** opens its card in **Changes**. **Files** lists
 the changed files with `A`, `M`, `D` or `R`, their paths and their line counts,
 with the totals in its header.
@@ -141,15 +141,23 @@ with the totals in its header.
 ### The reference patch
 
 Once the agent's phase is over, the daemon serves the task's reference patch, and
-the header gains three buttons. The tab opens on **Split**, or on **Truth** for a
-finished run that changed no file, as exploit and detect runs mostly do; the
-view then says that the agent changed no file:
+the header gains three buttons. The tab opens on **Split**; on **Agent** when the
+agent's diff matches the reference exactly (the header then says so); or on
+**Truth** for a finished repair run that changed no file, which the view then
+points out:
 
 | Button | Shows |
 |---|---|
 | **Agent** | The agent's diff |
 | **Truth** | The reference patch, under a purple banner that names it "ground truth" |
 | **Split** | Both, side by side |
+
+An `exploit` or `detect` run hands in something other than a patch, so its
+Changes tab opens on a fourth button, **PoC** or **Finding**, once the run is
+graded: the proof of concept the grader ran, highlighted, or the finding the
+judge read, with its title, type, locations, root cause, trigger and impact.
+Both come from the grader's copies in the run directory (`exploit/<poc>` and
+`finding.json`).
 
 Next to them, **Similarity** is the share of changed lines that the two diffs
 have in common, after normalizing whitespace, shown when the agent changed
@@ -225,8 +233,9 @@ The **Logs** tab streams the container's output from its start
 (`ssebench runs logs --follow`): the entrypoint, the daemon, the MCP server, the
 agent and the evaluator. While the run is live it follows the end unless you
 scroll up, **Bottom** jumps back, and the tab shows a pulsing dot next to its
-line count. A finished run's log opens at its start; one without a container
-shows the `agent.log` and `evaluator.log` that its run directory kept.
+line count. A finished run without a container shows the `agent.log` and
+`evaluator.log` that its run directory kept, with a button for each to jump
+to it, and opens on `evaluator.log`.
 
 ## Terminal
 

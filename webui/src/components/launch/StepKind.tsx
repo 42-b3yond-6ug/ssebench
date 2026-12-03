@@ -140,13 +140,13 @@ export function StepKind({
             value={hintLevel}
             onChange={onHintLevelChange}
           />
-          <p className="text-fg-4 mt-1 text-xs">
-            What the prompt reveals about the vulnerability.
-            {availableHintLevels.length <= 2 &&
-              (taskCount === 1
-                ? " Levels 1 to 4 need a hints file, which the selected task does not have."
-                : " Levels 1 to 4 need a hints file, which not every selected task has.")}
-          </p>
+          {availableHintLevels.length <= 2 && (
+            <p className="text-fg-4 mt-1 text-xs">
+              {taskCount === 1
+                ? "Levels 1 to 4 need a hints file, which the selected task does not have."
+                : "Levels 1 to 4 need a hints file, which not every selected task has."}
+            </p>
+          )}
         </div>
       )}
       {taskKind === "detect" && runOptions.judge && (
@@ -160,7 +160,7 @@ export function StepKind({
               value={judgeModel}
               onChange={(e) => onJudgeModelChange(e.target.value)}
               aria-invalid={!judgeModel}
-              className={fieldClass}
+              className={`${fieldClass} w-full`}
             >
               <option value="">Choose the judge&apos;s model</option>
               {models.map((m) => (

@@ -90,14 +90,16 @@ What the runs ask of the selected tasks:
 
 One card per directory under `agents/`: `claude-code`, `codex`, `dummy`,
 `opencode`, `pi` and `reference` at the time of writing, and any agent you
-[add](/guides/add-an-agent). `claude-code` is selected first. The cards show a
-description only for `claude-code`, `codex` and `pi`.
+[add](/guides/add-an-agent). The `reference` and `dummy` agents, which make no
+model calls, are listed apart as control runs. The agent of your last launch is
+selected first, else the first agent.
 
 ### 4. Model
 
-The models of `models/*.yaml`, grouped by provider; the step opens the first
-provider whose key is set. No model is selected when the step opens, so you have
-to choose one. To add a model, see
+The models of `models/*.yaml`, grouped by provider, each with its ID; the step
+opens the provider of the selected model, else the first with a key set. The
+model of your last launch is selected if it still exists; otherwise none is, and
+you have to choose one. To add a model, see
 [Add a model](/guides/add-a-model).
 
 A provider whose key is not set in `.env` says `Key missing` on its header (a
