@@ -44,7 +44,6 @@ rec {
       settings.global.excludes = [
         "datasets/**"
         "tests/datasets/**"
-        "tests/fixtures/datasets/**"
       ];
 
       programs.nixfmt.enable = true;

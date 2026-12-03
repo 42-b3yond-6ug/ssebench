@@ -27,6 +27,7 @@ COPY sse/test.sh /ssebench/scripts/test.sh
 COPY sse/diffs /ssebench/diffs
 COPY sse/pocs /ssebench/pocs
 COPY sse/reports /ssebench/reports
+COPY sse/reference /ssebench/reference
 
 RUN cd /ssebench/pocs && \
     go mod init poc-gjson && \

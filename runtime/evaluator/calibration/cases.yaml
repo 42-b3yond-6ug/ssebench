@@ -4,5 +4,5 @@
 # not declare detect.
 gin-5929d52:
   dataset: datasets/pilot
-gjson-196-bf4efcb:
-  dataset: tests/fixtures/datasets/detect-example
+gjson-196-bf4efcb-example:
+  dataset: tests/datasets/example

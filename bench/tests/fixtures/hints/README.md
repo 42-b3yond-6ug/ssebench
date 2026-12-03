@@ -7,8 +7,8 @@ config.
 The reference material is trimmed to what the checks compare the text with:
 file names, hunk headers, the added declarations and the lines that use them.
 
-- `gjson-196-bf4efcb`: its hints file is in the test dataset,
-  `tests/datasets/hints/gjson-196-bf4efcb-hints`, with the pilot task's
+- `gjson-196-bf4efcb`: its hints file is in the example task,
+  `tests/datasets/example/gjson-196-bf4efcb-example`, with the pilot task's
   reference material.
 - `schema-cd59f2f`: excerpts of gorilla/schema commit cd59f2f (BSD 3-Clause,
   Copyright the Gorilla web toolkit authors) and a PoC written for the task.

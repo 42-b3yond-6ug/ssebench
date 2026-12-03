@@ -373,8 +373,8 @@ container to try the known ways around the protections. At difficulty levels
 - the internet cannot be reached, directly or through the `bash` tool;
 - the `bash` tool still works.
 
-It also starts `exploit` runs of `gjson-196-exploit`, from the fixture dataset
-`tests/datasets/exploit-example`, at levels 0, 2 and 4, and checks as `model`,
+It also starts `exploit` runs of `gjson-196-bf4efcb-example`, from the fixture
+dataset `tests/datasets/example`, at levels 0, 2 and 4, and checks as `model`,
 on both listeners, that:
 
 - the exploit workspace in `$SSE_ARCHIVE/exploit/` holds the support files and
@@ -417,14 +417,11 @@ A third starts a `detect` run with a judge, as the CLI passes it, and checks as
 reference finding cannot be read in place, through the `bash` tool or as
 `sse-runner`; and that the judge's key is in no environment, file or process
 the agent, the `bash` tool or `sse-runner` can read, while
-`/run/ssebench/judge.json` exists, root-only. Its probe of the reference
-finding needs the images of the `detect-example` fixture
-(`tests/fixtures/datasets/detect-example`), which build under the same names
-as the pilot task's; with the pilot images it says so and skips that probe.
+`/run/ssebench/judge.json` exists, root-only. It runs on the images of the
+example task, `gjson-196-bf4efcb-example`, which declares a reference finding.
 
-The hint-level checks run on the images of `gjson-196-bf4efcb-hints`, the
-pilot task with a hints file in `tests/datasets/hints`, as `model` in both
-modes:
+The hint-level checks run on the images of the same example task, which has a
+hints file, as `model` in both modes:
 
 - at every level from 0 to 5, `GET /project` on the agent socket and on HTTP
   returns the hint text of that level only, and the report, the PoC paths and
@@ -446,18 +443,16 @@ The unit tests in `bench/tests/test_reference_run.py` build the container
 commands of every agent in `agents/`, in both modes, and check that only the
 `reference` agent gets the reference patch mount.
 
-The suite needs Docker and the images of `gjson-196-bf4efcb`,
-`gjson-196-bf4efcb-hints` and `gjson-196-exploit`, which one run of each task
-in each mode builds; the checks of a task whose images are missing are skipped:
+The suite needs Docker and the images of `gjson-196-bf4efcb` and
+`gjson-196-bf4efcb-example`, which one run of each task in each mode builds;
+the checks of a task whose images are missing are skipped:
 
 ```sh
 make -C images/base-images generic-go
 uv run ssebench run --local datasets/pilot --task gjson-196-bf4efcb --agent dummy --model claude-sonnet-4-6
 uv run ssebench run --local datasets/pilot --task gjson-196-bf4efcb --agent dummy --model claude-sonnet-4-6 --mode sidecar
-uv run ssebench run --local tests/datasets/hints --task gjson-196-bf4efcb-hints --agent reference
-uv run ssebench run --local tests/datasets/hints --task gjson-196-bf4efcb-hints --agent reference --mode sidecar
-uv run ssebench run --local tests/datasets/exploit-example --task gjson-196-exploit --agent reference --task-kind exploit
-uv run ssebench run --local tests/datasets/exploit-example --task gjson-196-exploit --agent dummy --model claude-sonnet-4-6 --task-kind exploit --mode sidecar
+uv run ssebench run --local tests/datasets/example --task gjson-196-bf4efcb-example --agent reference --task-kind exploit
+uv run ssebench run --local tests/datasets/example --task gjson-196-bf4efcb-example --agent dummy --model claude-sonnet-4-6 --task-kind exploit --mode sidecar
 uv run pytest tests/integrity -m integrity
 ```
 
@@ -465,8 +460,8 @@ uv run pytest tests/integrity -m integrity
 runs the same checks as a script. `SSEBENCH_INTEGRITY_IMAGE` selects another
 sandbox tool image, `SSEBENCH_INTEGRITY_SIDECAR_ENV_IMAGE` and
 `SSEBENCH_INTEGRITY_SIDECAR_AGENT_IMAGE` other sidecar images,
-`SSEBENCH_INTEGRITY_HINTS_IMAGE` and `SSEBENCH_INTEGRITY_HINTS_SIDECAR_ENV_IMAGE`
-the images of the task with hints, and `SSEBENCH_INTEGRITY_SOURCE` their
+`SSEBENCH_INTEGRITY_EXAMPLE_IMAGE` and `SSEBENCH_INTEGRITY_EXAMPLE_SIDECAR_ENV_IMAGE`
+the images of the example task, and `SSEBENCH_INTEGRITY_SOURCE` their
 source directory (default `/src/gjson`).
 The tests of a mode whose images are missing are skipped.
 

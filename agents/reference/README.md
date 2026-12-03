@@ -30,7 +30,7 @@ phase ends.
 ## Exploit runs
 
 ```sh
-uv run ssebench run --local tests/datasets/exploit-example --task gjson-196-exploit \
+uv run ssebench run --local tests/datasets/example --task gjson-196-bf4efcb-example \
   --agent reference --task-kind exploit
 ```
 
@@ -54,7 +54,7 @@ detect reference run checks the reference and the judge. It needs a judge
 model like every detect run:
 
 ```sh
-uv run ssebench run --local tests/fixtures/datasets/detect-example --task gjson-196-bf4efcb \
+uv run ssebench run --local tests/datasets/example --task gjson-196-bf4efcb-example \
   --agent reference --task-kind detect --judge-model google/gemini-3.8-flash
 ```
 
