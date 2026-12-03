@@ -307,3 +307,12 @@ def test_an_ungraded_exploit_run_is_an_exploit_error() -> None:
     result, _ = asyncio.run(evaluator.run_grading(10, evaluator.exploit_grader(broken), "exploit"))
     assert isinstance(result, evaluator.ExploitResult)
     assert (result.status, result.error_msg) == ("error", "Exception: daemon unreachable")
+
+
+def test_the_graded_poc_is_kept_in_the_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SSE_RESULTS", str(tmp_path))
+    evaluator.save_graded_poc("poc.go")(b"package main\n")
+    saved = tmp_path / "exploit" / "poc.go"
+    assert saved.read_bytes() == b"package main\n"
+    owner = tmp_path.stat().st_uid
+    assert saved.stat().st_uid == owner and saved.parent.stat().st_uid == owner
