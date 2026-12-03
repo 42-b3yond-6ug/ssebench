@@ -68,6 +68,30 @@ describe("listContainers", () => {
     ])
   })
 
+  test("gives a run the grade its directory records, once it is not running", async () => {
+    setState(fakes, {
+      runs: [
+        runJson("live", { state: "running" }),
+        runJson("kept", { state: "exited" }),
+      ],
+      past: [
+        pastJson("live", "/r/live", { status: "passed" }),
+        pastJson("kept", "/r/kept", { status: "failed" }),
+        pastJson("gone", "/r/gone", { status: "error" }),
+        pastJson("odd", "/r/odd", { status: "unknown" }),
+      ],
+    })
+
+    const { containers } = await listContainers()
+
+    expect(containers.map((c) => [c.id, c.grade])).toEqual([
+      ["live", undefined],
+      ["kept", "failed"],
+      ["gone", "error"],
+      ["odd", undefined],
+    ])
+  })
+
   test("still lists the finished runs when the backend cannot be listed", async () => {
     setState(fakes, { past: [pastJson("gone", "/r/gone")] })
     const original = process.env.SSEBENCH_CLI

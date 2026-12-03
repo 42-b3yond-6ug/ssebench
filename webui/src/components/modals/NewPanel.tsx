@@ -72,10 +72,14 @@ export function NewPanel({
   }
 
   return (
-    <BaseModal isOpen={isOpen} onClose={onClose}>
+    <BaseModal
+      isOpen={isOpen}
+      onClose={onClose}
+      label={activeTab === "attach" ? "Attach" : "Launch"}
+    >
       {/* Header */}
-      <div className="border-border-subtle flex items-center justify-between border-b px-6 py-4">
-        <h2 className="text-fg text-xl font-semibold">New</h2>
+      <div className="border-border-subtle flex h-14 items-center justify-between border-b px-6">
+        <h2 className="text-fg text-lg font-semibold">New</h2>
         <button
           onClick={onClose}
           className="text-fg-4 hover:text-fg transition-colors"
@@ -97,10 +101,14 @@ export function NewPanel({
         </button>
       </div>
 
-      {/* Body - Two columns */}
-      <div className="flex h-[calc(100%-64px)]">
+      {/* Body - Two columns; on a narrow screen the tabs go on top */}
+      <div className="flex h-[calc(100%-56px)] flex-col md:flex-row">
         {/* Left sidebar - Vertical tabs */}
-        <div className="border-border-subtle flex w-32 flex-shrink-0 flex-col border-r">
+        <div
+          role="tablist"
+          aria-orientation="vertical"
+          className="border-border-subtle flex flex-shrink-0 border-b md:w-32 md:flex-col md:border-r md:border-b-0"
+        >
           <TabButton
             active={activeTab === "attach"}
             onClick={() => setActiveTab("attach")}
@@ -118,7 +126,7 @@ export function NewPanel({
         </div>
 
         {/* Right content area */}
-        <div className="flex-1 overflow-hidden">
+        <div className="min-h-0 flex-1 overflow-hidden">
           {activeTab === "attach" ? (
             <AttachContent
               onAttach={handleAttach}
@@ -147,14 +155,16 @@ function TabButton({
 }) {
   return (
     <button
+      role="tab"
+      aria-selected={active}
       onClick={onClick}
-      className={`flex flex-col items-center gap-2 border-l-4 px-4 py-6 transition-colors ${
+      className={`flex flex-1 items-center justify-center gap-2 border-b-2 px-4 py-2.5 transition-colors md:flex-none md:flex-col md:border-b-0 md:border-l-4 md:py-6 ${
         active
           ? "text-gruvbox-aqua bg-gruvbox-aqua/10 border-gruvbox-aqua"
           : "text-fg-4 hover:text-fg hover:bg-bg-1 border-transparent"
       }`}
     >
-      <span className="h-6 w-6">{icon}</span>
+      <span className="h-5 w-5 md:h-6 md:w-6">{icon}</span>
       <span className="text-sm font-medium">{label}</span>
     </button>
   )

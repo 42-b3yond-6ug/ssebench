@@ -26,6 +26,7 @@ import { NewPanelContext, SettingsPanelContext } from "./context/usePanels"
 import { Dock, DockProvider, useDock } from "./components/dock"
 import { useResizableRight, useResizableTop } from "./hooks/useResizable"
 import { useReview } from "./hooks/useReview"
+import { useNarrow } from "./hooks/useNarrow"
 import { AuthGate } from "./components/AuthGate"
 import { useServerInfo } from "./lib/serverInfo"
 
@@ -218,6 +219,11 @@ function ContainerLayout({ containerId }: { containerId: string }) {
   const terminalEnabled = serverInfo.terminal && hasContainer
   const assistantEnabled = serverInfo.assistant && hasContainer
 
+  // A narrow screen shows the dialog or the center dock, not both
+  const narrow = useNarrow()
+  const showCenter =
+    isDockVisible("center") && !(narrow && isDockVisible("left"))
+
   // Panel resize hooks
   const agentPanel = useResizableRight({
     initialSize: 300,
@@ -268,12 +274,16 @@ function ContainerLayout({ containerId }: { containerId: string }) {
           <Dock
             id="left"
             tabPosition="hidden"
-            resize={{
-              edge: "right",
-              size: agentPanel.size,
-              onResizeStart: agentPanel.startResize,
-              isResizing: agentPanel.isResizing,
-            }}
+            resize={
+              narrow
+                ? null
+                : {
+                    edge: "right",
+                    size: agentPanel.size,
+                    onResizeStart: agentPanel.startResize,
+                    isResizing: agentPanel.isResizing,
+                  }
+            }
             className="border-border-subtle bg-bg border-r"
           >
             <Dock.Panel id="agent-dialog" name="Agent Dialog">
@@ -283,7 +293,7 @@ function ContainerLayout({ containerId }: { containerId: string }) {
         )}
 
         {/* Center dock: Changes, Files, AI, Terminal */}
-        {isDockVisible("center") ? (
+        {showCenter ? (
           <Dock id="center" tabPosition={centerTabPosition}>
             <Dock.Panel id="changes" name="Changes" icon={<ChangesIcon />}>
               <DiffWorkspace />
@@ -302,7 +312,7 @@ function ContainerLayout({ containerId }: { containerId: string }) {
               </Dock.Panel>
             )}
           </Dock>
-        ) : (
+        ) : narrow && isDockVisible("left") ? null : (
           <div className="flex-1" />
         )}
       </div>
@@ -318,7 +328,7 @@ function ContainerLayout({ containerId }: { containerId: string }) {
             onResizeStart: terminalPanel.startResize,
             isResizing: terminalPanel.isResizing,
           }}
-          className="border-gruvbox-orange-dim border-t-2"
+          className="border-border border-t"
         >
           {terminalEnabled && (
             <Dock.Panel
@@ -383,19 +393,69 @@ function AppContent() {
     maxSize: 400,
   })
 
+  // On a narrow screen the sidebar is a drawer, which closes when the view
+  // it was opened over changes, as it does when a run is picked in it
+  const narrow = useNarrow()
+  const viewKey = `${currentView}:${activeContainerId}:${activeLaunchId}`
+  const [drawerOpenAt, setDrawerOpenAt] = useState<string | null>(null)
+  const drawerOpen = narrow && drawerOpenAt === viewKey
+
   return (
     <NewPanelContext.Provider value={{ openNewPanel }}>
       <SettingsPanelContext.Provider value={{ openSettings }}>
         <div className="bg-bg flex h-screen w-screen overflow-hidden">
           {/* Left sidebar - container tabs */}
-          <Sidebar
-            width={sidebar.size}
-            onResizeStart={sidebar.startResize}
-            isResizing={sidebar.isResizing}
-          />
+          {!narrow ? (
+            <Sidebar
+              width={sidebar.size}
+              onResizeStart={sidebar.startResize}
+              isResizing={sidebar.isResizing}
+            />
+          ) : (
+            drawerOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40 bg-black/60"
+                  onClick={() => setDrawerOpenAt(null)}
+                  aria-hidden="true"
+                />
+                <div className="fixed inset-y-0 left-0 z-50 flex shadow-2xl">
+                  <Sidebar
+                    width={Math.min(288, window.innerWidth - 48)}
+                    onResizeStart={() => {}}
+                    isResizing={false}
+                  />
+                </div>
+              </>
+            )
+          )}
 
           {/* Right side container - content + terminal */}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {narrow && (
+              <div className="border-border-subtle bg-bg-hard flex h-10 flex-shrink-0 items-center gap-2 border-b px-2">
+                <button
+                  onClick={() => setDrawerOpenAt(viewKey)}
+                  className="text-fg-3 hover:bg-bg-1 hover:text-fg rounded p-1.5"
+                  aria-label="Open the run list"
+                  aria-expanded={drawerOpen}
+                >
+                  <svg
+                    className="h-5 w-5"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeWidth={2}
+                      d="M4 6h16M4 12h16M4 18h16"
+                    />
+                  </svg>
+                </button>
+                <span className="text-gruvbox-orange font-bold">SSEBench</span>
+              </div>
+            )}
             {currentView === "container" && activeContainerId ? (
               <SDKDataProvider containerId={activeContainerId}>
                 <DockProvider

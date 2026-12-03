@@ -124,6 +124,7 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
   // Loading state
   const [isLoadingConfig, setIsLoadingConfig] = useState(true)
   const [configError, setConfigError] = useState<string | null>(null)
+  const [configAttempt, setConfigAttempt] = useState(0)
 
   // Launch state
   const [isLaunching, setIsLaunching] = useState(false)
@@ -167,7 +168,13 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
     fetchDoctor()
       .then(setDoctor)
       .catch(() => setDoctor(null))
-  }, [])
+  }, [configAttempt])
+
+  const retryConfig = () => {
+    setConfigError(null)
+    setIsLoadingConfig(true)
+    setConfigAttempt((n) => n + 1)
+  }
 
   const noModelNeeded = selectedAgent === REFERENCE_AGENT
   const missingKeys = Object.fromEntries(
@@ -471,10 +478,24 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
 
   if (configError) {
     return (
-      <div className="flex h-full items-center justify-center">
-        <div className="bg-gruvbox-red/10 text-gruvbox-red rounded-lg p-4">
-          <p className="font-medium">Failed to load configuration</p>
-          <p className="text-sm">{configError}</p>
+      <div className="flex h-full items-center justify-center p-6">
+        <div
+          role="alert"
+          className="border-gruvbox-red/40 bg-gruvbox-red/10 max-w-md rounded-lg border p-4"
+        >
+          <p className="text-gruvbox-red font-medium">
+            Cannot load the launch options
+          </p>
+          <p className="text-fg-3 mt-1 text-sm">
+            The SSEBench server at {window.location.host} did not answer:{" "}
+            {configError}
+          </p>
+          <button
+            onClick={retryConfig}
+            className="border-gruvbox-red/40 text-gruvbox-red hover:bg-gruvbox-red/20 mt-3 rounded border px-3 py-1 text-sm font-medium"
+          >
+            Retry
+          </button>
         </div>
       </div>
     )

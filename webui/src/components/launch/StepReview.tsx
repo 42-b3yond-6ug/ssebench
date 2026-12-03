@@ -155,21 +155,13 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
         : []),
       ...settings.map(([name, value]) => `--agent-setting ${name}=${value}`),
     ].join(" ")
-    const launchLabel =
-      taskCount === 1 ? "Launch Task" : `Launch ${taskCount} Tasks`
 
     return (
       <div className="flex h-full flex-col p-6">
         {/* Step header */}
-        <div className="mb-6">
-          <h2 className="text-fg mb-2 text-xl font-semibold">
-            Review Your Configuration
-          </h2>
-          <p className="text-fg-4 text-sm">
-            Verify your selections before launching{" "}
-            {taskCount === 1 ? "the benchmark task" : `${taskCount} tasks`}
-          </p>
-        </div>
+        <h2 className="text-fg-0 mb-4 text-lg font-semibold">
+          Review and launch
+        </h2>
 
         {/* Configuration summary */}
         <div className="border-border mb-6 rounded-lg border">
@@ -266,16 +258,6 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
             </>
           )}
         </div>
-
-        {/* Spacer to push content up */}
-        <div className="flex-1" />
-
-        {/* Info text */}
-        <p className="text-fg-4 text-center text-sm">
-          Click{" "}
-          <span className="text-gruvbox-aqua font-medium">{launchLabel}</span>{" "}
-          to begin
-        </p>
       </div>
     )
   }

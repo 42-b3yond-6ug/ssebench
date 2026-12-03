@@ -84,11 +84,12 @@ export function StepOptions({
   return (
     <div className="h-full space-y-6 overflow-y-auto p-6">
       <div>
-        <h2 className="text-fg mb-2 text-xl font-semibold">Run Options</h2>
-        <p className="text-fg-4 text-sm">
-          Each option starts at the default of{" "}
-          <code className="font-mono">ssebench run</code>.
-        </p>
+        <h2
+          className="text-fg-0 text-lg font-semibold"
+          title="Each option starts at the default of ssebench run"
+        >
+          Run options
+        </h2>
       </div>
 
       <div>

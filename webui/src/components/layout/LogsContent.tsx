@@ -7,6 +7,7 @@
 
 import { useState, useEffect, useRef, useCallback } from "react"
 import { useContainerLogs } from "../../hooks/useContainerLogs"
+import { useContainers } from "../../context/useContainers"
 
 interface LogsContentProps {
   /** Container ID to show logs for */
@@ -23,6 +24,10 @@ export function LogsContent({
   const logsEndRef = useRef<HTMLDivElement>(null)
   const logsContainerRef = useRef<HTMLDivElement>(null)
   const { logs, isConnected, error } = useContainerLogs(containerId)
+  const { containers } = useContainers()
+  // A run that is not running has all the logs it will have: nothing streams
+  const isLive =
+    containers.find((c) => c.id === containerId)?.status === "running"
 
   // Update parent with log count
   useEffect(() => {
@@ -61,7 +66,11 @@ export function LogsContent({
         <div className="flex items-center gap-2">
           {containerId && (
             <>
-              {isConnected ? (
+              {isConnected && !isLive ? (
+                <span className="bg-bg-2 text-fg-3 rounded px-2 py-0.5 text-xs font-medium">
+                  Finished
+                </span>
+              ) : isConnected ? (
                 <span className="bg-gruvbox-green/20 text-gruvbox-green flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-medium">
                   <span className="bg-gruvbox-green h-1.5 w-1.5 animate-pulse rounded-full" />
                   Streaming

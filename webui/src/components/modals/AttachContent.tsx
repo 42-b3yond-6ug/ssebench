@@ -9,7 +9,14 @@ import { useContainers } from "../../context/useContainers"
 import type { DockerContainer } from "../../types/container"
 import { removeContainer } from "../../lib/api"
 import { useServerInfo } from "../../lib/serverInfo"
-import { groupByTask, runSettings, statusLabel } from "../../lib/runStatus"
+import {
+  groupByTask,
+  OUTCOME_STYLE,
+  runActor,
+  runOutcome,
+  runSettings,
+} from "../../lib/runStatus"
+import { timeAgo } from "../../lib/utils"
 
 interface AttachContentProps {
   onAttach: (id: string) => void
@@ -362,13 +369,8 @@ function ContainerRow({
   onDoubleClick: (container: DockerContainer) => void
   searchTerm: string
 }) {
-  const statusColors = {
-    running: "bg-gruvbox-green",
-    exited: "bg-gruvbox-red",
-    paused: "bg-gruvbox-yellow",
-    created: "bg-gruvbox-blue",
-    unknown: "bg-gruvbox-yellow",
-  }
+  const outcome = runOutcome(container)
+  const { model, agent } = runActor(container)
 
   return (
     <button
@@ -382,13 +384,14 @@ function ContainerRow({
             : "hover:bg-bg-1"
       }`}
     >
-      {/* Status indicator */}
+      {/* Attached mark */}
       <span className="flex h-5 w-5 flex-shrink-0 items-center justify-center">
-        {isAttached ? (
+        {isAttached && (
           <svg
             className="text-gruvbox-aqua h-5 w-5"
             fill="currentColor"
             viewBox="0 0 20 20"
+            aria-label="Attached"
           >
             <path
               fillRule="evenodd"
@@ -396,10 +399,6 @@ function ContainerRow({
               clipRule="evenodd"
             />
           </svg>
-        ) : (
-          <span
-            className={`h-2.5 w-2.5 rounded-full ${statusColors[container.status]}`}
-          />
         )}
       </span>
 
@@ -410,7 +409,7 @@ function ContainerRow({
 
       {/* Kind, hint level, difficulty */}
       <span
-        className="text-fg-3 w-[170px] flex-shrink-0 truncate font-mono text-xs"
+        className="text-fg-3 w-[184px] flex-shrink-0 truncate font-mono text-xs"
         title={runSettings(container)
           .map((setting) => setting.long)
           .join("\n")}
@@ -420,36 +419,37 @@ function ContainerRow({
           .join(" · ")}
       </span>
 
-      {/* Model */}
-      <span className="text-fg w-[200px] flex-shrink-0 truncate text-sm">
-        <HighlightMatch text={container.model} search={searchTerm} />
+      {/* Model and agent */}
+      <span className="min-w-0 flex-1 truncate text-sm">
+        {model && (
+          <span className="text-fg">
+            <HighlightMatch text={model} search={searchTerm} />
+            <span className="text-fg-4"> · </span>
+          </span>
+        )}
+        <span className={model ? "text-fg-3" : "text-fg"}>
+          <HighlightMatch text={agent} search={searchTerm} />
+        </span>
       </span>
 
-      {/* Agent */}
-      <span className="text-fg-4 flex-1 truncate text-sm">
-        <HighlightMatch text={container.agent} search={searchTerm} />
+      {/* When it started */}
+      <span
+        className="text-fg-4 w-[92px] flex-shrink-0 text-right text-xs tabular-nums"
+        title={
+          container.createdAt
+            ? `${new Date(container.createdAt).toLocaleString()}\nRun ${container.runId}`
+            : `Run ${container.runId}`
+        }
+      >
+        {container.createdAt && timeAgo(container.createdAt)}
       </span>
 
-      {/* Status badge */}
-      {isAttached ? (
-        <span className="bg-gruvbox-aqua/20 text-gruvbox-aqua flex-shrink-0 rounded px-2 py-1 text-xs font-medium">
-          Attached
-        </span>
-      ) : (
-        <span
-          className={`flex-shrink-0 rounded px-2 py-1 text-xs font-medium ${
-            container.status === "running"
-              ? "bg-gruvbox-green/20 text-gruvbox-green"
-              : container.status === "exited"
-                ? "bg-gruvbox-red/20 text-gruvbox-red"
-                : container.status === "paused"
-                  ? "bg-gruvbox-yellow/20 text-gruvbox-yellow"
-                  : "bg-gruvbox-blue/20 text-gruvbox-blue"
-          }`}
-        >
-          {statusLabel(container)}
-        </span>
-      )}
+      {/* Grade, or state while it has none */}
+      <span
+        className={`w-[68px] flex-shrink-0 rounded px-2 py-1 text-center text-xs font-medium ${OUTCOME_STYLE[outcome.tone].badge}`}
+      >
+        {outcome.label}
+      </span>
     </button>
   )
 }

@@ -93,11 +93,13 @@ description only for `claude-code`, `codex` and `pi`.
 
 ### 4. Model
 
-The models of `models/*.yaml`, grouped by provider. No model is selected when the
-step opens, so you have to choose one. To add a model, see
+The models of `models/*.yaml`, grouped by provider; the step opens the first
+provider whose key is set. No model is selected when the step opens, so you have
+to choose one. To add a model, see
 [Add a model](/guides/add-a-model).
 
-A model whose provider key is not set in `.env` says `Key missing` on its card,
+A provider whose key is not set in `.env` says `Key missing` on its header (a
+model that needs a key of its own says so on its card),
 and choosing it shows which variable to set. The proxy reads provider keys from
 `.env` only, when it starts, so after adding a key restart it with
 `ssebench proxy up`. The warning needs `uv run ssebench doctor --json` to work

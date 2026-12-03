@@ -18,7 +18,15 @@ import { ProjectInfoModal } from "../modals/ProjectInfoModal"
 import { VendorIcon } from "../icons/VendorIcon"
 import { getVendorFromName } from "../../lib/modelUtils"
 import { languageName } from "../../lib/languages"
-import { runSettings } from "../../lib/runStatus"
+import { OUTCOME_STYLE, runActor, runSettings } from "../../lib/runStatus"
+import { EVALUATION_CARD_ID, verdictOf } from "../../lib/grades"
+import type { GradeStatus } from "../../types/container"
+
+const VERDICT_LABEL: Record<GradeStatus, string> = {
+  passed: "Passed",
+  failed: "Failed",
+  error: "Error",
+}
 import {
   type SimpleIcon,
   siC,
@@ -38,8 +46,22 @@ import {
 } from "simple-icons"
 
 export function ProjectInfoBar() {
-  const { project, sdkVersion, isInitializing } = useSDKDataContext()
+  const { project, sdkVersion, isInitializing, evaluationResult } =
+    useSDKDataContext()
   const { activeContainer } = useContainers()
+  const { isDockVisible, toggleDock } = useDock()
+  const verdict = verdictOf(evaluationResult)
+  const actor = activeContainer ? runActor(activeContainer) : null
+
+  // The grade card is the last thing in the dialog panel
+  const showGrade = () => {
+    if (!isDockVisible("left")) toggleDock("left")
+    requestAnimationFrame(() =>
+      document
+        .getElementById(EVALUATION_CARD_ID)
+        ?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+    )
+  }
   const [isModalOpen, setIsModalOpen] = useState(false)
 
   // Show loading state while initializing
@@ -96,21 +118,23 @@ export function ProjectInfoBar() {
         {/* Separator */}
         <div className="bg-border-subtle h-4 w-px" />
 
-        {/* Model name */}
-        {activeContainer && (
+        {activeContainer && actor && (
           <>
-            <div className="flex items-center gap-2">
-              <VendorIcon
-                vendor={getVendorFromName(activeContainer.model)}
-                size="sm"
-              />
-              <span className="text-fg-3 font-mono text-xs">
-                {activeContainer.model}
-              </span>
-            </div>
-
-            {/* Separator */}
-            <div className="bg-border-subtle h-4 w-px" />
+            {/* Model name; a run without one, such as the reference agent's, has none to show */}
+            {actor.model && (
+              <>
+                <div className="flex items-center gap-2">
+                  <VendorIcon
+                    vendor={getVendorFromName(actor.model)}
+                    size="sm"
+                  />
+                  <span className="text-fg-3 font-mono text-xs">
+                    {actor.model}
+                  </span>
+                </div>
+                <div className="bg-border-subtle h-4 w-px" />
+              </>
+            )}
 
             {/* Agent name */}
             <div className="flex items-center gap-2">
@@ -134,7 +158,7 @@ export function ProjectInfoBar() {
                     <span
                       key={setting.short}
                       title={setting.long}
-                      className="bg-bg-2 text-fg-3 rounded px-1.5 py-0.5 font-mono text-[10px]"
+                      className="bg-bg-2 text-fg-3 rounded px-1.5 py-0.5 font-mono text-[11px]"
                     >
                       {setting.short}
                     </span>
@@ -159,22 +183,31 @@ export function ProjectInfoBar() {
         {/* Spacer */}
         <div className="flex-1" />
 
+        {/* The grade, which opens the full card */}
+        {verdict && (
+          <button
+            onClick={showGrade}
+            title="Show the evaluation result"
+            className={`flex items-center gap-1.5 rounded px-2 py-0.5 text-xs font-semibold transition-opacity hover:opacity-80 ${OUTCOME_STYLE[verdict.status].badge}`}
+          >
+            {VERDICT_LABEL[verdict.status]}
+            {verdict.detail && (
+              <span className="font-normal opacity-80">{verdict.detail}</span>
+            )}
+          </button>
+        )}
+
         {/* Layout toggle buttons */}
         <LayoutToggles />
 
-        {/* Separator */}
-        <div className="bg-border-subtle h-4 w-px" />
-
-        {/* SDK Version */}
-        {sdkVersion ? (
-          <div className="flex items-center gap-2">
-            <span className="text-fg-4 text-xs">SDK</span>
-            <span className="text-gruvbox-aqua font-mono text-xs">
-              v{sdkVersion}
+        {/* SDK Version, once the run's daemon has answered */}
+        {sdkVersion && (
+          <>
+            <div className="bg-border-subtle h-4 w-px" />
+            <span className="text-fg-4 font-mono text-xs" title="SSEBench SDK">
+              SDK v{sdkVersion}
             </span>
-          </div>
-        ) : (
-          <span className="text-fg-4 text-xs">SDK Unknown</span>
+          </>
         )}
       </div>
 

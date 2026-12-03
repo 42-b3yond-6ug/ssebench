@@ -19,7 +19,13 @@ import { useNewPanel, useSettingsPanel } from "../../context/usePanels"
 import { DetachModal } from "../DetachModal"
 import { ResizeHandle } from "../ui/ResizeHandle"
 import { stopContainer, removeContainer } from "../../lib/api"
-import { groupByTask, runSettings, statusLabel } from "../../lib/runStatus"
+import {
+  groupByTask,
+  OUTCOME_STYLE,
+  runActor,
+  runOutcome,
+  runSettings,
+} from "../../lib/runStatus"
 import { STATIC_SITE } from "../../lib/staticSite"
 import type { DockerContainer } from "../../types/container"
 
@@ -138,23 +144,19 @@ export function Sidebar({ width, onResizeStart, isResizing }: SidebarProps) {
           isResizing={isResizing}
         />
 
-        {/* SSEBench Title */}
         <div className="border-border-subtle border-b px-4 py-3">
-          <h1 className="text-gruvbox-orange text-lg font-bold">SSEBench</h1>
-          <p className="text-fg-4 text-xs">Software Engineering Benchmark</p>
-
-          {/* Backend Status Indicator */}
-          <div className="mt-3">
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="text-gruvbox-orange text-lg font-bold">SSEBench</h1>
             <HealthIndicator
               isHealthy={isHealthy}
               runner={runner}
               backend={backend}
               error={error}
             />
-            {terminalHint && (
-              <p className="text-gruvbox-yellow mt-2 text-xs">{terminalHint}</p>
-            )}
           </div>
+          {terminalHint && (
+            <p className="text-gruvbox-yellow mt-2 text-xs">{terminalHint}</p>
+          )}
         </div>
 
         {/* Container list */}
@@ -179,10 +181,9 @@ export function Sidebar({ width, onResizeStart, isResizing }: SidebarProps) {
           )}
 
           {attachedContainers.length === 0 && allLaunches.length === 0 ? (
-            <div className="text-fg-4 px-4 py-8 text-center text-sm">
-              <p className="opacity-60">No containers attached</p>
-              <p className="mt-1 text-xs opacity-40">Click + to get started</p>
-            </div>
+            <p className="text-fg-4 px-4 py-8 text-center text-sm">
+              No containers attached
+            </p>
           ) : attachedContainers.length > 0 ? (
             <div className={allLaunches.length > 0 ? "" : "py-2"}>
               {groupByTask(attachedContainers).map(([taskId, runs]) => (
@@ -269,7 +270,7 @@ export function Sidebar({ width, onResizeStart, isResizing }: SidebarProps) {
 }
 
 /**
- * Container card with left border status indicator
+ * A run in the list: who ran it and how it went, its settings below
  */
 function ContainerCard({
   container,
@@ -282,65 +283,77 @@ function ContainerCard({
   onClick: () => void
   onDetachClick: () => void
 }) {
-  const statusBorderColors = {
-    running: "border-l-gruvbox-green",
-    exited: "border-l-gruvbox-red",
-    paused: "border-l-gruvbox-yellow",
-    created: "border-l-gruvbox-blue",
-    unknown: "border-l-gruvbox-yellow",
-  }
+  const outcome = runOutcome(container)
+  const style = OUTCOME_STYLE[outcome.tone]
+  const { model, agent } = runActor(container)
+  const settings = runSettings(container)
 
   return (
     <div
-      className={`group relative mx-2 my-0.5 cursor-pointer rounded-r border-l-2 transition-all ${
-        isActive
-          ? "border-l-gruvbox-aqua bg-bg-1"
-          : `${statusBorderColors[container.status]} hover:bg-bg-1`
+      role="button"
+      tabIndex={0}
+      aria-current={isActive ? "true" : undefined}
+      className={`group focus-visible:ring-gruvbox-orange/60 relative mx-2 my-0.5 cursor-pointer rounded-r border-l-2 transition-colors outline-none focus-visible:ring-2 ${style.edge} ${
+        isActive ? "bg-bg-2" : "hover:bg-bg-1"
       }`}
       onClick={onClick}
+      onKeyDown={(e) => {
+        if (
+          e.target === e.currentTarget &&
+          (e.key === "Enter" || e.key === " ")
+        ) {
+          e.preventDefault()
+          onClick()
+        }
+      }}
+      title={[
+        `Run ${container.runId}`,
+        container.createdAt && new Date(container.createdAt).toLocaleString(),
+        ...settings.map((setting) => setting.long),
+      ]
+        .filter(Boolean)
+        .join("\n")}
     >
-      {/* Main content */}
-      <div className="px-3 py-2">
-        {/* Top row: what the run asked of the task (its group) + Status */}
+      <div className="py-2 pr-2 pl-3">
         <div className="flex items-center justify-between gap-2">
           <span
-            className={`truncate font-mono text-sm ${
-              isActive ? "text-gruvbox-aqua" : "text-fg-2"
-            }`}
-            title={runSettings(container)
-              .map((setting) => setting.long)
-              .join("\n")}
+            className={`min-w-0 truncate text-sm ${isActive ? "text-fg-0" : "text-fg-2"}`}
           >
-            {runSettings(container)
-              .map((setting) => setting.short)
-              .join(" · ") || "run"}
+            {model && (
+              <>
+                {model}
+                <span className="text-fg-4"> · </span>
+              </>
+            )}
+            <span className={model ? "text-fg-3" : ""}>{agent}</span>
           </span>
           <span
-            className={`flex-shrink-0 text-xs ${
-              isActive ? "text-gruvbox-aqua/60" : "text-fg-4"
+            className={`flex-shrink-0 rounded px-1.5 py-0.5 text-[11px] leading-none font-medium transition-opacity ${style.badge} ${
+              STATIC_SITE
+                ? ""
+                : "group-focus-within:opacity-0 group-hover:opacity-0"
             }`}
           >
-            {statusLabel(container, "Stopped")}
+            {outcome.label}
           </span>
         </div>
-
-        {/* Bottom row: Model · Agent */}
-        <div className="text-fg-4 mt-0.5 flex items-center gap-1 truncate text-xs">
-          <span className="truncate">{container.model}</span>
-          <span className="opacity-40">·</span>
-          <span className="truncate opacity-70">{container.agent}</span>
-        </div>
+        {settings.length > 0 && (
+          <div className="text-fg-4 mt-1 truncate font-mono text-xs">
+            {settings.map((setting) => setting.short).join(" · ")}
+          </div>
+        )}
       </div>
 
-      {/* Detach button - top right corner, visible on hover; a static showcase could not attach again */}
+      {/* Detach replaces the badge on hover; a static showcase could not attach again */}
       {!STATIC_SITE && (
         <button
           onClick={(e) => {
             e.stopPropagation()
             onDetachClick()
           }}
-          className="text-fg-4 hover:bg-gruvbox-red/20 hover:text-gruvbox-red absolute top-1 right-1 rounded p-1 opacity-0 transition-all group-hover:opacity-100"
-          title="Detach container"
+          className="text-fg-4 hover:bg-gruvbox-red/20 hover:text-gruvbox-red focus-visible:ring-gruvbox-orange/60 absolute top-1.5 right-1.5 rounded p-1 opacity-0 transition-opacity outline-none group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:ring-2"
+          title="Detach"
+          aria-label={`Detach ${container.taskId} ${agent}`}
         >
           <CloseIcon />
         </button>
@@ -456,31 +469,26 @@ function HealthIndicator({
   }
 
   const getText = () => {
-    if (!isHealthy) return "Backend Offline"
-    if (!runner) return "Runner Unavailable"
-    return "Backend Ready"
-  }
-
-  const getBorderColor = () => {
-    if (!isHealthy) return "border-gruvbox-red/30"
-    if (!runner) return "border-gruvbox-yellow/30"
-    return "border-gruvbox-green/30"
-  }
-
-  const getBgColor = () => {
-    if (!isHealthy) return "bg-gruvbox-red/5"
-    if (!runner) return "bg-gruvbox-yellow/5"
-    return "bg-gruvbox-green/5"
+    if (!isHealthy) return "Offline"
+    if (!runner) return "No runner"
+    return "Ready"
   }
 
   return (
-    <div
-      className={`flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs ${getBorderColor()} ${getBgColor()}`}
+    <span
+      className={`flex items-center gap-1.5 text-xs ${
+        !isHealthy
+          ? "text-gruvbox-red"
+          : !runner
+            ? "text-gruvbox-yellow"
+            : "text-fg-4"
+      }`}
       title={getTitle()}
+      role="status"
     >
-      <span className="text-fg-4">{getText()}</span>
       <span className={`h-2 w-2 rounded-full ${getColor()}`} />
-    </div>
+      {getText()}
+    </span>
   )
 }
 
