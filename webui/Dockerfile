@@ -51,7 +51,8 @@ FROM --platform=$BUILDPLATFORM oven/bun:1.4.4-slim AS cli-wheel
 COPY --from=build-uv /uv /usr/local/bin/uv
 WORKDIR /repo
 COPY . .
-RUN uv build --package ssebench --wheel --out-dir /wheel
+RUN uv build --package ssebench --wheel --out-dir /wheel && \
+    uv build --package ssebench-sdk --wheel --out-dir /wheel
 
 
 FROM docker:29.9.2-cli AS docker-cli
@@ -66,12 +67,15 @@ COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=kubectl /bin/kubectl /usr/local/bin/kubectl
 # The ssebench CLI, in an environment of its own with its own Python, at
 # /usr/local/bin/ssebench. The kubernetes extra is the Python client of the
-# Kubernetes backend.
+# Kubernetes backend. The SDK comes from this commit too: PyPI has only released
+# SDKs, and a tag's images build before its SDK is published there.
 COPY --from=uv /uv /usr/local/bin/uv
 COPY --from=cli-wheel /wheel/ /tmp/wheel/
 RUN UV_TOOL_DIR=/opt/ssebench/tool UV_TOOL_BIN_DIR=/usr/local/bin \
     UV_PYTHON_INSTALL_DIR=/opt/ssebench/python \
-    uv tool install --python 3.12 "ssebench[kubernetes] @ file://$(ls /tmp/wheel/*.whl)" && \
+    uv tool install --python 3.12 \
+      --with "ssebench-sdk @ file://$(ls /tmp/wheel/ssebench_sdk-*.whl)" \
+      "ssebench[kubernetes] @ file://$(ls /tmp/wheel/ssebench-*.whl)" && \
     rm -rf /tmp/wheel /root/.cache/uv
 # The server serves ./dist and runs ../pty-proxy/pty-proxy relative to its own
 # directory.
