@@ -384,7 +384,7 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
               disabled={unattachedIds.length === 0}
               className={`rounded-lg border px-4 py-2 text-sm font-medium transition-colors ${
                 unattachedIds.length > 0
-                  ? "border-gruvbox-orange/60 text-gruvbox-orange hover:bg-gruvbox-orange/10"
+                  ? "border-border text-fg-3 hover:text-fg-0 hover:bg-bg-2"
                   : "border-border-subtle text-fg-4 cursor-not-allowed"
               }`}
             >
@@ -434,7 +434,7 @@ function ContainerRow({
       onDoubleClick={() => onDoubleClick(container)}
       aria-pressed={isSelected}
       data-run-row={container.id}
-      className={`focus-visible:ring-gruvbox-orange/60 border-border-subtle flex w-full items-center gap-4 border-b px-4 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset ${
+      className={`focus-visible:ring-gruvbox-orange/60 border-border-subtle grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 border-b px-4 py-2.5 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset md:flex md:gap-4 ${
         isSelected
           ? "bg-gruvbox-orange/15 hover:bg-gruvbox-orange/20"
           : "hover:bg-bg-1"
@@ -442,18 +442,25 @@ function ContainerRow({
     >
       {/* Kind, hint level, difficulty */}
       <span
-        className="text-fg-3 w-[176px] flex-shrink-0 truncate text-xs"
+        className="text-fg-3 col-start-1 row-start-2 truncate text-xs md:w-[176px] md:flex-shrink-0"
         title={runSettings(container)
           .map((setting) => setting.long)
           .join("\n")}
       >
-        {runSettings(container)
-          .map((setting) => setting.short)
-          .join(" · ")}
+        {/* Every setting, for comparing runs; the default difficulty recedes */}
+        {runSettings(container).map((setting, i) => (
+          <span
+            key={setting.short}
+            className={setting.isDefault ? "text-fg-4/60" : undefined}
+          >
+            {i > 0 && " · "}
+            {setting.short}
+          </span>
+        ))}
       </span>
 
       {/* Model and agent */}
-      <span className="flex min-w-0 flex-1 items-baseline text-sm">
+      <span className="col-start-1 row-start-1 flex min-w-0 flex-1 items-baseline text-sm">
         {model && (
           <>
             <span className="text-fg truncate">
@@ -477,7 +484,7 @@ function ContainerRow({
 
       {/* When it started */}
       <span
-        className="text-fg-4 w-[112px] flex-shrink-0 text-right text-xs tabular-nums"
+        className="text-fg-4 col-start-2 row-start-2 text-right text-xs tabular-nums md:w-[112px] md:flex-shrink-0"
         title={
           container.createdAt
             ? `${new Date(container.createdAt).toLocaleString()}\nRun ${container.runId}`
@@ -489,7 +496,7 @@ function ContainerRow({
 
       {/* Grade, or state while it has none */}
       <span
-        className={`w-[68px] flex-shrink-0 rounded-full py-0.5 text-center text-xs font-medium ${OUTCOME_STYLE[outcome.tone].badge}`}
+        className={`col-start-2 row-start-1 w-[68px] flex-shrink-0 rounded-full py-0.5 text-center text-xs font-medium ${OUTCOME_STYLE[outcome.tone].badge}`}
       >
         {outcome.label}
       </span>

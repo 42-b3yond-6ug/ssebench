@@ -42,12 +42,39 @@ export function LogsContent({
     [logs]
   )
   const [activeSection, setActiveSection] = useState<string | null>(null)
-  // Scrolling to it marks it current, through the scroll handler
-  const showSection = useCallback((name: string) => {
-    logsContainerRef.current
-      ?.querySelector<HTMLElement>(`[data-log-section="${CSS.escape(name)}"]`)
-      ?.scrollIntoView({ block: "start" })
+
+  // Where the reader is: at the end or not, and in which file. Measured after
+  // every scroll, jump and new line, since a jump to where the view already
+  // is fires no scroll event.
+  const measure = useCallback((box: HTMLElement) => {
+    const { scrollTop, scrollHeight, clientHeight } = box
+    setIsAtBottom(scrollHeight - scrollTop - clientHeight < 50)
+    let current: string | null = null
+    for (const el of box.querySelectorAll<HTMLElement>("[data-log-section]")) {
+      if (el.offsetTop - box.offsetTop <= scrollTop + 16) {
+        current = el.dataset.logSection ?? null
+      }
+    }
+    setActiveSection(current)
   }, [])
+
+  const showSection = useCallback(
+    (name: string) => {
+      const box = logsContainerRef.current
+      box
+        ?.querySelector<HTMLElement>(`[data-log-section="${CSS.escape(name)}"]`)
+        ?.scrollIntoView({ block: "start" })
+      if (box) requestAnimationFrame(() => measure(box))
+    },
+    [measure]
+  )
+
+  useEffect(() => {
+    const box = logsContainerRef.current
+    if (!box) return
+    const frame = requestAnimationFrame(() => measure(box))
+    return () => cancelAnimationFrame(frame)
+  }, [logs.length, measure])
 
   // A finished run opens on the evaluator's log, where its grade comes from
   const sectionsKey = sections.join("|")
@@ -67,22 +94,10 @@ export function LogsContent({
     }
   }, [logs, isAtBottom, isLive])
 
-  // Handle scroll to detect if user is at bottom
-  const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
-    const { scrollTop, scrollHeight, clientHeight } = e.currentTarget
-    const threshold = 50
-    const atBottom = scrollHeight - scrollTop - clientHeight < threshold
-    setIsAtBottom(atBottom)
-    // The file being read: the last section whose header is above the top
-    const box = e.currentTarget
-    let current: string | null = null
-    for (const el of box.querySelectorAll<HTMLElement>("[data-log-section]")) {
-      if (el.offsetTop - box.offsetTop <= scrollTop + 16) {
-        current = el.dataset.logSection ?? null
-      }
-    }
-    setActiveSection(current)
-  }, [])
+  const handleScroll = useCallback(
+    (e: React.UIEvent<HTMLDivElement>) => measure(e.currentTarget),
+    [measure]
+  )
 
   // Jump to bottom
   const jumpToBottom = useCallback(() => {

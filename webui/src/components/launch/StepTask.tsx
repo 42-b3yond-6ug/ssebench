@@ -326,7 +326,7 @@ export function StepTask({
                     )}
                   </span>
 
-                  <span className="text-gruvbox-yellow font-mono font-medium">
+                  <span className="text-gruvbox-yellow min-w-0 truncate font-mono font-medium">
                     {task.id}
                   </span>
                   {task.language && (
@@ -334,8 +334,9 @@ export function StepTask({
                       {languageName(task.language)}
                     </span>
                   )}
-                  {/* The kinds and hint levels are what a run can ask of the task, not tasks of their own */}
-                  <span className="ml-auto flex flex-shrink-0 items-center gap-1.5">
+                  {/* The kinds and hint levels are what a run can ask of the task, not tasks of their own;
+                      on a phone they take a line of their own under the ID */}
+                  <span className="flex flex-shrink-0 basis-full items-center gap-1.5 pl-7 sm:ml-auto sm:basis-auto sm:pl-0">
                     {(task.kinds ?? [DEFAULT_TASK_KIND]).map((kind) => (
                       <span
                         key={kind}
@@ -345,7 +346,7 @@ export function StepTask({
                       </span>
                     ))}
                     <span
-                      className="text-fg-4 hidden pl-1 text-[11px] sm:inline"
+                      className="text-fg-4 pl-1 text-[11px]"
                       title="The hint levels the task supports"
                     >
                       hints{" "}

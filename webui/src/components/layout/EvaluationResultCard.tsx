@@ -290,7 +290,7 @@ function ResultCard({
       {/* Error Section */}
       {grade?.error_msg && (
         <div className="mt-2">
-          <div className="bg-gruvbox-red/10 text-gruvbox-red rounded px-2 py-1.5 text-xs">
+          <div className="bg-gruvbox-red/10 text-gruvbox-red-soft rounded px-2 py-1.5 text-xs">
             {grade.error_msg}
           </div>
           {errorLog && (

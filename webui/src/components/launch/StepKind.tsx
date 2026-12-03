@@ -57,6 +57,8 @@ interface StepKindProps {
   onJudgeModelChange: (model: string) => void
   judgeBudget: number
   onJudgeBudgetChange: (usd: number) => void
+  /** Provider keys each model lacks, as the doctor reports them */
+  missingKeys?: Record<string, string[]>
 }
 
 export function StepKind({
@@ -71,6 +73,7 @@ export function StepKind({
   models,
   judgeModel,
   onJudgeModelChange,
+  missingKeys = {},
   judgeBudget,
   onJudgeBudgetChange,
 }: StepKindProps) {
@@ -88,7 +91,7 @@ export function StepKind({
       </div>
 
       {taskCount > 1 && availableKinds.length === 0 && (
-        <p className="bg-gruvbox-red/10 text-gruvbox-red rounded p-3 text-sm">
+        <p className="bg-gruvbox-red/10 text-gruvbox-red-soft rounded p-3 text-sm">
           The selected tasks share no task kind, so one launch cannot run them
           all. Go back and select tasks that support a common kind.
         </p>
@@ -167,6 +170,7 @@ export function StepKind({
                 <option key={m} value={m}>
                   {m}
                   {m === RECOMMENDED_JUDGE ? " (recommended)" : ""}
+                  {missingKeys[m]?.length ? " · key missing" : ""}
                 </option>
               ))}
             </select>

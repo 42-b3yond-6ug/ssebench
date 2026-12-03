@@ -39,7 +39,7 @@ function FileItem({
   return (
     <button
       onClick={onClick}
-      className="hover:bg-bg-1 flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors"
+      className="group hover:bg-bg-2 border-border-subtle flex w-full items-center gap-3 border-b px-3 py-2.5 text-left text-sm transition-colors last:border-b-0"
       title={`Show ${file.path} in Changes`}
     >
       <span
@@ -47,7 +47,7 @@ function FileItem({
       >
         {statusLabels[file.status] || "?"}
       </span>
-      <span className="min-w-0 flex-1 truncate font-mono text-xs">
+      <span className="min-w-0 flex-1 truncate font-mono text-[13px]">
         <span className="text-fg-4">{dir}</span>
         <span className="text-fg-1">{filename}</span>
       </span>
@@ -62,6 +62,10 @@ function FileItem({
           )}
         </span>
       )}
+      {/* Where a click goes */}
+      <span className="text-fg-4 group-hover:text-gruvbox-orange flex-shrink-0 text-xs transition-colors">
+        Diff →
+      </span>
     </button>
   )
 }
@@ -145,7 +149,7 @@ export function FileListView() {
       </header>
 
       {/* File list */}
-      <div className="flex-1 overflow-y-auto p-2">
+      <div className="flex-1 overflow-y-auto p-4">
         {isInitializing ? (
           <InitializingState retryAttempt={retryAttempt} />
         ) : isLoading ? (
@@ -155,7 +159,7 @@ export function FileListView() {
         ) : files.length === 0 ? (
           <EmptyState />
         ) : (
-          <div className="flex flex-col gap-0.5">
+          <div className="border-border bg-bg-1 surface-raised flex flex-col overflow-hidden rounded-xl border shadow-md">
             {files.map((file) => (
               <FileItem
                 key={file.path}

@@ -240,8 +240,9 @@ function ContainerLayout({ containerId }: { containerId: string }) {
   }, [])
 
   // Panel resize hooks
+  // Wide enough for the grade card's four checks and the agent's tables
   const agentPanel = useResizableRight({
-    initialSize: 300,
+    initialSize: 400,
     minSize: 240,
     maxSize: 1200,
   })
