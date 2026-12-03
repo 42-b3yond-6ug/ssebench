@@ -32,7 +32,7 @@ export function WizardNavigation({
   const isLastStep = currentStep === totalSteps - 1
 
   return (
-    <div className="border-border-subtle bg-bg-1 flex items-center justify-between border-t px-6 py-4">
+    <div className="border-border-subtle bg-bg-hard/60 flex items-center justify-between border-t px-6 py-3">
       {/* Back button */}
       <button
         onClick={onBack}
@@ -64,9 +64,9 @@ export function WizardNavigation({
         <button
           onClick={onLaunch}
           disabled={!isCurrentStepValid || isLaunching}
-          className={`flex items-center gap-2 rounded-lg px-6 py-2 text-sm font-medium transition-colors ${
+          className={`flex h-9 items-center gap-2 rounded-lg px-5 text-sm font-semibold transition-colors ${
             isCurrentStepValid && !isLaunching
-              ? "bg-gruvbox-orange text-bg-hard hover:bg-gruvbox-orange/90"
+              ? "bg-gruvbox-orange text-bg-hard hover:bg-gruvbox-orange/90 shadow-[0_1px_0_rgb(255_255_255/0.25)_inset,0_6px_16px_-6px_rgb(254_128_25/0.55)] active:scale-[0.98]"
               : "bg-bg-2 text-fg-4 cursor-not-allowed"
           }`}
         >
@@ -101,9 +101,9 @@ export function WizardNavigation({
         <button
           onClick={onNext}
           disabled={!isCurrentStepValid}
-          className={`flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
+          className={`flex h-9 items-center gap-2 rounded-lg px-4 text-sm font-semibold transition-colors ${
             isCurrentStepValid
-              ? "bg-gruvbox-orange text-bg-hard hover:bg-gruvbox-orange/90"
+              ? "bg-gruvbox-orange text-bg-hard hover:bg-gruvbox-orange/90 shadow-[0_1px_0_rgb(255_255_255/0.25)_inset,0_6px_16px_-6px_rgb(254_128_25/0.55)] active:scale-[0.98]"
               : "bg-bg-2 text-fg-4 cursor-not-allowed"
           }`}
         >

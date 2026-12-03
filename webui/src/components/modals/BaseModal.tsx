@@ -179,7 +179,7 @@ export function BaseModal({
     <div className="fixed inset-0 z-50 flex items-center justify-center">
       {/* Backdrop */}
       <div
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm transition-opacity"
+        className="fade-in absolute inset-0 bg-black/55 backdrop-blur-[3px]"
         onClick={onClose}
       />
 
@@ -190,7 +190,7 @@ export function BaseModal({
         aria-modal="true"
         aria-label={label}
         tabIndex={-1}
-        className="bg-bg border-border-subtle relative rounded-xl border shadow-2xl transition-shadow outline-none"
+        className="animate-in bg-bg-soft border-border relative overflow-hidden rounded-2xl border shadow-2xl outline-none"
         style={{
           width: `${size.width}px`,
           height: `${size.height}px`,

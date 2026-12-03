@@ -3,16 +3,20 @@
 /*
  * Gruvbox Dark Theme for SSEBench WebUI
  * Following Tailwind CSS v4 best practices with @theme directive
+ *
+ * The surfaces are Gruvbox's warm greys, a step deeper than its palette so
+ * that raised surfaces read by tone rather than by heavy brown borders;
+ * borders are translucent cream hairlines over them.
  */
 
 @theme {
-  /* Gruvbox Dark Background Colors */
-  --color-bg-hard: #1d2021;
-  --color-bg: #282828;
-  --color-bg-soft: #32302f;
-  --color-bg-1: #3c3836;
-  --color-bg-2: #504945;
-  --color-bg-3: #665c54;
+  /* Surfaces, from the deepest (sidebar, code, logs) to the most raised */
+  --color-bg-hard: #191a1a;
+  --color-bg: #212121;
+  --color-bg-soft: #272625;
+  --color-bg-1: #2c2a29;
+  --color-bg-2: #383534;
+  --color-bg-3: #4d4845;
   --color-bg-4: #7c6f64;
 
   /* Gruvbox Dark Foreground Colors */
@@ -44,8 +48,8 @@
   --color-surface: var(--color-bg);
   --color-surface-raised: var(--color-bg-1);
   --color-surface-overlay: var(--color-bg-2);
-  --color-border: var(--color-bg-3);
-  --color-border-subtle: var(--color-bg-2);
+  --color-border: rgb(235 219 178 / 0.14);
+  --color-border-subtle: rgb(235 219 178 / 0.08);
   --color-text: var(--color-fg);
   --color-text-muted: var(--color-fg-4);
   --color-text-subtle: var(--color-fg-3);
@@ -62,14 +66,25 @@
   --color-diff-remove: var(--color-gruvbox-red);
   --color-diff-remove-bg: #cc241d26;
 
-  /* Font Family */
+  /* Font Family: Inter and JetBrains Mono where installed, else the system's */
   --font-mono:
-    "JetBrainsMono Nerd Font", "JetBrains Mono", ui-monospace, "Fira Code",
-    "SF Mono", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
-    monospace;
+    "JetBrains Mono", "JetBrainsMono Nerd Font", ui-monospace, "SF Mono", Menlo,
+    Monaco, Consolas, "Liberation Mono", monospace;
   --font-sans:
-    ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji",
-    "Segoe UI Symbol", "Noto Color Emoji";
+    "Inter", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji",
+    "Segoe UI Emoji", "Noto Color Emoji";
+
+  /* Rounder corners than Tailwind's defaults, for a softer chrome */
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.875rem;
+
+  /* Layered shadows: a tight contact shadow under a wide soft one */
+  --shadow-md: 0 1px 2px rgb(0 0 0 / 0.35), 0 4px 12px rgb(0 0 0 / 0.25);
+  --shadow-lg: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 30px -6px rgb(0 0 0 / 0.45);
+  --shadow-2xl:
+    0 2px 4px rgb(0 0 0 / 0.4), 0 24px 64px -12px rgb(0 0 0 / 0.6),
+    0 0 0 1px rgb(235 219 178 / 0.06);
 }
 
 /* Base styles */
@@ -81,46 +96,103 @@ body {
   @apply bg-bg text-fg font-sans antialiased;
   margin: 0;
   min-height: 100vh;
+  /* Inter's open digits and the single-storey a read better at small sizes */
+  font-feature-settings:
+    "cv01" 1,
+    "cv11" 1;
 }
 
 #root {
   min-height: 100vh;
 }
 
-/* Scrollbar styling for dark theme */
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+/* Thin scrollbars that sit back until used */
+* {
+  --scrollbar-thumb: var(--color-bg-3);
+  --scrollbar-track: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
-::-webkit-scrollbar-track {
-  @apply bg-bg-1;
+@supports not (scrollbar-color: auto) {
+  * {
+    scrollbar-width: auto;
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background-clip: padding-box;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
 }
 
-::-webkit-scrollbar-thumb {
-  @apply bg-bg-3 rounded;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  @apply bg-bg-4;
-}
-
-/* Selection styling */
 ::selection {
-  @apply bg-gruvbox-blue/30 text-fg-0;
+  background: rgb(254 128 25 / 0.3);
+  color: var(--color-fg-0);
 }
 
-/* Font rendering - ensure smooth rendering for JetBrains Mono Nerd Font */
-body,
+/* Code shows its characters as typed: no ligature turns == into one glyph */
 pre,
 code,
 .font-mono {
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
-  font-feature-settings:
-    "liga" 1,
-    "calt" 1;
+  font-variant-ligatures: none;
+  font-feature-settings: normal;
+}
+
+/* Raised panels: a faint top highlight over the surface, as light from above */
+.surface-raised {
+  background-image: linear-gradient(
+    to bottom,
+    rgb(235 219 178 / 0.035),
+    rgb(235 219 178 / 0)
+  );
+}
+
+/* Entry motion for dialogs, cards and menus as they appear */
+.animate-in {
+  opacity: 1;
+  scale: 1;
+  translate: 0;
+  transition:
+    opacity 180ms ease-out,
+    scale 220ms cubic-bezier(0.2, 0.9, 0.3, 1.15),
+    translate 220ms ease-out;
+}
+@starting-style {
+  .animate-in {
+    opacity: 0;
+    scale: 0.97;
+    translate: 0 6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-in {
+    scale: 1;
+    translate: 0;
+  }
+  @starting-style {
+    .animate-in {
+      scale: 1;
+      translate: 0;
+    }
+  }
+}
+
+.fade-in {
+  opacity: 1;
+  transition: opacity 200ms ease-out;
+}
+@starting-style {
+  .fade-in {
+    opacity: 0;
+  }
 }
 
 /* Terminal container - make it feel important and professional */
@@ -173,6 +245,6 @@ code,
   summary
 ):focus-visible {
   outline: 2px solid
-    color-mix(in srgb, var(--color-gruvbox-orange) 70%, transparent);
-  outline-offset: 1px;
+    color-mix(in oklab, var(--color-gruvbox-orange) 75%, transparent);
+  outline-offset: 2px;
 }

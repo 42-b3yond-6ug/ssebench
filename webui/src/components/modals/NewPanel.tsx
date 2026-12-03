@@ -82,11 +82,11 @@ export function NewPanel({
         <h2 className="text-fg text-lg font-semibold">New</h2>
         <button
           onClick={onClose}
-          className="text-fg-4 hover:text-fg transition-colors"
+          className="text-fg-4 hover:text-fg-0 hover:bg-bg-2 rounded-md p-1 transition-colors"
           aria-label="Close"
         >
           <svg
-            className="h-6 w-6"
+            className="h-5 w-5"
             fill="none"
             stroke="currentColor"
             viewBox="0 0 24 24"
@@ -107,7 +107,7 @@ export function NewPanel({
         <div
           role="tablist"
           aria-orientation="vertical"
-          className="border-border-subtle flex flex-shrink-0 border-b md:w-32 md:flex-col md:border-r md:border-b-0"
+          className="border-border-subtle bg-bg-hard/50 flex flex-shrink-0 gap-1 border-b p-2 md:w-28 md:flex-col md:border-r md:border-b-0"
         >
           <TabButton
             active={activeTab === "attach"}
@@ -158,10 +158,10 @@ function TabButton({
       role="tab"
       aria-selected={active}
       onClick={onClick}
-      className={`flex flex-1 items-center justify-center gap-2 border-b-2 px-4 py-2.5 transition-colors md:flex-none md:flex-col md:border-b-0 md:border-l-4 md:py-6 ${
+      className={`flex flex-1 items-center justify-center gap-2 rounded-lg px-4 py-2 transition-colors md:flex-none md:flex-col md:py-4 ${
         active
-          ? "text-gruvbox-orange bg-gruvbox-orange/10 border-gruvbox-orange"
-          : "text-fg-4 hover:text-fg hover:bg-bg-1 border-transparent"
+          ? "text-gruvbox-orange bg-gruvbox-orange/10 ring-gruvbox-orange/30 ring-1"
+          : "text-fg-4 hover:text-fg-1 hover:bg-bg-1"
       }`}
     >
       <span className="h-5 w-5 md:h-6 md:w-6">{icon}</span>

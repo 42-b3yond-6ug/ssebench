@@ -52,11 +52,12 @@ export function OptionCard({
     <button
       onClick={onSelect}
       disabled={disabled}
-      className={`border-border hover:border-gruvbox-orange/50 group relative flex flex-col gap-3 rounded-lg border-2 text-left transition-all ${sizeClasses} ${
+      aria-pressed={isSelected}
+      className={`group relative flex flex-col gap-3 rounded-xl border text-left transition-[border-color,background-color,box-shadow] ${sizeClasses} ${
         isSelected
-          ? "border-gruvbox-orange bg-gruvbox-orange/5"
-          : "bg-bg-1 hover:bg-bg-2"
-      } ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
+          ? "border-gruvbox-orange/70 bg-gruvbox-orange/[0.07] ring-gruvbox-orange/30 ring-1"
+          : "border-border bg-bg-1 surface-raised hover:border-fg-4/40 hover:bg-bg-2 hover:shadow-md"
+      } ${disabled ? "pointer-events-none opacity-45" : ""}`}
     >
       {/* Selected indicator */}
       {isSelected && (
@@ -86,7 +87,7 @@ export function OptionCard({
       )}
 
       {/* Name and description */}
-      <div className={badge ? "ml-8" : ""}>
+      <div>
         <h4
           className={`font-medium ${
             isSelected ? "text-gruvbox-orange" : "text-fg"

@@ -146,7 +146,7 @@ function ReviewIcon() {
 // Badge components for bottom dock tabs
 // =============================================================================
 
-function LogsBadge() {
+function LogsBadge({ logCount }: { logCount: number }) {
   const { hasActiveLaunches, allLaunches } = useLaunchContext()
 
   if (hasActiveLaunches) {
@@ -167,6 +167,14 @@ function LogsBadge() {
     return (
       <span className="bg-gruvbox-red/20 text-gruvbox-red rounded-full px-2 py-0.5 text-xs">
         {failedCount} Failed
+      </span>
+    )
+  }
+
+  if (logCount > 0) {
+    return (
+      <span className="text-fg-4 bg-bg-2 rounded-full px-2 py-0.5 text-xs tabular-nums">
+        {logCount}
       </span>
     )
   }
@@ -215,6 +223,9 @@ function ContainerLayout({ containerId }: { containerId: string }) {
   const narrow = useNarrow()
   const showCenter =
     isDockVisible("center") && !(narrow && isDockVisible("left"))
+
+  // The number of log lines, for the Logs tab
+  const [logCount, setLogCount] = useState(0)
 
   // Panel resize hooks
   const agentPanel = useResizableRight({
@@ -344,9 +355,12 @@ function ContainerLayout({ containerId }: { containerId: string }) {
             id="logs"
             name="Logs"
             icon={<LogsIcon />}
-            badge={<LogsBadge />}
+            badge={<LogsBadge logCount={logCount} />}
           >
-            <LogsContent containerId={containerId} />
+            <LogsContent
+              containerId={containerId}
+              onLogCountChange={setLogCount}
+            />
           </Dock.Panel>
         </Dock>
       )}

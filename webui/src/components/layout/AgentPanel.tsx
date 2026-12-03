@@ -449,7 +449,9 @@ function CompleteMessage({ entry }: { entry: CompleteEntry }) {
   }
 
   return (
-    <div className={`rounded-lg border p-3 ${statusColors[entry.status]}`}>
+    <div
+      className={`surface-raised rounded-xl border p-3 ${statusColors[entry.status]}`}
+    >
       <div className="mb-2 flex items-center gap-2">
         {statusIcons[entry.status]}
         <span className="text-fg text-sm font-medium">
@@ -597,7 +599,7 @@ function formatDuration(ms: number): string {
 // State Components
 // =============================================================================
 
-function EmptyState({ finished }: { finished: boolean }) {
+function EmptyState() {
   return (
     <div className="text-fg-4 flex h-full flex-col items-center justify-center px-4">
       <svg
@@ -613,9 +615,7 @@ function EmptyState({ finished }: { finished: boolean }) {
           d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
         />
       </svg>
-      <h3 className="text-fg-3 text-sm font-medium">
-        {finished ? "No agent dialog recorded" : "No dialog yet"}
-      </h3>
+      <h3 className="text-fg-3 text-sm font-medium">No dialog yet</h3>
     </div>
   )
 }
@@ -782,7 +782,7 @@ export function AgentDialogContent() {
   return (
     <>
       {/* Header */}
-      <header className="border-border-subtle flex h-12 flex-shrink-0 items-center justify-between border-b px-4">
+      <header className="border-border-subtle bg-bg-hard flex h-10 flex-shrink-0 items-center justify-between border-b px-4">
         <div className="flex items-center gap-2">
           <h2 className="text-fg text-sm font-medium">Agent Dialog</h2>
           {entries.length > 0 && (
@@ -810,12 +810,22 @@ export function AgentDialogContent() {
         ) : filteredEntries.length === 0 ? (
           // Agents without a wrapper, such as dummy and reference, write no
           // dialog, and their runs are graded all the same
-          <div className="flex h-full flex-col gap-4">
-            <div className="flex-1">
-              <EmptyState finished={isComplete || resultAvailable} />
+          isComplete || resultAvailable ? (
+            // The grade is all such a run has to show, so it comes first
+            <div className="flex flex-col gap-3">
+              <EvaluationResultCard />
+              <p className="text-fg-4 text-center text-xs">
+                No agent dialog recorded
+              </p>
             </div>
-            <EvaluationResultCard />
-          </div>
+          ) : (
+            <div className="flex h-full flex-col gap-4">
+              <div className="flex-1">
+                <EmptyState />
+              </div>
+              <EvaluationResultCard />
+            </div>
+          )
         ) : (
           <div className="flex flex-col gap-4">
             {filteredEntries.map((entry) => (

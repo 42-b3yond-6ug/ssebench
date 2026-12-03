@@ -45,7 +45,7 @@ function MetricBadge({
     status === true ? "Pass" : status === false ? "Fail" : "N/A"
 
   return (
-    <div className="flex flex-col items-center gap-1">
+    <div className="bg-bg-hard/50 flex flex-col items-center gap-1 rounded-lg py-2">
       <div className={color}>{icon}</div>
       <div className="text-fg-4 text-[11px] uppercase">{label}</div>
       <div className={`text-xs font-medium ${color}`}>{statusText}</div>
@@ -71,21 +71,24 @@ function gradeOf(
 
 const STATUS_STYLE: Record<
   GradeStatus,
-  { border: string; chip: string; label: string }
+  { border: string; band: string; text: string; label: string }
 > = {
   passed: {
-    border: "border-gruvbox-green",
-    chip: "bg-gruvbox-green/20 text-gruvbox-green",
+    border: "border-gruvbox-green/45",
+    band: "bg-gruvbox-green/10 border-gruvbox-green/20",
+    text: "text-gruvbox-green",
     label: "Passed",
   },
   failed: {
-    border: "border-gruvbox-red",
-    chip: "bg-gruvbox-red/20 text-gruvbox-red",
+    border: "border-gruvbox-red/45",
+    band: "bg-gruvbox-red/10 border-gruvbox-red/20",
+    text: "text-gruvbox-red",
     label: "Failed",
   },
   error: {
-    border: "border-gruvbox-orange",
-    chip: "bg-gruvbox-orange/20 text-gruvbox-orange",
+    border: "border-gruvbox-orange/45",
+    band: "bg-gruvbox-orange/10 border-gruvbox-orange/20",
+    text: "text-gruvbox-orange",
     label: "Error",
   },
 }
@@ -179,7 +182,7 @@ function ResultCard({
   const grade = graded?.grade
   const status = grade?.status
   const style = status ? STATUS_STYLE[status] : undefined
-  const borderColor = style?.border ?? "border-gruvbox-gray"
+  const borderColor = style?.border ?? "border-border"
   const isRunError = status === "error"
   // A failed detect run's log is the judge's summary, which the card shows already
   const errorLog =
@@ -190,12 +193,14 @@ function ResultCard({
   return (
     <div
       id={EVALUATION_CARD_ID}
-      className={`bg-bg-1 scroll-mt-4 rounded-lg border-2 p-3 ${borderColor}`}
+      className={`bg-bg-1 surface-raised scroll-mt-4 overflow-hidden rounded-xl border p-3 shadow-md ${borderColor}`}
     >
-      {/* Header */}
-      <div className="mb-2 flex items-center gap-2">
+      {/* Header: a band in the verdict's color */}
+      <div
+        className={`-mx-3 -mt-3 mb-3 flex items-center gap-2 border-b px-3 py-2.5 ${style?.band ?? "border-border-subtle"}`}
+      >
         <svg
-          className="text-gruvbox-purple h-4 w-4"
+          className={`h-4 w-4 ${style?.text ?? "text-fg-4"}`}
           fill="none"
           stroke="currentColor"
           viewBox="0 0 24 24"
@@ -207,12 +212,12 @@ function ResultCard({
             d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"
           />
         </svg>
-        <span className="text-fg text-xs font-medium whitespace-nowrap">
+        <span className="text-fg-2 text-xs font-medium whitespace-nowrap">
           Evaluation Result
         </span>
         {style && (
           <span
-            className={`ml-auto rounded px-1.5 py-0.5 text-[11px] font-medium ${style.chip}`}
+            className={`ml-auto text-sm font-semibold tracking-tight ${style.text}`}
           >
             {style.label}
           </span>
@@ -319,7 +324,7 @@ function RepairChecks({ result }: { result: PatchResult }) {
   const isPovPartial = povTotal > 0 && povPassed > 0 && povPassed < povTotal
 
   return (
-    <div className="border-border-subtle grid grid-cols-4 gap-2 border-t pt-2">
+    <div className="grid grid-cols-4 gap-1.5">
       <MetricBadge
         label="Build"
         status={buildSuccess}
@@ -364,7 +369,7 @@ function RepairChecks({ result }: { result: PatchResult }) {
           </svg>
         }
       />
-      <div className="flex flex-col items-center gap-1">
+      <div className="bg-bg-hard/50 flex flex-col items-center gap-1 rounded-lg py-2">
         <div
           className={
             povTotal > 0
@@ -428,7 +433,7 @@ function ExploitBuilds({ result }: { result: ExploitResult }) {
   // Without a PoC nothing ran; the error line below says so
   if (!result.poc) return null
   return (
-    <div className="border-border-subtle space-y-1 border-t pt-2 text-xs">
+    <div className="space-y-1 text-xs">
       <div className="text-fg-4 flex items-center gap-1">
         PoC <span className="text-fg-3 font-mono">{result.poc}</span>
       </div>
@@ -522,7 +527,7 @@ function DetectJudgment({
     ({ key }) => judgment?.dimensions[key]?.reasoning
   )
   return (
-    <div className="border-border-subtle space-y-2.5 border-t pt-2 text-xs">
+    <div className="space-y-2.5 text-xs">
       <div className="flex items-baseline gap-2">
         <span className="text-fg text-base font-semibold">
           {result.score === null ? "–" : result.score}
@@ -539,6 +544,10 @@ function DetectJudgment({
           {result.finding_valid ? "finding valid" : "finding invalid"}
         </span>
       </div>
+
+      {judgment?.summary && (
+        <div className="text-fg-1 leading-relaxed">{judgment.summary}</div>
+      )}
 
       {result.levels &&
         DIMENSIONS.map(({ key, label }) => (
@@ -574,12 +583,8 @@ function DetectJudgment({
               d="M9 5l7 7-7 7"
             />
           </svg>
-          Judge reasoning
+          Reasoning per dimension
         </button>
-      )}
-
-      {judgment?.summary && (
-        <div className="text-fg-1 leading-relaxed">{judgment.summary}</div>
       )}
 
       {result.judge && (
