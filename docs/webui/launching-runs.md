@@ -61,9 +61,11 @@ catalog is configured, and `SSEBENCH_CATALOG` can be the path or URL of a
 manifest, a dataset directory, or a catalog service. Both variables are listed
 in [Environment variables](/reference/environment#web-ui).
 
-The search box filters by task ID, language or project. The list shows the first
-100 matches, and **Select all** selects only those. Switching tabs clears the
-selection.
+Each task shows its language, the [task kinds](/concepts/task-kinds) it
+declares besides `repair`, and `hints` when it has a hints file, so supports
+every [hint level](/concepts/hint-levels). The search box filters by task ID,
+language, project or kind. The list shows the first 100 matches, and **Select
+all** selects only those. Switching tabs clears the selection.
 
 A catalog task runs like `ssebench run --catalog <location>`: its case image is
 pulled from the registry, and built from the task folder if the pull fails. A
@@ -75,7 +77,7 @@ the folder.
 One card per directory under `agents/`: `claude-code`, `codex`, `dummy`,
 `opencode`, `pi` and `reference` at the time of writing, and any agent you
 [add](/guides/add-an-agent). `claude-code` is selected first. The cards show a
-description only for `claude-code` and `codex`.
+description only for `claude-code`, `codex` and `pi`.
 
 ### 3. Model
 
@@ -104,6 +106,9 @@ and only a value you change is passed on:
 
 | Option | Choices | Default |
 |---|---|---|
+| Task kind | `repair`, `exploit` or `detect`, as in [Task kinds](/concepts/task-kinds); only the kinds every selected task declares can be chosen | `repair` |
+| Judge model, judge budget | `detect` only: a model from `models/` and a budget in US dollars, as `--judge-model` and `--judge-budget`; see [Grading a finding](/concepts/grading#grading-a-finding) | No model, so you have to choose one; 0.50 |
+| Hint level | 0 to 5, as in [Hint levels](/concepts/hint-levels); levels 1 to 4 only when every selected task has a hints file | 5, `REPORT` |
 | Difficulty | 0 to 4, as in [Difficulty levels](/concepts/difficulty-levels) | 2, `NO_FUTURE_TEST` |
 | Timeout | Whole minutes, 1 to 10080 | 60 (`--timeout` takes seconds; the wizard converts) |
 | Network egress | **Restricted** reaches the LiteLLM proxy but not the internet; **Open** also reaches the internet | Restricted; see [Integrity and egress](/deployment/integrity-and-egress) |
@@ -112,6 +117,16 @@ and only a value you change is passed on:
 Plugins run in sandbox mode only. Selecting plugins **replaces** the ones that
 `plugins.yaml` enables for that run, as `--plugin` does, and a run cannot switch
 off every plugin that the file enables.
+
+When the agent declares settings in its `agent.yaml`, such as `PI_MAX_CALLS` of
+the `pi` agent, the step has a field for each, which checks the setting's type
+and bounds. An empty field leaves the setting unset; a value is passed as
+`--agent-setting NAME=VALUE`.
+
+The server asks the CLI once which of `--task-kind`, `--judge-model`,
+`--hint-level` and `--agent-setting` it takes (`ssebench run --help`), and the
+step hides the options that it does not, so the wizard also works with an older
+CLI in `SSEBENCH_CLI`.
 
 ### 6. Review
 
@@ -144,8 +159,9 @@ ssebench run --model=<model> --agent=<agent> --task=<task> \
 ```
 
 with `--catalog=<location>` instead of `--local` for a catalog task, no `--model`
-for the `reference` agent, and `--difficulty`, `--timeout`, `--egress` and
-`--plugin` when you changed them. The command runs in `SSEBENCH_PATH` (the
+for the `reference` agent, and `--difficulty`, `--timeout`, `--egress`,
+`--plugin`, `--task-kind`, `--hint-level`, `--judge-model`, `--judge-budget` and
+`--agent-setting` when you changed them. The command runs in `SSEBENCH_PATH` (the
 checkout, by default the directory above `webui/`) with the environment of the
 web UI server, so `COMPOSE_PROJECT_NAME`, `LITELLM_PORT` and `SSEBENCH_REGISTRY`
 in that environment or in `.env` decide which proxy stack and images the run
@@ -156,8 +172,12 @@ UI finds the run by it through the backend (`ssebench runs list`). The launch ID
 is a fresh UUID for every launch, and the run's ID everywhere in the UI.
 
 The server accepts only a model from `models/`, an agent from `agents/`, plugins
-from `plugins.yaml` and a local task from the local dataset. It rejects anything
-else with a `400`.
+from `plugins.yaml`, a local task from the local dataset, a task kind and hint
+level that the local task declares, a judge for `detect` runs only, and settings
+that the agent declares, of their type and within their bounds. It rejects
+anything else with a `400`. The kinds and levels of a catalog task are left to
+`ssebench run`, which refuses those the task does not declare before it starts
+anything.
 
 ## Following a launch
 

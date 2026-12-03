@@ -226,6 +226,8 @@ A tool finds the runs of `ssebench run` by label, through `list_runs` and
 | `ssebench.agent` | The agent |
 | `ssebench.results` | The run directory on the runner's host |
 | `ssebench.reference-run` | `true` for a reference run only |
+| `ssebench.task-kind` | The task kind |
+| `ssebench.difficulty` | The difficulty level |
 
 A backend that has no labels on its objects, such as a Job, can use its own
 equivalent, as long as `list_runs` accepts these keys. `ssebench runs list` asks

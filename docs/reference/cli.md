@@ -438,8 +438,10 @@ ssebench runs results [-h] [--json] [--dir DIR]
 It reads the `summary.json` of every run directory under the results directory,
 at any depth, and needs no backend and no container. `--json` prints
 `{"runs": [...]}`, newest first, each with `run_id`, `task`, `model`, `agent`,
-`mode`, `reference_run`, `status` (the grade's), `started_at` and `dir`, the
-run directory. Directories without a `summary.json`, such as a run in progress,
+`mode`, `reference_run`, `status` (the grade's), `task_kind`, `hint_level`,
+`difficulty`, `started_at` and `dir`, the run directory. A summary without
+`config.task_kind` or `config.hint_level` is listed as `repair` and 5, which
+is what such a run was; `difficulty` is `null` when the summary has none. Directories without a `summary.json`, such as a run in progress,
 and summaries that do not parse are left out.
 
 ## `ssebench build-case`
