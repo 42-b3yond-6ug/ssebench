@@ -3,8 +3,8 @@
  *
  * The options of `ssebench run` that a launch can set besides the task, the
  * agent, the model and the mode. Each starts at the CLI default, and only a
- * changed value is passed on. The task kind and the hint level offer only
- * what every selected task supports, and an option the CLI lacks is hidden.
+ * changed value is passed on, and an option the CLI lacks is hidden. The
+ * task kind and the hint level have a step of their own.
  */
 
 import type {
@@ -14,28 +14,8 @@ import type {
   PluginInfo,
   RunOptions,
 } from "../../types/launch"
-import {
-  MAX_TIMEOUT_MINUTES,
-  RECOMMENDED_JUDGE,
-  isValidJudgeBudget,
-  isValidTimeout,
-} from "../../lib/launchOptions"
-import {
-  HINT_LEVEL_NAMES,
-  TASK_KINDS,
-  TASK_KIND_INFO,
-  type TaskKind,
-} from "../../lib/taskKinds"
+import { MAX_TIMEOUT_MINUTES, isValidTimeout } from "../../lib/launchOptions"
 import { settingError } from "../../lib/agentSettings"
-
-const HINT_DETAILS = [
-  "nothing about the bug",
-  "the weakness class",
-  "also the files",
-  "also the functions",
-  "also an issue-style report",
-  "the task's full report (default)",
-]
 
 const DIFFICULTIES = [
   { level: 0, name: "FULL_ASSISTANCE", detail: "test_patch runs every check" },
@@ -51,19 +31,6 @@ const DIFFICULTIES = [
 
 interface StepOptionsProps {
   runOptions: RunOptions
-  /** The kinds every selected task supports */
-  availableKinds: TaskKind[]
-  taskKind: TaskKind
-  onTaskKindChange: (kind: TaskKind) => void
-  /** The hint levels every selected task supports */
-  availableHintLevels: number[]
-  hintLevel: number
-  onHintLevelChange: (level: number) => void
-  models: string[]
-  judgeModel: string
-  onJudgeModelChange: (model: string) => void
-  judgeBudget: number
-  onJudgeBudgetChange: (usd: number) => void
   agent: string
   /** The settings the agent declares */
   agentSettings: AgentSetting[]
@@ -85,17 +52,6 @@ interface StepOptionsProps {
 
 export function StepOptions({
   runOptions,
-  availableKinds,
-  taskKind,
-  onTaskKindChange,
-  availableHintLevels,
-  hintLevel,
-  onHintLevelChange,
-  models,
-  judgeModel,
-  onJudgeModelChange,
-  judgeBudget,
-  onJudgeBudgetChange,
   agent,
   agentSettings,
   agentSettingValues,
@@ -134,120 +90,6 @@ export function StepOptions({
           <code className="font-mono">ssebench run</code>.
         </p>
       </div>
-
-      {runOptions.taskKind && (
-        <fieldset>
-          <legend className={labelClass}>Task kind</legend>
-          {TASK_KINDS.map((kind) => {
-            const offered = availableKinds.includes(kind)
-            return (
-              <label
-                key={kind}
-                className={`flex items-start gap-2 py-1 text-sm ${offered ? "text-fg-3" : "text-fg-4/50"}`}
-              >
-                <input
-                  type="radio"
-                  name="task-kind"
-                  value={kind}
-                  checked={taskKind === kind}
-                  disabled={!offered}
-                  onChange={() => onTaskKindChange(kind)}
-                  className="mt-1"
-                />
-                <span>
-                  <span className={offered ? "text-fg" : ""}>
-                    {TASK_KIND_INFO[kind].name}
-                  </span>
-                  : {TASK_KIND_INFO[kind].detail}
-                  {kind === "repair" && " (default)"}
-                  {!offered && " · not declared by the selected tasks"}
-                </span>
-              </label>
-            )
-          })}
-        </fieldset>
-      )}
-
-      {taskKind === "detect" && runOptions.judge && (
-        <div className="border-border-subtle space-y-3 rounded-lg border p-3">
-          <div>
-            <label htmlFor="judge-model" className={labelClass}>
-              Judge model
-            </label>
-            <select
-              id="judge-model"
-              value={judgeModel}
-              onChange={(e) => onJudgeModelChange(e.target.value)}
-              aria-invalid={!judgeModel}
-              className={fieldClass}
-            >
-              <option value="">Choose the judge&apos;s model</option>
-              {models.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                  {m === RECOMMENDED_JUDGE ? " (recommended)" : ""}
-                </option>
-              ))}
-            </select>
-            <p className="text-fg-4 mt-1 text-xs">
-              Scores the finding against the hidden reference, with a key of its
-              own. There is no default; pick one from another model family than
-              the model under test.
-            </p>
-          </div>
-          <div>
-            <label htmlFor="judge-budget" className={labelClass}>
-              Judge budget (USD)
-            </label>
-            <input
-              id="judge-budget"
-              type="number"
-              min={0.01}
-              step={0.05}
-              value={Number.isNaN(judgeBudget) ? "" : judgeBudget}
-              onChange={(e) => onJudgeBudgetChange(e.target.valueAsNumber)}
-              aria-invalid={!isValidJudgeBudget(judgeBudget)}
-              className={`${fieldClass} w-32`}
-            />
-            {!isValidJudgeBudget(judgeBudget) && (
-              <p className="text-gruvbox-red mt-1 text-xs">
-                Enter an amount above 0.
-              </p>
-            )}
-          </div>
-        </div>
-      )}
-
-      {runOptions.hintLevel && (
-        <div>
-          <label htmlFor="hint-level" className={labelClass}>
-            Hint level
-          </label>
-          <select
-            id="hint-level"
-            value={hintLevel}
-            onChange={(e) => onHintLevelChange(Number(e.target.value))}
-            className={fieldClass}
-          >
-            {HINT_LEVEL_NAMES.map((name, level) => (
-              <option
-                key={level}
-                value={level}
-                disabled={!availableHintLevels.includes(level)}
-              >
-                {level} · {name}: {HINT_DETAILS[level]}
-              </option>
-            ))}
-          </select>
-          <p className="text-fg-4 mt-1 text-xs">
-            What the prompt reveals about the vulnerability. Levels 1 to 4 need
-            a hints file, which{" "}
-            {availableHintLevels.length > 2
-              ? "every selected task has."
-              : "not every selected task has."}
-          </p>
-        </div>
-      )}
 
       <div>
         <label htmlFor="difficulty" className={labelClass}>

@@ -41,7 +41,7 @@ ready first:
 ## The wizard
 
 Click **Launch New Test** in the sidebar or on the home page. The **Launch**
-tab of the dialog has six steps, and a step needs a choice before **Next**
+tab of the dialog has seven steps, and a step needs a choice before **Next**
 works. **Back**, the step tabs and the **Edit** links on the last step return to
 an earlier step.
 
@@ -61,10 +61,12 @@ catalog is configured, and `SSEBENCH_CATALOG` can be the path or URL of a
 manifest, a dataset directory, or a catalog service. Both variables are listed
 in [Environment variables](/reference/environment#web-ui).
 
-Each task shows its language, the [task kinds](/concepts/task-kinds) it
-declares besides `repair`, and `hints` when it has a hints file, so supports
-every [hint level](/concepts/hint-levels). The search box filters by task ID,
-language, project or kind. The list shows the first 100 matches, and **Select
+A task is one vulnerability, so it has one row, which shows its language, the
+[task kinds](/concepts/task-kinds) it declares (`repair`, `exploit`,
+`detect`) and the [hint levels](/concepts/hint-levels) it supports, such as
+`hints 0–5` for a task with a hints file and `hints 0, 5` for one without. The
+kinds and levels are what a run can ask of the task; you choose them in the next
+step. The search box filters by task ID, language, project or kind. The list shows the first 100 matches, and **Select
 all** selects only those. Switching tabs clears the selection.
 
 A catalog task runs like `ssebench run --catalog <location>`: its case image is
@@ -72,14 +74,24 @@ pulled from the registry, and built from the task folder if the pull fails. A
 local task runs like `--local <directory>` and always builds its case image from
 the folder.
 
-### 2. Agent
+### 2. Kind
+
+What the runs ask of the selected tasks:
+
+| Option | Choices | Default |
+|---|---|---|
+| Task kind | `repair`, `exploit` or `detect`, as in [Task kinds](/concepts/task-kinds); a kind that not every selected task declares is disabled | `repair` |
+| Judge model, judge budget | `detect` only: a model from `models/` and a budget in US dollars, as `--judge-model` and `--judge-budget`; see [Grading a finding](/concepts/grading#grading-a-finding) | No model, so you have to choose one; 0.50 |
+| Hint level | 0 to 5, as in [Hint levels](/concepts/hint-levels), for any kind; levels 1 to 4 only when every selected task has a hints file | 5, `REPORT` |
+
+### 3. Agent
 
 One card per directory under `agents/`: `claude-code`, `codex`, `dummy`,
 `opencode`, `pi` and `reference` at the time of writing, and any agent you
 [add](/guides/add-an-agent). `claude-code` is selected first. The cards show a
 description only for `claude-code`, `codex` and `pi`.
 
-### 3. Model
+### 4. Model
 
 The models of `models/*.yaml`, grouped by provider. No model is selected when the
 step opens, so you have to choose one. To add a model, see
@@ -94,21 +106,18 @@ in the checkout; without it the wizard shows no warnings.
 The `reference` agent makes no model calls, so for it this step only says that no
 model is needed, and the run's model is `none`.
 
-### 4. Mode
+### 5. Mode
 
 **Sandbox** runs the agent and the SDK in one container. **Sidecar** runs them in
 two, and is experimental; see [Sandbox and sidecar](/concepts/sandbox-and-sidecar).
 
-### 5. Options
+### 6. Options
 
 Each option starts at the default of [`ssebench run`](/reference/cli#ssebench-run),
 and only a value you change is passed on:
 
 | Option | Choices | Default |
 |---|---|---|
-| Task kind | `repair`, `exploit` or `detect`, as in [Task kinds](/concepts/task-kinds); only the kinds every selected task declares can be chosen | `repair` |
-| Judge model, judge budget | `detect` only: a model from `models/` and a budget in US dollars, as `--judge-model` and `--judge-budget`; see [Grading a finding](/concepts/grading#grading-a-finding) | No model, so you have to choose one; 0.50 |
-| Hint level | 0 to 5, as in [Hint levels](/concepts/hint-levels); levels 1 to 4 only when every selected task has a hints file | 5, `REPORT` |
 | Difficulty | 0 to 4, as in [Difficulty levels](/concepts/difficulty-levels) | 2, `NO_FUTURE_TEST` |
 | Timeout | Whole minutes, 1 to 10080 | 60 (`--timeout` takes seconds; the wizard converts) |
 | Network egress | **Restricted** reaches the LiteLLM proxy but not the internet; **Open** also reaches the internet | Restricted; see [Integrity and egress](/deployment/integrity-and-egress) |
@@ -125,10 +134,10 @@ and bounds. An empty field leaves the setting unset; a value is passed as
 
 The server asks the CLI once which of `--task-kind`, `--judge-model`,
 `--hint-level` and `--agent-setting` it takes (`ssebench run --help`), and the
-step hides the options that it does not, so the wizard also works with an older
+wizard hides the options that it does not, so the wizard also works with an older
 CLI in `SSEBENCH_CLI`.
 
-### 6. Review
+### 7. Review
 
 ![The review step, with the command the launch corresponds to](/images/webui/launch-review.png)
 

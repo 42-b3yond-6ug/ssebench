@@ -200,6 +200,23 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
             </div>
 
             <SummaryRow
+              label="Kind"
+              value={kindName(taskKind)}
+              onEdit={() => onEdit("kind")}
+            />
+            {options.judgeModel && (
+              <SummaryRow
+                label="Judge"
+                value={options.judgeModel}
+                onEdit={() => onEdit("kind")}
+              />
+            )}
+            <SummaryRow
+              label="Hints"
+              value={`${hintLevel} (${HINT_LEVEL_NAMES[hintLevel]})`}
+              onEdit={() => onEdit("kind")}
+            />
+            <SummaryRow
               label="Agent"
               value={agent}
               onEdit={() => onEdit("agent")}
@@ -213,23 +230,6 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
               label="Mode"
               value={mode}
               onEdit={() => onEdit("mode")}
-            />
-            <SummaryRow
-              label="Kind"
-              value={kindName(taskKind)}
-              onEdit={() => onEdit("options")}
-            />
-            {options.judgeModel && (
-              <SummaryRow
-                label="Judge"
-                value={options.judgeModel}
-                onEdit={() => onEdit("options")}
-              />
-            )}
-            <SummaryRow
-              label="Hints"
-              value={`${hintLevel} (${HINT_LEVEL_NAMES[hintLevel]})`}
-              onEdit={() => onEdit("options")}
             />
             <SummaryRow
               label="Options"

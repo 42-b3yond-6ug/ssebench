@@ -19,7 +19,7 @@ import { useNewPanel, useSettingsPanel } from "../../context/usePanels"
 import { DetachModal } from "../DetachModal"
 import { ResizeHandle } from "../ui/ResizeHandle"
 import { stopContainer, removeContainer } from "../../lib/api"
-import { runSettings, statusLabel } from "../../lib/runStatus"
+import { groupByTask, runSettings, statusLabel } from "../../lib/runStatus"
 import { STATIC_SITE } from "../../lib/staticSite"
 import type { DockerContainer } from "../../types/container"
 
@@ -185,14 +185,24 @@ export function Sidebar({ width, onResizeStart, isResizing }: SidebarProps) {
             </div>
           ) : attachedContainers.length > 0 ? (
             <div className={allLaunches.length > 0 ? "" : "py-2"}>
-              {attachedContainers.map((container) => (
-                <ContainerCard
-                  key={container.id}
-                  container={container}
-                  isActive={container.id === activeContainerId}
-                  onClick={() => setActiveContainer(container.id)}
-                  onDetachClick={() => handleDetachClick(container)}
-                />
+              {groupByTask(attachedContainers).map(([taskId, runs]) => (
+                <div key={taskId} className="mb-1">
+                  <div
+                    className="text-gruvbox-yellow truncate px-4 pt-1.5 pb-0.5 font-mono text-xs"
+                    title={taskId}
+                  >
+                    {taskId}
+                  </div>
+                  {runs.map((container) => (
+                    <ContainerCard
+                      key={container.id}
+                      container={container}
+                      isActive={container.id === activeContainerId}
+                      onClick={() => setActiveContainer(container.id)}
+                      onDetachClick={() => handleDetachClick(container)}
+                    />
+                  ))}
+                </div>
               ))}
             </div>
           ) : null}
@@ -291,14 +301,19 @@ function ContainerCard({
     >
       {/* Main content */}
       <div className="px-3 py-2">
-        {/* Top row: Task ID + Status */}
+        {/* Top row: what the run asked of the task (its group) + Status */}
         <div className="flex items-center justify-between gap-2">
           <span
             className={`truncate font-mono text-sm ${
-              isActive ? "text-gruvbox-aqua" : "text-gruvbox-yellow"
+              isActive ? "text-gruvbox-aqua" : "text-fg-2"
             }`}
+            title={runSettings(container)
+              .map((setting) => setting.long)
+              .join("\n")}
           >
-            {container.taskId}
+            {runSettings(container)
+              .map((setting) => setting.short)
+              .join(" · ") || "run"}
           </span>
           <span
             className={`flex-shrink-0 text-xs ${
@@ -315,18 +330,6 @@ function ContainerCard({
           <span className="opacity-40">·</span>
           <span className="truncate opacity-70">{container.agent}</span>
         </div>
-
-        {/* Settings: task kind, hint level, difficulty */}
-        {runSettings(container).length > 0 && (
-          <div className="text-fg-4 mt-0.5 flex items-center gap-1 truncate text-[10px] opacity-80">
-            {runSettings(container).map((setting, i) => (
-              <span key={setting.short} title={setting.long}>
-                {i > 0 && <span className="mr-1 opacity-40">·</span>}
-                {setting.short}
-              </span>
-            ))}
-          </div>
-        )}
       </div>
 
       {/* Detach button - top right corner, visible on hover; a static showcase could not attach again */}
