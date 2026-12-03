@@ -124,6 +124,13 @@ const ERROR_TEXT: Record<TaskKind, string> = {
     "This run says nothing about the model: the judge returned no judgment, or the run was not graded.",
 }
 
+/** What the reference agent hands in, by kind */
+const REFERENCE_TEXT: Record<TaskKind, string> = {
+  repair: "known fix was applied",
+  exploit: "reference proof of concept was graded",
+  detect: "reference finding was graded",
+}
+
 /** Renders nothing until the server has reported on the grade */
 export function EvaluationResultCard() {
   const { evaluationResult } = useSDKDataContext()
@@ -210,7 +217,9 @@ function ResultCard({
             d="M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z"
           />
         </svg>
-        <span className="text-fg text-xs font-medium">Evaluation Result</span>
+        <span className="text-fg text-xs font-medium whitespace-nowrap">
+          Evaluation Result
+        </span>
         <span className="bg-bg-2 text-fg-3 rounded px-1.5 py-0.5 text-[10px]">
           {kindName(kind)}
         </span>
@@ -227,7 +236,7 @@ function ResultCard({
         <div className="bg-gruvbox-blue/10 text-gruvbox-blue mb-2 rounded p-2 text-[10px]">
           <div className="mb-1 font-medium">Reference run</div>
           <div className="opacity-90">
-            The task&apos;s known fix was applied, so this grade checks the
+            The task&apos;s {REFERENCE_TEXT[kind]}, so this grade checks the
             task, not a model.
           </div>
         </div>
@@ -482,24 +491,27 @@ function BuildRow({
       : verdict === expected
         ? "text-gruvbox-green"
         : "text-gruvbox-red"
+  // A working PoC's verdict needs no explanation; any other one says what was expected
   return (
-    <div className="flex items-center gap-2">
-      <span className="text-fg-4 w-16 uppercase">{label}</span>
-      <span className={`font-medium ${color}`}>
-        {build?.build_success === false
-          ? "build failed"
-          : verdict === null
-            ? "not run"
-            : verdictText(verdict)}
-      </span>
-      {build && build.exit_code !== null && (
-        <span className="text-fg-4">
-          exit <span className="text-fg-3 font-mono">{build.exit_code}</span>
+    <div title={`A working proof of concept: ${verdictText(expected)}`}>
+      <div className="flex items-center gap-2">
+        <span className="text-fg-4 w-20 shrink-0 uppercase">{label}</span>
+        <span className={`font-medium whitespace-nowrap ${color}`}>
+          {build?.build_success === false
+            ? "build failed"
+            : verdict === null
+              ? "not run"
+              : verdictText(verdict)}
         </span>
+        {build && build.exit_code !== null && (
+          <span className="text-fg-4 ml-auto whitespace-nowrap">
+            exit <span className="text-fg-3 font-mono">{build.exit_code}</span>
+          </span>
+        )}
+      </div>
+      {verdict !== null && verdict !== expected && (
+        <div className="text-fg-4 pl-22">expected {verdictText(expected)}</div>
       )}
-      <span className="text-fg-4/60 ml-auto">
-        expects {verdictText(expected)}
-      </span>
     </div>
   )
 }
@@ -599,7 +611,7 @@ function DimensionRow({
   return (
     <div>
       <div className="flex items-center gap-2">
-        <span className="text-fg-4 w-16 uppercase">{label}</span>
+        <span className="text-fg-4 w-20 shrink-0 uppercase">{label}</span>
         <div
           className="flex gap-0.5"
           aria-label={`${label}: level ${level ?? "none"} of ${MAX_LEVEL}`}
