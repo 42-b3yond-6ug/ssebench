@@ -23,8 +23,8 @@ results directory, which neither the agent nor the runner can reach.
 agent exits, or is stopped at the timeout
    |
    v
-entrypoint -- POST /admin/agent_exited --> daemon     (ends the agent phase, kills the agent's processes)
-   |
+entrypoint -- POST /admin/agent_exited --> daemon     (ends the agent phase, kills the agent's processes,
+   |                                                    closes the agent's directories to the runner)
    v
 evaluator, through the admin socket:
    1. prepare_grading   start a fresh runner session; capture the agent's diff

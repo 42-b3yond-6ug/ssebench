@@ -195,7 +195,8 @@ RUN git clone https://github.com/unjs/defu.git /src/defu && \
   every task must: `node packages/cli/bin/n8n start`, not
   `node /src/n8n/packages/cli/bin/n8n start`, and never set `NODE_PATH` to a
   directory under the `source` path. The copy that a check runs on is not at
-  the `source` path, which is the agent's own tree.
+  the `source` path, which is the agent's own tree, and grading cannot read
+  that tree at all.
 - **Install with pnpm's `extend-node-path` off**:
   `pnpm install --config.extend-node-path=false`. pnpm otherwise writes the
   absolute `node_modules` paths of the tree it installs into the `NODE_PATH`
@@ -305,8 +306,11 @@ Also:
   they must not say anything that gives the answer away.
 - Refer to the project through the working directory. The scripts run on
   copies, so a check that names the source by its absolute path tests the tree
-  at that path, not the copy it was meant to check. gjson's proof of concept
-  is an example to avoid: its `go.mod` replaces the module with `/src/gjson`.
+  at that path, not the copy it was meant to check, and in grading it fails:
+  once the agent phase ends, the scripts' user cannot read the `source` path.
+  gjson's proof of concept shows the problem: its `go.mod` replaces the module
+  with `/src/gjson`, so its `run.sh` rewrites that path to the working
+  directory.
 - The evaluator grades under the same time limit as the agent (`TIMEOUT`, 3600
   seconds by default), and a run executes `test.sh` more than once, for
   `test_patch` and for each test check of grading. Keep the scripts fast and

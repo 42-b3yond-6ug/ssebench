@@ -262,7 +262,10 @@ and report unrelated problems you find instead of fixing them in passing.
   ignored. Grading goes through the admin socket so it runs every check
   regardless of difficulty. When the agent phase
   ends, the entrypoint and the daemon kill the agent user's and the runner's
-  processes so nothing it left running takes part in grading. By default a run
+  processes so nothing it left running takes part in grading, and the daemon
+  closes the agent's source tree, archive and home to `sse-runner`, so grading
+  reaches only the copy of `/ssebench-repo` with the agent's patch applied. By
+  default a run
   container has no internet, only the LiteLLM proxy (`--egress open` opts out).
   Treat any change that weakens this as a security bug, and add a test to
   `tests/integrity/` that tries the bypass.
