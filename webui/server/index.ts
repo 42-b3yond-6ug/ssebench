@@ -71,6 +71,8 @@ import {
   getRemoteTasks,
   getModels,
   getAgents,
+  getAgentSettings,
+  getRunOptions,
   getPlugins,
   hasLocalBenchmarks,
   isCatalogConfigured,
@@ -518,12 +520,14 @@ app.get("/api/launch/agents", (c) => {
 })
 
 // Which task sources are available
-app.get("/api/launch/config", (c) => {
+app.get("/api/launch/config", async (c) => {
   return c.json({
     hasLocalBenchmarks: hasLocalBenchmarks(),
     catalogConfigured: isCatalogConfigured(),
     modes: ["sandbox", "sidecar"],
     plugins: getPlugins(),
+    runOptions: await getRunOptions(),
+    agentSettings: getAgentSettings(),
   })
 })
 
@@ -536,7 +540,11 @@ app.get("/api/launch/doctor", async (c) => {
 app.post("/api/launch", async (c) => {
   try {
     const body = await c.req.json().catch(() => null)
-    const validation = validateLaunchConfig(body)
+    // A malformed request is refused before the CLI is asked what it offers
+    const wellFormed = validateLaunchConfig(body)
+    const validation = wellFormed.ok
+      ? validateLaunchConfig(body, await getRunOptions())
+      : wellFormed
     if (!validation.ok) {
       return c.json({ error: validation.error }, 400)
     }

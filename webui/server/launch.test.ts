@@ -1,5 +1,11 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test"
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { join } from "node:path"
 import { createFakes, runJson, setState } from "./testing"
 
@@ -18,8 +24,13 @@ const {
   clearLaunchEntry,
   clearAllLaunches,
   findRunContainer,
+  forgetRunOptions,
+  getAgentSettings,
   getLaunchStatus,
+  getLocalTasks,
   getPlugins,
+  getRunOptions,
+  parseRunHelp,
   launchTask,
   validateLaunchConfig,
 } = await import("./launch")
@@ -367,5 +378,236 @@ describe("launch tracking", () => {
 
   test("the recorded arguments were the fake's", () => {
     expect(existsSync(fakes.callsLog)).toBe(true)
+  })
+})
+
+// =============================================================================
+// Task kinds, hint levels, the judge and agent settings
+// =============================================================================
+
+const repo = fakes.env.SSEBENCH_PATH
+const datasetDir = fakes.env.SSEBENCH_LOCAL_TASKS
+
+/** A local task whose config declares `config` */
+function writeTask(id: string, config: string) {
+  mkdirSync(join(datasetDir, id, "sse"), { recursive: true })
+  writeFileSync(join(datasetDir, id, "sse", "config.yaml"), config)
+}
+
+writeTask(
+  "kinds-task",
+  [
+    "id: kinds-task",
+    "project: demo",
+    "language: typescript",
+    "kinds: [repair, detect]",
+    "hints: hints.yaml",
+    "",
+  ].join("\n")
+)
+writeFileSync(
+  join(repo, "agents", "dummy", "agent.yaml"),
+  [
+    "name: dummy",
+    "settings:",
+    "  - name: MAX_CALLS",
+    "    type: integer",
+    "    minimum: 1",
+    "    maximum: 100",
+    "    description: >-",
+    "      The most model calls.",
+    "  - name: lower_case",
+    "    type: integer",
+    "  - name: TEMPERATURE",
+    "    type: number",
+    "    exclusive_minimum: 0",
+    "",
+  ].join("\n")
+)
+
+const kindsTask = { ...valid, task: "kinds-task" }
+const noOptions = {
+  taskKind: false,
+  judge: false,
+  hintLevel: false,
+  agentSetting: false,
+}
+
+describe("local tasks and agent settings", () => {
+  test("read the kinds, hint levels, language and project from the task config", () => {
+    const tasks = getLocalTasks()
+    expect(tasks.find((t) => t.id === "kinds-task")).toEqual({
+      id: "kinds-task",
+      language: "typescript",
+      project: "demo",
+      kinds: ["repair", "detect"],
+      hint_levels: [0, 1, 2, 3, 4, 5],
+    })
+    // A task without a config, or without these keys, is a repair task with levels 0 and 5
+    expect(tasks.find((t) => t.id === "demo-task-1")).toMatchObject({
+      kinds: ["repair"],
+      hint_levels: [0, 5],
+    })
+  })
+
+  test("read the settings each agent declares, leaving out malformed ones", () => {
+    expect(getAgentSettings()).toEqual({
+      dummy: [
+        {
+          name: "MAX_CALLS",
+          type: "integer",
+          description: "The most model calls.",
+          minimum: 1,
+          maximum: 100,
+        },
+        { name: "TEMPERATURE", type: "number", exclusive_minimum: 0 },
+      ],
+    })
+  })
+})
+
+describe("validateLaunchConfig: kinds, hint levels, judge and settings", () => {
+  test("passes on what the task declares and the CLI offers", () => {
+    const result = validateLaunchConfig({
+      ...kindsTask,
+      taskKind: "detect",
+      hintLevel: 2,
+      judgeModel: "test-model",
+      judgeBudget: 0.25,
+      agentSettings: { MAX_CALLS: 40, TEMPERATURE: 0.5 },
+    })
+    expect(result).toEqual({
+      ok: true,
+      config: {
+        ...kindsTask,
+        taskKind: "detect",
+        hintLevel: 2,
+        judgeModel: "test-model",
+        judgeBudget: 0.25,
+        agentSettings: { MAX_CALLS: 40, TEMPERATURE: 0.5 },
+      } as never,
+    })
+  })
+
+  test("leaves out the defaults, so they need no option", () => {
+    const result = validateLaunchConfig(
+      { ...kindsTask, taskKind: "repair", hintLevel: 5, agentSettings: {} },
+      noOptions
+    )
+    expect(result).toEqual({ ok: true, config: kindsTask as never })
+  })
+
+  test.each([
+    ["a kind the task does not declare", { taskKind: "exploit" }],
+    ["an unknown kind", { taskKind: "fuzz" }],
+    [
+      "a level the task does not support",
+      { task: "demo-task-1", hintLevel: 2 },
+    ],
+    ["a level out of range", { hintLevel: 6 }],
+    ["a level that is not a number", { hintLevel: "2" }],
+    ["a judge outside detect", { judgeModel: "test-model" }],
+    ["a judge budget outside detect", { judgeBudget: 1 }],
+    ["an unknown judge model", { taskKind: "detect", judgeModel: "x; id" }],
+    ["a judge budget of 0", { taskKind: "detect", judgeBudget: 0 }],
+    ["a judge budget as text", { taskKind: "detect", judgeBudget: "1" }],
+    ["an undeclared setting", { agentSettings: { OTHER: 1 } }],
+    ["a setting below its minimum", { agentSettings: { MAX_CALLS: 0 } }],
+    ["a setting above its maximum", { agentSettings: { MAX_CALLS: 101 } }],
+    ["a fraction for an integer", { agentSettings: { MAX_CALLS: 1.5 } }],
+    ["a setting as text", { agentSettings: { MAX_CALLS: "5; id" } }],
+    ["the exclusive minimum", { agentSettings: { TEMPERATURE: 0 } }],
+    ["settings as a list", { agentSettings: ["MAX_CALLS=1"] }],
+  ])("rejects %s", (_, change) => {
+    expect(validateLaunchConfig({ ...kindsTask, ...change }).ok).toBe(false)
+  })
+
+  test("rejects a remote task's kind only when it is malformed: the CLI checks the rest", () => {
+    const remote = { ...valid, source: "remote", task: "generic-1" }
+    expect(validateLaunchConfig({ ...remote, taskKind: "exploit" }).ok).toBe(
+      true
+    )
+    expect(validateLaunchConfig({ ...remote, hintLevel: 3 }).ok).toBe(true)
+    expect(validateLaunchConfig({ ...remote, taskKind: "--x" }).ok).toBe(false)
+  })
+
+  test.each([
+    ["taskKind", { taskKind: "detect" }],
+    ["judge", { taskKind: "detect", judgeModel: "test-model" }],
+    ["hintLevel", { hintLevel: 0 }],
+    ["agentSetting", { agentSettings: { MAX_CALLS: 3 } }],
+  ])("rejects what the CLI lacks: %s", (option, change) => {
+    const offered = { ...noOptions, taskKind: true, [option]: false }
+    expect(validateLaunchConfig({ ...kindsTask, ...change }, offered).ok).toBe(
+      false
+    )
+    expect(
+      validateLaunchConfig(
+        { ...kindsTask, ...change },
+        {
+          ...offered,
+          [option]: true,
+        }
+      ).ok
+    ).toBe(true)
+  })
+})
+
+describe("buildLaunchArgs: kinds, hint levels, judge and settings", () => {
+  test("binds each to its option", () => {
+    const args = buildLaunchArgs(
+      {
+        ...(kindsTask as { task: string; agent: string }),
+        mode: "sandbox",
+        source: "local",
+        taskKind: "detect",
+        hintLevel: 0,
+        judgeModel: "test-model",
+        judgeBudget: 0.25,
+        agentSettings: { MAX_CALLS: 40 },
+      },
+      "run-3"
+    )
+    expect(args.slice(-5)).toEqual([
+      "--task-kind=detect",
+      "--hint-level=0",
+      "--judge-model=test-model",
+      "--judge-budget=0.25",
+      "--agent-setting=MAX_CALLS=40",
+    ])
+  })
+
+  test("passes none of them for a repair run at the defaults", () => {
+    const args = buildLaunchArgs(kindsTask as never, "run-4")
+    expect(
+      args.filter((a) =>
+        /^--(task-kind|hint-level|judge|agent-setting)/.test(a)
+      )
+    ).toEqual([])
+  })
+})
+
+describe("parseRunHelp", () => {
+  test("finds the options the CLI's help lists", () => {
+    expect(parseRunHelp("usage: ssebench run [--difficulty LEVEL]")).toEqual(
+      noOptions
+    )
+    expect(
+      parseRunHelp(
+        "  --task-kind KIND\n  --judge-model MODEL\n  --judge-budget USD\n"
+      )
+    ).toEqual({ ...noOptions, taskKind: true, judge: true })
+    expect(
+      parseRunHelp("--hint-level LEVEL --agent-setting NAME=VALUE")
+    ).toEqual({ ...noOptions, hintLevel: true, agentSetting: true })
+  })
+
+  test("asks the CLI once", async () => {
+    forgetRunOptions()
+    setState(fakes, { runHelp: "--task-kind KIND" })
+    expect(await getRunOptions()).toEqual({ ...noOptions, taskKind: true })
+    setState(fakes, {})
+    expect(await getRunOptions()).toEqual({ ...noOptions, taskKind: true })
+    forgetRunOptions()
   })
 })

@@ -264,7 +264,9 @@ describe("loopback server without a token", () => {
     expect(res.status).toBe(200)
     const { launch_id } = (await res.json()) as { launch_id: string }
     const launches = async () =>
-      (await invocations(fakes.callsLog)).filter((argv) => argv[0] === "run")
+      (await invocations(fakes.callsLog)).filter(
+        (argv) => argv[0] === "run" && argv[1] !== "--help"
+      )
     for (let i = 0; i < 100 && (await launches()).length === 0; i++) {
       await Bun.sleep(20)
     }

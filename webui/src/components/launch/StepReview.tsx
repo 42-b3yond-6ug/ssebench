@@ -10,6 +10,13 @@ import type { TaskSource, LaunchMode, LaunchConfig } from "../../types/launch"
 import type { StepId } from "./WizardSteps"
 import { launchTask } from "../../lib/api"
 import { DEFAULT_EGRESS } from "../../lib/launchOptions"
+import {
+  DEFAULT_HINT_LEVEL,
+  DEFAULT_TASK_KIND,
+  DIFFICULTY_NAMES,
+  HINT_LEVEL_NAMES,
+  kindName,
+} from "../../lib/taskKinds"
 
 interface StepReviewProps {
   tasks: string[]
@@ -19,7 +26,18 @@ interface StepReviewProps {
   mode: LaunchMode
   source: TaskSource
   /** Options the user changed; the rest are left to the CLI's defaults */
-  options: Pick<LaunchConfig, "difficulty" | "timeout" | "egress" | "plugins">
+  options: Pick<
+    LaunchConfig,
+    | "difficulty"
+    | "timeout"
+    | "egress"
+    | "plugins"
+    | "taskKind"
+    | "hintLevel"
+    | "judgeModel"
+    | "judgeBudget"
+    | "agentSettings"
+  >
   onEdit: (step: StepId) => void
   /** Called once all launches have been fired (wizard should close) */
   onLaunched?: () => void
@@ -99,13 +117,20 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
     )
 
     const taskCount = tasks.length
+    const taskKind = options.taskKind ?? DEFAULT_TASK_KIND
+    const hintLevel = options.hintLevel ?? DEFAULT_HINT_LEVEL
+    const settings = Object.entries(options.agentSettings ?? {})
     const changedOptions = [
-      options.difficulty !== undefined && `difficulty ${options.difficulty}`,
+      options.difficulty !== undefined &&
+        `difficulty ${options.difficulty} (${DIFFICULTY_NAMES[options.difficulty]})`,
       options.timeout !== undefined && `timeout ${options.timeout / 60} min`,
       options.egress &&
         options.egress !== DEFAULT_EGRESS &&
         `egress ${options.egress}`,
       options.plugins && `plugins ${options.plugins.join(", ") || "none"}`,
+      options.judgeBudget !== undefined &&
+        `judge budget ${options.judgeBudget} USD`,
+      ...settings.map(([name, value]) => `${name}=${value}`),
     ].filter((v): v is string => !!v)
     // The command a launch corresponds to, without its task
     const flags = [
@@ -120,6 +145,15 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
         : []),
       ...(options.egress ? [`--egress ${options.egress}`] : []),
       ...(options.plugins ?? []).map((p) => `--plugin ${p}`),
+      ...(options.taskKind ? [`--task-kind ${options.taskKind}`] : []),
+      ...(options.hintLevel !== undefined
+        ? [`--hint-level ${options.hintLevel}`]
+        : []),
+      ...(options.judgeModel ? [`--judge-model ${options.judgeModel}`] : []),
+      ...(options.judgeBudget !== undefined
+        ? [`--judge-budget ${options.judgeBudget}`]
+        : []),
+      ...settings.map(([name, value]) => `--agent-setting ${name}=${value}`),
     ].join(" ")
     const launchLabel =
       taskCount === 1 ? "Launch Task" : `Launch ${taskCount} Tasks`
@@ -179,6 +213,23 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
               label="Mode"
               value={mode}
               onEdit={() => onEdit("mode")}
+            />
+            <SummaryRow
+              label="Kind"
+              value={kindName(taskKind)}
+              onEdit={() => onEdit("options")}
+            />
+            {options.judgeModel && (
+              <SummaryRow
+                label="Judge"
+                value={options.judgeModel}
+                onEdit={() => onEdit("options")}
+              />
+            )}
+            <SummaryRow
+              label="Hints"
+              value={`${hintLevel} (${HINT_LEVEL_NAMES[hintLevel]})`}
+              onEdit={() => onEdit("options")}
             />
             <SummaryRow
               label="Options"

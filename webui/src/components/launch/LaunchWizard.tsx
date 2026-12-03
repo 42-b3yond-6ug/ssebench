@@ -18,16 +18,31 @@ import { StepOptions } from "./StepOptions"
 import {
   DEFAULT_DIFFICULTY,
   DEFAULT_EGRESS,
+  DEFAULT_JUDGE_BUDGET,
   DEFAULT_TIMEOUT_MINUTES,
+  isValidJudgeBudget,
   isValidTimeout,
 } from "../../lib/launchOptions"
+import {
+  DEFAULT_HINT_LEVEL,
+  DEFAULT_TASK_KIND,
+  HINT_LEVEL_NAMES,
+  LEVELS_WITHOUT_HINTS,
+  TASK_KINDS,
+  supportedByAll,
+  type TaskKind,
+} from "../../lib/taskKinds"
+import { settingValues } from "../../lib/agentSettings"
 import { StepReview, type StepReviewRef } from "./StepReview"
 import type {
+  AgentSetting,
   TaskSource,
   LaunchMode,
   Egress,
   PluginInfo,
   DoctorResult,
+  RunOptions,
+  Task,
 } from "../../types/launch"
 import {
   fetchLaunchConfig,
@@ -43,6 +58,14 @@ interface LaunchWizardProps {
 
 /** The agent that makes no model calls */
 const REFERENCE_AGENT = "reference"
+
+/** Until the server says what the CLI offers, offer nothing new */
+const NO_RUN_OPTIONS: RunOptions = {
+  taskKind: false,
+  judge: false,
+  hintLevel: false,
+  agentSetting: false,
+}
 
 const WIZARD_STEPS: StepInfo[] = [
   { id: "task", label: "Task" },
@@ -64,6 +87,7 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
   // Form state — tasks is now an array
   const [source, setSource] = useState<TaskSource>("remote")
   const [selectedTasks, setSelectedTasks] = useState<string[]>([])
+  const [selectedTaskInfo, setSelectedTaskInfo] = useState<Task[]>([])
   const [selectedModel, setSelectedModel] = useState("")
   const [selectedAgent, setSelectedAgent] = useState("")
   const [selectedMode, setSelectedMode] = useState<LaunchMode>("sandbox")
@@ -72,6 +96,15 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
   const [egress, setEgress] = useState<Egress>(DEFAULT_EGRESS)
   // null: the plugins that plugins.yaml enables
   const [pluginChoice, setPluginChoice] = useState<string[] | null>(null)
+  // What the user chose; the selected tasks may not support it
+  const [kindChoice, setKindChoice] = useState<TaskKind>(DEFAULT_TASK_KIND)
+  const [hintChoice, setHintChoice] = useState(DEFAULT_HINT_LEVEL)
+  const [judgeModel, setJudgeModel] = useState("")
+  const [judgeBudget, setJudgeBudget] = useState(DEFAULT_JUDGE_BUDGET)
+  // By agent, then by setting, what the user typed
+  const [settingTexts, setSettingTexts] = useState<
+    Record<string, Record<string, string>>
+  >({})
 
   // Data state
   const [models, setModels] = useState<string[]>([])
@@ -79,6 +112,10 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
   const [hasLocalBenchmarks, setHasLocalBenchmarks] = useState(false)
   const [catalogConfigured, setCatalogConfigured] = useState(false)
   const [plugins, setPlugins] = useState<PluginInfo[]>([])
+  const [runOptions, setRunOptions] = useState<RunOptions>(NO_RUN_OPTIONS)
+  const [agentSettings, setAgentSettings] = useState<
+    Record<string, AgentSetting[]>
+  >({})
   const [doctor, setDoctor] = useState<DoctorResult | null>(null)
 
   // Loading state
@@ -103,6 +140,8 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
         setCatalogConfigured(config.catalogConfigured)
         if (!config.catalogConfigured) setSource("local")
         setPlugins(config.plugins ?? [])
+        setRunOptions(config.runOptions ?? NO_RUN_OPTIONS)
+        setAgentSettings(config.agentSettings ?? {})
         setModels(modelsData)
         setAgents(agentsData)
 
@@ -144,7 +183,52 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
       pluginChoice.some((p) => !defaultPlugins.includes(p)))
   // `ssebench run` cannot switch off the plugins that plugins.yaml enables
   const pluginsValid = !pluginsChanged || selectedPlugins.length > 0
+
+  // Only what every selected task supports, and the CLI takes
+  const availableKinds: TaskKind[] = runOptions.taskKind
+    ? supportedByAll(
+        TASK_KINDS,
+        selectedTaskInfo.map((t) => t.kinds ?? [DEFAULT_TASK_KIND])
+      )
+    : [DEFAULT_TASK_KIND]
+  const taskKind = availableKinds.includes(kindChoice)
+    ? kindChoice
+    : DEFAULT_TASK_KIND
+  const availableHintLevels = runOptions.hintLevel
+    ? supportedByAll(
+        HINT_LEVEL_NAMES.map((_, level) => level),
+        selectedTaskInfo.map((t) => t.hint_levels ?? LEVELS_WITHOUT_HINTS)
+      )
+    : [DEFAULT_HINT_LEVEL]
+  const hintLevel = availableHintLevels.includes(hintChoice)
+    ? hintChoice
+    : DEFAULT_HINT_LEVEL
+  const isDetect = taskKind === "detect" && runOptions.judge
+  const judgeValid =
+    !isDetect || (!!judgeModel && isValidJudgeBudget(judgeBudget))
+  const declaredSettings = runOptions.agentSetting
+    ? (agentSettings[selectedAgent] ?? [])
+    : []
+  const agentSettingValues = settingValues(
+    declaredSettings,
+    settingTexts[selectedAgent] ?? {}
+  )
+  const optionsValid =
+    isValidTimeout(timeoutMinutes) &&
+    pluginsValid &&
+    judgeValid &&
+    agentSettingValues !== null
+
   const options = {
+    ...(taskKind !== DEFAULT_TASK_KIND ? { taskKind } : {}),
+    ...(hintLevel !== DEFAULT_HINT_LEVEL ? { hintLevel } : {}),
+    ...(isDetect ? { judgeModel } : {}),
+    ...(isDetect && judgeBudget !== DEFAULT_JUDGE_BUDGET
+      ? { judgeBudget }
+      : {}),
+    ...(agentSettingValues && Object.keys(agentSettingValues).length > 0
+      ? { agentSettings: agentSettingValues }
+      : {}),
     ...(difficulty !== DEFAULT_DIFFICULTY ? { difficulty } : {}),
     ...(timeoutMinutes !== DEFAULT_TIMEOUT_MINUTES
       ? { timeout: timeoutMinutes * 60 }
@@ -167,15 +251,14 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
         case 3:
           return !!selectedMode
         case 4:
-          return isValidTimeout(timeoutMinutes) && pluginsValid
+          return optionsValid
         case 5:
           return !!(
             selectedTasks.length > 0 &&
             selectedAgent &&
             (noModelNeeded || selectedModel) &&
             selectedMode &&
-            isValidTimeout(timeoutMinutes) &&
-            pluginsValid
+            optionsValid
           )
         default:
           return false
@@ -187,8 +270,7 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
       selectedAgent,
       selectedMode,
       noModelNeeded,
-      timeoutMinutes,
-      pluginsValid,
+      optionsValid,
     ]
   )
 
@@ -255,7 +337,10 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
             hasLocalBenchmarks={hasLocalBenchmarks}
             catalogConfigured={catalogConfigured}
             onSourceChange={setSource}
-            onTasksChange={setSelectedTasks}
+            onTasksChange={(ids, tasks) => {
+              setSelectedTasks(ids)
+              setSelectedTaskInfo(tasks)
+            }}
           />
         )
 
@@ -290,6 +375,27 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
       case "options":
         return (
           <StepOptions
+            runOptions={runOptions}
+            availableKinds={availableKinds}
+            taskKind={taskKind}
+            onTaskKindChange={setKindChoice}
+            availableHintLevels={availableHintLevels}
+            hintLevel={hintLevel}
+            onHintLevelChange={setHintChoice}
+            models={models}
+            judgeModel={judgeModel}
+            onJudgeModelChange={setJudgeModel}
+            judgeBudget={judgeBudget}
+            onJudgeBudgetChange={setJudgeBudget}
+            agent={selectedAgent}
+            agentSettings={declaredSettings}
+            agentSettingValues={settingTexts[selectedAgent] ?? {}}
+            onAgentSettingChange={(name, value) =>
+              setSettingTexts((prev) => ({
+                ...prev,
+                [selectedAgent]: { ...prev[selectedAgent], [name]: value },
+              }))
+            }
             mode={selectedMode}
             difficulty={difficulty}
             onDifficultyChange={setDifficulty}
