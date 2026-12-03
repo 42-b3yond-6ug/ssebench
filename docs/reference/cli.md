@@ -176,6 +176,11 @@ A reference run differs from other runs in these ways:
   container carries the label `ssebench.reference-run=true`, the web UI marks
   the result as a reference run, and `just report` leaves reference runs out
   of the scores.
+- In a `detect` run (`--task-kind detect`) the agent submits a finding made
+  from the task's reference finding instead: `run` copies `detect.reference`
+  out of the case image, turns it into a finding whose root-cause location is
+  the critical operation, and mounts it read-only at `/reference/finding.json`.
+  The run still needs `--judge-model`; on a sound task the judge passes it.
 
 ## `ssebench tasks list`
 
