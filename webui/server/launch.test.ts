@@ -34,6 +34,7 @@ const {
   launchTask,
   validateLaunchConfig,
 } = await import("./launch")
+const { refreshRuns } = await import("./runner")
 
 afterAll(() => {
   process.env = savedEnv
@@ -600,6 +601,26 @@ describe("parseRunHelp", () => {
     expect(
       parseRunHelp("--hint-level LEVEL --agent-setting NAME=VALUE")
     ).toEqual({ ...noOptions, hintLevel: true, agentSetting: true })
+  })
+
+  test("offers agent settings only on a backend that can hand them to a run", async () => {
+    const help = "--agent-setting NAME=VALUE"
+    for (const [supported, offered] of [
+      [undefined, false],
+      [false, false],
+      [true, true],
+    ] as const) {
+      forgetRunOptions()
+      setState(fakes, {
+        runHelp: help,
+        ...(supported === undefined
+          ? {}
+          : { supports_agent_settings: supported }),
+      })
+      refreshRuns()
+      expect((await getRunOptions()).agentSetting).toBe(offered)
+    }
+    forgetRunOptions()
   })
 
   test("asks the CLI once", async () => {

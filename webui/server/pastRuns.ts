@@ -216,15 +216,35 @@ export function readGrade(dir: string): EvaluationResultResponse | null {
     [key]: grade[key],
     runtime_result: grade.runtime_result as never,
   }
-  if (key === "detect_result") {
-    const judgment = readJudgment(dir)
-    if (judgment) result.judgment = judgment
-    const spend = readJson(dir, "summary.json")?.judge_spend
-    if (typeof spend === "number" && Number.isFinite(spend)) {
-      result.judge_spend = spend
-    }
+  return withJudgment(result, dir)
+}
+
+/**
+ * A detect grade with what the judge said, from judge.json, and what it
+ * cost, from the summary, which the CLI writes when the container stops.
+ * The daemon's /result has neither, so its grade needs them as much as the
+ * run directory's. Other grades are returned as they are.
+ */
+export function withJudgment(
+  grade: EvaluationResultResponse,
+  dir: string
+): EvaluationResultResponse {
+  if (!grade.detect_result) return grade
+  const result = { ...grade }
+  const judgment = readJudgment(dir)
+  if (judgment) result.judgment = judgment
+  const spend = readJson(dir, "summary.json")?.judge_spend
+  if (typeof spend === "number" && Number.isFinite(spend)) {
+    result.judge_spend = spend
   }
   return result
+}
+
+/** A detect grade whose judge spend the summary has yet to record, so it is worth asking for again */
+export function awaitsJudgeSpend(
+  grade: EvaluationResultResponse | null
+): boolean {
+  return !!grade?.detect_result && grade.judge_spend === undefined
 }
 
 const DIMENSIONS: JudgeDimension[] = ["location", "root_cause", "trigger"]

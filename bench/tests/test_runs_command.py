@@ -120,6 +120,7 @@ def test_list_reports_the_backend_and_every_run_as_json(
     document = json.loads(out)
     assert status == 0
     assert (document["backend"], document["supports_exec"]) == ("cluster", False)
+    assert document["supports_agent_settings"] is False
     # Newest first
     assert [run["run_id"] for run in document["runs"]] == ["bb", "a"]
     finished = document["runs"][0]

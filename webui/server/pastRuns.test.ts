@@ -28,8 +28,11 @@ import {
   readProject,
   readReview,
   readRunFile,
+  awaitsJudgeSpend,
 } from "./pastRuns"
-import { createFakes, pastJson, setState, type Fakes } from "./testing"
+import { gradeOf } from "./results"
+import { refreshRuns } from "./runner"
+import { createFakes, pastJson, runJson, setState, type Fakes } from "./testing"
 
 let root: string
 let fakes: Fakes
@@ -435,5 +438,64 @@ describe("run settings", () => {
     expect("taskKind" in container).toBe(false)
     expect("hintLevel" in container).toBe(false)
     expect("difficulty" in container).toBe(false)
+  })
+})
+
+describe("gradeOf for a detect run with a daemon", () => {
+  test("adds the judgment and the judge's spend from the run directory", async () => {
+    const dir = runDir("live-detect")
+    writeFileSync(
+      join(dir, "judge.json"),
+      JSON.stringify({
+        summary: "Matches the reference.",
+        dimensions: { location: { level: 4, max: 4, reasoning: "Exact." } },
+      })
+    )
+    writeFileSync(join(dir, "summary.json"), '{"judge_spend": 0.005}')
+    setState(fakes, {
+      runs: [
+        runJson("live-detect", {
+          state: "running",
+          labels: {
+            "ssebench.webui": "true",
+            "ssebench.run-id": "live-detect",
+            "ssebench.results": dir,
+          },
+        }),
+      ],
+    })
+    refreshRuns()
+    const fromDaemon = {
+      available: true,
+      detect_result: { status: "passed", score: 100 },
+      runtime_result: { agent_duration: 1 },
+    } as never
+
+    const grade = await gradeOf("live-detect", fromDaemon)
+
+    expect(grade).toMatchObject({
+      detect_result: { status: "passed", score: 100 },
+      judgment: { summary: "Matches the reference." },
+      judge_spend: 0.005,
+    })
+    expect(awaitsJudgeSpend(grade)).toBe(false)
+  })
+
+  test("a repair grade from the daemon is used as it is", async () => {
+    const fromDaemon = {
+      available: true,
+      patch_result: { status: "passed" },
+    } as never
+    expect(await gradeOf("no-such-run", fromDaemon)).toBe(fromDaemon)
+  })
+
+  test("a detect grade waits for the judge's spend until the summary has it", () => {
+    expect(
+      awaitsJudgeSpend({ available: true, detect_result: {} } as never)
+    ).toBe(true)
+    expect(
+      awaitsJudgeSpend({ available: true, patch_result: {} } as never)
+    ).toBe(false)
+    expect(awaitsJudgeSpend(null)).toBe(false)
   })
 })

@@ -92,6 +92,7 @@ export interface FakeState {
   env: Record<string, Record<string, string>>
   /** What `run --help` prints; one that lists every option when absent */
   runHelp?: string
+  supports_agent_settings?: boolean
 }
 
 export function emptyState(): FakeState {

@@ -256,6 +256,8 @@ def cmd_list(args: argparse.Namespace) -> int:
         document = {
             "backend": backend.name,
             "supports_exec": backend.supports_exec,
+            # Whether `ssebench run --agent-setting` works here, so the web UI offers settings only then.
+            "supports_agent_settings": bool(getattr(backend, "supports_agent_settings", False)),
             "runs": [run_json(info) for info in runs],
         }
         print(json.dumps(document, ensure_ascii=False))

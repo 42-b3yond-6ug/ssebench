@@ -30,6 +30,7 @@ import {
   HINT_LEVEL_NAMES,
   LEVELS_WITHOUT_HINTS,
   TASK_KINDS,
+  chooseAvailable,
   supportedByAll,
   type TaskKind,
 } from "../../lib/taskKinds"
@@ -193,18 +194,16 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
         selectedTaskInfo.map((t) => t.kinds ?? [DEFAULT_TASK_KIND])
       )
     : [DEFAULT_TASK_KIND]
-  const taskKind = availableKinds.includes(kindChoice)
-    ? kindChoice
-    : DEFAULT_TASK_KIND
+  // Null when the selected tasks share no kind: nothing can be launched
+  const taskKind = chooseAvailable(availableKinds, kindChoice)
   const availableHintLevels = runOptions.hintLevel
     ? supportedByAll(
         HINT_LEVEL_NAMES.map((_, level) => level),
         selectedTaskInfo.map((t) => t.hint_levels ?? LEVELS_WITHOUT_HINTS)
       )
     : [DEFAULT_HINT_LEVEL]
-  const hintLevel = availableHintLevels.includes(hintChoice)
-    ? hintChoice
-    : DEFAULT_HINT_LEVEL
+  const hintLevel =
+    chooseAvailable(availableHintLevels, hintChoice) ?? DEFAULT_HINT_LEVEL
   const isDetect = taskKind === "detect" && runOptions.judge
   const judgeValid =
     !isDetect || (!!judgeModel && isValidJudgeBudget(judgeBudget))
@@ -221,7 +220,7 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
     agentSettingValues !== null
 
   const options = {
-    ...(taskKind !== DEFAULT_TASK_KIND ? { taskKind } : {}),
+    ...(taskKind && taskKind !== DEFAULT_TASK_KIND ? { taskKind } : {}),
     ...(hintLevel !== DEFAULT_HINT_LEVEL ? { hintLevel } : {}),
     ...(isDetect ? { judgeModel } : {}),
     ...(isDetect && judgeBudget !== DEFAULT_JUDGE_BUDGET
@@ -246,7 +245,7 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
         case "task":
           return selectedTasks.length > 0
         case "kind":
-          return judgeValid
+          return taskKind !== null && judgeValid
         case "agent":
           return !!selectedAgent
         case "model":
@@ -258,6 +257,7 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
         case "review":
           return !!(
             selectedTasks.length > 0 &&
+            taskKind !== null &&
             judgeValid &&
             selectedAgent &&
             (noModelNeeded || selectedModel) &&
@@ -274,6 +274,7 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
       selectedAgent,
       selectedMode,
       noModelNeeded,
+      taskKind,
       judgeValid,
       optionsValid,
     ]
