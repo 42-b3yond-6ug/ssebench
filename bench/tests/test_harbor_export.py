@@ -9,6 +9,8 @@ from typing import Any
 
 import pytest
 
+from ssebench.cli import dataset as dataset_cli
+from ssebench.cli import main
 from ssebench.dataset.harbor import ExportOptions, export_dataset
 from ssebench.dataset.harbor.export import ARCHIVE, INDEX, JUDGE_KEY_ENV, task_dir_name
 from ssebench.dataset.harbor.verifier import grade
@@ -245,6 +247,23 @@ def test_filters_select_kinds_and_levels(tmp_path: Path) -> None:
     index = export(tmp_path / "out", kinds=["detect"], hint_levels=[1, 5], difficulty=0)
     assert {(t["kind"], t["hint_level"]) for t in index["tasks"]} == {("detect", 1), ("detect", 5)}
     assert index["difficulty"] == 0
+
+
+def test_build_builds_only_the_exported_tasks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    built: list[list[str]] = []
+    monkeypatch.setattr(dataset_cli, "build_tool_images", lambda _dataset, ids: built.append(ids))  # pyright: ignore[reportUnknownArgumentType, reportUnknownLambdaType]
+
+    def run(*options: str) -> int:
+        with pytest.raises(SystemExit) as exit_info:
+            main(["dataset", "export", str(NODE_EXAMPLE), "--format", "harbor", "--build", *options])
+        assert isinstance(exit_info.value.code, int)
+        return exit_info.value.code
+
+    # The task has no hints, so it has no hint level 2.
+    assert run("--out", str(tmp_path / "none"), "--hint-level", "2") == 1
+    assert built == []
+    assert run("--out", str(tmp_path / "some"), "--hint-level", "0") == 0
+    assert built == [[t.id for t in load_tasks(NODE_EXAMPLE).tasks]]
 
 
 def test_a_short_seed_is_refused(tmp_path: Path) -> None:
