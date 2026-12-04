@@ -72,7 +72,8 @@ Each kind needs this from the task, and `ssebench dataset validate` checks it:
 
 [Dataset manifest](/dataset/manifest#task-kinds) is the reference for these
 keys, and [Add a task](/guides/add-a-task#hints-exploit-and-detect) walks through
-writing them.
+writing them; [Upgrade a dataset to 1.2](/guides/upgrade-a-dataset) does it for
+a whole 1.1 dataset.
 
 ## Repair
 

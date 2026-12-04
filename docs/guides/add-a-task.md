@@ -370,6 +370,8 @@ the agent can run it at hint levels 0 and 5 only, and `--task-kind exploit` or
 `detect` is refused. Each part below adds one thing, so add only what the task
 should offer; [Task kinds](/concepts/task-kinds) and
 [Hint levels](/concepts/hint-levels) explain what each one means for a run.
+To add them to every task of a 1.0 or 1.1 dataset, follow
+[Upgrade a dataset to 1.2](/guides/upgrade-a-dataset).
 
 ### The tests, settled
 
@@ -719,5 +721,7 @@ A short checklist:
 - [Dataset manifest](/dataset/manifest): the layout, the config keys and the
   manifest format
 - [Grading pipeline](/concepts/grading): how each check is run and recorded
+- [Upgrade a dataset to 1.2](/guides/upgrade-a-dataset): add task kinds and
+  hints to a whole 1.0 or 1.1 dataset
 - [Integrity model](/concepts/integrity): what the agent cannot see
 - [Add an agent](/guides/add-an-agent)

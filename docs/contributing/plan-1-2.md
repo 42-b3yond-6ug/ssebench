@@ -41,6 +41,7 @@ amounts of information, and adds Node tasks and a `pi` agent:
 | What stays hidden, the judge's key, the bypass tests | [Integrity model](/concepts/integrity#task-kinds-and-hint-levels) |
 | New config keys, the reference finding, new manifest fields | [Dataset manifest](/dataset/manifest#task-kinds) |
 | The settled meaning of `test.sh` and `test.diff`; writing hints, exploit and detect material | [Add a task](/guides/add-a-task#hints-exploit-and-detect) |
+| Upgrading a whole 1.1 dataset | [Upgrade a dataset to 1.2](/guides/upgrade-a-dataset) |
 
 ## The pieces
 

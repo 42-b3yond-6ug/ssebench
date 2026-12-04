@@ -63,6 +63,8 @@ ERROR:ssebench.cli.cli:task gjson-196-bf4efcb has no hints file, so it supports 
 
 `ssebench tasks list --hint-level <level>` lists the tasks that support a
 level, and `just run-all` skips the others and says how many.
+[Upgrade a dataset to 1.2](/guides/upgrade-a-dataset) adds hints to a 1.1
+dataset.
 
 At the default level, 5, a task without a hints file gets exactly the prompt
 it got in 1.1, byte for byte, so `repair` results at the default settings stay
