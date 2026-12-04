@@ -18,6 +18,7 @@ you open a pull request, and how pull requests are reviewed.
 | To | Read |
 |---|---|
 | Add a task to the dataset | [Add a task](/guides/add-a-task) |
+| Add task kinds and hints to a 1.0 or 1.1 dataset | [Upgrade a dataset to 1.2](/guides/upgrade-a-dataset) |
 | Add an agent | [Add an agent](/guides/add-an-agent) |
 | Add a model | [Add a model](/guides/add-a-model) |
 | Write a plugin | [Write a plugin](/guides/write-a-plugin) |
