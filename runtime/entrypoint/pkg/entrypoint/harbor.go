@@ -29,12 +29,21 @@ const (
 )
 
 // harborStateDir holds the files above; only root reaches it. harborCaptureDir
-// is where the capture goes, for Harbor to collect. Tests replace both.
+// is where the capture goes, for Harbor to collect. Tests replace both and
+// harborResolvConf.
 var (
 	harborStateDir   = "/run/ssebench-harbor"
 	harborCaptureDir = "/var/lib/ssebench/capture"
+	harborResolvConf = "/etc/resolv.conf"
 	harborPoll       = 500 * time.Millisecond
 )
+
+// NoResolver is the resolv.conf of the grader and the verifier: a name server
+// that is not there. Harbor's egress proxy resolves every name and accepts
+// every connection before it drops it, where an SSEBench run container can
+// resolve no outside name, so a test suite that skips its network tests in an
+// SSEBench run would fail them here.
+const NoResolver = "nameserver 127.0.0.1\n"
 
 // captureArgv runs the evaluator's capture script in [Config.EvaluatorPath].
 // Tests replace it.
@@ -54,6 +63,10 @@ func (harbor) Run(rt *Runtime) int {
 	// agent-facing HTTP listener would be one more door to it; the MCP server
 	// is the agent's only way in.
 	os.Setenv("SSE_HTTP_PORT", "0")
+	if err := os.WriteFile(harborResolvConf, []byte(NoResolver), 0o644); err != nil {
+		logger.Error("Failed to remove the name server", "file", harborResolvConf, "err", err)
+		return 1
+	}
 	if err := os.MkdirAll(harborStateDir, 0o700); err != nil {
 		logger.Error("Failed to create the state directory", "dir", harborStateDir, "err", err)
 		return 1

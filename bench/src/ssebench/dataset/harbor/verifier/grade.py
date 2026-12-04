@@ -37,6 +37,10 @@ LOGS = Path("/logs/verifier")
 ARCHIVE = "/tmp/sse-archive"
 ENTRYPOINT = "/usr/local/bin/entrypoint"
 JUDGE_KEY_ENV = "SSEBENCH_JUDGE_API_KEY"
+RESOLV_CONF = Path("/etc/resolv.conf")
+# The entrypoint's NoResolver, for the same reason: Harbor's egress proxy resolves every name and accepts every
+# connection before it drops it, so a test suite that skips its network tests in an SSEBench run would fail them.
+NO_RESOLVER = "nameserver 127.0.0.1\n"
 
 RESULT_KEYS = {"repair": "patch_result", "exploit": "exploit_result", "detect": "detect_result"}
 REWARDS = {"passed": 1, "failed": 0}
@@ -153,6 +157,9 @@ def grade() -> int:
 
     if kind == "detect":
         write_judge_settings(task["judge"], env)
+    else:
+        # Only the judge needs a name server.
+        _ = RESOLV_CONF.write_text(NO_RESOLVER)
     _ = env.pop(JUDGE_KEY_ENV, None)
 
     script = REPLAY / "replay.sh"
