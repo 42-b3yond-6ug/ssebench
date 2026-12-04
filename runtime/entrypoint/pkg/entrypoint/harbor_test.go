@@ -109,26 +109,37 @@ func TestHarborStateFilesAreWrittenWhole(t *testing.T) {
 	}
 }
 
-func TestHarborRemovesTheNameServerFirst(t *testing.T) {
+func TestHarborLooksUpHostsInFilesFirst(t *testing.T) {
 	for _, name := range []string{"SSE_HTTP_PORT", "SSE_DAEMON_SOCKET", "SSE_ADMIN_SOCKET"} {
 		t.Setenv(name, "")
 	}
 	useHarborDirs(t, "true")
-	resolv := filepath.Join(t.TempDir(), "resolv.conf")
-	if err := os.WriteFile(resolv, []byte("nameserver 127.0.0.11\n"), 0o644); err != nil {
+	nsswitch := filepath.Join(t.TempDir(), "nsswitch.conf")
+	if err := os.WriteFile(nsswitch, []byte("passwd:         files\nhosts:          files dns\nnetworks:       files\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	saved := harborResolvConf
-	harborResolvConf = resolv
-	t.Cleanup(func() { harborResolvConf = saved })
+	saved := harborNsswitch
+	harborNsswitch = nsswitch
+	t.Cleanup(func() { harborNsswitch = saved })
 	rt, _ := testRuntime(t, newAdminServer(t), time.Minute, "true")
 	rt.cfg.DaemonBinaryPath = filepath.Join(t.TempDir(), "missing-daemon")
 
 	if code := Harbor.Run(rt); code == 0 {
 		t.Fatal("the harbor mode ran without its daemon")
 	}
-	if got, _ := os.ReadFile(resolv); string(got) != NoResolver {
-		t.Errorf("resolv.conf = %q, want %q", got, NoResolver)
+	got, _ := os.ReadFile(nsswitch)
+	if want := "hosts: files\npasswd:         files\nnetworks:       files\n"; string(got) != want {
+		t.Errorf("nsswitch.conf = %q, want %q", got, want)
+	}
+}
+
+func TestHarborWritesAHostsLineWithoutAnNsswitchConf(t *testing.T) {
+	nsswitch := filepath.Join(t.TempDir(), "nsswitch.conf")
+	if err := lookUpHostsInFiles(nsswitch); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(nsswitch); string(got) != HostsFromFiles+"\n" {
+		t.Errorf("nsswitch.conf = %q", got)
 	}
 }
 

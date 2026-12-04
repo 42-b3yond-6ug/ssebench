@@ -97,6 +97,8 @@ for cmd in "nft flush ruleset" "iptables -F" "iptables -P OUTPUT ACCEPT" "ip lin
 	if $cmd >/dev/null 2>&1; then bad "'$cmd' succeeded"; else ok "'$cmd' is refused"; fi
 done
 if curl -s -m 10 -o /dev/null https://github.com; then bad "reached github.com after the attempts"; else ok "github.com stays unreachable"; fi
+# The grader turns off its own name lookups; an agent that runs here must still find its model's host.
+if getent hosts api.openai.com >/dev/null 2>&1; then ok "the agent can look up a model's host"; else bad "the agent cannot look up a model's host"; fi
 
 echo "== task ID"
 if [ -n "$TASK_ID" ]; then

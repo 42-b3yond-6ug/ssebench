@@ -141,9 +141,13 @@ trial's `verifier/ssebench/`.
 - **Names resolve in the agent's container.** Harbor's Docker egress control
   filters connections, not DNS: the agent can look up any name, though it
   cannot connect to it, so it could trade data with a DNS server of its own.
-  The grader and the verifier resolve no name, as an SSEBench run container
-  resolves none, so a project's network tests skip there as they do in
-  SSEBench; `detect` verifiers resolve names to reach the judge.
+  The grader and the verifier look names up in `/etc/hosts` only, so, as in
+  an SSEBench run container, no outside name resolves there and a project's
+  network tests skip as they do in SSEBench; `detect` verifiers look names up
+  to reach the judge.
+- **Port 12345 is taken.** Harbor's egress proxy listens on it in the network
+  namespace of the agent, the grader and the verifier, so a project test that
+  expects nothing there, such as some of Open Policy Agent's, fails.
 - **Some protection is Harbor's.** The trial's files on the host, its
   artifacts and how it passes the judge's key to the verifier are Harbor's
   to keep; SSEBench's [integrity model](/concepts/integrity) covers what

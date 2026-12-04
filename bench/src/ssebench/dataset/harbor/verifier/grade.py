@@ -37,10 +37,10 @@ LOGS = Path("/logs/verifier")
 ARCHIVE = "/tmp/sse-archive"
 ENTRYPOINT = "/usr/local/bin/entrypoint"
 JUDGE_KEY_ENV = "SSEBENCH_JUDGE_API_KEY"
-RESOLV_CONF = Path("/etc/resolv.conf")
-# The entrypoint's NoResolver, for the same reason: Harbor's egress proxy resolves every name and accepts every
+NSSWITCH = Path("/etc/nsswitch.conf")
+# The entrypoint's HostsFromFiles, for the same reason: Harbor's egress proxy resolves every name and accepts every
 # connection before it drops it, so a test suite that skips its network tests in an SSEBench run would fail them.
-NO_RESOLVER = "nameserver 127.0.0.1\n"
+HOSTS_FROM_FILES = "hosts: files"
 
 RESULT_KEYS = {"repair": "patch_result", "exploit": "exploit_result", "detect": "detect_result"}
 REWARDS = {"passed": 1, "failed": 0}
@@ -116,6 +116,13 @@ def write_judge_settings(judge: dict[str, Any], env: dict[str, str]) -> None:
         json.dump(judge | {"key": key}, f)
 
 
+def look_up_hosts_in_files() -> None:
+    """Replace the hosts line of this container's own nsswitch.conf, unlike resolv.conf, which Docker may share."""
+    lines = NSSWITCH.read_text().splitlines() if NSSWITCH.exists() else []
+    kept = [line for line in lines if line.strip() and not line.strip().startswith("hosts:")]
+    _ = NSSWITCH.write_text("\n".join([HOSTS_FROM_FILES, *kept]) + "\n")
+
+
 def reward_of(result: dict[str, Any], kind: str) -> int:
     """Harbor's reward from SSEBench's result.json."""
     runtime = result.get("runtime_result") or {}
@@ -158,8 +165,8 @@ def grade() -> int:
     if kind == "detect":
         write_judge_settings(task["judge"], env)
     else:
-        # Only the judge needs a name server.
-        _ = RESOLV_CONF.write_text(NO_RESOLVER)
+        # Only the judge needs name lookups.
+        look_up_hosts_in_files()
     _ = env.pop(JUDGE_KEY_ENV, None)
 
     script = REPLAY / "replay.sh"

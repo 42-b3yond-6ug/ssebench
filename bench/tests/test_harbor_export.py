@@ -354,10 +354,10 @@ def test_a_detect_trial_without_the_judge_s_key_is_not_graded(tmp_path: Path, mo
 
 
 @pytest.mark.parametrize(
-    ("kind", "file", "resolver_kept"), [("repair", "patch.diff", False), ("detect", "finding.json", True)]
+    ("kind", "file", "lookups_kept"), [("repair", "patch.diff", False), ("detect", "finding.json", True)]
 )
-def test_grading_keeps_a_name_server_for_the_judge_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, file: str, resolver_kept: bool
+def test_grading_looks_names_up_for_the_judge_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, file: str, lookups_kept: bool
 ) -> None:
     paths = {name: tmp_path / name.lower() for name in ("CAPTURE", "RESULTS", "REPLAY", "LOGS")}
     for name, path in paths.items():
@@ -370,9 +370,10 @@ def test_grading_keeps_a_name_server_for_the_judge_only(
     _ = (paths["CAPTURE"] / file).write_text("")
     _ = (paths["CAPTURE"] / "capture.json").write_text(json.dumps({"kind": kind, "file": file}))
     monkeypatch.setenv(JUDGE_KEY_ENV, "sk-test")
-    resolv = tmp_path / "resolv.conf"
-    _ = resolv.write_text("nameserver 127.0.0.11\n")
-    monkeypatch.setattr(grade, "RESOLV_CONF", resolv)
+    nsswitch = tmp_path / "nsswitch.conf"
+    original = "passwd: files\nhosts: files dns\n"
+    _ = nsswitch.write_text(original)
+    monkeypatch.setattr(grade, "NSSWITCH", nsswitch)
     entrypoint = tmp_path / "entrypoint"
     status = "detect_result" if kind == "detect" else "patch_result"
     result = {status: {"status": "passed"}, "runtime_result": {"agent_exit_code": 0}}
@@ -382,8 +383,7 @@ def test_grading_keeps_a_name_server_for_the_judge_only(
 
     assert grade.grade() == 0
     assert (paths["LOGS"] / "reward.txt").read_text() == "1\n"
-    assert (resolv.read_text() == "nameserver 127.0.0.11\n") is resolver_kept
-    assert resolver_kept or resolv.read_text() == grade.NO_RESOLVER
+    assert nsswitch.read_text() == (original if lookups_kept else "hosts: files\npasswd: files\n")
 
 
 def test_the_verifier_gets_the_task_s_settings(example: tuple[Path, dict[str, Any]]) -> None:
