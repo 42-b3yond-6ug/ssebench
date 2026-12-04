@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -377,13 +378,20 @@ def test_grading_looks_names_up_for_the_judge_only(
     entrypoint = tmp_path / "entrypoint"
     status = "detect_result" if kind == "detect" else "patch_result"
     result = {status: {"status": "passed"}, "runtime_result": {"agent_exit_code": 0}}
-    _ = entrypoint.write_text(f"#!/bin/sh\necho '{json.dumps(result)}' > \"$SSE_RESULTS/result.json\"\n")
+    script = f'#!/bin/sh\necho \'{json.dumps(result)}\' > "$SSE_RESULTS/result.json"\numask > "$SSE_RESULTS/umask"\n'
+    _ = entrypoint.write_text(script)
     entrypoint.chmod(0o755)
     monkeypatch.setattr(grade, "ENTRYPOINT", str(entrypoint))
 
-    assert grade.grade() == 0
+    saved = os.umask(0)
+    try:
+        assert grade.grade() == 0
+    finally:
+        _ = os.umask(saved)
     assert (paths["LOGS"] / "reward.txt").read_text() == "1\n"
     assert nsswitch.read_text() == (original if lookups_kept else "hosts: files\npasswd: files\n")
+    # SSEBench's runtime gets the umask of a container's main process, not Harbor's 0.
+    assert (paths["RESULTS"] / "umask").read_text().strip() == "0022"
 
 
 def test_the_verifier_gets_the_task_s_settings(example: tuple[Path, dict[str, Any]]) -> None:
