@@ -150,6 +150,9 @@ def keep_logs() -> None:
 
 
 def grade() -> int:
+    # Harbor runs this with umask 0, where an SSEBench run inherits Docker's 022 from the container's main process, and
+    # a project's tests can depend on the mode its files get.
+    _ = os.umask(0o022)
     task = json.loads(TASK.read_text())
     kind: str = task["kind"]
     env = dict(os.environ)
