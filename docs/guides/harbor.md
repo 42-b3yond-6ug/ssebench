@@ -134,8 +134,10 @@ trial's `verifier/ssebench/`.
 - **The network is Harbor's.** Harbor's egress policy replaces SSEBench's
   internal network and LiteLLM proxy; the agent calls its model directly.
   Harbor refuses a task whose policy its environment cannot enforce, such as
-  Docker on a kernel without nftables. The export was tested with Harbor's
-  Docker environment.
+  Docker on a kernel without nftables. It checks with a container that has
+  30 seconds to run, so on a busy Docker host it can refuse a trial it would
+  run later: run it again. The export was tested with Harbor's Docker
+  environment.
 - **Names resolve in the agent's container.** Harbor's Docker egress control
   filters connections, not DNS: the agent can look up any name, though it
   cannot connect to it, so it could trade data with a DNS server of its own.
