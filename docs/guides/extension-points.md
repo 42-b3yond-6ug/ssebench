@@ -257,8 +257,10 @@ the CLI keeps working.
 The entrypoint is the Go package
 `github.com/42-b3yond-6ug/ssebench/runtime/entrypoint/pkg/entrypoint`. The
 default binary, `runtime/entrypoint/cmd/ssebench-entrypoint`, registers the
-built-in modes, `sandbox` and `sidecar`, and calls `entrypoint.Main()`. Your
-own `main` package can register more modes next to them:
+built-in modes, `sandbox`, `sidecar` and `harbor` (the grader of a task exported
+to Harbor; see [Export to Harbor](/guides/harbor)), and calls
+`entrypoint.Main()`. Your own `main` package can register more modes next to
+them:
 
 ```go
 func main() {
@@ -284,7 +286,7 @@ The package provides:
 | `Register(modes ...Mode) error` | Adds modes; an empty or already registered name is an error |
 | `MustRegister(modes ...Mode)` | Like `Register`, but panics on error |
 | `Lookup(name string) (Mode, bool)`, `Modes() []string` | The registered modes |
-| `Sandbox`, `Sidecar`, `BuiltinModes() []Mode` | The built-in modes; a mode can call `entrypoint.Sandbox.Run(rt)` to add steps around the standard run |
+| `Sandbox`, `Sidecar`, `Harbor`, `BuiltinModes() []Mode` | The built-in modes; a mode can call `entrypoint.Sandbox.Run(rt)` to add steps around the standard run |
 | `Main()` | Runs the entrypoint with the process arguments and exits |
 | `Run(args []string) int` | The same, returning the exit status; for tests |
 | `Version` | Printed by `--version` |
@@ -511,7 +513,7 @@ generated from the [environment variable registry](/reference/environment).
 | `SSE_PLUGIN_SKIP_FILE` | unset | plugins | Set by the entrypoint for a plugin it runs; the path of a file the plugin writes a reason to when it chooses not to run. The entrypoint then records the plugin as `skipped` and logs the reason. |
 | `SSE_ORACLE_FUZZ` | unset | oracle plugin | `1` makes the oracle plugin fuzz the patched project after its review; it installs AFL++, so the run needs `--egress open`. |
 | `SSE_BENCH_PATH` | `/ssebench` | daemon | Directory with the task's `config.yaml`, scripts and files. |
-| `SSE_HTTP_PORT` | `4263` | daemon | The daemon's agent-facing HTTP port. |
+| `SSE_HTTP_PORT` | `4263` | daemon | The daemon's agent-facing HTTP port; 0 starts no HTTP listener, as in the entrypoint's harbor mode. |
 | `SSE_DAEMON_WORKERS` | `4` | daemon | Worker threads for each of the daemon's listeners. Tool calls run on separate blocking threads, so a long build does not keep a worker from answering other requests. Without a limit, actix starts one worker per host CPU for every listener. |
 | `SSE_REPO_PATH` | `/ssebench-repo` | daemon | Clean clone of the project that grading applies the agent's diff to and builds. |
 | `SSE_AGENT_DOCKER` | unset | SDK | `host:port` of the daemon's HTTP listener, used when `SSE_DAEMON_SOCKET` is not set. |

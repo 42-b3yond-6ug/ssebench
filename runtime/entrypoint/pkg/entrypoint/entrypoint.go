@@ -9,6 +9,7 @@ cmd/ssebench-entrypoint, registers the built-in modes:
 
 	sandbox  — Full orchestration: start daemon, MCP, agent, evaluator, OpenCode.
 	sidecar  — Wait for external daemon, start MCP, agent, evaluator.
+	harbor   — Serve the tools of an agent in another container, then capture its deliverable.
 
 Another program can add modes by registering them before it calls [Main]:
 

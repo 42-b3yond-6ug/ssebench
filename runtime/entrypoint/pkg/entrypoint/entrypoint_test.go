@@ -83,7 +83,7 @@ func TestBuiltinModes(t *testing.T) {
 	for _, m := range BuiltinModes() {
 		names = append(names, m.Name())
 	}
-	if !slices.Equal(names, []string{"sandbox", "sidecar"}) {
+	if !slices.Equal(names, []string{"sandbox", "sidecar", "harbor"}) {
 		t.Fatalf("BuiltinModes() = %v", names)
 	}
 

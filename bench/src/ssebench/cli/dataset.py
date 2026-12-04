@@ -11,7 +11,13 @@ from pathlib import Path
 from ssebench import paths, pipe, stack
 from ssebench.dataset import publish, schema, verify
 from ssebench.dataset.generate import MANIFEST, InvalidDatasetError, build_manifest, recorded_commit, render_manifest
+from ssebench.dataset.harbor import DEFAULT_DIFFICULTY, ExportOptions, export_dataset
+from ssebench.dataset.harbor.export import DEFAULT_JUDGE_BASE_URL
 from ssebench.dataset.validate import validate_dataset
+from ssebench.errors import UserError
+from ssebench.models import model_prices
+from ssebench.runner.judge import DEFAULT_JUDGE_BUDGET, RECOMMENDED_JUDGE, judge_budget
+from ssebench.tasks.kinds import GRADED_KINDS
 from ssebench.tasks.manifest import IMAGES_LOCK
 
 
@@ -156,6 +162,97 @@ def add_parser(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]"
         help="Fail if the dataset's lock is missing, is for another version or names other tasks; write nothing",
     )
     lock.set_defaults(handler=cmd_lock)
+
+    harbor_export = commands.add_parser(
+        "export",
+        help="Write a dataset's tasks in another benchmark format, Harbor's",
+        description="Writes one Harbor task for each task, task kind and hint level that the task supports and the "
+        "filters select, with OUT/export.json, the index of the export: the dataset version, the difficulty level "
+        "and the opaque name of each task below hint level 5. The tasks run on the tool images of the SSEBench "
+        "version that exports them, which --build builds. Exporting again into OUT replaces the earlier export and "
+        "keeps its names. See docs/guides/harbor.md.",
+    )
+    _ = harbor_export.add_argument(
+        "dir", nargs="?", metavar="DIR", help="Dataset directory (default: datasets/pilot in the SSEBench home)"
+    )
+    _ = harbor_export.add_argument("--format", required=True, choices=["harbor"], help="Format to write")
+    _ = harbor_export.add_argument("-o", "--out", required=True, metavar="OUT", help="Output directory")
+    _ = harbor_export.add_argument(
+        "--task",
+        action="append",
+        default=[],
+        metavar="TASK",
+        help="Task to export; repeat for more (default: every task)",
+    )
+    _ = harbor_export.add_argument(
+        "--task-kind",
+        action="append",
+        choices=list(GRADED_KINDS),
+        metavar="KIND",
+        help="Task kind to export: repair, exploit or detect; repeat for more (default: every kind a task declares)",
+    )
+    _ = harbor_export.add_argument(
+        "--hint-level",
+        action="append",
+        type=int,
+        choices=range(6),
+        metavar="LEVEL",
+        help="Hint level to export, 0 to 5; repeat for more (default: every level a task supports)",
+    )
+    _ = harbor_export.add_argument(
+        "--difficulty",
+        type=int,
+        default=DEFAULT_DIFFICULTY,
+        choices=range(5),
+        metavar="LEVEL",
+        help=f"Difficulty level of every exported task, 0 to 4: which checks the agent's tools run "
+        f"(default: {DEFAULT_DIFFICULTY})",
+    )
+    _ = harbor_export.add_argument(
+        "--seed",
+        metavar="HEX",
+        help="Key of the opaque task names, at least 32 hexadecimal digits (default: that of the export in OUT, "
+        "else a new random one)",
+    )
+    _ = harbor_export.add_argument(
+        "--build", action="store_true", help="Build the case and tool images of the exported tasks first"
+    )
+    _ = harbor_export.add_argument(
+        "--agent-timeout", type=int, default=3600, metavar="SECONDS", help="How long the agent may run (default: 3600)"
+    )
+    _ = harbor_export.add_argument(
+        "--verifier-timeout",
+        type=int,
+        default=3600,
+        metavar="SECONDS",
+        help="How long grading may take (default: 3600)",
+    )
+    _ = harbor_export.add_argument("--cpus", type=float, metavar="N", help="CPUs of each container (default: no limit)")
+    _ = harbor_export.add_argument(
+        "--memory-mb", type=int, metavar="MB", help="Memory of each container (default: no limit)"
+    )
+    _ = harbor_export.add_argument(
+        "--judge-model",
+        default=RECOMMENDED_JUDGE,
+        metavar="MODEL",
+        help=f"Judge of detect tasks, by the name its endpoint knows it by and models/ gives its prices "
+        f"(default: {RECOMMENDED_JUDGE})",
+    )
+    _ = harbor_export.add_argument(
+        "--judge-base-url",
+        default=DEFAULT_JUDGE_BASE_URL,
+        metavar="URL",
+        help=f"OpenAI-compatible endpoint of the judge; the verifier of a detect task may reach its host and no "
+        f"other (default: {DEFAULT_JUDGE_BASE_URL})",
+    )
+    _ = harbor_export.add_argument(
+        "--judge-budget",
+        type=float,
+        default=DEFAULT_JUDGE_BUDGET,
+        metavar="USD",
+        help=f"US dollars that one judgment may cost (default: {DEFAULT_JUDGE_BUDGET})",
+    )
+    harbor_export.set_defaults(handler=cmd_export)
 
 
 def dataset_dir(arg: str | None) -> Path:
@@ -361,3 +458,60 @@ def cmd_lock(args: argparse.Namespace) -> int:
     _ = target.write_text(publish.render_lock(lock))
     print(f"wrote {target} with {len(lock.images)} images")
     return 0
+
+
+def cmd_export(args: argparse.Namespace) -> int:
+    dataset = dataset_dir(args.dir)
+    try:
+        report = verify.load_tasks(dataset)
+        tasks = verify.select_tasks(report, args.task)
+        kinds: list[str] | None = args.task_kind
+        prices = None
+        if kinds is None or "detect" in kinds:
+            if any(t.metadata and "detect" in t.metadata.kinds for t in tasks):
+                prices = model_prices(args.judge_model)
+                if prices is None:
+                    raise UserError(
+                        f"Judge model {args.judge_model} has no input_cost_per_token and output_cost_per_token in "
+                        "models/, so its budget could not be kept"
+                    )
+        options = ExportOptions(
+            difficulty=args.difficulty,
+            kinds=kinds,  # pyright: ignore[reportArgumentType]
+            hint_levels=args.hint_level,
+            seed=args.seed,
+            agent_timeout=args.agent_timeout,
+            verifier_timeout=args.verifier_timeout,
+            cpus=args.cpus,
+            memory_mb=args.memory_mb,
+            judge_model=args.judge_model,
+            judge_base_url=args.judge_base_url,
+            judge_budget=judge_budget(args.judge_budget),
+            judge_prices=prices,
+        )
+        if args.build:
+            build_tool_images(dataset, [t.id for t in tasks])
+        export = export_dataset(report, tasks, Path(args.out), options)
+    except (UserError, verify.SelectionError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    except subprocess.CalledProcessError as e:
+        print(f"error: building the images failed: {e}", file=sys.stderr)
+        return 1
+    print(f"{export.out}: {len(export.tasks)} Harbor tasks of {len({t.task for t in export.tasks})} SSEBench tasks")
+    return 0
+
+
+def build_tool_images(dataset: Path, task_ids: list[str]) -> None:
+    """Build the case image and the sandbox tool image of each task, which the exported tasks run on."""
+    from ssebench.middleware.tools import SandboxToolLayer, ToolLayerContext
+    from ssebench.tasks.local import LocalTask
+
+    for task_id in task_ids:
+        task = LocalTask(task_id, dataset)
+        metadata = task.get_task_metadata()
+        case = task.docker_image(None)
+        context = ToolLayerContext(
+            task_name=task_id, source_dir=metadata.source, language=metadata.language, platform=task.platform
+        )
+        _ = SandboxToolLayer(context).docker_image(case)

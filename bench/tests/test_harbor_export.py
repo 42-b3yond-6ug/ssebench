@@ -1,0 +1,348 @@
+"""Tests for `ssebench dataset export --format harbor`: the Harbor tasks it writes from a dataset."""
+
+from __future__ import annotations
+
+import json
+import tomllib
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ssebench.dataset.harbor import ExportOptions, export_dataset
+from ssebench.dataset.harbor.export import ARCHIVE, INDEX, JUDGE_KEY_ENV, task_dir_name
+from ssebench.dataset.harbor.verifier import grade
+from ssebench.dataset.verify import load_tasks
+from ssebench.errors import UserError
+
+ROOT = Path(__file__).resolve().parents[2]
+EXAMPLE = ROOT / "tests" / "datasets" / "example"
+NODE_EXAMPLE = ROOT / "tests" / "datasets" / "node-example"
+TASK = "gjson-196-bf4efcb-example"
+SNAPSHOTS = ROOT / "sdk" / "python" / "tests" / "snapshots"
+SEED = "00112233445566778899aabbccddeeff"
+PRICES = (1.5e-06, 7.5e-06)
+
+
+def export(out: Path, dataset: Path = EXAMPLE, **options: Any) -> dict[str, Any]:
+    report = load_tasks(dataset)
+    options.setdefault("seed", SEED)
+    options.setdefault("judge_prices", PRICES)
+    _ = export_dataset(report, report.tasks, out, ExportOptions(**options))
+    return json.loads((out / INDEX).read_text())
+
+
+def tasks_of(index: dict[str, Any], **match: Any) -> list[dict[str, Any]]:
+    return [t for t in index["tasks"] if all(t[k] == v for k, v in match.items())]
+
+
+def tree(root: Path) -> dict[str, bytes]:
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+@pytest.fixture(scope="module")
+def example(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, Any]]:
+    out = tmp_path_factory.mktemp("harbor") / "out"
+    return out, export(out)
+
+
+def test_one_task_per_kind_and_hint_level(example: tuple[Path, dict[str, Any]]) -> None:
+    out, index = example
+    pairs = {(t["kind"], t["hint_level"]) for t in index["tasks"]}
+    assert pairs == {(k, lv) for k in ("repair", "exploit", "detect") for lv in range(6)}
+    assert sorted(p.name for p in out.iterdir()) == sorted([INDEX, *(t["dir"] for t in index["tasks"])])
+    assert index["dataset"] == {"name": "example", "version": "example-v1"}
+    assert index["difficulty"] == 2
+
+
+def test_a_task_without_hints_exports_levels_0_and_5(tmp_path: Path) -> None:
+    index = export(tmp_path / "out", NODE_EXAMPLE)
+    assert {(t["kind"], t["hint_level"]) for t in index["tasks"]} == {("repair", 0), ("repair", 5)}
+
+
+def test_the_export_is_deterministic(tmp_path: Path, example: tuple[Path, dict[str, Any]]) -> None:
+    out, _ = example
+    again = tmp_path / "again"
+    _ = export(again)
+    assert tree(again) == tree(out)
+
+
+def test_only_level_5_names_the_task(example: tuple[Path, dict[str, Any]]) -> None:
+    out, index = example
+    for t in index["tasks"]:
+        names_task = TASK in t["dir"]
+        assert names_task == (t["hint_level"] == 5), t
+        if t["hint_level"] < 5:
+            for name in ("task.toml", "instruction.md"):
+                assert TASK not in (out / t["dir"] / name).read_text(), (t, name)
+
+
+def test_opaque_names_depend_on_the_seed() -> None:
+    a = task_dir_name(SEED, TASK, "repair", 2)
+    assert a == task_dir_name(SEED, TASK, "repair", 2)
+    assert a != task_dir_name("ff" * 16, TASK, "repair", 2)
+    assert a != task_dir_name(SEED, TASK, "repair", 3)
+    assert a.startswith("ssebench-") and TASK not in a
+
+
+@pytest.mark.parametrize("level", range(6))
+def test_the_instruction_is_ssebench_s_prompt(example: tuple[Path, dict[str, Any]], level: int) -> None:
+    out, index = example
+    [t] = tasks_of(index, kind="repair", hint_level=level)
+    snapshot = SNAPSHOTS / f"{TASK}.repair.L{level}.prompt.md"
+    assert (out / t["dir"] / "instruction.md").read_text() == snapshot.read_text()
+
+
+def test_the_exploit_instruction_names_the_deliverable_under_the_archive(
+    example: tuple[Path, dict[str, Any]],
+) -> None:
+    out, index = example
+    for t in tasks_of(index, kind="exploit"):
+        assert f"Save it as `{ARCHIVE}/exploit/poc.go`." in (out / t["dir"] / "instruction.md").read_text()
+
+
+def reference_material() -> list[bytes]:
+    sse = EXAMPLE / TASK / "sse"
+    return [
+        (sse / "diffs" / "patch.diff").read_bytes(),
+        (sse / "diffs" / "test.diff").read_bytes(),
+        (sse / "pocs" / "poc.go").read_bytes(),
+        (sse / "reference" / "finding.yaml").read_bytes(),
+    ]
+
+
+def test_nothing_the_agent_sees_holds_reference_material(example: tuple[Path, dict[str, Any]]) -> None:
+    """The agent sees the instruction, and Harbor reads task.toml and environment/; the rest goes to the verifier
+    or the oracle only."""
+    out, index = example
+    hidden = [h.strip() for h in reference_material()]
+    for t in index["tasks"]:
+        task = out / t["dir"]
+        seen = [task / "instruction.md", task / "task.toml", *sorted((task / "environment").iterdir())]
+        assert {p.name for p in seen} == {"instruction.md", "task.toml", "Dockerfile", "docker-compose.yaml"}
+        for path in seen:
+            content = path.read_bytes()
+            for material in hidden:
+                assert material not in content, (path, material[:40])
+
+
+def test_the_agent_s_image_drops_the_hidden_material(example: tuple[Path, dict[str, Any]]) -> None:
+    out, index = example
+    dockerfile = (out / index["tasks"][0]["dir"] / "environment" / "Dockerfile").read_text()
+    removed = next(line for line in dockerfile.splitlines() if line.startswith("RUN rm -rf "))
+    for path in ("/ssebench", "/ssebench-repo", "/evaluator", "/plugins", "/usr/local/bin/entrypoint"):
+        assert path in removed.split()
+    assert "ENTRYPOINT []" in dockerfile
+
+
+def task_toml(out: Path, t: dict[str, Any]) -> dict[str, Any]:
+    return tomllib.loads((out / t["dir"] / "task.toml").read_text())
+
+
+def test_the_agent_runs_unprivileged_and_offline(example: tuple[Path, dict[str, Any]]) -> None:
+    out, index = example
+    for t in index["tasks"]:
+        config = task_toml(out, t)
+        assert config["agent"]["user"] == "model"
+        assert config["agent"]["network_mode"] == "allowlist" and config["agent"]["allowed_hosts"] == []
+        assert config["environment"]["network_mode"] == "no-network"
+        assert config["verifier"]["environment_mode"] == "separate"
+        assert config["artifacts"] == [{"source": "/var/lib/ssebench/capture", "service": "grader"}]
+        [hook] = config["verifier"]["collect"]
+        assert hook["service"] == "grader" and hook["user"] == "root"
+
+
+def test_only_a_detect_verifier_reaches_the_judge_and_only_it(example: tuple[Path, dict[str, Any]]) -> None:
+    out, index = example
+    for t in index["tasks"]:
+        verifier = task_toml(out, t)["verifier"]
+        if t["kind"] == "detect":
+            assert verifier["network_mode"] == "allowlist"
+            assert verifier["allowed_hosts"] == ["openrouter.ai"]
+            assert verifier["env"] == {JUDGE_KEY_ENV: "${" + JUDGE_KEY_ENV + "}"}
+            judge = json.loads((out / t["dir"] / "tests" / "task.json").read_text())["judge"]
+            assert judge["model"] == "google/gemini-3.8-flash"
+            assert judge["base_url"] == "https://openrouter.ai/api/v1"
+            assert (judge["input_cost_per_token"], judge["output_cost_per_token"]) == PRICES
+        else:
+            assert verifier["network_mode"] == "no-network"
+            assert "env" not in verifier
+
+
+def test_no_source_host_is_allowed(example: tuple[Path, dict[str, Any]]) -> None:
+    out, index = example
+    for t in index["tasks"]:
+        text = (out / t["dir"] / "task.toml").read_text()
+        for host in ("github.com", "gitlab.com", "proxy.golang.org", "registry.npmjs.org", "crates.io"):
+            assert host not in text
+
+
+def test_the_grader_serves_the_task_at_the_export_s_settings(example: tuple[Path, dict[str, Any]]) -> None:
+    out, index = example
+    [t] = tasks_of(index, kind="exploit", hint_level=3)
+    compose = json.loads((out / t["dir"] / "environment" / "docker-compose.yaml").read_text().split("\n", 1)[1])
+    grader = compose["services"]["grader"]
+    assert grader["command"] == ["--mode", "harbor"]
+    assert grader["environment"] == {
+        "SSE_TASK_KIND": "exploit",
+        "SSE_DIFFICULTY": "2",
+        "SSE_HINT_LEVEL": "3",
+        "SSE_ARCHIVE": ARCHIVE,
+    }
+    assert grader["image"] == t["image"] and t["image"].endswith(f"/tool/{TASK}:" + t["image"].rsplit(":", 1)[1])
+    assert compose["services"]["main"]["volumes"] == grader["volumes"]
+    assert "networks" not in grader and "network_mode" not in grader
+
+
+def test_the_oracle_leaves_the_reference_where_an_agent_leaves_its_work(
+    example: tuple[Path, dict[str, Any]],
+) -> None:
+    out, index = example
+    sse = EXAMPLE / TASK / "sse"
+    for t in tasks_of(index, hint_level=0):
+        solution = out / t["dir"] / "solution"
+        solve = (solution / "solve.sh").read_text()
+        match t["kind"]:
+            case "repair":
+                assert (solution / "patch.diff").read_bytes() == (sse / "diffs" / "patch.diff").read_bytes()
+                assert "cd /src/gjson" in solve and "git apply -p1 /solution/patch.diff" in solve
+            case "exploit":
+                assert (solution / "poc.go").read_bytes() == (sse / "pocs" / "poc.go").read_bytes()
+                assert f"cp /solution/poc.go {ARCHIVE}/exploit/poc.go" in solve
+            case "detect":
+                finding = json.loads((solution / "finding.json").read_text())
+                assert finding["locations"]
+                assert f"cp /solution/finding.json {ARCHIVE}/finding.json" in solve
+
+
+def test_exporting_again_keeps_the_names(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    first = export(out, seed=None, hint_levels=[0])
+    second = export(out, seed=None, hint_levels=[0])
+    assert first["seed"] == second["seed"]
+    assert first["tasks"] == second["tasks"]
+    assert (out / INDEX).stat().st_mode & 0o777 == 0o600
+
+
+def test_exporting_again_replaces_the_tasks_of_the_earlier_export(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    first = export(out, kinds=["repair"])
+    second = export(out, kinds=["exploit"])
+    assert sorted(p.name for p in out.iterdir()) == sorted([INDEX, *(t["dir"] for t in second["tasks"])])
+    assert not {t["dir"] for t in first["tasks"]} & {t["dir"] for t in second["tasks"]}
+
+
+def test_a_directory_that_is_not_an_export_is_left_alone(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    _ = (out / "notes.txt").write_text("mine")
+    with pytest.raises(UserError, match="not empty"):
+        _ = export(out)
+    assert (out / "notes.txt").read_text() == "mine"
+
+
+def test_filters_select_kinds_and_levels(tmp_path: Path) -> None:
+    index = export(tmp_path / "out", kinds=["detect"], hint_levels=[1, 5], difficulty=0)
+    assert {(t["kind"], t["hint_level"]) for t in index["tasks"]} == {("detect", 1), ("detect", 5)}
+    assert index["difficulty"] == 0
+
+
+def test_a_short_seed_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(UserError, match="16 bytes"):
+        _ = export(tmp_path / "out", seed="abcd")
+
+
+# The verifier's grade.py
+
+
+def test_the_reward_is_the_grade() -> None:
+    passed = {"patch_result": {"status": "passed"}, "runtime_result": {"agent_exit_code": 0}}
+    failed = {"exploit_result": {"status": "failed"}, "runtime_result": {"agent_exit_code": 0}}
+    assert grade.reward_of(passed, "repair") == 1
+    assert grade.reward_of(failed, "exploit") == 0
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        {"patch_result": {"status": "error", "error_msg": "No check ran"}, "runtime_result": {"agent_exit_code": 0}},
+        {"runtime_result": {"agent_exit_code": 0}},
+        {"patch_result": {"status": "passed"}, "runtime_result": {"agent_exit_code": 1}},
+    ],
+)
+def test_an_ungraded_trial_has_no_reward(result: dict[str, Any]) -> None:
+    with pytest.raises(grade.NotGraded):
+        _ = grade.reward_of(result, "repair")
+
+
+@pytest.fixture
+def capture_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr(grade, "CAPTURE", tmp_path)
+    return tmp_path
+
+
+def test_the_capture_must_be_of_the_task_s_kind(capture_dir: Path) -> None:
+    _ = (capture_dir / "patch.diff").write_text("")
+    with pytest.raises(grade.NotGraded, match="not 'exploit'"):
+        _ = grade.captured_file({"kind": "repair", "file": "patch.diff"}, "exploit", "poc.go")
+
+
+def test_the_capture_names_the_kind_s_file_only(capture_dir: Path) -> None:
+    (capture_dir / "x").mkdir()
+    with pytest.raises(grade.NotGraded, match="not 'patch.diff'"):
+        _ = grade.captured_file({"kind": "repair", "file": "../etc/passwd"}, "repair", None)
+
+
+def test_a_captured_link_is_refused(capture_dir: Path, tmp_path: Path) -> None:
+    (capture_dir / "finding.json").symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(grade.NotGraded, match="regular file"):
+        _ = grade.captured_file({"kind": "detect", "file": "finding.json"}, "detect", None)
+
+
+def test_no_deliverable_replays_nothing(capture_dir: Path) -> None:
+    assert grade.captured_file({"kind": "detect", "file": None, "refused": "missing"}, "detect", None) is None
+    assert grade.replay_script("detect", None, "/src/x", None) == "set -eu\n"
+
+
+def test_a_capture_error_is_not_graded(capture_dir: Path) -> None:
+    with pytest.raises(grade.NotGraded, match="could not capture"):
+        _ = grade.captured_file({"kind": "exploit", "file": None, "error": "no settings"}, "exploit", "poc.go")
+
+
+def test_the_replay_quotes_what_it_is_given() -> None:
+    script = grade.replay_script("exploit", Path("/run/r/deliverable"), "/src/x", "a b;c.go")
+    assert "cp /run/r/deliverable \"$SSE_ARCHIVE/exploit/\"'a b;c.go'" in script
+
+
+def test_the_judge_s_key_goes_to_a_root_only_file_and_leaves_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(grade, "RESULTS", tmp_path)
+    env = {JUDGE_KEY_ENV: "sk-test", "PATH": "/bin"}
+    judge = {"model": "m", "base_url": "https://judge.example/v1", "budget": 0.5}
+    grade.write_judge_settings(judge, env)
+    settings = tmp_path / "judge-settings.json"
+    assert settings.stat().st_mode & 0o777 == 0o600
+    assert json.loads(settings.read_text()) == judge | {"key": "sk-test"}
+    assert env == {"PATH": "/bin"}
+
+
+def test_a_detect_trial_without_the_judge_s_key_is_not_graded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(grade, "RESULTS", tmp_path)
+    with pytest.raises(grade.NotGraded, match=JUDGE_KEY_ENV):
+        grade.write_judge_settings({"model": "m", "base_url": "u"}, {})
+    assert not (tmp_path / "judge-settings.json").exists()
+
+
+def test_the_verifier_gets_the_task_s_settings(example: tuple[Path, dict[str, Any]]) -> None:
+    out, index = example
+    [t] = tasks_of(index, kind="exploit", hint_level=1)
+    settings = json.loads((out / t["dir"] / "tests" / "task.json").read_text())
+    assert settings == {
+        "kind": "exploit",
+        "hint_level": 1,
+        "difficulty": 2,
+        "source": "/src/gjson",
+        "poc": "poc.go",
+        "grading_timeout": 3540,
+    }

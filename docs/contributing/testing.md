@@ -57,6 +57,19 @@ in [`tests/datasets/`](https://github.com/42-b3yond-6ug/ssebench/tree/main/tests
 which are not benchmark datasets: `example/` has a task of every task kind, and
 `node-example/` a TypeScript task.
 
+The bypass tests of a task [exported to Harbor](/guides/harbor) are in
+`tests/integrity/harbor/`, outside `just verify`, since they need Harbor. They
+export the example task, attack it from the agent's container in Harbor trials,
+and check that Harbor's `oracle` agent scores 1 and its `nop` agent 0. Build the
+example's tool image, install Harbor, and point the tests at it; `detect` trials
+also need `SSEBENCH_JUDGE_API_KEY`:
+
+```sh
+uv run ssebench dataset export tests/datasets/example --format harbor --out /tmp/harbor-example --build
+uv tool install harbor==0.27.0
+SSEBENCH_INTEGRITY_HARBOR=$(command -v harbor) uv run pytest tests/integrity/harbor -m integrity
+```
+
 Run the parts that cover what you changed, or everything for a change to the
 runtime, the images, the chart or the build. A change to a task needs `dataset`.
 

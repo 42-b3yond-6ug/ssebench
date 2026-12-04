@@ -43,6 +43,7 @@ const sidebar: DefaultTheme.SidebarItem[] = [
       { text: 'Add a model', link: '/guides/add-a-model' },
       { text: 'Add a task', link: '/guides/add-a-task' },
       { text: 'Write a plugin', link: '/guides/write-a-plugin' },
+      { text: 'Export to Harbor', link: '/guides/harbor' },
       { text: 'Extension points', link: '/guides/extension-points' }
     ]
   },
