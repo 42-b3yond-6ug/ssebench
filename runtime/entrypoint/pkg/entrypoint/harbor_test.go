@@ -109,6 +109,29 @@ func TestHarborStateFilesAreWrittenWhole(t *testing.T) {
 	}
 }
 
+func TestHarborRemovesTheNameServerFirst(t *testing.T) {
+	for _, name := range []string{"SSE_HTTP_PORT", "SSE_DAEMON_SOCKET", "SSE_ADMIN_SOCKET"} {
+		t.Setenv(name, "")
+	}
+	useHarborDirs(t, "true")
+	resolv := filepath.Join(t.TempDir(), "resolv.conf")
+	if err := os.WriteFile(resolv, []byte("nameserver 127.0.0.11\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	saved := harborResolvConf
+	harborResolvConf = resolv
+	t.Cleanup(func() { harborResolvConf = saved })
+	rt, _ := testRuntime(t, newAdminServer(t), time.Minute, "true")
+	rt.cfg.DaemonBinaryPath = filepath.Join(t.TempDir(), "missing-daemon")
+
+	if code := Harbor.Run(rt); code == 0 {
+		t.Fatal("the harbor mode ran without its daemon")
+	}
+	if got, _ := os.ReadFile(resolv); string(got) != NoResolver {
+		t.Errorf("resolv.conf = %q, want %q", got, NoResolver)
+	}
+}
+
 func TestHarborTakesNoAgentCommand(t *testing.T) {
 	cfg := defaultConfig()
 	Harbor.(Configurer).Configure(&cfg)

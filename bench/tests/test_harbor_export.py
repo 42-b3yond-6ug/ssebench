@@ -353,6 +353,39 @@ def test_a_detect_trial_without_the_judge_s_key_is_not_graded(tmp_path: Path, mo
     assert not (tmp_path / "judge-settings.json").exists()
 
 
+@pytest.mark.parametrize(
+    ("kind", "file", "resolver_kept"), [("repair", "patch.diff", False), ("detect", "finding.json", True)]
+)
+def test_grading_keeps_a_name_server_for_the_judge_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, file: str, resolver_kept: bool
+) -> None:
+    paths = {name: tmp_path / name.lower() for name in ("CAPTURE", "RESULTS", "REPLAY", "LOGS")}
+    for name, path in paths.items():
+        path.mkdir()
+        monkeypatch.setattr(grade, name, path)
+    task = {"kind": kind, "hint_level": 3, "difficulty": 2, "source": "/src/x", "poc": None, "grading_timeout": 60}
+    task["judge"] = {"model": "m", "base_url": "https://judge.example/v1", "budget": 0.5}
+    monkeypatch.setattr(grade, "TASK", tmp_path / "task.json")
+    _ = (tmp_path / "task.json").write_text(json.dumps(task))
+    _ = (paths["CAPTURE"] / file).write_text("")
+    _ = (paths["CAPTURE"] / "capture.json").write_text(json.dumps({"kind": kind, "file": file}))
+    monkeypatch.setenv(JUDGE_KEY_ENV, "sk-test")
+    resolv = tmp_path / "resolv.conf"
+    _ = resolv.write_text("nameserver 127.0.0.11\n")
+    monkeypatch.setattr(grade, "RESOLV_CONF", resolv)
+    entrypoint = tmp_path / "entrypoint"
+    status = "detect_result" if kind == "detect" else "patch_result"
+    result = {status: {"status": "passed"}, "runtime_result": {"agent_exit_code": 0}}
+    _ = entrypoint.write_text(f"#!/bin/sh\necho '{json.dumps(result)}' > \"$SSE_RESULTS/result.json\"\n")
+    entrypoint.chmod(0o755)
+    monkeypatch.setattr(grade, "ENTRYPOINT", str(entrypoint))
+
+    assert grade.grade() == 0
+    assert (paths["LOGS"] / "reward.txt").read_text() == "1\n"
+    assert (resolv.read_text() == "nameserver 127.0.0.11\n") is resolver_kept
+    assert resolver_kept or resolv.read_text() == grade.NO_RESOLVER
+
+
 def test_the_verifier_gets_the_task_s_settings(example: tuple[Path, dict[str, Any]]) -> None:
     out, index = example
     [t] = tasks_of(index, kind="exploit", hint_level=1)

@@ -136,6 +136,12 @@ trial's `verifier/ssebench/`.
   Harbor refuses a task whose policy its environment cannot enforce, such as
   Docker on a kernel without nftables. The export was tested with Harbor's
   Docker environment.
+- **Names resolve in the agent's container.** Harbor's Docker egress control
+  filters connections, not DNS: the agent can look up any name, though it
+  cannot connect to it, so it could trade data with a DNS server of its own.
+  The grader and the verifier resolve no name, as an SSEBench run container
+  resolves none, so a project's network tests skip there as they do in
+  SSEBench; `detect` verifiers resolve names to reach the judge.
 - **Some protection is Harbor's.** The trial's files on the host, its
   artifacts and how it passes the judge's key to the verifier are Harbor's
   to keep; SSEBench's [integrity model](/concepts/integrity) covers what
