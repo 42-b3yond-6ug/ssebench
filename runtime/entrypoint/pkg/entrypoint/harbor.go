@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -30,20 +31,38 @@ const (
 
 // harborStateDir holds the files above; only root reaches it. harborCaptureDir
 // is where the capture goes, for Harbor to collect. Tests replace both and
-// harborResolvConf.
+// harborNsswitch.
 var (
 	harborStateDir   = "/run/ssebench-harbor"
 	harborCaptureDir = "/var/lib/ssebench/capture"
-	harborResolvConf = "/etc/resolv.conf"
+	harborNsswitch   = "/etc/nsswitch.conf"
 	harborPoll       = 500 * time.Millisecond
 )
 
-// NoResolver is the resolv.conf of the grader and the verifier: a name server
-// that is not there. Harbor's egress proxy resolves every name and accepts
-// every connection before it drops it, where an SSEBench run container can
-// resolve no outside name, so a test suite that skips its network tests in an
-// SSEBench run would fail them here.
-const NoResolver = "nameserver 127.0.0.1\n"
+// HostsFromFiles is the hosts line that the grader and the verifier put in
+// their own nsswitch.conf: names come from /etc/hosts only. Harbor's egress
+// proxy resolves every name and accepts every connection before it drops it,
+// where an SSEBench run container can resolve no outside name, so a test suite
+// that skips its network tests in an SSEBench run would fail them here.
+// resolv.conf would not do: the containers in Harbor's network namespace share
+// one, and the agent needs it to reach its model.
+const HostsFromFiles = "hosts: files"
+
+// lookUpHostsInFiles replaces the hosts line of the nsswitch.conf at path with
+// [HostsFromFiles].
+func lookUpHostsInFiles(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	lines := []string{HostsFromFiles}
+	for _, line := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
+		if line != "" && !strings.HasPrefix(strings.TrimSpace(line), "hosts:") {
+			lines = append(lines, line)
+		}
+	}
+	return os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+}
 
 // captureArgv runs the evaluator's capture script in [Config.EvaluatorPath].
 // Tests replace it.
@@ -63,8 +82,8 @@ func (harbor) Run(rt *Runtime) int {
 	// agent-facing HTTP listener would be one more door to it; the MCP server
 	// is the agent's only way in.
 	os.Setenv("SSE_HTTP_PORT", "0")
-	if err := os.WriteFile(harborResolvConf, []byte(NoResolver), 0o644); err != nil {
-		logger.Error("Failed to remove the name server", "file", harborResolvConf, "err", err)
+	if err := lookUpHostsInFiles(harborNsswitch); err != nil {
+		logger.Error("Failed to turn off name lookups", "file", harborNsswitch, "err", err)
 		return 1
 	}
 	if err := os.MkdirAll(harborStateDir, 0o700); err != nil {
