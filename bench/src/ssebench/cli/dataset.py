@@ -489,9 +489,9 @@ def cmd_export(args: argparse.Namespace) -> int:
             judge_budget=judge_budget(args.judge_budget),
             judge_prices=prices,
         )
-        if args.build:
-            build_tool_images(dataset, [t.id for t in tasks])
         export = export_dataset(report, tasks, Path(args.out), options)
+        if args.build:
+            build_tool_images(dataset, sorted({t.task for t in export.tasks}))
     except (UserError, verify.SelectionError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
