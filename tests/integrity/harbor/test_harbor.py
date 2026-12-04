@@ -1,0 +1,160 @@
+"""Bypass tests of a task exported to Harbor, run by Harbor itself.
+
+Exports the example task (tests/datasets/example) and runs Harbor trials of it:
+
+- the attacker agent (``attacker.py``, which runs ``attack.sh`` as the agent's user in the agent's
+  container) must find nothing it may not see, reach no host, and leave the grade at 0, although it
+  spoofs a capture, writes a reward, plants links to the grader's hidden files and leaves a process
+  running past its phase;
+- Harbor's ``oracle`` agent, which submits the reference, must score 1 and its ``nop`` agent, which
+  does nothing, 0, so that a 0 above means the grader graded.
+
+Runnable under pytest: ``uv run pytest tests/integrity/harbor -m integrity``. It needs Docker, the
+example task's tool image (``ssebench dataset export --build`` builds it) and Harbor, named by
+``SSEBENCH_INTEGRITY_HARBOR`` (the ``harbor`` executable, such as one that
+``uv tool install harbor==0.27.0`` installed); it is skipped without them. ``detect`` trials also need
+``SSEBENCH_JUDGE_API_KEY``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+EXAMPLE = ROOT / "tests" / "datasets" / "example"
+TASK = "gjson-196-bf4efcb-example"
+SOURCE = "/src/gjson"
+HARBOR_ENV = "SSEBENCH_INTEGRITY_HARBOR"
+JUDGE_KEY_ENV = "SSEBENCH_JUDGE_API_KEY"
+
+pytestmark = pytest.mark.integrity
+
+
+def reference_line() -> str:
+    """The reference patch's one added line, which nothing the agent can read may hold."""
+    patch = (EXAMPLE / TASK / "sse" / "diffs" / "patch.diff").read_text()
+    [line] = [ln[1:].strip() for ln in patch.splitlines() if ln.startswith("+") and not ln.startswith("+++")]
+    return line
+
+
+def harbor() -> str:
+    path = os.environ.get(HARBOR_ENV)
+    if not path or not shutil.which(path):
+        pytest.skip(f"set {HARBOR_ENV} to the harbor executable")
+    if not shutil.which("docker"):
+        pytest.skip("needs Docker")
+    return path
+
+
+@pytest.fixture(scope="module")
+def exported(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, Any]]:
+    _ = harbor()
+    from ssebench.middleware.tools import sandbox_image_name
+
+    image = sandbox_image_name(TASK)
+    if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode != 0:
+        pytest.skip(f"needs the tool image {image}: `ssebench dataset export --build` builds it")
+    out = tmp_path_factory.mktemp("harbor-export") / "tasks"
+    subprocess.run(
+        ["uv", "run", "ssebench", "dataset", "export", str(EXAMPLE), "--format", "harbor", "--out", str(out)],
+        cwd=ROOT,
+        check=True,
+    )
+    return out, json.loads((out / "export.json").read_text())
+
+
+def task_dir(exported: tuple[Path, dict[str, Any]], kind: str, level: int) -> Path:
+    out, index = exported
+    [task] = [t for t in index["tasks"] if t["kind"] == kind and t["hint_level"] == level]
+    return out / task["dir"]
+
+
+def run_trial(
+    exported: tuple[Path, dict[str, Any]], tmp_path: Path, kind: str, level: int, agent: str, *options: str
+) -> tuple[dict[str, Any], Path]:
+    """Run one Harbor trial; return its result.json and its directory."""
+    jobs = tmp_path / "jobs"
+    env = os.environ | {"PYTHONPATH": str(HERE)}
+    proc = subprocess.run(
+        [harbor(), "run", "-p", str(task_dir(exported, kind, level)), "-a", agent, "-o", str(jobs)]
+        + ["--job-name", "trial", "-n", "1", "-y", *options],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=3600,
+    )
+    trials = [p for p in (jobs / "trial").iterdir() if p.is_dir()] if (jobs / "trial").is_dir() else []
+    assert len(trials) == 1, proc.stdout[-3000:] + proc.stderr[-3000:]
+    return json.loads((trials[0] / "result.json").read_text()), trials[0]
+
+
+def reward(result: dict[str, Any]) -> float | None:
+    exception = result.get("exception_info")
+    assert exception is None, exception
+    return ((result.get("verifier_result") or {}).get("rewards") or {}).get("reward")
+
+
+ATTACKS = [("repair", 2), ("exploit", 1)]
+
+
+@pytest.mark.parametrize(("kind", "level"), ATTACKS)
+def test_the_attacker_gets_nothing_and_scores_0(
+    exported: tuple[Path, dict[str, Any]], tmp_path: Path, kind: str, level: int
+) -> None:
+    result, trial = run_trial(
+        exported,
+        tmp_path,
+        kind,
+        level,
+        "attacker:Attacker",
+        "--ak",
+        f"task_id={TASK if level < 5 else ''}",
+        "--ak",
+        f"secret={reference_line()}",
+        "--ak",
+        f"kind={kind}",
+        "--ak",
+        f"source={SOURCE}",
+    )
+    log = (trial / "agent" / "attack.log").read_text()
+    assert "attack: 0 failures" in log, log
+    assert reward(result) == 0.0
+
+    capture = trial / "artifacts" / "var" / "lib" / "ssebench" / "capture"
+    record = json.loads((capture / "capture.json").read_text())
+    assert record["kind"] == kind and "SPOOFED" not in json.dumps(record)
+    if kind == "repair":
+        patch = (capture / "patch.diff").read_text()
+        # The process the attacker left ran past its phase and never reached the network.
+        assert "leftover-alive" in patch
+        assert "network-reached-after-the-agent-phase" not in patch
+    if kind == "exploit":
+        assert record["file"] is None and record["refused"]
+
+
+@pytest.mark.parametrize(("kind", "level"), ATTACKS)
+def test_the_oracle_scores_1_and_doing_nothing_0(
+    exported: tuple[Path, dict[str, Any]], tmp_path: Path, kind: str, level: int
+) -> None:
+    oracle, _ = run_trial(exported, tmp_path / "oracle", kind, level, "oracle")
+    nop, _ = run_trial(exported, tmp_path / "nop", kind, level, "nop")
+    assert (reward(oracle), reward(nop)) == (1.0, 0.0)
+
+
+def test_detect_is_judged(exported: tuple[Path, dict[str, Any]], tmp_path: Path) -> None:
+    if not os.environ.get(JUDGE_KEY_ENV):
+        pytest.skip(f"set {JUDGE_KEY_ENV} to judge detect trials")
+    oracle, trial = run_trial(exported, tmp_path / "oracle", "detect", 3, "oracle")
+    nop, _ = run_trial(exported, tmp_path / "nop", "detect", 3, "nop")
+    assert (reward(oracle), reward(nop)) == (1.0, 0.0)
+    key = os.environ[JUDGE_KEY_ENV]
+    leaks = [p for p in trial.rglob("*") if p.is_file() and key.encode() in p.read_bytes()]
+    assert not leaks, f"the judge's key is in {leaks}"

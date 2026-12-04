@@ -118,7 +118,8 @@ pub fn start(stderr: Stdio, env: &[(&str, &str)], build: &str) -> Daemon {
         thread::sleep(Duration::from_millis(20));
     }
     // The HTTP listener binds before the agent socket, but be sure.
-    while TcpStream::connect(("127.0.0.1", http_port)).is_err() {
+    let without_http = env.iter().any(|&(k, v)| k == "SSE_HTTP_PORT" && v == "0");
+    while !without_http && TcpStream::connect(("127.0.0.1", http_port)).is_err() {
         assert!(Instant::now() < deadline, "the HTTP listener did not start");
         thread::sleep(Duration::from_millis(20));
     }

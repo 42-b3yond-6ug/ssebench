@@ -173,15 +173,23 @@ async fn main() -> std::io::Result<()> {
         // Dual mode: Unix socket (primary for Python) + HTTP (for WebUI)
         info!("Starting in dual mode:");
         info!("  - Unix socket: {}", socket_path);
-        info!("  - HTTP: 0.0.0.0:{}", http_port);
+        if http_port != 0 {
+            info!("  - HTTP: 0.0.0.0:{}", http_port);
+        }
 
-        // HTTP server in the background for WebUI access
-        match http_server!(state, false, workers).bind(("0.0.0.0", http_port)) {
-            Ok(server) => {
-                info!("HTTP server started on 0.0.0.0:{}", http_port);
-                others.push(server.run());
+        // HTTP server in the background for WebUI access. Port 0 leaves it
+        // out: a container that shares its network namespace with the agent's
+        // would otherwise give the agent a listener it is not meant to reach.
+        if http_port == 0 {
+            info!("SSE_HTTP_PORT is 0; no HTTP listener");
+        } else {
+            match http_server!(state, false, workers).bind(("0.0.0.0", http_port)) {
+                Ok(server) => {
+                    info!("HTTP server started on 0.0.0.0:{}", http_port);
+                    others.push(server.run());
+                }
+                Err(e) => log::error!("HTTP server not started: {e}"),
             }
-            Err(e) => log::error!("HTTP server not started: {e}"),
         }
 
         let server = http_server!(state, false, workers).bind_uds(&socket_path)?;

@@ -31,6 +31,7 @@ bench/src/ssebench/cli/, then run `just docs-gen`. -->
 | `ssebench dataset verify` | Grade tasks with the reference and dummy agents and check that they grade as sound tasks do |
 | `ssebench dataset publish` | Push the case images of verified tasks to a registry |
 | `ssebench dataset lock` | Write the images lock, which pins the published case images by digest |
+| `ssebench dataset export` | Write a dataset's tasks in another benchmark format, Harbor's |
 | `ssebench tasks list` | List the tasks of a catalog or a local dataset |
 | `ssebench runs list` | List the runs that exist on the backend, running or not |
 | `ssebench runs inspect` | Show one run on the backend |
@@ -653,6 +654,44 @@ ssebench dataset verify [-h] [--dir DIR] [--changed-since REV] [--list] [-j JOBS
 | `--timeout TIMEOUT` | `3600` | Time limit of each run's agent and grading |
 | `--retries RETRIES` | `0` | Times to repeat a run that ends without a result, as when a build loses the network |
 | `--summarize` | off | Write the summary of the task results already in `OUTPUT/tasks/`; run nothing |
+
+<!-- end generated -->
+
+### `ssebench dataset export`
+
+Writes a dataset's tasks as [Harbor](https://github.com/laude-institute/harbor) tasks: one
+for each task, task kind and hint level, at one difficulty level. See
+[Export to Harbor](/guides/harbor).
+
+<!-- generated: cli dataset export -->
+
+```sh
+ssebench dataset export [-h] --format {harbor} -o OUT [--task TASK] [--task-kind KIND]
+                        [--hint-level LEVEL] [--difficulty LEVEL] [--seed HEX] [--build]
+                        [--agent-timeout SECONDS] [--verifier-timeout SECONDS]
+                        [--cpus N] [--memory-mb MB] [--judge-model MODEL]
+                        [--judge-base-url URL] [--judge-budget USD]
+                        [DIR]
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `DIR` | `datasets/pilot` in the SSEBench home | Dataset directory |
+| `--format {harbor}` | *(required)* | Format to write. One of harbor |
+| `-o, --out OUT` | *(required)* | Output directory |
+| `--task TASK` | every task | Task to export; repeat for more |
+| `--task-kind KIND` | every kind a task declares | Task kind to export: repair, exploit or detect; repeat for more |
+| `--hint-level LEVEL` | every level a task supports | Hint level to export, 0 to 5; repeat for more. One of 0, 1, 2, 3, 4, 5 |
+| `--difficulty LEVEL` | `2` | Difficulty level of every exported task, 0 to 4: which checks the agent's tools run. One of 0, 1, 2, 3, 4 |
+| `--seed HEX` | that of the export in OUT, else a new random one | Key of the opaque task names, at least 32 hexadecimal digits |
+| `--build` | off | Build the case and tool images of the exported tasks first |
+| `--agent-timeout SECONDS` | `3600` | How long the agent may run |
+| `--verifier-timeout SECONDS` | `3600` | How long grading may take |
+| `--cpus N` | no limit | CPUs of each container |
+| `--memory-mb MB` | no limit | Memory of each container |
+| `--judge-model MODEL` | `google/gemini-3.8-flash` | Judge of detect tasks, by the name its endpoint knows it by and `models/` gives its prices |
+| `--judge-base-url URL` | `https://openrouter.ai/api/v1` | OpenAI-compatible endpoint of the judge; the verifier of a detect task may reach its host and no other |
+| `--judge-budget USD` | `0.5` | US dollars that one judgment may cost |
 
 <!-- end generated -->
 

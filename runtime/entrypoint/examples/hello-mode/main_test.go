@@ -15,7 +15,7 @@ func TestMain(m *testing.M) {
 }
 
 func TestModesIncludeHelloAndTheBuiltins(t *testing.T) {
-	if got, want := entrypoint.Modes(), []string{"hello", "sandbox", "sidecar"}; !slices.Equal(got, want) {
+	if got, want := entrypoint.Modes(), []string{"harbor", "hello", "sandbox", "sidecar"}; !slices.Equal(got, want) {
 		t.Fatalf("Modes() = %v, want %v", got, want)
 	}
 }

@@ -84,7 +84,8 @@ func Modes() []string {
 	return names
 }
 
-// The built-in modes. The default entrypoint registers both.
+// The built-in modes. The default entrypoint registers all three; [Harbor]
+// is in harbor.go.
 var (
 	// Sandbox runs the daemon, the MCP server, OpenCode, the agent and the
 	// evaluator in one container.
@@ -95,7 +96,7 @@ var (
 	Sidecar Mode = sidecar{}
 )
 
-// BuiltinModes returns [Sandbox] and [Sidecar].
+// BuiltinModes returns [Sandbox], [Sidecar] and [Harbor].
 func BuiltinModes() []Mode {
-	return []Mode{Sandbox, Sidecar}
+	return []Mode{Sandbox, Sidecar, Harbor}
 }
