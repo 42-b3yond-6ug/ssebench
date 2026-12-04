@@ -172,7 +172,7 @@ verify` fails on any difference.
    manifest pulls a case image by the new version's tag, or builds it, until
    you publish the images again with `ssebench dataset publish`. See
    [Images lock](/dataset/manifest#images-lock).
-4. Validate, and check that each kind and level lists the tasks you expect:
+4. Validate, and check that each kind and hint level lists the tasks you expect:
 
    ```sh
    uv run ssebench dataset validate <dataset>
@@ -210,6 +210,6 @@ Bumping the dataset version keeps the two apart where SSEBench tracks the
 version: the manifest records it, published case images are tagged with it,
 and a lock for another version is ignored. A run's summary does not record
 it, and [`just report`](/concepts/results#reports) counts the latest run of
-each task, model, agent, kind and level, where an earlier run still counts
-until a new one replaces it. Keep earlier runs out of the results directory
+each task, model, agent, kind, hint level and difficulty level, where an
+earlier run still counts until a new one replaces it. Keep earlier runs out of the results directory
 you report from.
