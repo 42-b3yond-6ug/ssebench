@@ -1,3 +1,5 @@
+ARG OPENCODE_VERSION=1.19.6
+
 FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
 
 # The evaluator and the MCP server are members of the uv workspace at the
@@ -41,15 +43,22 @@ RUN mkdir -p /plugins && \
     done
 
 
-# Only unpacks a download, so it runs on the build platform; TARGETARCH picks the
-# build to fetch. To bump OPENCODE_VERSION, update both checksums from the
-# release's assets.
+# Only unpacks downloads, so it runs on the build platform; TARGETARCH picks the
+# builds to fetch. To bump OPENCODE_VERSION, update both checksums from the
+# release's assets, and the plugin SDK in images/sandbox/opencode/.
+#
+# OpenCode's grep, glob and list tools run ripgrep: one on the PATH, or else one
+# it downloads, which a run container cannot. The static musl builds run on any
+# case image.
 FROM --platform=$BUILDPLATFORM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS opencode-downloader
 RUN apk add --no-cache wget ca-certificates
 ARG TARGETARCH
-ARG OPENCODE_VERSION=1.18.33
-ARG OPENCODE_SHA256_AMD64=e546123213ae47909a4268692aa4b94950d011afe9cac9938753a2194f1c16d5
-ARG OPENCODE_SHA256_ARM64=c63486624621924bf43be5c01abd252885661a734814224f6d70188a33aea858
+ARG OPENCODE_VERSION
+ARG OPENCODE_SHA256_AMD64=47734e08968b30cc22a0bffb6d9feeed76ad4aa743213a12122040392d09a057
+ARG OPENCODE_SHA256_ARM64=5b68c1f4c5e75b4134e664cc8f36d634d64208d4fcfe5bcf3b48bab699c2dbac
+ARG RIPGREP_VERSION=15.2.0
+ARG RIPGREP_SHA256_AMD64=33e15bcf1624b25cdd2a55813a47a2f95dbe126268203e76aa6a585d1e7b149c
+ARG RIPGREP_SHA256_ARM64=800b1e7206afe799dfb5a6901f23147cfaabe0e52210538100f61e86e1740915
 RUN case "${TARGETARCH}" in \
       amd64) asset=x64; sha256="${OPENCODE_SHA256_AMD64}" ;; \
       arm64) asset=arm64; sha256="${OPENCODE_SHA256_ARM64}" ;; \
@@ -61,6 +70,35 @@ RUN case "${TARGETARCH}" in \
     tar -xzf /tmp/opencode.tar.gz -C /usr/local/bin/ && \
     chmod +x /usr/local/bin/opencode && \
     rm /tmp/opencode.tar.gz
+RUN case "${TARGETARCH}" in \
+      amd64) target=x86_64-unknown-linux-musl; sha256="${RIPGREP_SHA256_AMD64}" ;; \
+      arm64) target=aarch64-unknown-linux-musl; sha256="${RIPGREP_SHA256_ARM64}" ;; \
+      *) echo "no ripgrep release for ${TARGETARCH}" >&2; exit 1 ;; \
+    esac && \
+    name="ripgrep-${RIPGREP_VERSION}-${target}" && \
+    wget -qO /tmp/ripgrep.tar.gz \
+        "https://github.com/BurntSushi/ripgrep/releases/download/${RIPGREP_VERSION}/${name}.tar.gz" && \
+    echo "${sha256}  /tmp/ripgrep.tar.gz" | sha256sum -c - && \
+    tar -xzf /tmp/ripgrep.tar.gz -C /tmp && \
+    install -m 0755 "/tmp/${name}/rg" /usr/local/bin/rg && \
+    rm -r /tmp/ripgrep.tar.gz "/tmp/${name}"
+
+
+# OpenCode's plugin SDK, which an OpenCode server otherwise installs from npm
+# into ~/.config/opencode on its first request; a run container cannot reach
+# npm. The lockfile pins every transitive dependency: to bump it, set the
+# version in package.json to OPENCODE_VERSION and run
+# `npm install --package-lock-only --ignore-scripts` in that directory.
+FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS opencode-config
+ARG OPENCODE_VERSION
+WORKDIR /home/model/.config/opencode
+COPY images/sandbox/opencode/package.json images/sandbox/opencode/package-lock.json ./
+RUN pinned="$(node -p 'require("./package.json").dependencies["@opencode-ai/plugin"]')" && \
+    if [ "${pinned}" != "${OPENCODE_VERSION}" ]; then \
+      echo "images/sandbox/opencode pins plugin SDK ${pinned}, not OpenCode ${OPENCODE_VERSION}" >&2; exit 1; \
+    fi && \
+    npm ci --ignore-scripts --omit=dev --no-audit --no-fund --cache /tmp/npm-cache && \
+    rm -r /tmp/npm-cache
 
 
 # Both binaries are cross-compiled on the build platform, as in images/runtime,
@@ -111,13 +149,15 @@ ARG LANGUAGE=""
 RUN mv "${SOURCE_DIR}" /ssebench-repo && chmod 700 /ssebench-repo && chmod 700 /ssebench
 COPY --from=case-image-builder --chown=1000:1000 ${SOURCE_DIR}/ ${SOURCE_DIR}/
 
-# Create model user, init clean git repo, and install what OpenCode needs
-# before it starts
-COPY --from=opencode-downloader /usr/local/bin/opencode /usr/local/bin/opencode
+# Create model user and init clean git repo
 COPY --chmod=755 images/common/ /tmp/image-setup/
 RUN /tmp/image-setup/setup-source.sh "${SOURCE_DIR}" "${LANGUAGE}" && \
-    /tmp/image-setup/seed-opencode.sh && \
     rm -r /tmp/image-setup
+
+# OpenCode runs as the agent's user, so nothing here may leave it state it
+# cannot write: its tool output, temporary files and plugin installs.
+COPY --from=opencode-downloader /usr/local/bin/opencode /usr/local/bin/rg /usr/local/bin/
+COPY --from=opencode-config --chown=1000:1000 /home/model/ /home/model/
 
 COPY --from=python-builder /root/.local/share/uv/python /root/.local/share/uv/python
 COPY --from=python-builder /evaluator /evaluator

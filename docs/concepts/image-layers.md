@@ -112,6 +112,8 @@ on top of the case image:
 | `/ssebench/mcp` | The [MCP server](/reference/mcp-server) (`runtime/mcp`) with its virtual environment |
 | `/evaluator` | The evaluator (`runtime/evaluator`) with its virtual environment |
 | `/usr/local/bin/opencode` | The OpenCode server, which the entrypoint starts when present |
+| `/usr/local/bin/rg` | ripgrep, which OpenCode's `grep` and `glob` tools run |
+| `/home/model/.config/opencode` | OpenCode's plugin SDK, owned by `model` |
 
 Steps 1 to 3 are what keep the answer away from the agent; see the
 [integrity model](/concepts/integrity).

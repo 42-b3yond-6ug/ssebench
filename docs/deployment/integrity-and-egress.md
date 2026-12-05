@@ -80,8 +80,9 @@ told not to reach for the internet:
 The tools' own downloads happen when the images are built: Claude Code and
 OpenCode are fetched by version and checked against a SHA-256, Codex is
 installed from npm by version, pi is installed from npm with a lockfile, and
-the OpenCode image also carries the plugin
-SDK that OpenCode would otherwise install from npm on its first request.
+the sandbox tool layer also carries what OpenCode would otherwise download at
+run time: ripgrep for its `grep` and `glob` tools, fetched by version and checked
+against a SHA-256, and its plugin SDK, installed from npm with a lockfile.
 
 `tests/agents` checks it: it runs every agent, in each mode it supports, on an
 internal network whose only other member is a stub of the proxy that answers
