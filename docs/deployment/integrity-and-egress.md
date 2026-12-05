@@ -87,9 +87,9 @@ against a SHA-256, and its plugin SDK, installed from npm with a lockfile.
 `tests/agents` checks it: it runs every agent, in each mode it supports, on an
 internal network whose only other member is a stub of the proxy that answers
 every model call with "I'm done.", and requires that the agent starts, makes a
-model call, finishes cleanly and is graded. For Claude Code, Codex and pi, the
-stub also calls the agent's built-in tools, which must search, read, write and
-edit the source tree as `model`:
+model call, finishes cleanly and is graded. For Claude Code, Codex, OpenCode and
+pi, the stub also calls the agent's built-in tools, which must search, read,
+write and edit the source tree as `model`:
 
 ```sh
 make -C images/base-images generic-go

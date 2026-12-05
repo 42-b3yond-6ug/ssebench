@@ -45,7 +45,7 @@ just verify --list
 | `sdk` | The Python SDK against the daemon, in a container | Verify: SDK integration |
 | `kind` | `helm lint`, then the chart on a kind cluster with Calico and a pilot task with the `reference` agent, from `ssebench run` and from the web UI (`tests/helm/smoke.sh`) | Helm: install on kind |
 | `nix` | `nix flake check` | Verify: Nix flake check |
-| `agents` | Every bundled agent runs offline against a stub model, in both modes; the built-in tools of Claude Code, Codex and pi search, read, write and edit offline; and on the Node example task the agent works with the task's Node.js (`uv run pytest tests/agents -m agents`) | none |
+| `agents` | Every bundled agent runs offline against a stub model, in both modes; the built-in tools of Claude Code, Codex, OpenCode and pi search, read, write and edit offline; and on the Node example task the agent works with the task's Node.js (`uv run pytest tests/agents -m agents`) | none |
 | `images` | The base, runtime, LiteLLM, catalog and web UI images, for linux/amd64 | Images |
 | `binaries` | The daemon, entrypoint, catalog and pty-proxy for linux/amd64 and linux/arm64, and their versions | Binaries |
 | `dataset` | `ssebench dataset verify --changed-since <rev>`: the tasks your branch changes, and the tasks whose base image it changes; `--since` or `VERIFY_SINCE` sets the revision, `origin/main` by default | Dataset |

@@ -53,6 +53,18 @@ def scripts(source: str) -> dict[str, list[tuple[str, dict[str, Any]]]]:
     """Each agent's tool calls, by the name of a tool that only that agent offers."""
     note = f"{source}/{NOTE}"
     return {
+        # opencode, before pi, whose tool names it shares. Its bash tool tells the model to keep
+        # scratch files in /tmp/opencode.
+        "glob": [
+            ("bash", {"command": SEARCH}),
+            ("read", {"filePath": f"{source}/gjson.go", "limit": 3}),
+            ("write", {"filePath": note, "content": "written\n"}),
+            ("edit", {"filePath": note, "oldString": "written", "newString": "edited"}),
+            ("glob", {"pattern": "**/gjson.go"}),
+            ("grep", {"pattern": "func Get\\(", "include": "*.go"}),
+            ("write", {"filePath": "/tmp/opencode/scratch.txt", "content": "scratch-ok\n"}),
+            ("bash", {"command": "cat /tmp/opencode/scratch.txt"}),
+        ],
         # claude-code
         "Bash": [
             ("Bash", {"command": SEARCH, "description": "Search the source"}),
