@@ -158,4 +158,4 @@ def test_codex_brings_its_own_node(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         check=True,
     ).stdout.splitlines()
 
-    assert out == [f"node={TASK_NODE}", "codex-cli 0.159.2", "ok", "no-node", "codex-cli 0.159.2"], out
+    assert out == [f"node={TASK_NODE}", "codex-cli 0.174.0", "ok", "no-node", "codex-cli 0.174.0"], out
