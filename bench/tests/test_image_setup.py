@@ -1,6 +1,8 @@
 """The scripts that prepare an image for the unprivileged runner."""
 
+import json
 import os
+import re
 import stat
 import subprocess
 from pathlib import Path
@@ -201,3 +203,15 @@ def test_setup_source_checks_node_tasks_by_their_validated_language() -> None:
     for image in ("sandbox", "sidecar-case"):
         dockerfile = (COMMON.parent / image / "Dockerfile").read_text()
         assert 'setup-source.sh "${SOURCE_DIR}" "${LANGUAGE}"' in dockerfile
+
+
+def test_the_plugin_sdk_is_pinned_to_the_opencode_version() -> None:
+    sandbox = COMMON.parent / "sandbox"
+    version = re.search(r"^ARG OPENCODE_VERSION=(\S+)$", (sandbox / "Dockerfile").read_text(), re.MULTILINE)
+    package = json.loads((sandbox / "opencode" / "package.json").read_text())
+    lock = json.loads((sandbox / "opencode" / "package-lock.json").read_text())
+
+    assert version is not None
+    assert package["dependencies"] == {"@opencode-ai/plugin": version[1]}
+    assert lock["packages"][""]["dependencies"] == package["dependencies"]
+    assert lock["packages"]["node_modules/@opencode-ai/plugin"]["version"] == version[1]
