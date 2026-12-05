@@ -149,7 +149,7 @@ a fixture that is not part of `pilot`:
 
 ```dockerfile
 ARG SSEBENCH_REGISTRY=ghcr.io/42-b3yond-6ug/ssebench
-FROM ${SSEBENCH_REGISTRY}/base-generic-node:1.1.0
+FROM ${SSEBENCH_REGISTRY}/base-generic-node:1.2.0
 
 # package.json pins packageManager pnpm@10.33.0; vitest 4 needs Node 20.19 or
 # newer, and Node 22 is the LTS line of the commit's time.

@@ -85,7 +85,8 @@ each task's base image, so
 a dataset needs. Docker pulls them when it builds a case image.
 `make -C images/base-images` (or `just base-images`) builds them from your
 checkout instead: besides the current version and `latest`, it tags them with
-every version that a dataset manifest names, so that case builds use them.
+every version that a task Dockerfile in `datasets/` or `tests/datasets/` pins,
+so that case builds use them.
 
 Moving a task to the base images of a later release changes its Dockerfile, and
 so the dataset version.

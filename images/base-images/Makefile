@@ -14,10 +14,12 @@ VERSION       := $(shell cat $(ROOT)/VERSION)
 TAGS          := $(VERSION) latest
 # Task Dockerfiles pin the base images of a release, such as
 # base-generic-go:1.0.0. Local builds are also tagged with every version that a
-# dataset manifest names, so that case images build on them instead of pulling
-# the release. Those tags are never pushed: they name another release.
-MANIFESTS     := $(wildcard $(ROOT)/datasets/*/manifest.json)
-DATASET_TAGS  := $(if $(MANIFESTS),$(shell sed -n 's/.*"base": "base-[^":@]*:\([^"@]*\)".*/\1/p' $(MANIFESTS) | sort -u))
+# task Dockerfile pins, so that case images build on them instead of pulling
+# the release. The fixture datasets in tests/datasets count too: they have no
+# manifest, and `just verify` builds their tasks under a prefix with nothing to
+# pull. Those tags are never pushed: they name another release.
+DOCKERFILES   := $(wildcard $(ROOT)/datasets/*/*/Dockerfile $(ROOT)/tests/datasets/*/*/Dockerfile)
+DATASET_TAGS  := $(if $(DOCKERFILES),$(shell sed -n 's|^FROM .*/base-[^:@ ]*:\([0-9A-Za-z._-]*\).*|\1|p' $(DOCKERFILES) | sort -u))
 BUILD_TAGS    := $(sort $(TAGS) $(DATASET_TAGS))
 
 BASE_IMAGES := generic-c generic-rust generic-go generic-node

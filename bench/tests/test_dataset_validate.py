@@ -59,7 +59,7 @@ def test_node_example_is_valid() -> None:
     report = validate_dataset(NODE_EXAMPLE)
 
     assert report.ok, report.format_errors()
-    assert [(t.id, t.base) for t in report.tasks] == [("defu-3942bfb", "base-generic-node:1.1.0")]
+    assert [(t.id, t.base) for t in report.tasks] == [("defu-3942bfb", "base-generic-node:1.2.0")]
 
 
 def test_committed_schemas_are_current() -> None:

@@ -47,7 +47,8 @@ Each also has git, curl and uv. `generic-node` has no Node.js of its own: each
 case image installs the Node.js and package-manager versions that its project
 pins, with `install-node` (see [Node tasks](/guides/add-a-task#node-tasks)). The Makefile tags each image with
 the SSEBench version and with `latest`, and a local build also with every
-version that a dataset manifest names. Task Dockerfiles pin the base images of
+version that a task Dockerfile pins, in `datasets/` and in the fixture datasets
+of `tests/datasets/`. Task Dockerfiles pin the base images of
 a release, such as `base-generic-go:1.0.0`; see
 [Base images](/dataset/manifest#base-images).
 
