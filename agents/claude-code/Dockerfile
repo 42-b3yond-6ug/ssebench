@@ -5,11 +5,11 @@ RUN useradd -m -u 1000 model
 USER model
 ENV HOME=/home/model
 ARG TARGETARCH
-ARG CLAUDE_CODE_VERSION=2.1.285
+ARG CLAUDE_CODE_VERSION=2.1.332
 # Checksums of the linux-x64 and linux-arm64 builds, from the release's
 # manifest.json; update both when bumping the version.
-ARG CLAUDE_CODE_SHA256_AMD64=33dad1ec615a2e08cc78b494f05c110e49916de2c79d78ec8799ebf46b233d29
-ARG CLAUDE_CODE_SHA256_ARM64=24fac77749bed3d91365d6b6915aa4b824e14318ecb6bc17adbc192f01c9173d
+ARG CLAUDE_CODE_SHA256_AMD64=a2df1f41bb00250992926420d0063f89b127cb81abdd284dbefb80c50ff1d026
+ARG CLAUDE_CODE_SHA256_ARM64=50c305fcb8912851ce774429131d94ed6f84edbe3d8d0ed7a59dade5d893acc0
 # `claude install` sets up the launcher in ~/.local/bin for this version.
 RUN case "${TARGETARCH}" in \
       amd64) platform=linux-x64; sha256="${CLAUDE_CODE_SHA256_AMD64}" ;; \
