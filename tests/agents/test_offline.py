@@ -15,9 +15,10 @@ Sandbox mode covers every agent; sidecar mode every agent that supports it
 (OpenCode does not).
 
 `test_builtin_tools_work_offline` starts the stub with `--tools`, so it drives the
-built-in tools of Claude Code, Codex and pi in sandbox mode: a search with grep, find
-and rg in the agent's shell, a file read, and a file written and edited in the source
-tree. It requires that the search finds the file as `model`, the read returns it and
+built-in tools of Claude Code, Codex, OpenCode and pi in sandbox mode: a search with
+grep, find and rg in the agent's shell, a file read, and a file written and edited in
+the source tree; for OpenCode also its glob and grep tools and a scratch file in
+/tmp/opencode. It requires that the search finds the file as `model`, the read returns it and
 the edited file is in the agent's patch: a tool that needs a helper binary the image
 lacks, a download, or a home it cannot write fails it.
 
@@ -404,6 +405,8 @@ class Tools:
     model: str
     searched: tuple[str, ...]
     """Lines that the stub's search prints, with no leading `./` on a path."""
+    returned: tuple[tuple[int, str], ...] = ()
+    """Text that a later tool result holds, by its position, for the calls past the stub's edit."""
 
 
 @pytest.mark.parametrize("offline_network", [["--tools", SOURCE]], indirect=True)
@@ -414,8 +417,15 @@ class Tools:
         Tools("claude-code", "claude-sonnet-4-6", ("user=model", "grep=gjson.go", "find=gjson.go", "rg=gjson.go")),
         # codex puts the ripgrep it bundles on its shell's PATH.
         Tools("codex", "gpt-5.1-codex", ("user=model", "grep=gjson.go", "find=gjson.go", "rg=gjson.go")),
-        # pi's default tools have no search of their own; its bash has the image's commands, which lack rg.
-        Tools("pi", "glm-5.3-flash", ("user=model", "grep=gjson.go", "find=gjson.go")),
+        # pi's default tools have no search of their own; its bash has the image's commands, rg among them.
+        Tools("pi", "glm-5.3-flash", ("user=model", "grep=gjson.go", "find=gjson.go", "rg=gjson.go")),
+        # OpenCode's glob and grep run the image's rg; it cannot download one offline.
+        Tools(
+            "opencode",
+            "glm-5.3-flash",
+            ("user=model", "grep=gjson.go", "find=gjson.go", "rg=gjson.go"),
+            ((4, f"{SOURCE}/gjson.go"), (5, f"{SOURCE}/gjson.go"), (7, "scratch-ok")),
+        ),
     ],
     ids=lambda tools: tools.agent,
 )
@@ -456,6 +466,8 @@ def test_builtin_tools_work_offline(
     for line in tools.searched:
         assert line in searched, report
     assert len(results) > 1 and "package gjson" in results[1], report
+    for at, text in tools.returned:
+        assert len(results) > at and text in results[at], report
     patch = (run / "final.patch").read_text()
     assert f"+++ b/{NOTE}" in patch and "+edited" in patch, f"final.patch:\n{patch}\n{report}"
     grade = json.loads((run / "result.json").read_text())
