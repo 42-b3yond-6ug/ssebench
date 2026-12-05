@@ -3,7 +3,7 @@
 # task's case image installs (base-generic-node), and adds no Node to the tasks
 # of other languages.
 FROM node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS codex-installer
-ARG CODEX_VERSION=0.159.2
+ARG CODEX_VERSION=0.174.0
 RUN npm install --global --prefix /opt/codex --no-audit --no-fund "@openai/codex@${CODEX_VERSION}" && \
     cp /usr/local/bin/node /opt/codex/bin/node && \
     rm /opt/codex/bin/codex && \
