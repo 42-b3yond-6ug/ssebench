@@ -51,7 +51,7 @@ MAX_SAFE_INTEGER = 2**53 - 1
 # limits.ts reads the call limit from here, in pi's configuration directory.
 LIMITS_FILE = "ssebench-limits.json"
 
-SETTINGS: dict[str, Any] = {"enableInstallTelemetry": False, "enableAnalytics": False}
+SETTINGS: dict[str, Any] = {"enableAnalytics": False}
 # With a call limit, every model request must pass limits.ts, which sees only
 # the agent loop's requests. Compaction and cache warming call the model
 # outside it, and provider-level retries resend without it.
