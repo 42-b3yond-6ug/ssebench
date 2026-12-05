@@ -42,8 +42,11 @@ SEARCH = (
     "echo user=$(id -un); grep -rl 'func Get(' --include='*.go' . | sed 's/^/grep=/'; "
     "find . -name gjson.go | sed 's/^/find=/'; rg -l 'func Get\\(' . | sed 's/^/rg=/'"
 )
-# codex's shell takes apply_patch as a command and runs it itself.
-APPLY_PATCH = f"apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: {NOTE}\n+edited\n*** End Patch\nEOF\n"
+
+
+def apply_patch(body: str) -> str:
+    """A command for codex's shell, which takes apply_patch as a command and runs it itself."""
+    return f"apply_patch <<'EOF'\n*** Begin Patch\n{body}*** End Patch\nEOF\n"
 
 
 def scripts(source: str) -> dict[str, list[tuple[str, dict[str, Any]]]]:
@@ -61,7 +64,8 @@ def scripts(source: str) -> dict[str, list[tuple[str, dict[str, Any]]]]:
         "exec_command": [
             ("exec_command", {"cmd": SEARCH}),
             ("exec_command", {"cmd": "sed -n 1,3p gjson.go"}),
-            ("exec_command", {"cmd": APPLY_PATCH}),
+            ("exec_command", {"cmd": apply_patch(f"*** Add File: {NOTE}\n+written\n")}),
+            ("exec_command", {"cmd": apply_patch(f"*** Update File: {NOTE}\n@@\n-written\n+edited\n")}),
         ],
         # pi
         "bash": [
