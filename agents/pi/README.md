@@ -1,7 +1,7 @@
 # pi
 
 Runs the [pi coding agent](https://pi.dev) (`@earendil-works/pi-coding-agent`
-1.6.1) on a task, from the same blank configuration in every run.
+1.8.0) on a task, from the same blank configuration in every run.
 
 ```sh
 uv run ssebench run --local datasets/pilot --task gjson-196-bf4efcb \
@@ -89,7 +89,7 @@ cd agents/pi/runtime
 npm install --package-lock-only --ignore-scripts
 ```
 
-pi pins some of its dependencies to exact versions, so `overrides` in
-`runtime/package.json` moves those with known vulnerabilities to patched
-releases. When you bump pi, drop each override that the new version's own
-pin already reaches.
+pi pins some of its dependencies to exact versions. When one of those has a
+known vulnerability, an `overrides` entry in `runtime/package.json` moves it to
+a patched release; when you bump pi, drop each override that the new
+version's own pin already reaches.

@@ -75,7 +75,7 @@ told not to reach for the internet:
 | `claude-code` | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1` | update checks, telemetry, error reports, release notes, plugin marketplace installs |
 | `codex` | `check_for_update_on_startup = false`, `analytics.enabled = false`, `otel.metrics_exporter = "none"`, `features.plugins = false` in `~/.codex/config.toml` | update checks, analytics, usage metrics, the plugin catalogue sync |
 | `opencode` | `OPENCODE_DISABLE_AUTOUPDATE`, `OPENCODE_DISABLE_MODELS_FETCH`, `OPENCODE_DISABLE_DEFAULT_PLUGINS`, `OPENCODE_DISABLE_LSP_DOWNLOAD`, set for the agent's server and for the one the entrypoint starts | update checks, the models.dev catalogue, default plugin installs, language server downloads |
-| `pi` | `PI_OFFLINE=1`, `PI_SKIP_VERSION_CHECK=1`, `PI_TELEMETRY=0`, `--offline`, and `enableInstallTelemetry` and `enableAnalytics` off in `~/.pi/agent/settings.json` | start-up network operations, the version check, install telemetry, analytics |
+| `pi` | `PI_OFFLINE=1`, `PI_SKIP_VERSION_CHECK=1`, `--offline`, and `enableAnalytics` off in `~/.pi/agent/settings.json` | start-up network operations, the version check, analytics |
 
 The tools' own downloads happen when the images are built: Claude Code and
 OpenCode are fetched by version and checked against a SHA-256, Codex is
