@@ -8,7 +8,7 @@
 # the runner fails to compile them. Only read access is added.
 set -e
 
-for dir in "${CARGO_HOME:-}" "${RUSTUP_HOME:-}" "${GOPATH:-}" "${NODE_CACHE_DIR:-}" /opt/node; do
+for dir in "${CARGO_HOME:-}" "${RUSTUP_HOME:-}" "${GOPATH:-}" "${NODE_CACHE_DIR:-}" "${MAVEN_CACHE_DIR:-}" /opt/node; do
 	[ -d "$dir" ] || continue
 	find "$dir" -type f ! -perm -o+r -exec chmod o+r {} +
 	find "$dir" -type d ! -perm -o+rx -exec chmod o+rx {} +
