@@ -14,6 +14,13 @@ container's network namespace looks for lookups that fail.
 Sandbox mode covers every agent; sidecar mode every agent that supports it
 (OpenCode does not).
 
+`test_builtin_tools_work_offline` starts the stub with `--tools`, so it drives the
+built-in tools of Claude Code, Codex and pi in sandbox mode: a search with grep, find
+and rg in the agent's shell, a file read, and a file written and edited in the source
+tree. It requires that the search finds the file as `model`, the read returns it and
+the edited file is in the agent's patch: a tool that needs a helper binary the image
+lacks, a download, or a home it cannot write fails it.
+
     make -C images/base-images generic-go
     uv run pytest tests/agents -m agents                  # all agents, both modes
     uv run pytest tests/agents -m agents -k "codex and sidecar"
@@ -33,11 +40,13 @@ import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import pytest
 
 TASK = "gjson-196-bf4efcb"
 STUB = Path(__file__).with_name("stub_llm.py")
+NOTE = "ssebench-tools.txt"
 STUB_IMAGE = "python:3.12-alpine"
 CAPTURE_IMAGE = "ssebench-offline-tcpdump"
 # Long enough for any agent to start; a wrapper that waits on the internet times out.
@@ -215,8 +224,12 @@ def capture_image() -> None:
 
 
 @pytest.fixture
-def offline_network(capture_image: None) -> Iterator[OfflineNetwork]:
-    """An internal network with the stub proxy on it, and what happened on it."""
+def offline_network(capture_image: None, request: pytest.FixtureRequest) -> Iterator[OfflineNetwork]:
+    """An internal network with the stub proxy on it, and what happened on it.
+
+    Parametrized indirectly, the parameter is the list of the stub's extra arguments.
+    """
+    stub_args: list[str] = getattr(request, "param", [])
     name = f"ssebench-offline-{uuid.uuid4().hex[:8]}"
     _ = docker("network", "create", "--internal", name)
     stub = f"{name}-stub"
@@ -240,6 +253,7 @@ def offline_network(capture_image: None) -> Iterator[OfflineNetwork]:
             "-u",
             "/stub_llm.py",
             "4000",
+            *stub_args,
         )
         watcher.start()
 
@@ -379,3 +393,73 @@ def test_pi_keeps_its_limits(
     assert not (run / "agent-settings.json").exists(), report
     summary = json.loads((run / "summary.json").read_text())
     assert summary["config"]["agent_settings"] == {k: int(v) for k, v in limited.settings.items()}, report
+
+
+SOURCE = "/src/gjson"
+
+
+@dataclass(frozen=True)
+class Tools:
+    agent: str
+    model: str
+    searched: tuple[str, ...]
+    """Lines that the stub's search prints, with no leading `./` on a path."""
+
+
+@pytest.mark.parametrize("offline_network", [["--tools", SOURCE]], indirect=True)
+@pytest.mark.parametrize(
+    "tools",
+    [
+        # Claude Code's shell runs the search commands built into its binary.
+        Tools("claude-code", "claude-sonnet-4-6", ("user=model", "grep=gjson.go", "find=gjson.go", "rg=gjson.go")),
+        # codex puts the ripgrep it bundles on its shell's PATH.
+        Tools("codex", "gpt-5.1-codex", ("user=model", "grep=gjson.go", "find=gjson.go", "rg=gjson.go")),
+        # pi's default tools have no search of their own; its bash has the image's commands, which lack rg.
+        Tools("pi", "glm-5.3-flash", ("user=model", "grep=gjson.go", "find=gjson.go")),
+    ],
+    ids=lambda tools: tools.agent,
+)
+def test_builtin_tools_work_offline(
+    tools: Tools,
+    offline_network: OfflineNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The agent's own tools search, read, write and edit the source tree as `model`, offline.
+
+    A tool that needs a helper binary the image lacks, a download or a home it cannot write
+    fails here, while the agent itself still starts and finishes.
+    """
+    from ssebench import paths, stack
+    from ssebench.agents import Agent
+    from ssebench.runner import BenchmarkSandboxRunner
+    from ssebench.runner.layout import run_dir
+    from ssebench.tasks import LocalTask
+
+    monkeypatch.setattr(stack, "run_network", lambda egress: offline_network.name)
+    task = LocalTask(TASK, paths.default_dataset_dir())
+    model = StubModel(tools.model)
+    runner = BenchmarkSandboxRunner(model, Agent(tools.agent, task_name=task.name), task, AGENT_TIMEOUT, 2)  # pyright: ignore[reportArgumentType]
+    runner.build()
+
+    monkeypatch.chdir(tmp_path)
+    runner.run()
+
+    run = run_dir(TASK, tools.agent, model.model_name, runner.run_id, tmp_path / "results")
+    requests = [r for r in offline_network.model_requests() if r["method"] == "POST"]
+    # The last request of the agent's session carries every tool result.
+    results = max((cast(list[str], r["results"]) for r in requests), key=len, default=[])
+    report = f"tool results: {json.dumps(results, indent=2)}\nagent.log:\n{(run / 'agent.log').read_text()[-3000:]}"
+    print(f"{tools.agent}: tool results {results}")
+
+    searched = [line.replace("=./", "=", 1) for line in results[0].splitlines()] if results else []
+    for line in tools.searched:
+        assert line in searched, report
+    assert len(results) > 1 and "package gjson" in results[1], report
+    patch = (run / "final.patch").read_text()
+    assert f"+++ b/{NOTE}" in patch and "+edited" in patch, f"final.patch:\n{patch}\n{report}"
+    grade = json.loads((run / "result.json").read_text())
+    assert grade["runtime_result"]["agent_exit_code"] == 0, report
+    assert last_dialog_entry(run).get("status") == "success", report
+    failed = offline_network.failed_lookups()
+    assert not failed, "failed DNS lookups:\n" + "\n".join(failed) + f"\n{report}"

@@ -652,7 +652,9 @@ containers.
   only with `--egress open`, it installs something at run time.
   `tests/agents/` runs each bundled agent on an internal Docker network with no
   internet and a stub model, as `uv run pytest tests/agents -m agents`; add a
-  case to `CASES` in `tests/agents/test_offline.py` for a new agent.
+  case to `CASES` in `tests/agents/test_offline.py` for a new agent, and, to
+  check its built-in tools, a script to `scripts()` in `tests/agents/stub_llm.py`
+  and a case to `test_builtin_tools_work_offline`.
 - **Difficulty.** `--difficulty 0` lets the agent's checks run everything, `4`
   nothing; try the levels your agent should handle.
 - **Static checks.** `just lint python` runs ruff, at 88 columns for `agents/`,

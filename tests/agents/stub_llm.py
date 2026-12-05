@@ -12,7 +12,14 @@ fills GLM 5.3 Flash's window, so pi compacts its session before the next call un
 compaction is off. GET /v1/model/info describes the deployments of
 MODEL_INFO, as the proxy does for the models of models/*.yaml.
 
-    python stub_llm.py [PORT]      # default 4000, the proxy's port
+With `--tools SOURCE`, the stub drives the agent's own tools instead: a request that
+offers the tools of one of SCRIPTS gets the script's next call, chosen by the number of
+tool results the request holds, and "I'm done." once the script is done. The calls
+search the source tree at SOURCE, read a file and write and edit NOTE in it. Each
+request's log line holds the tool results it carries, so a test can tell what the
+agent's tools returned.
+
+    python stub_llm.py [PORT] [--tools SOURCE]      # default port 4000, the proxy's
 
 Standard library only: it runs in a plain Python image on a network without
 internet access.
@@ -22,11 +29,95 @@ from __future__ import annotations
 
 import json
 import sys
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 ANSWER = "I'm done."
 TOOL_CALL = "mcp__ssebench__test_patch"
+NOTE = "ssebench-tools.txt"
+# Searches with the commands the agent's shell offers, as the agent's user; each
+# output line names the command that printed it.
+SEARCH = (
+    "echo user=$(id -un); grep -rl 'func Get(' --include='*.go' . | sed 's/^/grep=/'; "
+    "find . -name gjson.go | sed 's/^/find=/'; rg -l 'func Get\\(' . | sed 's/^/rg=/'"
+)
+# codex's shell takes apply_patch as a command and runs it itself.
+APPLY_PATCH = f"apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: {NOTE}\n+edited\n*** End Patch\nEOF\n"
+
+
+def scripts(source: str) -> dict[str, list[tuple[str, dict[str, Any]]]]:
+    """Each agent's tool calls, by the name of a tool that only that agent offers."""
+    note = f"{source}/{NOTE}"
+    return {
+        # claude-code
+        "Bash": [
+            ("Bash", {"command": SEARCH, "description": "Search the source"}),
+            ("Read", {"file_path": f"{source}/gjson.go", "limit": 3}),
+            ("Write", {"file_path": note, "content": "written\n"}),
+            ("Edit", {"file_path": note, "old_string": "written", "new_string": "edited"}),
+        ],
+        # codex
+        "exec_command": [
+            ("exec_command", {"cmd": SEARCH}),
+            ("exec_command", {"cmd": "sed -n 1,3p gjson.go"}),
+            ("exec_command", {"cmd": APPLY_PATCH}),
+        ],
+        # pi
+        "bash": [
+            ("bash", {"command": SEARCH, "timeout": None}),
+            ("read", {"path": "gjson.go", "offset": None, "limit": 3}),
+            ("write", {"path": NOTE, "content": "written\n"}),
+            ("edit", {"path": NOTE, "edits": [{"oldText": "written", "newText": "edited"}]}),
+        ],
+    }
+
+
+def text_of(content: Any) -> str:
+    """The text of a tool result, a string or a list of content blocks."""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(text_of(c.get("text", c.get("content")) if isinstance(c, dict) else c) for c in content)
+    return "" if content is None else json.dumps(content)
+
+
+def tool_results(request: dict[str, Any]) -> list[str]:
+    """The tool results a request of any of the three APIs carries, oldest first."""
+    results: list[str] = []
+    for message in request.get("messages") or []:
+        if not isinstance(message, dict):
+            continue
+        if message.get("role") == "tool":
+            results.append(text_of(message.get("content")))
+        elif isinstance(message.get("content"), list):
+            results += [
+                text_of(b.get("content"))
+                for b in message["content"]
+                if isinstance(b, dict) and b.get("type") == "tool_result"
+            ]
+    inputs = request.get("input")
+    for item in inputs if isinstance(inputs, list) else []:
+        if isinstance(item, dict) and item.get("type") in ("function_call_output", "custom_tool_call_output"):
+            results.append(text_of(item.get("output")))
+    return results
+
+
+def offered(request: dict[str, Any]) -> set[str]:
+    tools = [t for t in request.get("tools") or [] if isinstance(t, dict)]
+    return {str(t.get("name") or (t.get("function") or {}).get("name")) for t in tools}
+
+
+def next_call(request: dict[str, Any], source: str) -> tuple[str, dict[str, Any]] | None:
+    """The next call of the script for the agent that sent `request`, if any is left."""
+    names = offered(request)
+    for key, script in scripts(source).items():
+        if key in names:
+            done = len(tool_results(request))
+            return script[done] if done < len(script) else None
+    return None
+
+
 # The deployment of models/openrouter.yaml, which pi finds in its own catalog.
 MODEL_INFO = [
     {
@@ -50,16 +141,30 @@ def sse(events: list[tuple[str | None, dict[str, Any] | str]]) -> bytes:
     return "".join(out).encode()
 
 
-def anthropic(model: str, stream: bool) -> tuple[str, bytes]:
+def anthropic(model: str, stream: bool, call: tuple[str, dict[str, Any]] | None = None) -> tuple[str, bytes]:
     usage = {"input_tokens": 1, "output_tokens": 3}
+    stop = "tool_use" if call else "end_turn"
+    if call:
+        block: dict[str, Any] = {
+            "type": "tool_use",
+            "id": f"toolu_{uuid.uuid4().hex}",
+            "name": call[0],
+            "input": call[1],
+        }
+        start: dict[str, Any] = {**block, "input": {}}
+        delta: dict[str, Any] = {"type": "input_json_delta", "partial_json": json.dumps(call[1])}
+    else:
+        block = {"type": "text", "text": ANSWER}
+        start = {"type": "text", "text": ""}
+        delta = {"type": "text_delta", "text": ANSWER}
     if not stream:
         body = {
             "id": "msg_stub",
             "type": "message",
             "role": "assistant",
             "model": model,
-            "content": [{"type": "text", "text": ANSWER}],
-            "stop_reason": "end_turn",
+            "content": [block],
+            "stop_reason": stop,
             "stop_sequence": None,
             "usage": usage,
         }
@@ -77,20 +182,14 @@ def anthropic(model: str, stream: bool) -> tuple[str, bytes]:
     return "text/event-stream", sse(
         [
             ("message_start", {"type": "message_start", "message": message}),
-            (
-                "content_block_start",
-                {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
-            ),
-            (
-                "content_block_delta",
-                {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": ANSWER}},
-            ),
+            ("content_block_start", {"type": "content_block_start", "index": 0, "content_block": start}),
+            ("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": delta}),
             ("content_block_stop", {"type": "content_block_stop", "index": 0}),
             (
                 "message_delta",
                 {
                     "type": "message_delta",
-                    "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                    "delta": {"stop_reason": stop, "stop_sequence": None},
                     "usage": {"output_tokens": 3},
                 },
             ),
@@ -106,18 +205,19 @@ def wants_tool_call(request: dict[str, Any]) -> bool:
     return TOOL_CALL in tools and not answered
 
 
-def chat_completions(model: str, stream: bool, call: bool = False) -> tuple[str, bytes]:
+def chat_completions(
+    model: str, stream: bool, call: tuple[str, dict[str, Any]] | None = None, fill: bool = False
+) -> tuple[str, bytes]:
     usage = {"prompt_tokens": 1, "completion_tokens": 3, "total_tokens": 4}
-    if call:
+    if fill:
         # Past pi's compaction threshold (window minus 16384 tokens), with more
         # than the 20000 recent tokens compaction keeps.
         usage = {"prompt_tokens": 1_040_000, "completion_tokens": 3, "total_tokens": 1_040_003}
-    tool_call = {"id": "call_stub", "type": "function", "function": {"name": TOOL_CALL, "arguments": "{}"}}
-    message: dict[str, Any] = (
-        {"role": "assistant", "content": "Let me check. " * 10000, "tool_calls": [tool_call]}
-        if call
-        else {"role": "assistant", "content": ANSWER}
-    )
+    message: dict[str, Any] = {"role": "assistant", "content": ANSWER}
+    function = {"name": call[0], "arguments": json.dumps(call[1])} if call else {}
+    tool_call = {"id": f"call_{uuid.uuid4().hex}", "type": "function", "function": function}
+    if call:
+        message = {"role": "assistant", "content": "Let me check. " * (10000 if fill else 1), "tool_calls": [tool_call]}
     finish = "tool_calls" if call else "stop"
     if not stream:
         body = {
@@ -149,14 +249,23 @@ def chat_completions(model: str, stream: bool, call: bool = False) -> tuple[str,
     )
 
 
-def responses(model: str, stream: bool) -> tuple[str, bytes]:
-    item = {
+def responses(model: str, stream: bool, call: tuple[str, dict[str, Any]] | None = None) -> tuple[str, bytes]:
+    item: dict[str, Any] = {
         "type": "message",
         "id": "msg_stub",
         "status": "completed",
         "role": "assistant",
         "content": [{"type": "output_text", "text": ANSWER, "annotations": []}],
     }
+    if call:
+        item = {
+            "type": "function_call",
+            "id": f"fc_{uuid.uuid4().hex}",
+            "call_id": f"call_{uuid.uuid4().hex}",
+            "status": "completed",
+            "name": call[0],
+            "arguments": json.dumps(call[1]),
+        }
     response = {
         "id": "resp_stub",
         "object": "response",
@@ -175,6 +284,14 @@ def responses(model: str, stream: bool) -> tuple[str, bytes]:
     if not stream:
         return "application/json", json.dumps(response).encode()
     in_progress = {**response, "status": "in_progress", "output": []}
+    if call:
+        return "text/event-stream", sse(
+            [
+                ("response.created", {"type": "response.created", "response": in_progress}),
+                ("response.output_item.done", {"type": "response.output_item.done", "output_index": 0, "item": item}),
+                ("response.completed", {"type": "response.completed", "response": response}),
+            ]
+        )
     added = {**item, "status": "in_progress", "content": []}
     part = {"type": "output_text", "text": "", "annotations": []}
     ids = {"item_id": "msg_stub", "output_index": 0, "content_index": 0}
@@ -199,7 +316,10 @@ def responses(model: str, stream: bool) -> tuple[str, bytes]:
 ROUTES = {
     "/messages": anthropic,
     "/responses": responses,
+    "/chat/completions": chat_completions,
 }
+# The source tree of `--tools`; None answers every call with ANSWER.
+TOOLS_SOURCE: str | None = None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -253,12 +373,16 @@ class Handler(BaseHTTPRequestHandler):
         model = str(request.get("model", "stub"))
         stream = bool(request.get("stream"))
         bearer = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
-        self.record(model=model, stream=stream, key=bearer or self.headers.get("x-api-key"))
+        key = bearer or self.headers.get("x-api-key")
+        self.record(model=model, stream=stream, key=key, tools=sorted(offered(request)), results=tool_results(request))
         route = self.route()
         if route == "/messages/count_tokens":
             self.reply(200, "application/json", b'{"input_tokens": 1}')
+        elif TOOLS_SOURCE is not None and route in ROUTES:
+            self.reply(200, *ROUTES[route](model, stream, next_call(request, TOOLS_SOURCE)))
         elif route == "/chat/completions":
-            self.reply(200, *chat_completions(model, stream, wants_tool_call(request)))
+            call = (TOOL_CALL, {}) if wants_tool_call(request) else None
+            self.reply(200, *chat_completions(model, stream, call, fill=call is not None))
         elif route in ROUTES:
             self.reply(200, *ROUTES[route](model, stream))
         else:
@@ -266,7 +390,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 4000
+    global TOOLS_SOURCE
+    args = sys.argv[1:]
+    if "--tools" in args:
+        at = args.index("--tools")
+        TOOLS_SOURCE = args[at + 1]
+        del args[at : at + 2]
+    port = int(args[0]) if args else 4000
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     print(json.dumps({"listening": port}), flush=True)
     server.serve_forever()
