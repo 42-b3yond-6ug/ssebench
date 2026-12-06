@@ -47,7 +47,14 @@ KNOWN_SPDX = {
 # Terms outside the SPDX License List: "LicenseRef-" and an SPDX idstring
 # (letters, digits, "-" and ".").
 LICENSE_REF_RE = re.compile(r"LicenseRef-[A-Za-z0-9.-]+")
-LANGUAGES = {"c": "C", "go": "Go", "rust": "Rust", "typescript": "TypeScript", "javascript": "JavaScript"}
+LANGUAGES = {
+    "c": "C",
+    "go": "Go",
+    "java": "Java",
+    "rust": "Rust",
+    "typescript": "TypeScript",
+    "javascript": "JavaScript",
+}
 # npm advisories are GitHub advisories (GHSA). Their IDs are case-insensitive;
 # third_party.json lists them in lowercase, and references may use either.
 ADVISORY_RE = re.compile(r"\b(CVE-\d{4}-\d{4,}|GHSA(?:-[0-9a-zA-Z]{4}){3}|GO-\d{4}-\d{4,}|RUSTSEC-\d{4}-\d{4})\b")

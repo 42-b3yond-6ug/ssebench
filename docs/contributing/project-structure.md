@@ -72,7 +72,7 @@ The evaluator's `judge/` directory is the judge that grades the finding of a `de
 
 | Directory | Purpose |
 |-----------|---------|
-| `base-images/` | Toolchain images: `generic-c`, `generic-go`, `generic-rust`, `generic-node` (TypeScript and JavaScript tasks) |
+| `base-images/` | Toolchain images: `generic-c`, `generic-go`, `generic-rust`, `generic-node` (TypeScript and JavaScript tasks), `generic-jvm` (Java tasks) |
 | `litellm/` | LiteLLM proxy image, configured from `models/` |
 | `runtime/` | The daemon and the entrypoint, in an image that other images copy them from |
 | `sandbox/` | Tool layer for sandbox mode (agent and project in one container) |

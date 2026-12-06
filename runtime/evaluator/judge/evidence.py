@@ -17,7 +17,16 @@ SNIPPET_LINES = 30
 MAX_EVIDENCE_LOCATIONS = 8
 """Locations of a finding that the location check resolves."""
 
-FENCES = {"go": "go", "c": "c", "c++": "cpp", "cpp": "cpp", "rust": "rust", "typescript": "ts", "javascript": "js"}
+FENCES = {
+    "go": "go",
+    "c": "c",
+    "c++": "cpp",
+    "cpp": "cpp",
+    "java": "java",
+    "rust": "rust",
+    "typescript": "ts",
+    "javascript": "js",
+}
 LOCATION_ROLES = ("root_cause", "entry_point", "trace", "related")
 JS_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 

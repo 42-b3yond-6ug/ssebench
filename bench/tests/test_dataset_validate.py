@@ -19,6 +19,7 @@ from ssebench.tasks.metadata import TaskMetadata
 CHECKOUT = Path(__file__).resolve().parents[2]
 PILOT = CHECKOUT / "datasets" / "pilot"
 NODE_EXAMPLE = CHECKOUT / "tests" / "datasets" / "node-example"
+JAVA_EXAMPLE = CHECKOUT / "tests" / "datasets" / "java-example"
 SCHEMA_DIR = CHECKOUT / "datasets" / "schema"
 
 MakeTask = Callable[..., Path]
@@ -60,6 +61,13 @@ def test_node_example_is_valid() -> None:
 
     assert report.ok, report.format_errors()
     assert [(t.id, t.base) for t in report.tasks] == [("defu-3942bfb", "base-generic-node:1.2.0")]
+
+
+def test_java_example_is_valid() -> None:
+    report = validate_dataset(JAVA_EXAMPLE)
+
+    assert report.ok, report.format_errors()
+    assert [(t.id, t.base) for t in report.tasks] == [("tinystore-traversal", "base-generic-jvm:1.3.0")]
 
 
 def test_committed_schemas_are_current() -> None:
@@ -128,6 +136,7 @@ def test_id_must_equal_folder_name(tmp_path: Path, make_task: MakeTask) -> None:
     [
         ("c", "base-generic-c"),
         ("go", "base-generic-go"),
+        ("java", "base-generic-jvm"),
         ("rust", "base-generic-rust"),
         ("typescript", "base-generic-node"),
         ("javascript", "base-generic-node"),
@@ -144,8 +153,9 @@ def test_the_supported_languages_are_valid(tmp_path: Path, make_task: MakeTask, 
 def test_an_unsupported_language_is_reported_with_the_supported_ones(tmp_path: Path, make_task: MakeTask) -> None:
     _ = make_task(tmp_path, "demo-1", {"language": "python"})
 
-    assert "sse/config.yaml: language: Input should be 'c', 'go', 'rust', 'typescript' or 'javascript'" in errors_of(
-        tmp_path
+    assert (
+        "sse/config.yaml: language: Input should be 'c', 'go', 'java', 'rust', 'typescript' or 'javascript'"
+        in errors_of(tmp_path)
     )
 
 

@@ -84,6 +84,10 @@ jobs:
               - *shared
               - VERSION
               - images/base-images/generic-node/**
+            base-generic-jvm:
+              - *shared
+              - VERSION
+              - images/base-images/generic-jvm/**
             runtime:
               - *shared
               - VERSION
@@ -136,6 +140,8 @@ jobs:
                "description": "SSEBench base image for Rust tasks"},
               {"name": "base-generic-node", "context": "images/base-images", "file": "images/base-images/generic-node/Dockerfile",
                "description": "SSEBench base image for TypeScript and JavaScript tasks"},
+              {"name": "base-generic-jvm", "context": "images/base-images", "file": "images/base-images/generic-jvm/Dockerfile",
+               "description": "SSEBench base image for Java tasks"},
               {"name": "runtime", "context": ".", "file": "images/runtime/Dockerfile",
                "description": "The static ssebench-daemon and the SSEBench container entrypoint"},
               {"name": "litellm", "context": ".", "file": "images/litellm/Dockerfile",

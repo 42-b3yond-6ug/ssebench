@@ -70,8 +70,8 @@ The rules for a task folder:
 ## Base images
 
 The base images hold the toolchain of each language and are defined in
-`images/base-images/`: `generic-c`, `generic-go`, `generic-rust`, and
-`generic-node` for TypeScript and JavaScript. Their inputs are pinned: the
+`images/base-images/`: `generic-c`, `generic-go`, `generic-rust`,
+`generic-node` for TypeScript and JavaScript, and `generic-jvm` for Java. Their inputs are pinned: the
 upstream images by digest, and the ccache release that `generic-c` downloads by
 checksum. `generic-node` holds no Node.js: a task's Dockerfile installs the
 version its project pins with `install-node` (see
@@ -155,7 +155,7 @@ originality: public
 | `id` | yes | Task ID, equal to the folder name. |
 | `project` | yes | Name of the upstream project. |
 | `repository` | yes | URL of the upstream repository, `https://…`. |
-| `language` | yes | Language of the project, lowercase: `c`, `go`, `rust`, `typescript` or `javascript`. |
+| `language` | yes | Language of the project, lowercase: `c`, `go`, `java`, `rust`, `typescript` or `javascript`. |
 | `source` | yes | Absolute path of the project's source tree in the case image. The agent edits it, and the scripts build and test it. |
 | `task_description` | yes | What the agent is told; at least one of the keys below. The [task prompt](/concepts/prompt) includes every one that is set. |
 | `task_description.issue` | | Issue text. |

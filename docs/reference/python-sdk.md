@@ -313,7 +313,7 @@ The task, as the daemon's `GET /project` returns it. Reference material is left 
 |---|---|---|
 | `id` | `str` | Task ID; below hint level 5, an opaque ID that the daemon makes for the run. |
 | `project` | `str` | Name of the upstream project. |
-| `language` | `str` | Language of the project: `c`, `go`, `rust`, `typescript` or `javascript`. |
+| `language` | `str` | Language of the project: `c`, `go`, `java`, `rust`, `typescript` or `javascript`. |
 | `source` | `Path` | The project's source tree, which the agent edits. |
 | `task_description` | `TaskDescription \| None` | The task's report; `None` below hint level 5. |
 | `poc` | `list[Path]` | Proof-of-concept inputs, to pass to `sse.project.run_poc`. Only the daemon can read them. Empty below hint level 5, where `sse.project.run_poc` takes their index. |

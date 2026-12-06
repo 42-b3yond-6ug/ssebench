@@ -16,6 +16,8 @@ MIN_LEAK_LINE = 24
 """Lines shorter than this, once whitespace is collapsed, are too generic (`return nil, err`) to prove a leak."""
 MAX_MEANING = 200
 MIN_COMMIT_PREFIX = 7
+MAX_HUNK_CONTEXT = 200
+"""Git cuts the context of a hunk header to 80 characters; the function patterns read no more than this."""
 
 _URL = re.compile(r"https?://|www\.", re.I)
 _ADVISORY = re.compile(
@@ -112,7 +114,31 @@ _C = _Language(
     keywords=frozenset({"if", "for", "while", "switch", "return", "sizeof", "defined", "typeof", "__attribute__"}),
     body=re.compile(r"\breturn\b|\bif\s*\(|\bfor\s*\(|\bwhile\s*\(|\bswitch\s*\(|;\s*\S"),
 )
-_LANGUAGES = {"go": _GO, "rust": _RUST, "c": _C, "typescript": _NODE, "javascript": _NODE}
+_JAVA_ANNOTATIONS = r"(?:@[\w$.]+(?:\([^()]*\))?\s+)*"
+_JAVA = _Language(
+    poc_boilerplate=re.compile(r"^(package |import |@|//|/\*|\*|\)|\}|public class |public static void main\()"),
+    # Git's default hunk header is the last line that starts in column 0, which in Java is the type
+    # declaration; with `*.java diff=java` it is the method, indented or not.
+    functions=(
+        re.compile(
+            rf"^\s*{_JAVA_ANNOTATIONS}"
+            r"(?:(?:public|protected|private|static|final|abstract|sealed|non-sealed|strictfp)\s+)*"
+            r"(?:class|interface|enum|record|@interface)\s+([A-Za-z_$][\w$]*)"
+        ),
+        re.compile(
+            rf"^\s*{_JAVA_ANNOTATIONS}"
+            r"(?:(?:public|protected|private|static|final|abstract|synchronized|native|default|strictfp)\s+)*"
+            # Type parameters, then a return type unless it is a constructor.
+            r"(?:<[^()]*>\s*)?(?:(?!(?:return|new|throw|else|case)\b)[\w$.]+(?:<[^()]*>)?(?:\[\])*\s+)?"
+            r"([A-Za-z_$][\w$]*)\s*\("
+        ),
+    ),
+    keywords=frozenset(
+        {"if", "for", "while", "switch", "catch", "return", "new", "throw", "super", "this", "synchronized", "try"}
+    ),
+    body=re.compile(r"\breturn\b|\bif\s*\(|\bfor\s*\(|\bwhile\s*\(|\bswitch\s*\(|\bthrow\b|;\s*\S"),
+)
+_LANGUAGES = {"go": _GO, "rust": _RUST, "c": _C, "java": _JAVA, "typescript": _NODE, "javascript": _NODE}
 
 
 def _norm(text: str) -> str:
@@ -199,7 +225,7 @@ class Reference:
             if kind != "@@":
                 continue
             for pattern in profile.functions:
-                names = [n for n in pattern.findall(context) if n not in profile.keywords]
+                names = [n for n in pattern.findall(context[:MAX_HUNK_CONTEXT]) if n not in profile.keywords]
                 if names:
                     found.add(names[0])
                     break
