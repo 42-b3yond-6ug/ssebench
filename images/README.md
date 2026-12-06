@@ -5,7 +5,7 @@ four layers (base, case, tool and agent); this directory holds the shared ones.
 
 | Directory | What it is |
 |---|---|
-| [`base-images/`](base-images/) | Toolchain images `generic-c`, `generic-go`, `generic-rust` and `generic-node` (TypeScript and JavaScript), built with the `Makefile` in it. |
+| [`base-images/`](base-images/) | Toolchain images `generic-c`, `generic-go`, `generic-rust`, `generic-node` (TypeScript and JavaScript) and `generic-jvm` (Java with Maven, JDK 8, 11, 17 and 21), built with the `Makefile` in it. |
 | [`runtime/`](runtime/) | The static `ssebench-daemon` and the entrypoint, in an image that the tool layers copy them from. |
 | [`sandbox/`](sandbox/) | The tool layer of sandbox mode, on top of a task's case image. |
 | [`sidecar-case/`](sidecar-case/), [`sidecar-agent/`](sidecar-agent/) | The tool layers of sidecar mode: the task container, and the agent container. |

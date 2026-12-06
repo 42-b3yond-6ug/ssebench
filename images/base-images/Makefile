@@ -22,7 +22,7 @@ DOCKERFILES   := $(wildcard $(ROOT)/datasets/*/*/Dockerfile $(ROOT)/tests/datase
 DATASET_TAGS  := $(if $(DOCKERFILES),$(shell sed -n 's|^FROM .*/base-[^:@ ]*:\([0-9A-Za-z._-]*\).*|\1|p' $(DOCKERFILES) | sort -u))
 BUILD_TAGS    := $(sort $(TAGS) $(DATASET_TAGS))
 
-BASE_IMAGES := generic-c generic-rust generic-go generic-node
+BASE_IMAGES := generic-c generic-rust generic-go generic-node generic-jvm
 
 .PHONY: all $(BASE_IMAGES) build push clean help
 

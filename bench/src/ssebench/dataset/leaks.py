@@ -112,7 +112,35 @@ _C = _Language(
     keywords=frozenset({"if", "for", "while", "switch", "return", "sizeof", "defined", "typeof", "__attribute__"}),
     body=re.compile(r"\breturn\b|\bif\s*\(|\bfor\s*\(|\bwhile\s*\(|\bswitch\s*\(|;\s*\S"),
 )
-_LANGUAGES = {"go": _GO, "rust": _RUST, "c": _C, "typescript": _NODE, "javascript": _NODE}
+_JAVA = _Language(
+    poc_boilerplate=re.compile(r"^(package |import |@|//|/\*|\*|\)|\}|public class |public static void main\()"),
+    # A method: optional modifiers and a return type, then the name before `(`. The name-before-`(`
+    # pattern that `keywords` filters also catches a bare call, so modifiers/return type are optional.
+    functions=(
+        re.compile(
+            r"^\s*(?:(?:public|private|protected|static|final|abstract|synchronized|native|default|strictfp)\s+)*"
+            r"(?:[\w$.<>\[\],?\s]+?\s+)?([A-Za-z_$][\w$]*)\s*\("
+        ),
+    ),
+    keywords=frozenset(
+        {
+            "if",
+            "for",
+            "while",
+            "switch",
+            "catch",
+            "return",
+            "new",
+            "throw",
+            "super",
+            "this",
+            "instanceof",
+            "synchronized",
+        }
+    ),
+    body=re.compile(r"\breturn\b|\bif\s*\(|\bfor\s*\(|\bwhile\s*\(|\bswitch\s*\(|\bthrow\b|;\s*\S"),
+)
+_LANGUAGES = {"go": _GO, "rust": _RUST, "c": _C, "java": _JAVA, "typescript": _NODE, "javascript": _NODE}
 
 
 def _norm(text: str) -> str:

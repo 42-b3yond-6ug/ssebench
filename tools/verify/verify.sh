@@ -317,6 +317,7 @@ part_images() {
 		base-generic-go "docker build -f images/base-images/generic-go/Dockerfile -t $r/base-generic-go:$v images/base-images" \
 		base-generic-rust "docker build -f images/base-images/generic-rust/Dockerfile -t $r/base-generic-rust:$v images/base-images" \
 		base-generic-node "docker build -f images/base-images/generic-node/Dockerfile -t $r/base-generic-node:$v images/base-images" \
+		base-generic-jvm "docker build -f images/base-images/generic-jvm/Dockerfile -t $r/base-generic-jvm:$v images/base-images" \
 		runtime "docker build -f images/runtime/Dockerfile --build-arg VERSION=$v -t $r/runtime:$v ." \
 		litellm "docker build -f images/litellm/Dockerfile -t $r/litellm:$v ." \
 		catalog "docker build -f catalog/Dockerfile --build-arg VERSION=$v -t $r/catalog:$v ." \

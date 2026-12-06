@@ -495,10 +495,11 @@
           "type": "string"
         },
         "language": {
-          "description": "Language of the project. The case image builds on the base image of that language: base-generic-c, base-generic-go, base-generic-rust, or base-generic-node for typescript and javascript.",
+          "description": "Language of the project. The case image builds on the base image of that language: base-generic-c, base-generic-go, base-generic-jvm for java, base-generic-rust, or base-generic-node for typescript and javascript.",
           "enum": [
             "c",
             "go",
+            "java",
             "rust",
             "typescript",
             "javascript"
