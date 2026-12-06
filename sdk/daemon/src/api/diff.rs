@@ -10,14 +10,18 @@
 //!
 //! When the daemon runs as root, git runs as the owner of the source tree, the
 //! agent's user: whatever the agent put in the tree is read with the agent's
-//! own permissions, never with the daemon's.
+//! own permissions, never with the daemon's. The private repository belongs
+//! to the daemon and is read-only to the agent's user, so the agent can
+//! neither remove it nor change its configuration or the base commit; what
+//! git writes during a capture (its index, the empty blob of new files) goes
+//! to a scratch directory made for that capture alone.
 
 use std::ffi::OsStr;
 use std::io::Write;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Serialize;
@@ -65,15 +69,14 @@ pub struct ChangedFile {
 
 /// The source tree's initial commit, kept in a private repository.
 pub struct Baseline {
-    /// Holds `repo.git`, the capture's `index`, and serves as git's HOME.
+    /// Holds `repo.git` and the scratch directory of each capture; it and
+    /// the repository belong to the daemon's user and only it can write them.
     dir: TempDir,
     worktree: PathBuf,
     base: String,
     /// User and group to run git as, when the daemon runs as root and the
     /// tree belongs to another user.
     user: Option<(u32, u32)>,
-    /// Captures share one index.
-    lock: Mutex<()>,
 }
 
 impl Baseline {
@@ -89,19 +92,21 @@ impl Baseline {
         // The directory was just created, so it belongs to the daemon's user.
         let daemon_uid = std::fs::metadata(dir.path())?.uid();
         let user = (daemon_uid == 0 && tree.uid() != 0).then(|| (tree.uid(), tree.gid()));
-        if let Some((uid, gid)) = user {
-            std::os::unix::fs::chown(dir.path(), Some(uid), Some(gid))
-                .context("failed to hand the baseline directory to the tree's owner")?;
-        }
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755))?;
 
-        let mut baseline = Baseline {
+        let baseline = Baseline {
             dir,
             worktree: worktree.to_path_buf(),
             base: String::new(),
             user,
-            lock: Mutex::new(()),
         };
-        let mut clone = baseline.command(None);
+        let repo = baseline.repo();
+        std::fs::create_dir(&repo)?;
+        // git clones as the tree's owner, which reads the tree; the agent has
+        // not started yet, so the copy is the daemon's again before it can.
+        baseline.give_to_user(&repo)?;
+        let scratch = baseline.scratch()?;
+        let mut clone = baseline.bare_command(scratch.path());
         clone
             .args([
                 "clone",
@@ -112,11 +117,23 @@ impl Baseline {
                 "--",
             ])
             .arg(worktree)
-            .arg(baseline.repo());
+            .arg(&repo);
         run(clone, None).context("failed to copy the source tree's repository")?;
-        let head = baseline.git(&["rev-parse", "--verify", "HEAD^{commit}"])?;
-        baseline.base = String::from_utf8_lossy(&head).trim().to_string();
-        Ok(baseline)
+        drop(scratch);
+        make_read_only(
+            &repo,
+            daemon_uid,
+            std::fs::metadata(baseline.dir.path())?.gid(),
+        )
+        .context("failed to take the baseline repository back from the tree's owner")?;
+
+        let head = baseline
+            .capture()?
+            .git(&["rev-parse", "--verify", "HEAD^{commit}"])?;
+        Ok(Baseline {
+            base: String::from_utf8_lossy(&head).trim().to_string(),
+            ..baseline
+        })
     }
 
     /// The commit the capture diffs against.
@@ -126,16 +143,10 @@ impl Baseline {
 
     /// The agent's changes: a patch from the base commit to the working tree,
     /// with binary changes and new files that are not ignored.
-    /// The private directory that holds the baseline repository; it belongs
-    /// to the tree's owner.
-    pub fn dir(&self) -> &Path {
-        self.dir.path()
-    }
-
     pub fn diff(&self) -> Result<Vec<u8>> {
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.stage_working_tree()?;
-        self.git(&[
+        let capture = self.capture()?;
+        capture.stage_working_tree()?;
+        capture.git(&[
             "diff",
             "--binary",
             "--no-color",
@@ -148,10 +159,10 @@ impl Baseline {
 
     /// The files [`Baseline::diff`] changes, with their line counts.
     pub fn changed_files(&self) -> Result<Vec<ChangedFile>> {
-        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
-        self.stage_working_tree()?;
-        let status = self.git(&["diff", "--name-status", "-z", "--no-renames", &self.base])?;
-        let numstat = self.git(&["diff", "--numstat", "-z", "--no-renames", &self.base])?;
+        let capture = self.capture()?;
+        capture.stage_working_tree()?;
+        let status = capture.git(&["diff", "--name-status", "-z", "--no-renames", &self.base])?;
+        let numstat = capture.git(&["diff", "--numstat", "-z", "--no-renames", &self.base])?;
 
         let counts: std::collections::HashMap<String, (u32, u32)> = split_nul(&numstat)
             .filter_map(|record| {
@@ -189,11 +200,8 @@ impl Baseline {
     /// base, from the agent's own repository; empty when it made none or its
     /// repository no longer has them.
     pub fn commit_messages(&self) -> String {
-        let mut cmd = self.command(Some(&self.worktree.join(".git")));
-        cmd.args(["log", "--format=%H%n%s%n%b%n---"])
-            .arg(format!("{}..HEAD", self.base));
-        match run(cmd, None) {
-            Ok(out) => String::from_utf8_lossy(&out).into_owned(),
+        match self.agent_commits() {
+            Ok(messages) => messages,
             Err(e) => {
                 log::warn!("No commit messages: {e:#}");
                 String::new()
@@ -201,17 +209,155 @@ impl Baseline {
         }
     }
 
+    /// The agent's repository is read for its `HEAD` and its objects only:
+    /// git runs on the private repository, so no setting of the agent's (a
+    /// signature program, a fetch of missing objects) applies.
+    fn agent_commits(&self) -> Result<String> {
+        let Some(head) = self.agent_head() else {
+            return Ok(String::new());
+        };
+        let capture = self.capture()?;
+        let objects = self.worktree.join(".git").join("objects");
+        let mut log = capture.command(&[&objects]);
+        log.args(["log", "--no-show-signature", "--format=%H%n%s%n%b%n---"])
+            .arg(format!("{}..{head}", self.base));
+        run(log, None).map(|out| String::from_utf8_lossy(&out).into_owned())
+    }
+
+    /// The commit at `HEAD` of the agent's repository, read from its files as
+    /// the tree's owner: a symbolic ref is followed to a loose or packed ref.
+    fn agent_head(&self) -> Option<String> {
+        let git = self.worktree.join(".git");
+        let mut content = self.read_as_user(&git.join("HEAD"))?;
+        // A ref may name another; git stops at five levels.
+        for _ in 0..5 {
+            let text = String::from_utf8_lossy(&content).trim().to_string();
+            let Some(name) = text.strip_prefix("ref: ") else {
+                return is_object_id(&text).then_some(text);
+            };
+            if !is_branch_like_ref(name) {
+                return None;
+            }
+            content = match self.read_as_user(&git.join(name)) {
+                Some(content) => content,
+                None => return packed_ref(&self.read_as_user(&git.join("packed-refs"))?, name),
+            };
+        }
+        None
+    }
+
+    /// The content of `path`, read as the tree's owner; none when it cannot.
+    fn read_as_user(&self, path: &Path) -> Option<Vec<u8>> {
+        let mut cat = Command::new("cat");
+        cat.env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .arg("--")
+            .arg(path);
+        if let Some((uid, gid)) = self.user {
+            use std::os::unix::process::CommandExt;
+            cat.uid(uid).gid(gid);
+        }
+        run(cat, None).ok()
+    }
+
     fn repo(&self) -> PathBuf {
         self.dir.path().join("repo.git")
     }
 
-    /// Reset the private index to the base commit and add the untracked files
-    /// that are not ignored, without their content, so that `git diff <base>`
-    /// covers them. No object is written.
+    /// A new scratch directory for one git command or capture, which only the
+    /// user git runs as can use; removed when dropped.
+    fn scratch(&self) -> Result<TempDir> {
+        let scratch = tempfile::Builder::new()
+            .prefix("capture-")
+            .tempdir_in(self.dir.path())
+            .context("failed to create the capture's scratch directory")?;
+        std::fs::create_dir(scratch.path().join("objects"))?;
+        self.give_to_user(&scratch.path().join("objects"))?;
+        self.give_to_user(scratch.path())?;
+        Ok(scratch)
+    }
+
+    fn capture(&self) -> Result<Capture<'_>> {
+        Ok(Capture {
+            baseline: self,
+            scratch: self.scratch()?,
+        })
+    }
+
+    fn give_to_user(&self, path: &Path) -> Result<()> {
+        if let Some((uid, gid)) = self.user {
+            std::os::unix::fs::lchown(path, Some(uid), Some(gid)).with_context(|| {
+                format!("failed to hand {} to the tree's owner", path.display())
+            })?;
+        }
+        Ok(())
+    }
+
+    /// A git command with the working tree, the private repository, the
+    /// scratch directory `scratch` for everything git writes, and paths taken
+    /// literally. Objects are read from the private repository and from
+    /// `alternates`.
+    fn command(&self, scratch: &Path, alternates: &[&Path]) -> Command {
+        let mut objects = std::ffi::OsString::new();
+        for dir in alternates {
+            objects.push(dir);
+            objects.push(":");
+        }
+        objects.push(self.repo().join("objects"));
+        let mut cmd = self.bare_command(scratch);
+        cmd.env("GIT_DIR", self.repo())
+            .env("GIT_WORK_TREE", &self.worktree)
+            .env("GIT_INDEX_FILE", scratch.join("index"))
+            .env("GIT_OBJECT_DIRECTORY", scratch.join("objects"))
+            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", objects);
+        cmd
+    }
+
+    /// A git command as the tree's owner, in the working tree, with no system
+    /// or user configuration and `scratch` as its home.
+    fn bare_command(&self, scratch: &Path) -> Command {
+        let mut cmd = Command::new("git");
+        cmd.env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", scratch)
+            .env("XDG_CONFIG_HOME", scratch)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("LC_ALL", "C")
+            .current_dir(&self.worktree);
+        if let Some((uid, gid)) = self.user {
+            use std::os::unix::process::CommandExt;
+            cmd.uid(uid).gid(gid);
+        }
+        cmd
+    }
+}
+
+/// One capture: git commands that share an index in a scratch directory of
+/// their own, so captures neither wait for nor see each other.
+struct Capture<'a> {
+    baseline: &'a Baseline,
+    scratch: TempDir,
+}
+
+impl Capture<'_> {
+    fn command(&self, alternates: &[&Path]) -> Command {
+        self.baseline.command(self.scratch.path(), alternates)
+    }
+
+    fn git(&self, args: &[&str]) -> Result<Vec<u8>> {
+        let mut cmd = self.command(&[]);
+        cmd.args(args);
+        run(cmd, None)
+    }
+
+    /// Set the index to the base commit and add the untracked files that are
+    /// not ignored, without their content, so that `git diff <base>` covers
+    /// them. Only git's empty blob is written, to the scratch directory.
     fn stage_working_tree(&self) -> Result<()> {
-        // --reset keeps the cached stat data of unchanged files, so only the
-        // files that changed are read again.
-        self.git(&["read-tree", "--reset", &self.base])?;
+        self.git(&["read-tree", &self.baseline.base])?;
         let untracked = self.git(&["ls-files", "-z", "--others", "--exclude-standard"])?;
         // A nested repository is listed as a directory: leave it out rather
         // than record another repository's commit.
@@ -219,7 +365,7 @@ impl Baseline {
             .filter(|p| !p.ends_with(b"/"))
             .collect();
         if !paths.is_empty() {
-            let mut add = self.command(Some(&self.repo()));
+            let mut add = self.command(&[]);
             add.args([
                 "add",
                 "--intent-to-add",
@@ -230,39 +376,47 @@ impl Baseline {
         }
         Ok(())
     }
+}
 
-    fn git(&self, args: &[&str]) -> Result<Vec<u8>> {
-        let mut cmd = self.command(Some(&self.repo()));
-        cmd.args(args);
-        run(cmd, None)
+/// Give the tree at `path`, which only git wrote, to `uid` and `gid`, and take
+/// write access away from everyone else; links are not followed.
+fn make_read_only(path: &Path, uid: u32, gid: u32) -> std::io::Result<()> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.file_type().is_symlink() {
+        return Ok(());
     }
+    std::os::unix::fs::lchown(path, Some(uid), Some(gid))?;
+    let mode = if meta.is_dir() {
+        for entry in std::fs::read_dir(path)? {
+            make_read_only(&entry?.path(), uid, gid)?;
+        }
+        0o755
+    } else {
+        0o444
+    };
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+}
 
-    /// A git command on `git_dir` (none for `clone`), with the working tree,
-    /// the private index, no system or user configuration, and paths taken
-    /// literally.
-    fn command(&self, git_dir: Option<&Path>) -> Command {
-        let mut cmd = Command::new("git");
-        cmd.env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", self.dir.path())
-            .env("XDG_CONFIG_HOME", self.dir.path())
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_LITERAL_PATHSPECS", "1")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("LC_ALL", "C")
-            .current_dir(&self.worktree);
-        if let Some(git_dir) = git_dir {
-            cmd.env("GIT_DIR", git_dir)
-                .env("GIT_WORK_TREE", &self.worktree)
-                .env("GIT_INDEX_FILE", self.dir.path().join("index"));
-        }
-        if let Some((uid, gid)) = self.user {
-            use std::os::unix::process::CommandExt;
-            cmd.uid(uid).gid(gid);
-        }
-        cmd
-    }
+/// A full object ID, SHA-1 or SHA-256.
+fn is_object_id(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// A ref name under `refs/` that is a path below `.git`.
+fn is_branch_like_ref(name: &str) -> bool {
+    name.starts_with("refs/")
+        && name
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+        && !name.bytes().any(|b| b.is_ascii_control() || b == b'\\')
+}
+
+/// The object ID of `name` in the content of a `packed-refs` file.
+fn packed_ref(packed: &[u8], name: &str) -> Option<String> {
+    String::from_utf8_lossy(packed).lines().find_map(|line| {
+        let (id, ref_name) = line.split_once(' ')?;
+        (ref_name == name && is_object_id(id)).then(|| id.to_string())
+    })
 }
 
 /// Run a command, feeding it `stdin`, and return its standard output.
