@@ -77,10 +77,11 @@ TaskKindPath = Annotated[ImagePath, BeforeValidator(_checked(canonical_path_erro
 PocPath = Annotated[ImagePath, BeforeValidator(_checked(plain_path_error))]
 Text = Annotated[str, Field(pattern=r"\S")]
 
-Language = Literal["c", "go", "rust", "typescript", "javascript"]
+Language = Literal["c", "go", "jvm", "rust", "typescript", "javascript"]
 BASE_IMAGES: dict[str, str] = {
     "c": "base-generic-c",
     "go": "base-generic-go",
+    "jvm": "base-generic-jvm",
     "rust": "base-generic-rust",
     "typescript": "base-generic-node",
     "javascript": "base-generic-node",
@@ -237,7 +238,8 @@ class TaskMetadata(_Config):
     repository: str = Field(pattern=r"^https://\S+$", description="URL of the upstream repository.")
     language: Language = Field(
         description="Language of the project. The case image builds on the base image of that language: "
-        "base-generic-c, base-generic-go, base-generic-rust, or base-generic-node for typescript and javascript."
+        "base-generic-c, base-generic-go, base-generic-jvm, base-generic-rust, or base-generic-node for "
+        "typescript and javascript."
     )
     source: str = Field(pattern=r"^/\S*$", description="Absolute path of the project's source tree in the case image.")
     task_description: TaskDescription

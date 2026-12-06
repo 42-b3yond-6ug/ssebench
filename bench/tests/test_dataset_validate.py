@@ -128,6 +128,7 @@ def test_id_must_equal_folder_name(tmp_path: Path, make_task: MakeTask) -> None:
     [
         ("c", "base-generic-c"),
         ("go", "base-generic-go"),
+        ("jvm", "base-generic-jvm"),
         ("rust", "base-generic-rust"),
         ("typescript", "base-generic-node"),
         ("javascript", "base-generic-node"),
@@ -144,8 +145,9 @@ def test_the_supported_languages_are_valid(tmp_path: Path, make_task: MakeTask, 
 def test_an_unsupported_language_is_reported_with_the_supported_ones(tmp_path: Path, make_task: MakeTask) -> None:
     _ = make_task(tmp_path, "demo-1", {"language": "python"})
 
-    assert "sse/config.yaml: language: Input should be 'c', 'go', 'rust', 'typescript' or 'javascript'" in errors_of(
-        tmp_path
+    assert (
+        "sse/config.yaml: language: Input should be 'c', 'go', 'jvm', 'rust', 'typescript' or 'javascript'"
+        in errors_of(tmp_path)
     )
 
 
