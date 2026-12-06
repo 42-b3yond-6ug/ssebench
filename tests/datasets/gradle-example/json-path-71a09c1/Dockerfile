@@ -21,7 +21,7 @@ COPY sse/harness /ssebench/harness
 # the proof of concept. Building a copy keeps build output out of the tree.
 RUN cp -r /src/json-path /tmp/warm && \
     cd /tmp/warm && \
-    ./gradlew -I /ssebench/harness/classpath.gradle :json-path:pocClasspath :json-path:test && \
+    ./gradlew -I /ssebench/harness/runtime.gradle :json-path:stageRuntime :json-path:test && \
     rm -rf /tmp/warm
 
 COPY sse/config.yaml /ssebench/config.yaml
