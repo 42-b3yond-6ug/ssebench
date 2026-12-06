@@ -298,6 +298,10 @@ with `docker run`:
 - in sidecar mode the environment container starts detached first, with its
   volumes, and is removed together with them when the run ends.
 
+It sets no CPU or memory limit. When a container has a CPU limit, from this or
+any other backend, its entrypoint sets [`GOMAXPROCS`](/reference/environment)
+to it, rounded down, so Go before 1.25 does not size itself by the host.
+
 ## The Kubernetes backend
 
 `KubernetesBackend` runs each run as a Job, from prebuilt images only

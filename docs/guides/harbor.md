@@ -136,6 +136,10 @@ trial's `verifier/ssebench/`.
   than fail: Wireshark's pilot task ran past two hours with `--cpus 16
   --memory-mb 32768` and graded in 11 minutes with `--cpus 32 --memory-mb
   65536`.
+- **`GOMAXPROCS` follows `--cpus` in the grader and the verifier only.**
+  Their entrypoint sets it to the CPU limit, as in SSEBench runs. The agent's
+  container starts without the entrypoint, so Go before 1.25 there sizes
+  itself by the host's cores.
 - **The network is Harbor's.** Harbor's egress policy replaces SSEBench's
   internal network and LiteLLM proxy; the agent calls its model directly.
   Harbor refuses a task whose policy its environment cannot enforce, such as
