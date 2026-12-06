@@ -1,6 +1,25 @@
 #!/bin/bash
 set -euo pipefail
 
+# Go before 1.25 ignores the container's CPU limit, so the task's build and
+# tests would run with GOMAXPROCS at the host's core count. As the sandbox
+# entrypoint does (runtime/entrypoint/pkg/entrypoint/gomaxprocs.go), export the
+# limit rounded down, within [1, cores], unless the image or the caller set it.
+if [ -z "${GOMAXPROCS:-}" ]; then
+	cpus=
+	if read -r quota period 2>/dev/null </sys/fs/cgroup/cpu.max; then
+		[ "$quota" = max ] || cpus=$((quota / period))
+	elif read -r quota 2>/dev/null </sys/fs/cgroup/cpu/cpu.cfs_quota_us &&
+		read -r period 2>/dev/null </sys/fs/cgroup/cpu/cpu.cfs_period_us; then
+		[ "$quota" -le 0 ] || cpus=$((quota / period))
+	fi
+	if [ -n "$cpus" ]; then
+		cores=$(nproc)
+		export GOMAXPROCS=$((cpus < 1 ? 1 : cpus > cores ? cores : cpus))
+		echo "[ssebench] GOMAXPROCS=$GOMAXPROCS from the CPU limit"
+	fi
+fi
+
 # log save and preview; the results directory is root-only, the archive is the agent's
 DAEMON_LOG_FILE="${SSE_RESULTS:-${SSE_ARCHIVE}}/daemon.log"
 touch "$DAEMON_LOG_FILE"

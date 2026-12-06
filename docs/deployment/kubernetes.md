@@ -314,7 +314,9 @@ with it. The name is the run ID made into a DNS label; the exact ID is in the la
   A kept run has none.
 - **Resources.** The task container requests 1 CPU, 2Gi of memory and 2Gi of
   ephemeral storage, and is limited to 4 CPUs, 8Gi and 20Gi. `SSEBENCH_K8S_RESOURCES`
-  replaces these with any `requests` and `limits` a container accepts.
+  replaces these with any `requests` and `limits` a container accepts. The
+  entrypoint sets [`GOMAXPROCS`](/reference/environment) to the CPU limit,
+  rounded down.
 - **`runtimeClassName`** is `SSEBENCH_K8S_RUNTIME_CLASS`, to run the pod under
   gVisor or Kata Containers.
 

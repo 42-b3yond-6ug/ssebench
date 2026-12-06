@@ -111,6 +111,7 @@ func runMode(name string, agentCmd []string) int {
 	initLogger("ssebench", out, debugLogging())
 
 	// Before anything starts.
+	setGOMAXPROCS()
 	agentSettings, err := takeAgentSettings(cfg.ResultsPath)
 	if err != nil {
 		logger.Error("Invalid agent settings", "err", err)
