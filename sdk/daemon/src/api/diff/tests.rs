@@ -267,6 +267,30 @@ fn reads_the_commits_on_any_branch_detached_or_packed() {
 }
 
 #[test]
+fn a_head_that_never_ends_gives_no_commit_messages() {
+    let (dir, baseline) = task();
+    let src = dir.path();
+    write(src, "lib.c", "int fixed;\n");
+    git(src, &["commit", "-qam", "fix"]);
+    let expected = diff(&baseline);
+
+    let head = src.join(".git/HEAD");
+    fs::remove_file(&head).unwrap();
+    symlink("/dev/zero", &head).unwrap();
+    assert_eq!(baseline.commit_messages(), "");
+    assert_eq!(diff(&baseline), expected);
+
+    fs::remove_file(&head).unwrap();
+    fs::write(&head, "ref: refs/heads/main\n").unwrap();
+    let branch = src.join(".git/refs/heads/main");
+    fs::remove_file(&branch).unwrap();
+    let fifo = std::ffi::CString::new(branch.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: a valid C path; mkfifo has no other preconditions.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o644) }, 0);
+    assert_eq!(baseline.commit_messages(), "");
+}
+
+#[test]
 fn captures_share_nothing_and_leave_the_repository_as_recorded() {
     let (dir, baseline) = task();
     let src = dir.path();
