@@ -659,9 +659,21 @@ func TestAgentEnvironmentReplacesRootsHomeAndKeepsTheRest(t *testing.T) {
 	}
 	want := map[string]string{
 		"HOME": modelHome(), "USER": "model", "LOGNAME": "model", "SSE_DIFFICULTY": "2", "PATH": "/usr/bin",
+		"GRADLE_USER_HOME": modelHome() + "/.gradle",
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("environment = %v, want %v", got, want)
+	}
+}
+
+func TestTheAgentReadsTheImagesGradleHomeAsACache(t *testing.T) {
+	env := agentEnvironment([]string{"GRADLE_USER_HOME=/var/cache/gradle", "PATH=/usr/bin"})
+
+	if got, want := lookupEnv(env, "GRADLE_USER_HOME"), modelHome()+"/.gradle"; got != want {
+		t.Errorf("GRADLE_USER_HOME = %q, want %q", got, want)
+	}
+	if got, want := lookupEnv(env, "GRADLE_RO_DEP_CACHE"), "/var/cache/gradle/caches"; got != want {
+		t.Errorf("GRADLE_RO_DEP_CACHE = %q, want %q", got, want)
 	}
 }
 

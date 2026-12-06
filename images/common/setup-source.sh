@@ -36,6 +36,15 @@ find / -xdev \( -path /proc -o -path /sys -o -path /dev \) -prune -o \
 
 "$(dirname "$0")/share-build-caches.sh"
 
+# The Gradle home that the daemon copies for each of the runner's sessions;
+# the agent gets its own copy here.
+"$(dirname "$0")/gradle-home.sh" /etc/ssebench/gradle-home
+if [ -d /etc/ssebench/gradle-home ]; then
+	mkdir -p /home/model/.gradle
+	cp -a /etc/ssebench/gradle-home/. /home/model/.gradle/
+	chown -R model:model /home/model/.gradle
+fi
+
 # Parent of the run's results directory, which the CLI mounts at
 # /var/lib/ssebench/results: only root may reach it.
 install -d -m 0700 /var/lib/ssebench

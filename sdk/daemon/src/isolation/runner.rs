@@ -53,6 +53,19 @@ const TMP_ROOT: &str = "/tmp";
 /// and short, for the reason in [`TMP_ROOT`].
 const TMP_NAME_BYTES: usize = 6;
 
+/// The Gradle home that each session starts from, made by the tool layer
+/// (`images/common/gradle-home.sh`) when the image has a shared Gradle home.
+const GRADLE_HOME_TEMPLATE: &str = "/etc/ssebench/gradle-home";
+
+/// Where the runner's builds find what the case image's Gradle builds
+/// fetched: the cache of the image's own Gradle home (`GRADLE_USER_HOME` in
+/// the daemon's environment), which the runner can read but not write.
+fn gradle_read_only_cache() -> Option<PathBuf> {
+    std::env::var_os("GRADLE_USER_HOME")
+        .filter(|home| !home.is_empty())
+        .map(|home| PathBuf::from(home).join("caches"))
+}
+
 /// Runs the task's scripts as the unprivileged runner account.
 ///
 /// Each check gets a workspace in the scratch root: a private copy of what it
@@ -72,6 +85,8 @@ pub struct TaskRunner {
     home: PathBuf,
     tmp_root: PathBuf,
     tmp: PathBuf,
+    gradle_template: PathBuf,
+    gradle_cache: Option<PathBuf>,
 }
 
 /// A check's private directory; removed when dropped.
@@ -132,6 +147,8 @@ impl TaskRunner {
             home: PathBuf::new(),
             tmp_root: PathBuf::from(TMP_ROOT),
             tmp: PathBuf::new(),
+            gradle_template: PathBuf::from(GRADLE_HOME_TEMPLATE),
+            gradle_cache: gradle_read_only_cache(),
         };
         runner.new_session()?;
         Ok(runner)
@@ -149,6 +166,8 @@ impl TaskRunner {
             home: PathBuf::new(),
             tmp_root: root.to_path_buf(),
             tmp: PathBuf::new(),
+            gradle_template: PathBuf::from(GRADLE_HOME_TEMPLATE),
+            gradle_cache: gradle_read_only_cache(),
         };
         runner.new_session()?;
         Ok(runner)
@@ -174,8 +193,9 @@ impl TaskRunner {
     /// Start over: kill the runner's processes, remove what they left in the
     /// shared temporary directories and their IPC objects, every workspace,
     /// the home directory and the `TMPDIR`, restore the support directories,
-    /// and make a new home and `TMPDIR`. Workspaces handed out before must not
-    /// be used afterwards.
+    /// and make a new home, with a Gradle home made from the image's template,
+    /// and a new `TMPDIR`. Workspaces handed out before must not be used
+    /// afterwards.
     pub fn new_session(&mut self) -> Result<()> {
         if let Some(account) = &self.account {
             kill_all_processes_of(account)?;
@@ -194,6 +214,10 @@ impl TaskRunner {
         }
         let home = self.root.join(random_name("home"));
         self.make_dir(&home)?;
+        if self.gradle_template.is_dir() {
+            copy_tree(&self.gradle_template, &home.join(".gradle"), self.owner())
+                .context("failed to make the runner's Gradle home")?;
+        }
         self.home = home;
         self.tmp = self.make_tmp(std::iter::repeat_with(|| {
             random_name_of("sse", TMP_NAME_BYTES)
@@ -333,7 +357,11 @@ impl TaskRunner {
             .env("TMPDIR", &self.tmp)
             .env("XDG_CACHE_HOME", &cache)
             .env("GOCACHE", cache.join("go-build"))
-            .env("CCACHE_DIR", self.home.join(".ccache"));
+            .env("CCACHE_DIR", self.home.join(".ccache"))
+            .env("GRADLE_USER_HOME", self.home.join(".gradle"));
+        if let Some(cache) = &self.gradle_cache {
+            cmd.env("GRADLE_RO_DEP_CACHE", cache);
+        }
         if let Some(account) = &self.account {
             cmd.uid(account.uid)
                 .gid(account.gid)
@@ -444,6 +472,49 @@ mod tests {
         assert!(!first_tmp.exists(), "a new session removes the old TMPDIR");
         assert_ne!(runner.tmp(), first_tmp);
         assert!(runner.tmp().is_dir());
+    }
+
+    #[test]
+    fn each_session_gets_a_gradle_home_of_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let template = tmp.path().join("template");
+        fs::create_dir_all(template.join("init.d")).unwrap();
+        fs::write(
+            template.join("gradle.properties"),
+            "org.gradle.daemon=false\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("/opt/gradle/dist", template.join("dist")).unwrap();
+        let mut runner = TaskRunner::unprivileged(&tmp.path().join("scratch")).unwrap();
+        runner.gradle_template = template;
+        runner.gradle_cache = Some(PathBuf::from("/var/cache/gradle/caches"));
+        runner.new_session().unwrap();
+
+        let gradle = runner.home().join(".gradle");
+        assert_eq!(
+            fs::read_to_string(gradle.join("gradle.properties")).unwrap(),
+            "org.gradle.daemon=false\n"
+        );
+        assert_eq!(
+            fs::read_link(gradle.join("dist")).unwrap(),
+            Path::new("/opt/gradle/dist")
+        );
+        let mut cmd = runner.command("sh");
+        cmd.args(["-c", "echo \"$GRADLE_USER_HOME|$GRADLE_RO_DEP_CACHE\""]);
+        let out = runner.run(cmd).unwrap();
+        assert_eq!(
+            out.stdout.trim(),
+            format!("{}|/var/cache/gradle/caches", gradle.display())
+        );
+
+        fs::write(gradle.join("init.d/planted.gradle"), "").unwrap();
+        runner.new_session().unwrap();
+        let next = runner.home().join(".gradle");
+        assert!(next.join("gradle.properties").is_file());
+        assert!(
+            !next.join("init.d/planted.gradle").exists(),
+            "a new session starts from the template again"
+        );
     }
 
     #[test]

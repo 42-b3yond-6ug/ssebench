@@ -47,7 +47,32 @@ func lookupAccount(name string) (account, error) {
 // agents' own tools would fail on it. The home holds the git identity.
 func agentEnvironment(env []string) []string {
 	// The last value of a repeated key is the one a child gets.
-	return append(slices.Clone(env), "HOME="+agentHomeDir(), "USER="+agentUser, "LOGNAME="+agentUser)
+	return append(slices.Clone(env), agentIdentity(env)...)
+}
+
+// agentIdentity is what [agentEnvironment] adds to env: the home and name of [agentUser], and a
+// Gradle home of its own in that home. The image's GRADLE_USER_HOME is the one its case image
+// filled as root, which the agent cannot write; its cache stays readable as Gradle's read-only
+// dependency cache. setup-source.sh makes the agent's Gradle home when it builds the image.
+func agentIdentity(env []string) []string {
+	home := agentHomeDir()
+	identity := []string{"HOME=" + home, "USER=" + agentUser, "LOGNAME=" + agentUser,
+		"GRADLE_USER_HOME=" + filepath.Join(home, ".gradle")}
+	if shared := lookupEnv(env, "GRADLE_USER_HOME"); shared != "" {
+		identity = append(identity, "GRADLE_RO_DEP_CACHE="+filepath.Join(shared, "caches"))
+	}
+	return identity
+}
+
+// lookupEnv returns the value of key in env, the last one if it is repeated.
+func lookupEnv(env []string, key string) string {
+	value := ""
+	for _, entry := range env {
+		if k, v, ok := strings.Cut(entry, "="); ok && k == key {
+			value = v
+		}
+	}
+	return value
 }
 
 // agentHomeDir returns the home of [agentUser]. Tests replace it.

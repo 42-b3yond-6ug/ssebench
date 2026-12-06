@@ -373,7 +373,7 @@ func (rt *Runtime) StartOpenCodeServer() {
 		"OpenCode server",
 		[]string{"opencode", "serve", "--port", "4096", "--hostname", "0.0.0.0"},
 		rt.logFiles["opencode"],
-		"", append([]string{"HOME=" + agent.home, "USER=" + agentUser}, openCodeOfflineEnv...),
+		"", append(agentIdentity(os.Environ()), openCodeOfflineEnv...),
 		cred,
 	)
 	if err != nil {
