@@ -62,7 +62,10 @@ repository, and it diffs the tree against that copy with its own index and an
 empty git configuration, so settings in the agent's repository, such as
 `diff.noprefix` or a diff driver, do not change the patch either. Git runs as
 the agent's user, so nothing in the tree is read with more rights than the
-agent has.
+agent has. The private repository belongs to root and is read-only to the
+agent, which can neither remove it (by clearing `/tmp`, say) nor change the
+commit or the configuration it holds; each capture writes its index to a
+scratch directory of its own.
 
 Files the agent leaves in the tree become part of the patch unless they are
 ignored: an agent should delete scratch files and build outputs the project
@@ -72,7 +75,9 @@ left out.
 
 The patch is saved as `final.patch` in the results directory, and the messages
 of the commits the agent made on top of the initial one as `commits.log`, for
-reference only. Then the daemon applies the patch to
+reference only; they are read from the agent's `HEAD` and objects with the
+private repository's configuration, so a setting the agent plants, such as a
+signature-checking program, runs nothing. Then the daemon applies the patch to
 `/ssebench-repo` with `git apply --binary`. If it does not apply, grading ends:
 the result records `Patch apply failed`, with the build, the functional tests
 and the intent tests as failed.

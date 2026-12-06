@@ -197,13 +197,118 @@ fn ignores_the_agents_git_configuration() {
     write(src, "lib.c", "int fixed;\n");
     write(src, "new.c", "int new;\n");
 
+    // A commit that claims a signature, and the settings that would verify it
+    // with the agent's program when its messages are read.
+    git(src, &["config", "log.showSignature", "true"]);
+    git(src, &["config", "gpg.program", &hook]);
+    git(src, &["add", "lib.c"]);
+    git(src, &["commit", "-qm", "fix"]);
+    let commit = git(src, &["cat-file", "commit", "HEAD"]).replacen(
+        "\n\nfix",
+        "\ngpgsig -----BEGIN PGP SIGNATURE-----\n x\n -----END PGP SIGNATURE-----\n\nfix",
+        1,
+    );
+    let signed = Command::new("git")
+        .args(["hash-object", "-t", "commit", "-w", "--stdin"])
+        .current_dir(src)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            use std::io::Write;
+            child.stdin.take().unwrap().write_all(commit.as_bytes())?;
+            child.wait_with_output()
+        })
+        .unwrap();
+    let signed = String::from_utf8(signed.stdout).unwrap();
+    git(src, &["update-ref", "HEAD", signed.trim()]);
+    // Setting it up ran the agent's hooks; the captures must not.
+    let _ = fs::remove_file(&marker);
+
     let patch = diff(&baseline);
+    baseline.changed_files().unwrap();
+    let messages = baseline.commit_messages();
     assert!(
         !marker.exists(),
         "a command from the agent's repository ran"
     );
     assert!(patch.contains("--- a/lib.c\n+++ b/lib.c\n"), "{patch}");
     assert!(patch.contains("+int fixed;"));
+    assert!(messages.starts_with(signed.trim()), "{messages}");
+}
+
+#[test]
+fn reads_the_commits_on_any_branch_detached_or_packed() {
+    let (dir, baseline) = task();
+    let src = dir.path();
+    write(src, "lib.c", "int first;\n");
+    git(src, &["checkout", "-qb", "work"]);
+    git(src, &["commit", "-qam", "first try"]);
+    write(src, "lib.c", "int second;\n");
+    git(src, &["commit", "-qa", "--amend", "-m", "amended"]);
+    let expected = diff(&baseline);
+    let subjects = |b: &Baseline| -> Vec<String> {
+        b.commit_messages()
+            .split("---\n")
+            .filter_map(|c| c.lines().nth(1).map(str::to_string))
+            .collect()
+    };
+    assert_eq!(subjects(&baseline), ["amended"]);
+
+    git(src, &["pack-refs", "--all"]);
+    assert_eq!(subjects(&baseline), ["amended"]);
+    git(src, &["checkout", "-q", "--detach"]);
+    git(src, &["commit", "-q", "--allow-empty", "-m", "detached"]);
+    assert_eq!(subjects(&baseline), ["detached", "amended"]);
+    git(src, &["reset", "-q", "--soft", "work"]);
+    assert_eq!(subjects(&baseline), ["amended"]);
+    // The capture is the working tree, wherever HEAD points.
+    assert_eq!(diff(&baseline), expected);
+}
+
+#[test]
+fn captures_share_nothing_and_leave_the_repository_as_recorded() {
+    let (dir, baseline) = task();
+    let src = dir.path();
+    write(src, "lib.c", "int fixed;\n");
+    write(src, "new.c", "int new;\n");
+    git(src, &["add", "-A"]);
+    git(src, &["commit", "-qm", "fix"]);
+    write(src, "later.c", "int later;\n");
+
+    let expected = diff(&baseline);
+    let patches: Vec<Vec<u8>> = std::thread::scope(|s| {
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                s.spawn(|| {
+                    baseline.changed_files().unwrap();
+                    baseline.commit_messages();
+                    baseline.diff().unwrap()
+                })
+            })
+            .collect();
+        workers.into_iter().map(|w| w.join().unwrap()).collect()
+    });
+    for patch in patches {
+        assert_eq!(String::from_utf8(patch).unwrap(), expected);
+    }
+
+    let left: Vec<_> = fs::read_dir(baseline.dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["repo.git"], "a capture left its scratch directory");
+    let mut stack = vec![baseline.repo()];
+    while let Some(path) = stack.pop() {
+        let meta = fs::symlink_metadata(&path).unwrap();
+        assert_eq!(meta.permissions().mode() & 0o222 & !0o200, 0, "{path:?}");
+        if meta.is_dir() {
+            assert_eq!(meta.permissions().mode() & 0o777, 0o755, "{path:?}");
+            stack.extend(fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+        } else {
+            assert_eq!(meta.permissions().mode() & 0o777, 0o444, "{path:?}");
+        }
+    }
 }
 
 #[test]

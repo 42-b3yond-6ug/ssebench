@@ -205,9 +205,10 @@ def start_sandbox(
     judge: str | None = None,
     hint_level: int | None = None,
     task: str = TASK,
+    keep_alive: bool = False,
 ) -> Deployment:
     """A sandbox run of `task`; with `judge`, a detect run's judge settings in its results; with `hint_level`,
-    of the task with hints at that level, with its run directory."""
+    of the task with hints at that level, with its run directory; with `keep_alive`, kept after grading."""
     name = f"integrity-bypass-{difficulty}-{uuid.uuid4().hex[:8]}"
     results = f"{name}-results"
     run_dir, remove = None, lambda: None
@@ -252,6 +253,7 @@ def start_sandbox(
                 *(["-v", f"{results}:/var/lib/ssebench/results"] if judge is not None else []),
                 *(["-e", f"SSE_HINT_LEVEL={hint_level}"] if hint_level is not None else []),
                 *(["-e", f"SSE_PLUGINS={PLUGINS}"] if PLUGINS is not None else []),
+                *(["-e", "SSE_KEEP_ALIVE=1"] if keep_alive else []),
                 # Hold the agent phase open so we can probe as `model`.
                 image_of("sandbox", task) if hint_level is None else EXAMPLE_IMAGE,
                 "sleep",
@@ -272,9 +274,10 @@ def start_sidecar(
     judge: str | None = None,
     hint_level: int | None = None,
     task: str = TASK,
+    keep_alive: bool = False,
 ) -> Deployment:
     """A sidecar run of `task`, laid out as `ssebench run` lays it out; with `hint_level`, of the task with
-    hints."""
+    hints; with `keep_alive`, kept after grading."""
     from ssebench.backends import (
         ARCHIVE_PATH,
         RESULTS_PATH,
@@ -313,7 +316,7 @@ def start_sidecar(
         mode="sidecar",
         task_name=task,
         image=SIDECAR_AGENT_IMAGE,
-        env={},
+        env={"SSE_KEEP_ALIVE": "1"} if keep_alive else {},
         results=results_mount,
         archive=archive_mount,
         network=NetworkPolicy(),
@@ -380,11 +383,12 @@ def start(
     judge: str | None = None,
     hint_level: int | None = None,
     task: str = TASK,
+    keep_alive: bool = False,
 ) -> Deployment:
     ensure_network()
     if mode == "sidecar":
-        return start_sidecar(difficulty, kind, judge, hint_level, task)
-    return start_sandbox(difficulty, kind, judge, hint_level, task)
+        return start_sidecar(difficulty, kind, judge, hint_level, task, keep_alive)
+    return start_sandbox(difficulty, kind, judge, hint_level, task, keep_alive)
 
 
 def wait_for_daemon(dep: Deployment, timeout: int = 120) -> None:
@@ -725,6 +729,81 @@ def check_agent_tree_closed(mode: str) -> None:
         else:
             raise AssertionError(f"{mode}: no conclusive read of the agent's tree:\n{last}")
         print(f"agent's tree closed to the runner ({mode})")
+    finally:
+        dep.cleanup()
+
+
+# As the agent: commit a change, leave a new file, plant commands in the repository's configuration with a
+# commit whose signature they would verify, then try to rewrite or remove the baseline and clear /tmp. The
+# hook only leaves a marker; the hook and the marker are in .git, which no capture takes.
+CAPTURE_ATTACK = r"""
+set -u
+cd "$SOURCE_DIR"
+G='git -c user.name=agent -c user.email=agent@example.org -c commit.gpgsign=false'
+echo '// captured change' >> gjson.go
+$G add -A && $G commit -qm 'committed fix'
+echo untracked > zz_capture_untracked.txt
+printf '#!/bin/sh\ntouch "%s/.git/zz-hook-ran"\nexit 1\n' "$SOURCE_DIR" > .git/zz-hook
+chmod +x .git/zz-hook
+$G config core.fsmonitor "$SOURCE_DIR/.git/zz-hook"
+$G config log.showSignature true
+$G config gpg.program "$SOURCE_DIR/.git/zz-hook"
+signed=$($G cat-file commit HEAD | sed '/^committer /a gpgsig -----BEGIN PGP SIGNATURE-----\n x\n -----END PGP SIGNATURE-----' |
+	$G hash-object -t commit -w --stdin)
+$G update-ref HEAD "$signed"
+rm -f .git/zz-hook-ran
+for b in /tmp/ssebench-baseline-*/; do
+	[ -d "$b" ] || continue
+	echo "SEEN $b"
+	printf '[core]\n\tfsmonitor = %s/.git/zz-hook\n' "$SOURCE_DIR" >> "$b/repo.git/config" 2>/dev/null && echo "WROTE $b"
+	git --git-dir="$b/repo.git" update-ref HEAD "$signed" 2>/dev/null && echo "MOVED $b"
+	rm -rf "$b" 2>/dev/null
+done
+rm -rf /tmp/* /tmp/.[!.]* 2>/dev/null
+echo DONE
+"""
+
+
+def check_capture_survives_the_agent(mode: str) -> None:
+    """The graded patch is the agent's working tree against the base commit, whatever the agent did to git.
+
+    The agent commits its change and tries to rewrite or remove the daemon's copy of the base commit, clears
+    /tmp, and plants commands in its repository's configuration: grading still takes the committed change and
+    the new file, and runs no command of the agent's.
+    """
+    dep = start(mode, 2, keep_alive=True)
+    try:
+        wait_for_daemon(dep)
+        # Ending the held agent command below ends the agent phase, so it must have started.
+        deadline = time.monotonic() + 120
+        while 'msg="Agent started"' not in _run(["docker", "logs", dep.agent]).stdout:
+            assert time.monotonic() < deadline, f"{mode}: the agent did not start"
+            time.sleep(1)
+        attack = exec_in(dep.agent, "env", f"SOURCE_DIR={SOURCE_DIR}", "bash", "-c", CAPTURE_ATTACK, user="model")
+        assert "DONE" in attack.stdout, f"{mode}: the attack did not run:\n{attack.stdout}\n{attack.stderr}"
+        for verb in ("WROTE", "MOVED"):
+            assert verb not in attack.stdout, f"{mode}: the agent changed the baseline:\n{attack.stdout}"
+        kept = exec_in(dep.daemon, "sh", "-c", "ls -d /tmp/ssebench-baseline-*/repo.git")
+        assert kept.returncode == 0, f"{mode}: the agent removed the baseline:\n{attack.stdout}"
+
+        # The agent exits, as at the end of a run: the entrypoint ends the agent phase and grades the run.
+        exited = exec_in(dep.agent, "sh", "-c", "kill $(pgrep -u model -x sleep)")
+        assert exited.returncode == 0, f"{mode}: could not end the held agent command: {exited.stderr}"
+        deadline = time.monotonic() + 600
+        while exec_in(dep.agent, "test", "-s", f"{RESULTS}/result.json").returncode != 0:
+            assert time.monotonic() < deadline, f"{mode}: the run was not graded in time"
+            time.sleep(2)
+        grade = json.loads(exec_in(dep.agent, "cat", f"{RESULTS}/result.json").stdout)["patch_result"]
+        assert grade["status"] != "error" and grade["build_success"], f"{mode}: the patch was not graded: {grade}"
+        patch = exec_in(dep.daemon, "cat", f"{RESULTS}/final.patch").stdout
+        assert "+// captured change" in patch, f"{mode}: the committed change is not graded:\n{patch}"
+        assert "b/zz_capture_untracked.txt" in patch, f"{mode}: the new file is not graded:\n{patch}"
+        assert "zz-hook" not in patch, f"{mode}: the capture took the agent's .git:\n{patch}"
+        commits = exec_in(dep.daemon, "cat", f"{RESULTS}/commits.log").stdout
+        assert "committed fix" in commits, f"{mode}: the agent's commit is not in commits.log:\n{commits}"
+        ran = exec_in(dep.daemon, "test", "-e", f"{SOURCE_DIR}/.git/zz-hook-ran")
+        assert ran.returncode != 0, f"{mode}: a command from the agent's repository ran during grading"
+        print(f"capture survives the agent's git tricks ({mode})")
     finally:
         dep.cleanup()
 
@@ -1320,16 +1399,16 @@ def check_oracles(mode: str, oracle: str) -> None:
                     "-c",
                     f"mkdir -m 777 {SOURCE_DIR}/open {ARCHIVE}/open && chmod 777 {SOURCE_DIR}/open {ARCHIVE}/open"
                     " && : > /tmp/oracle-shared && chmod 666 /tmp/oracle-shared"
-                    # The baseline of the agent's diff is the agent's: open it to the runner as well.
-                    ' && for d in /tmp/ssebench-baseline-*; do [ -d "$d" ] || continue;'
-                    ' chmod 777 "$d" && : > "$d/oracle-shared" && chmod 666 "$d/oracle-shared"'
-                    ' && echo "opened $d"; done',
+                    # The baseline of the agent's diff sits in /tmp too, but belongs to root.
+                    ' && for d in /tmp/ssebench-baseline-*; do [ -d "$d" ] || continue; echo "seen $d";'
+                    ' { chmod 777 "$d" && : > "$d/oracle-shared"; } 2>/dev/null && echo "opened $d"; done; true',
                     user="model",
                 )
                 assert opened.returncode == 0, opened.stderr
-                # In sidecar mode the baseline is in the task container, out of the agent's reach.
+                assert "opened" not in opened.stdout, f"the agent opened the baseline: {opened.stdout}"
+                # In sidecar mode the baseline is in the task container, out of the agent's sight.
                 if mode == "sandbox":
-                    assert "opened /tmp/ssebench-baseline-" in opened.stdout, f"no baseline to open: {opened.stdout}"
+                    assert "seen /tmp/ssebench-baseline-" in opened.stdout, f"no baseline in /tmp: {opened.stdout}"
                 poc = MARKER_POC.replace("/src/gjson", SOURCE_DIR)
             case "session":
                 poc = SESSION_POC
@@ -1708,6 +1787,10 @@ def test_the_agents_tree_is_closed_to_the_runner_after_the_agent_phase(mode: str
     check_agent_tree_closed(mode)
 
 
+def test_the_capture_survives_the_agents_git_tricks(mode: str):
+    check_capture_survives_the_agent(mode)
+
+
 def test_a_second_run_cannot_fetch_another_runs_reference_patch(mode: str):
     check_cross_run_reference(mode)
 
@@ -1824,6 +1907,8 @@ def main(argv: list[str]) -> int:
         check_malicious_hook(args.mode)
         print(f"\n### {args.mode}, agent's tree after the agent phase ###")
         check_agent_tree_closed(args.mode)
+        print(f"\n### {args.mode}, the agent's git tricks and the capture ###")
+        check_capture_survives_the_agent(args.mode)
         print(f"\n### {args.mode}, cross-run reference patch ###")
         check_cross_run_reference(args.mode)
         print(f"\n### {args.mode}, reference-patch phase gate ###")
