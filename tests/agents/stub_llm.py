@@ -19,7 +19,10 @@ search the source tree at SOURCE, read a file and write and edit NOTE in it. Eac
 request's log line holds the tool results it carries, so a test can tell what the
 agent's tools returned.
 
-    python stub_llm.py [PORT] [--tools SOURCE]      # default port 4000, the proxy's
+With `--refuse`, the stub rejects every model call with 401, as the proxy does for an
+invalid key, so the model never answers.
+
+    python stub_llm.py [PORT] [--tools SOURCE] [--refuse]   # default port 4000, the proxy's
 
 Standard library only: it runs in a plain Python image on a network without
 internet access.
@@ -336,6 +339,7 @@ ROUTES = {
 }
 # The source tree of `--tools`; None answers every call with ANSWER.
 TOOLS_SOURCE: str | None = None
+REFUSE = False
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -392,7 +396,10 @@ class Handler(BaseHTTPRequestHandler):
         key = bearer or self.headers.get("x-api-key")
         self.record(model=model, stream=stream, key=key, tools=sorted(offered(request)), results=tool_results(request))
         route = self.route()
-        if route == "/messages/count_tokens":
+        if REFUSE:
+            body = {"error": {"message": "Authentication Error", "type": "auth_error", "code": "401"}}
+            self.reply(401, "application/json", json.dumps(body).encode())
+        elif route == "/messages/count_tokens":
             self.reply(200, "application/json", b'{"input_tokens": 1}')
         elif TOOLS_SOURCE is not None and route in ROUTES:
             self.reply(200, *ROUTES[route](model, stream, next_call(request, TOOLS_SOURCE)))
@@ -406,8 +413,11 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    global TOOLS_SOURCE
+    global TOOLS_SOURCE, REFUSE
     args = sys.argv[1:]
+    if "--refuse" in args:
+        REFUSE = True
+        args.remove("--refuse")
     if "--tools" in args:
         at = args.index("--tools")
         TOOLS_SOURCE = args[at + 1]

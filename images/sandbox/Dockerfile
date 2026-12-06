@@ -142,7 +142,8 @@ FROM case-image AS case-image-builder
 
 FROM case-image
 ARG SOURCE_DIR
-# The task's language, from its validated config: setup-source.sh checks Node tasks.
+# The task's language, from its validated config: setup-source.sh checks Node
+# and Java tasks.
 ARG LANGUAGE=""
 
 # Stash original source as a root-only snapshot, re-populate owned by model (uid 1000)

@@ -97,7 +97,7 @@ The container image for a run is assembled from four
 
 | Layer | Contents |
 |-------|----------|
-| **Base** | Toolchain for the task's language (C, Go, Rust, or Node for TypeScript and JavaScript), shared across tasks |
+| **Base** | Toolchain for the task's language (C, Go, Rust, Java, or Node for TypeScript and JavaScript), shared across tasks |
 | **Case** | The project at the vulnerable commit, with its build dependencies and the task's scripts |
 | **Tool** | The SSEBench runtime: entrypoint, daemon, SDK, MCP server and evaluator |
 | **Agent** | The agent under test |

@@ -1,0 +1,113 @@
+"""The Claude Code wrapper's exit status."""
+
+from __future__ import annotations
+
+import asyncio
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+
+import pytest
+
+SUCCESS = {"type": "result", "subtype": "success", "is_error": False}
+
+
+def load_wrapper(monkeypatch: pytest.MonkeyPatch, archive: Path) -> ModuleType:
+    # sse.project reads the task from the daemon when it is imported.
+    monkeypatch.setitem(sys.modules, "sse.project", ModuleType("sse.project"))
+    # main.py is a script, not a package module, and other wrappers have a main.py too.
+    spec = importlib.util.spec_from_file_location(
+        "claude_code_sse_main", Path(__file__).parents[1] / "main.py"
+    )
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(
+        module,
+        "project",
+        SimpleNamespace(source=archive, metadata=SimpleNamespace(id="task")),
+        raising=False,
+    )
+    monkeypatch.setattr(module, "task_prompt", lambda: "Fix the bug.")
+    return module
+
+
+def fake_claude(tmp_path: Path, output: str, code: int) -> Path:
+    """A `claude` that registers MCP servers, then prints `output` and exits with `code`."""
+    claude = tmp_path / "claude"
+    _ = claude.write_text(
+        "#!/bin/sh\n"
+        '[ "$1" = mcp ] && exit 0\n'
+        "cat >/dev/null\n"
+        f"printf '%s\\n' '{output}'\n"
+        f"exit {code}\n"
+    )
+    claude.chmod(0o755)
+    return claude
+
+
+@pytest.mark.parametrize(
+    ("output", "code", "status", "exit_status"),
+    [
+        # Claude Code exits 1 without a turn when it cannot reach its model.
+        ("", 1, "error", 1),
+        ("", 0, "success", 0),
+        (json.dumps(SUCCESS), 0, "success", 0),
+        (
+            json.dumps(
+                {**SUCCESS, "subtype": "error_during_execution", "is_error": True}
+            ),
+            0,
+            "error",
+            1,
+        ),
+    ],
+    ids=["exits-1", "exits-0", "result-success", "result-error"],
+)
+def test_the_wrapper_exits_non_zero_when_claude_code_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    output: str,
+    code: int,
+    status: str,
+    exit_status: int,
+) -> None:
+    for name, value in {
+        "SSE_ARCHIVE": str(tmp_path),
+        "SSE_MODEL_NAME": "m",
+        "SSE_BASE_URL": "http://127.0.0.1:1",
+        "SSE_API_KEY": "k",
+        "CLAUDE": str(fake_claude(tmp_path, output, code)),
+    }.items():
+        monkeypatch.setenv(name, value)
+    wrapper = load_wrapper(monkeypatch, tmp_path)
+
+    assert asyncio.run(wrapper.main()) == exit_status
+    complete = json.loads((tmp_path / "dialog.jsonl").read_text().splitlines()[-1])
+    assert (complete["type"], complete["status"]) == ("complete", status)
+
+
+def test_a_claude_code_that_cannot_be_run_makes_the_wrapper_fail(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("SSE_ARCHIVE", str(tmp_path))
+    for name in ("SSE_MODEL_NAME", "SSE_BASE_URL", "SSE_API_KEY"):
+        monkeypatch.setenv(name, "x")
+    claude = fake_claude(tmp_path, "", 0)
+    monkeypatch.setenv("CLAUDE", str(claude))
+    wrapper = load_wrapper(monkeypatch, tmp_path)
+    # Registering the MCP server works; starting the session does not.
+    real_exec = asyncio.create_subprocess_exec
+
+    async def missing(*args: str, **kwargs: object) -> asyncio.subprocess.Process:
+        if args[0] == str(claude):
+            raise FileNotFoundError(args[0])
+        return await real_exec(*args, **kwargs)  # pyright: ignore[reportArgumentType]
+
+    monkeypatch.setattr(wrapper.asyncio, "create_subprocess_exec", missing)
+
+    assert asyncio.run(wrapper.main()) == 1
+    complete = json.loads((tmp_path / "dialog.jsonl").read_text().splitlines()[-1])
+    assert complete["status"] == "error"

@@ -194,8 +194,10 @@ On the agent-facing listeners:
 The git-backed endpoints (`/diff`, `/files`) and the patch capture run git on
 the agent's source tree against a private copy of its base commit, as the
 tree's owner and with the repository's own configuration ignored, so a
-configuration the agent plants (a hook, a filter, `fsmonitor`) runs nothing as
-root; see [Capturing the patch](/concepts/grading#_1-capturing-the-patch).
+configuration the agent plants (a hook, a filter, `fsmonitor`, a signature
+program) runs nothing, as root or as the agent after its phase. The private
+copy belongs to root and is read-only to the agent, so it can neither remove
+the base commit nor change it; see [Capturing the patch](/concepts/grading#_1-capturing-the-patch).
 
 `GET /project` returns the task's public view only: the project, the report
 contents, the build and test scripts and the paths of the proofs of concept.

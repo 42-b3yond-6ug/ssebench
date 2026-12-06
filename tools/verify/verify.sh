@@ -42,6 +42,8 @@ TASK=gjson-196-bf4efcb
 # TASK with every kind and a hints file, in a fixture dataset.
 EXAMPLE_TASK=gjson-196-bf4efcb-example
 EXAMPLE_DATASET=tests/datasets/example
+JAVA_TASK=tinystore-traversal
+JAVA_DATASET=tests/datasets/java-example
 MODEL=claude-sonnet-4-6
 COMPOSE_FILE=deploy/compose/docker-compose.yaml
 
@@ -208,6 +210,15 @@ part_e2e() {
 	# No PoC fails without running anything.
 	jq -e '.exploit_result.status == "failed" and .exploit_result.poc == null' "$result"
 	uv run python tests/integrity/test_bypass.py --mode sidecar
+
+	# The Java example: the reference fix passes every check, built offline with Maven on JDK 17.
+	build_base_image generic-jvm
+	local java
+	java=$(run_id java)
+	uv run ssebench run --agent reference --task "$JAVA_TASK" --mode sandbox --local "$JAVA_DATASET" --run-id "$java"
+	result="results/$JAVA_TASK/none/reference/$java/result.json"
+	jq . "$result"
+	jq -e '.patch_result.status == "passed"' "$result"
 }
 
 part_sdk() {

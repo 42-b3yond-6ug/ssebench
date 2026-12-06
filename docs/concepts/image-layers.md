@@ -27,7 +27,7 @@ differently; see [below](#sidecar-mode).
 
 | Layer | Built from | Image name | Built by |
 |---|---|---|---|
-| Base | `images/base-images/generic-{c,go,rust,node}/Dockerfile` | `base-generic-<lang>:<version>` and `:latest` | `just base-images`, or `make -C images/base-images <name>` |
+| Base | `images/base-images/generic-{c,go,rust,node,jvm}/Dockerfile` | `base-generic-<lang>:<version>` and `:latest` | `just base-images`, or `make -C images/base-images <name>` |
 | Case | the task's `Dockerfile` | `case/<dataset>/<task-id>`, lowercase, untagged when built from a dataset and tagged with the dataset version when it comes from a catalog | `ssebench run --local`, `ssebench build-case`; or [pulled](/dataset/pilot#prebuilt-images) from a catalog, or built with `ssebench run --build` |
 | Tool | `images/sandbox/Dockerfile` | `tool/<task-id>:<version>` | `ssebench run` |
 | Agent | `agents/<name>/Dockerfile` | `agent-<name>/<task-id>:<agent version>`, lowercase | `ssebench run` |
@@ -41,8 +41,9 @@ Every name is prefixed with `$SSEBENCH_REGISTRY/` (default
 The toolchain for one language, shared by every task in that language:
 `generic-c` (Clang, LLVM with the sanitizer runtimes, CMake, autotools, gdb),
 `generic-go` (Go), `generic-rust` (Rust through rustup, and the C
-toolchain) and `generic-node` (the C toolchain and Python for native Node.js
-addons, and `install-node`), which serves both TypeScript and JavaScript tasks.
+toolchain), `generic-node` (the C toolchain and Python for native Node.js
+addons, and `install-node`), which serves both TypeScript and JavaScript tasks,
+and `generic-jvm` (Temurin JDK 8, 11, 17 and 21, and Maven) for Java tasks.
 Each also has git, curl and uv. `generic-node` has no Node.js of its own: each
 case image installs the Node.js and package-manager versions that its project
 pins, with `install-node` (see [Node tasks](/guides/add-a-task#node-tasks)). The Makefile tags each image with
@@ -95,16 +96,20 @@ on top of the case image:
    `sse-runner` user the daemon runs task scripts as; removes world-writable
    bits from files a check must not change; makes the toolchains and
    dependency caches that `CARGO_HOME`, `RUSTUP_HOME`, `GOPATH`,
-   `NODE_CACHE_DIR` and `GRADLE_USER_HOME` name, and the Node.js installs in
-   `/opt/node`, readable by every user (`share-build-caches.sh`), because the
-   runner cannot read a crate file that was unpacked as mode 0640; makes the
-   Gradle home that the runner's sessions and the agent start from
-   (`gradle-home.sh`) and gives the agent its copy; deletes every `.git`
-   directory in the source and commits the tree again as a single commit,
-   `buggy commit`, and stops if that commit of a TypeScript or JavaScript task holds a
+   `NODE_CACHE_DIR`, `MAVEN_CACHE_DIR` and `GRADLE_USER_HOME` name, and the
+   Node.js installs in `/opt/node`, readable by every user
+   (`share-build-caches.sh`), because the runner cannot read a crate file that
+   was unpacked as mode 0640; makes the Gradle home that the runner's sessions
+   and the agent start from (`gradle-home.sh`) and gives the agent its copy;
+   deletes every `.git` directory in the source and commits the tree again as
+   a single commit, `buggy commit`, and
+   stops if that commit of a TypeScript or JavaScript task holds a
    `node_modules` directory or link, at any depth, because it is not
    git-ignored, or if a command shim in its `node_modules/.bin` directories
-   sets `NODE_PATH` to the source tree. The CLI passes the task's language,
+   sets `NODE_PATH` to the source tree, or if that commit of a Java task holds
+   build output: a `target/` directory next to a `pom.xml`, a `build/`
+   directory next to a `build.gradle` or `build.gradle.kts`, or a `.gradle/`
+   directory. The CLI passes the task's language,
    from its validated config, as the `LANGUAGE` build argument;
 4. adds the runtime:
 

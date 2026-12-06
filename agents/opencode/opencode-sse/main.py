@@ -17,6 +17,10 @@ from sse.prompt import task_prompt
 # =============================================================================
 
 
+# 124 says the agent stopped at its time limit, as the entrypoint's kill does.
+EXIT_STATUS: dict[str | None, int] = {"success": 0, "timeout": 124}
+
+
 class DialogWriter:
     """
     Writes agent dialog entries to $SSE_ARCHIVE/dialog.jsonl.
@@ -40,6 +44,7 @@ class DialogWriter:
         self.total_input_tokens = 0
         self.total_output_tokens = 0
         self.pending_tools: dict[str, str] = {}  # tool_id -> tool name
+        self.status: str | None = None  # of the last complete entry
         self.file = open(self.log_path, "w")
 
     def _write(self, entry: dict[str, Any]):
@@ -144,6 +149,16 @@ class DialogWriter:
         if message:
             entry["message"] = message
         self._write(entry)
+        self.status = status
+
+    def exit_status(self) -> int:
+        """The wrapper's exit status, by how the dialog ended.
+
+        A failure must be non-zero: a run whose agent exits non-zero while the
+        model answered no call, as when the OpenCode server never starts, is
+        recorded as an error, not graded as the model's failed attempt.
+        """
+        return EXIT_STATUS.get(self.status, 1)
 
     def close(self):
         self.file.close()
@@ -634,6 +649,7 @@ async def run_opencode(dialog: DialogWriter):
         except TimeoutError:
             if not processor.completed:
                 processor._flush_buffered()
+                processor.completed = True
                 dialog.complete("timeout", message="Agent execution timed out")
                 print("[opencode] Agent timed out", file=sys.stderr)
         except asyncio.CancelledError:
@@ -661,7 +677,7 @@ async def run_opencode(dialog: DialogWriter):
             print("[opencode] Agent server stopped")
 
 
-async def main():
+async def main() -> int:
     """Entry point: initialize dialog writer, run the agent, handle errors."""
     dialog = DialogWriter()
     try:
@@ -674,10 +690,14 @@ async def main():
         dialog.complete("error", message=str(e))
     finally:
         dialog.close()
+    code = dialog.exit_status()
+    print(f"[opencode] exited with code {code}")
+    return code
 
 
 if __name__ == "__main__":
     try:
-        asyncio.run(main())
+        sys.exit(asyncio.run(main()))
     except KeyboardInterrupt:
         print("killed")
+        sys.exit(130)

@@ -27,7 +27,7 @@ impl From<anyhow::Error> for AppError {
 
 impl ResponseError for AppError {
     fn error_response(&self) -> HttpResponse {
-        error!("Request failed: {}", self.0);
+        error!("Request failed: {:#}", self.0);
         HttpResponse::InternalServerError().json(ErrorResponse {
             error: self.0.to_string(),
         })

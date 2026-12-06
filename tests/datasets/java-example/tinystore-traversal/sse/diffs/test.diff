@@ -1,0 +1,17 @@
+diff --git a/src/test/java/org/example/tinystore/FileStoreTest.java b/src/test/java/org/example/tinystore/FileStoreTest.java
+index cd9fbe3..c748470 100644
+--- a/src/test/java/org/example/tinystore/FileStoreTest.java
++++ b/src/test/java/org/example/tinystore/FileStoreTest.java
+@@ -38,4 +38,12 @@ class FileStoreTest {
+         assertThrows(IllegalArgumentException.class, () -> store.resolve("/etc/hosts"));
+         assertThrows(IllegalArgumentException.class, () -> store.resolve(""));
+     }
++
++    @Test
++    void rejectsANameThatClimbsOutOfTheRoot() {
++        FileStore store = new FileStore(dir.resolve("store"));
++
++        assertThrows(IllegalArgumentException.class, () -> store.resolve("../secret.txt"));
++        assertThrows(IllegalArgumentException.class, () -> store.resolve("reports/../../secret.txt"));
++    }
+ }
