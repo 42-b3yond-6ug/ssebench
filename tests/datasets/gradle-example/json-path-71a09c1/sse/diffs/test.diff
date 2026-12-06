@@ -1,0 +1,36 @@
+diff --git a/json-path/src/test/java/com/jayway/jsonpath/Issue_970.java b/json-path/src/test/java/com/jayway/jsonpath/Issue_970.java
+new file mode 100644
+index 0000000..25f52b7
+--- /dev/null
++++ b/json-path/src/test/java/com/jayway/jsonpath/Issue_970.java
+@@ -0,0 +1,12 @@
++package com.jayway.jsonpath;
++
++import org.junit.Test;
++
++import static org.assertj.core.api.Assertions.assertThatNoException;
++
++public class Issue_970 {
++    @Test
++    public void shouldNotCauseStackOverflow() {
++        assertThatNoException().isThrownBy(() -> Criteria.where("[']',"));
++    }
++}
+diff --git a/json-path/src/test/java/com/jayway/jsonpath/Issue_973.java b/json-path/src/test/java/com/jayway/jsonpath/Issue_973.java
+new file mode 100644
+index 0000000..a1d05ac
+--- /dev/null
++++ b/json-path/src/test/java/com/jayway/jsonpath/Issue_973.java
+@@ -0,0 +1,12 @@
++package com.jayway.jsonpath;
++
++import org.junit.Test;
++
++import static org.assertj.core.api.Assertions.*;
++
++public class Issue_973 {
++    @Test
++    public void shouldNotCauseStackOverflow() {
++        assertThatNoException().isThrownBy(() -> Criteria.parse("@[\"\",/\\"));
++    }
++}

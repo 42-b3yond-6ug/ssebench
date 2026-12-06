@@ -60,6 +60,25 @@ RUN mkdir -p /var/cache/maven/repository && \
       done; \
       echo '</toolchains>'; } > /opt/maven/conf/toolchains.xml
 
+# Gradle for a project without a wrapper; a project with one gets the Gradle
+# version that its wrapper names, which the case image downloads.
+COPY --from=gradle:8.14.8-jdk21-noble@sha256:0e135e8bed414358490af1b62ebc251d9608e8824798e40118cbc47f0f3dc016 /opt/gradle /opt/gradle/gradle-8.14.8
+RUN ln -s /opt/gradle/gradle-8.14.8/bin/gradle /usr/local/bin/gradle
+
+# The case image's builds fill this Gradle home as root: the distributions that
+# wrappers download and the dependency cache. At run time it is read-only and
+# there is no network. The runner and the agent each get a Gradle home of their
+# own, made from it by the tool layer (gradle-home.sh), with its gradle.properties
+# and with this home's dependency cache as their read-only cache
+# (GRADLE_RO_DEP_CACHE). Builds run without a daemon, so none outlives a check,
+# and find the four JDKs as toolchains instead of downloading one.
+ENV GRADLE_USER_HOME=/var/cache/gradle
+RUN mkdir -p /var/cache/gradle && \
+    { echo 'org.gradle.daemon=false'; \
+      echo 'org.gradle.java.installations.auto-download=false'; \
+      echo 'org.gradle.java.installations.paths=/opt/java/temurin-8,/opt/java/temurin-11,/opt/java/temurin-17,/opt/java/temurin-21'; \
+    } > /var/cache/gradle/gradle.properties
+
 # SSE-Bench Shared Assets (ver 1.0)
 ENV PATH="/opt/venv/bin:$PATH"
 COPY --from=ghcr.io/astral-sh/uv:0.12.20@sha256:100047e74f30778ab704942321a09750d6158739573ff58bf3924085cc6cd2d8 /uv /uvx /bin/

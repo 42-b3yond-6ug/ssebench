@@ -1,0 +1,26 @@
+id: json-path-71a09c1
+project: json-path
+repository: https://github.com/json-path/JsonPath
+language: java
+source: /src/json-path
+task_description:
+  crash_report:
+  - reports/issue.md
+scripts:
+  build: scripts/build.sh
+  run: scripts/run.sh
+  test: scripts/test.sh
+files:
+  patch: diffs/patch.diff
+  poc:
+  - pocs/Poc.java
+  future_test: diffs/test.diff
+type: Uncontrolled Recursion (CWE-674)
+trigger_commit: 900ebfe58f4c9e78b209401c642320ef332ba618
+patch_commit: 71a09c1193726c010917f1157ecbb069ad6c3e3b
+reference:
+- https://github.com/advisories/GHSA-pfh2-hfmq-phg5
+- https://github.com/json-path/JsonPath/issues/973
+- https://github.com/json-path/JsonPath/pull/985
+- https://github.com/json-path/JsonPath/commit/71a09c1193726c010917f1157ecbb069ad6c3e3b
+originality: public

@@ -1,0 +1,4 @@
+# A fixture, not a benchmark dataset: one Java task built with a Gradle wrapper,
+# which proves that Gradle builds and tests offline on base-generic-jvm. Its
+# results never count in a report.
+version: gradle-example-v1

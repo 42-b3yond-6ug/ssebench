@@ -219,8 +219,9 @@ RUN git clone https://github.com/unjs/defu.git /src/defu && \
 ### Java tasks
 
 A Java task sets `language: java` and builds on `base-generic-jvm`, which has
-Temurin JDK 8, 11, 17 and 21 in `/opt/java/temurin-<version>` and Maven 3.9.
-Java tasks build with Maven. The example is `tinystore-traversal` in
+Temurin JDK 8, 11, 17 and 21 in `/opt/java/temurin-<version>`, Maven 3.9 and
+Gradle 8.14.8. This section covers Maven; a Gradle project also follows
+[Gradle projects](#gradle-projects). The example is `tinystore-traversal` in
 `tests/datasets/java-example/`, a fixture that is not part of `pilot`. Its
 project is written for the fixture, so the Dockerfile copies it from the task
 folder; a real task clones the upstream project at the vulnerable commit:
@@ -273,6 +274,57 @@ RUN git config --global user.name "tmp" && \
 - **Refer to the project through the working directory**, as the scripts of
   every task must. The example's `run.sh` compiles the proof of concept against
   `target/classes` in the working directory.
+
+#### Gradle projects
+
+The example is `json-path-71a09c1` in `tests/datasets/gradle-example/`, a
+fixture that is not part of `pilot`:
+
+```dockerfile
+ARG SSEBENCH_REGISTRY=ghcr.io/42-b3yond-6ug/ssebench
+FROM ${SSEBENCH_REGISTRY}/base-generic-jvm:1.3.0
+
+# ... clone the project into /src/json-path and copy sse/harness ...
+
+# Fetch everything the scripts use into the shared Gradle home: the Gradle that
+# the wrapper names, the build's plugins and every dependency of the build, the
+# tests and the proof of concept. That Gradle, 7.4.2, runs on JDK 17 at the
+# newest. Building a copy keeps build output out of the tree.
+RUN export JAVA_HOME=/opt/java/temurin-17 PATH="/opt/java/temurin-17/bin:$PATH" && \
+    cp -r /src/json-path /tmp/warm && \
+    cd /tmp/warm && \
+    ./gradlew -I /ssebench/harness/runtime.gradle :json-path:stageRuntime :json-path:test && \
+    rm -rf /tmp/warm
+```
+
+- **Use the project's wrapper.** `./gradlew` downloads the Gradle version
+  that `gradle/wrapper/gradle-wrapper.properties` names, so each task gets the
+  version its project was built with. A project without a wrapper uses the
+  image's `gradle`. Use Gradle 6.2 or newer: older versions cannot read the
+  dependency cache at run time.
+- **Choose a JDK that the project's Gradle runs on**, as for Maven: the
+  wrapper runs on `JAVA_HOME`. Of the image's JDKs, Gradle 7 runs on 17 at the
+  newest, and Gradle 8.5 is the first to run on 21. A build that asks for a
+  toolchain gets one of the four JDKs; Gradle does not download one.
+- **Run in the Dockerfile what the scripts run**, the tests included. Gradle
+  keeps what the Dockerfile's builds fetch in the image's Gradle home,
+  `/var/cache/gradle`: the wrapper's distribution, plugins and dependencies.
+  It fetches a dependency only when a task needs it, so a test engine or
+  launcher that only `test` uses, or an init script's dependencies, are
+  missing unless those tasks ran.
+- **Build in a copy of the tree**, as above, so that `build/` and `.gradle/`
+  stay out of the source tree.
+
+At run time there is no network and `/var/cache/gradle` is read-only. The
+task's scripts and the agent each run Gradle with a Gradle home of their own,
+`.gradle` in their home: the scripts get a new one for every grading session,
+never the agent's. It has `/var/cache/gradle/gradle.properties`, which turns
+the Gradle daemon off, the wrapper distributions linked in place, and offline
+mode on, so a dynamic version such as `4.13.+` resolves from the cache.
+Dependencies come from the shared home through Gradle's read-only dependency
+cache (`GRADLE_RO_DEP_CACHE`). To give every build a setting, such as
+`org.gradle.jvmargs`, add it to `/var/cache/gradle/gradle.properties` in the
+Dockerfile; it overrides the project's `gradle.properties`.
 
 ## The config
 
@@ -355,11 +407,11 @@ Also:
   holds no other hidden file. See
   [the integrity model](/concepts/integrity#task-scripts-run-as-a-third-unprivileged-user).
 - The scripts get the environment the image sets (`ENV`), with `HOME`,
-  `XDG_CACHE_HOME`, `GOCACHE` and `CCACHE_DIR` pointing into the runner's own
-  home for the session, and `TMPDIR` set to a directory of the session's own
-  in `/tmp` (`/tmp/sse-` and 12 random hex digits), short enough for the Unix
-  sockets that test suites bind below it. Under the default egress policy they
-  have no network.
+  `XDG_CACHE_HOME`, `GOCACHE`, `CCACHE_DIR` and `GRADLE_USER_HOME` pointing
+  into the runner's own home for the session, and `TMPDIR` set to a directory
+  of the session's own in `/tmp` (`/tmp/sse-` and 12 random hex digits),
+  short enough for the Unix sockets that test suites bind below it. Under the
+  default egress policy they have no network.
 - `test.sh` starts from a copy that nobody has built, so it builds first, as
   gjson's does with `/ssebench/scripts/build.sh`. The agent's prompt shows the
   text of the build and test scripts, with that line replaced by a comment, so

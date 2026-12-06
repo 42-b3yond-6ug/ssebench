@@ -96,10 +96,13 @@ on top of the case image:
    `sse-runner` user the daemon runs task scripts as; removes world-writable
    bits from files a check must not change; makes the toolchains and
    dependency caches that `CARGO_HOME`, `RUSTUP_HOME`, `GOPATH`,
-   `NODE_CACHE_DIR` and `MAVEN_CACHE_DIR` name, and the Node.js installs in `/opt/node`, readable by
-   every user (`share-build-caches.sh`), because the runner cannot read a crate
-   file that was unpacked as mode 0640; deletes every `.git` directory in the
-   source and commits the tree again as a single commit, `buggy commit`, and
+   `NODE_CACHE_DIR`, `MAVEN_CACHE_DIR` and `GRADLE_USER_HOME` name, and the
+   Node.js installs in `/opt/node`, readable by every user
+   (`share-build-caches.sh`), because the runner cannot read a crate file that
+   was unpacked as mode 0640; makes the Gradle home that the runner's sessions
+   and the agent start from (`gradle-home.sh`) and gives the agent its copy;
+   deletes every `.git` directory in the source and commits the tree again as
+   a single commit, `buggy commit`, and
    stops if that commit of a TypeScript or JavaScript task holds a
    `node_modules` directory or link, at any depth, because it is not
    git-ignored, or if a command shim in its `node_modules/.bin` directories

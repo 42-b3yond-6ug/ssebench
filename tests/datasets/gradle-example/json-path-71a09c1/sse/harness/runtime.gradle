@@ -1,0 +1,12 @@
+// stageRuntime puts a Java project's jar and the jars it needs at run time in
+// build/runtime, so that run.sh can start the proof of concept with
+// `java -cp 'build/runtime/*'` and no Gradle.
+allprojects {
+    plugins.withId('java') {
+        tasks.register('stageRuntime', Sync) {
+            from tasks.named('jar')
+            from configurations.named('runtimeClasspath')
+            into layout.buildDirectory.dir('runtime')
+        }
+    }
+}

@@ -20,6 +20,7 @@ CHECKOUT = Path(__file__).resolve().parents[2]
 PILOT = CHECKOUT / "datasets" / "pilot"
 NODE_EXAMPLE = CHECKOUT / "tests" / "datasets" / "node-example"
 JAVA_EXAMPLE = CHECKOUT / "tests" / "datasets" / "java-example"
+GRADLE_EXAMPLE = CHECKOUT / "tests" / "datasets" / "gradle-example"
 SCHEMA_DIR = CHECKOUT / "datasets" / "schema"
 
 MakeTask = Callable[..., Path]
@@ -68,6 +69,13 @@ def test_java_example_is_valid() -> None:
 
     assert report.ok, report.format_errors()
     assert [(t.id, t.base) for t in report.tasks] == [("tinystore-traversal", "base-generic-jvm:1.3.0")]
+
+
+def test_gradle_example_is_valid() -> None:
+    report = validate_dataset(GRADLE_EXAMPLE)
+
+    assert report.ok, report.format_errors()
+    assert [(t.id, t.base) for t in report.tasks] == [("json-path-71a09c1", "base-generic-jvm:1.3.0")]
 
 
 def test_committed_schemas_are_current() -> None:
