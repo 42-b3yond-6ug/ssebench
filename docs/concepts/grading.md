@@ -184,9 +184,10 @@ it apart from failures, or run it again.
 
 The CLI also records `error`, after the evaluator, for a run whose agent exited
 with a non-zero status (`runtime_result.agent_exit_code`) while the proxy
-booked no spend for it. Every model call failed, most often because the
-provider key is invalid, and the agent gave up. The checks keep the values from
-grading the unmodified project, but the run does not show what the model can do.
+booked no spend for it. The agent never started, or every model call failed,
+most often because the provider key is invalid, and the agent gave up. The
+checks keep the values from grading the unmodified project, but the run does
+not show what the model can do.
 See [Results format](/concepts/results#result-json).
 
 `just report` shows, for each agent and model, the share of runs that passed

@@ -241,10 +241,10 @@ same way.
 
 The CLI also sets `status` to `error`, keeping the checks as graded, when the
 agent exited non-zero (`runtime_result.agent_exit_code`) and the proxy booked no
-spend for the run: the model never answered, for example because the provider
-key is invalid, and the grade is that of the unmodified project. `error_msg`
-says so. Because the proxy books spend in batches, the CLI waits up to 15
-seconds for it before it decides. A model without prices in `models/` always
+spend for the run: the model never answered, for example because the agent
+never started or the provider key is invalid, and the grade is that of the
+unmodified project. `error_msg` says so. Because the proxy books spend in
+batches, the CLI waits up to 15 seconds for it before it decides. A model without prices in `models/` always
 shows a spend of 0, so give it `input_cost_per_token` and `output_cost_per_token`
 for this check to work.
 

@@ -45,6 +45,7 @@ class DialogWriter:
         self.total_output_tokens: int = 0
         self.pending_tools: dict[str, dict[str, str]] = {}  # tool_id -> entry data
         self.completed: bool = False
+        self.status: str | None = None  # of the complete entry
         self.file: TextIOWrapper = open(self.log_path, "w")
 
     def _write_entry(self, entry: dict[str, Any]):
@@ -158,6 +159,7 @@ class DialogWriter:
         if self.completed:
             return
         self.completed = True
+        self.status = status
         duration_ms = int((time.time() - self.start_time) * 1000)
         entry = {
             "seq": self._next_seq(),
@@ -263,6 +265,15 @@ class DialogWriter:
                     "error", message=f"Session ended: {subtype or 'unknown'}"
                 )
 
+    def exit_status(self) -> int:
+        """The wrapper's exit status when Claude Code exited 0 or never ran.
+
+        A failure must be non-zero: a run whose agent exits non-zero while the
+        model answered no call is recorded as an error, not graded as the
+        model's failed attempt.
+        """
+        return 0 if self.status == "success" else 1
+
     def close(self):
         """Close the log file."""
         self.file.close()
@@ -312,7 +323,8 @@ async def stream_output_with_dialog(
             continue
 
 
-async def run_claude(dialog: DialogWriter):
+async def run_claude(dialog: DialogWriter) -> int | None:
+    """Run Claude Code on the task; its exit status, or None if it did not start."""
     try:
         claude_executable = os.environ["CLAUDE"]
         model_name = os.environ["SSE_MODEL_NAME"]
@@ -320,7 +332,7 @@ async def run_claude(dialog: DialogWriter):
         api_key = os.environ["SSE_API_KEY"]
     except KeyError as _:
         dialog.write_complete("error", message="Missing environment variables")
-        return
+        return None
 
     # Write init entry
     dialog.write_init(
@@ -385,6 +397,8 @@ async def run_claude(dialog: DialogWriter):
     )
 
     return_code = await process.wait()
+    if return_code < 0:
+        return_code = 128 - return_code  # killed by a signal, as a shell reports it
     _ = await asyncio.gather(stdout_task, stderr_task)
 
     # Write completion if not already written by a result event
@@ -397,9 +411,10 @@ async def run_claude(dialog: DialogWriter):
             )
 
     print(f"[claude] exited with code {return_code}")
+    return return_code
 
 
-async def main():
+async def main() -> int:
     """
     Main function that configures and launches the Claude Code agent.
     Assumes MCP server is already running on http://localhost:3000/mcp
@@ -432,18 +447,19 @@ async def main():
     # Initialize dialog writer
     dialog = DialogWriter()
 
+    return_code = None
     try:
-        # Launch Claude Code agent
-        process_task = asyncio.create_task(run_claude(dialog))
-        await process_task
+        return_code = await run_claude(dialog)
     except Exception as e:
         dialog.write_complete("error", message=str(e))
     finally:
         dialog.close()
+    return return_code or dialog.exit_status()
 
 
 if __name__ == "__main__":
     try:
-        asyncio.run(main())
+        sys.exit(asyncio.run(main()))
     except KeyboardInterrupt:
         print("killed")
+        sys.exit(130)
