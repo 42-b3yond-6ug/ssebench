@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -449,6 +450,70 @@ def test_node_hunk_headers_without_a_function_name_none(header: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("header", "name"),
+    [
+        # Git's default hunk headers: the type declaration in column 0.
+        ("public class P {", "P"),
+        ("abstract class JSONParserBase {", "JSONParserBase"),
+        ("public final class Utils extends Base implements Runnable {", "Utils"),
+        ("interface Codec<T> {", "Codec"),
+        ("public enum Mode {", "Mode"),
+        ("public record Point(int x, int y) {", "Point"),
+        ("public sealed interface Shape permits Circle {", "Shape"),
+        ("@Deprecated public class Old {", "Old"),
+        ('@SuppressWarnings("unchecked") final class Cache {', "Cache"),
+        ("public @interface Marker {", "Marker"),
+        # With `*.java diff=java`: the method, cut at 80 characters.
+        ("protected <T> T readArray(JsonReaderI<T> mapper) throws ParseException, IOExcept", "readArray"),
+        ("private static String toMessage(int position, int errorType, Object unexpectedOb", "toMessage"),
+        ("protected Object readMain(JsonReaderI<?> mapper, boolean stop[]) throws ParseExc", "readMain"),
+        ("    @Override public String toString() {", "toString"),
+        ("    @Override", None),
+        ("    @Test(timeout = 100) void parsesDeepInput() {", "parsesDeepInput"),
+        ("  public Map<String, List<Integer>> index(String text) {", "index"),
+        ("  public static byte[][] split(byte[] data) {", "split"),
+        ("  public Parser(Reader in) {", "Parser"),
+        ("  default <R extends Comparable<R>> R max(R a, R b) {", "max"),
+        ("  synchronized void flush() throws IOException {", "flush"),
+    ],
+)
+def test_java_hunk_headers_name_their_function(header: str, name: str | None) -> None:
+    ref = Reference(language="java", patch=f"@@ -1,2 +1,2 @@ {header}\n")
+
+    assert ref.hunk_functions() == ({name} if name else set())
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "import java.util.List;",
+        "package net.example.json;",
+        "    return parse(input);",
+        "    new Thread(task).start();",
+        "    } else if (depth > max) {",
+        "    if (c == '[') {",
+        "    throw new ParseException(pos, code);",
+        "    synchronized (lock) {",
+    ],
+)
+def test_java_hunk_headers_without_a_function_name_none(header: str) -> None:
+    assert Reference(language="java", patch=f"@@ -1,2 +1,2 @@ {header}\n").hunk_functions() == set()
+
+
+@pytest.mark.parametrize("language", ["java", "typescript", "c"])
+@pytest.mark.parametrize(
+    "context", [" " * 20_000, "public " * 5_000, "<" * 20_000, "@a " * 5_000 + "x", "a." * 10_000 + " "]
+)
+def test_a_long_hand_written_hunk_header_is_read_quickly(language: str, context: str) -> None:
+    ref = Reference(language=language, patch=f"@@ -1,2 +1,2 @@ {context}\n")
+
+    started = time.perf_counter()
+    _ = ref.hunk_functions()
+
+    assert time.perf_counter() - started < 0.5
+
+
+@pytest.mark.parametrize(
     ("language", "signature"),
     [
         ("typescript", "handle(req: Request): void { this.count = 1 }"),
@@ -458,6 +523,7 @@ def test_node_hunk_headers_without_a_function_name_none(header: str) -> None:
         ("go", "func (e *Engine) Limit(size int) {}"),
         ("c", "int limit(void) {}"),
         ("go", "func NewSet() map[string]struct{} {}"),
+        ("java", "public int limit() { return max; }"),
         ("typescript", "load(): Promise<{ max: number }> { this.x = 1 }"),
     ],
 )
@@ -475,6 +541,7 @@ def test_a_signature_with_a_body_is_refused(language: str, signature: str) -> No
         ("typescript", "limit(): { max: number }"),
         ("typescript", "load(): Promise<{ max: number }>"),
         ("rust", "pub(crate) fn limit(&self) -> usize;"),
+        ("java", "public static <T> T parse(String text, Class<T> type) throws ParseException"),
     ],
 )
 def test_a_signature_without_a_body_is_accepted(language: str, signature: str) -> None:
