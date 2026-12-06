@@ -220,28 +220,28 @@ RUN git clone https://github.com/unjs/defu.git /src/defu && \
 
 A Java task sets `language: java` and builds on `base-generic-jvm`, which has
 Temurin JDK 8, 11, 17 and 21 in `/opt/java/temurin-<version>` and Maven 3.9.
-Java tasks build with Maven. The example is `json-smart-5b3205d` in
-`tests/datasets/java-example/`, a fixture that is not part of `pilot`:
+Java tasks build with Maven. The example is `tinystore-traversal` in
+`tests/datasets/java-example/`, a fixture that is not part of `pilot`. Its
+project is written for the fixture, so the Dockerfile copies it from the task
+folder; a real task clones the upstream project at the vulnerable commit:
 
 ```dockerfile
 ARG SSEBENCH_REGISTRY=ghcr.io/42-b3yond-6ug/ssebench
 FROM ${SSEBENCH_REGISTRY}/base-generic-jvm:1.3.0
 
-WORKDIR /src/json-smart
-
-# json-smart 2.4 targets Java 8, so the scripts build and test it with JDK 8.
-# Every plugin and dependency that they use, the test provider included, is
-# fetched here: at run time Maven is offline. The project's .gitignore lists
-# target/, so the build output stays out of the commit.
-RUN git clone https://github.com/netplex/json-smart-v2.git /src/json-smart && \
-    cd /src/json-smart && \
-    git checkout 4d2c271e2ef39204cc2d32eb2c70a090d3671cb4 && \
-    git config --global user.name "tmp" && \
+# The project is written for this fixture, so it is copied from the task
+# folder instead of cloned. It targets Java 17, and the scripts build and test
+# it with JDK 17 rather than the default JDK 21. Every plugin and dependency
+# that they use, the test provider included, is fetched here: at run time
+# Maven is offline. The project's .gitignore lists target/, so the build output
+# stays out of the commit.
+COPY project /src/tinystore
+WORKDIR /src/tinystore
+RUN git config --global user.name "tmp" && \
     git config --global user.email "tmp@example.com" && \
-    rm -rf .git && git init && git add --all && git commit -m "buggy commit" && \
-    cd json-smart && \
-    export JAVA_HOME=/opt/java/temurin-8 PATH="/opt/java/temurin-8/bin:$PATH" && \
-    mvn -B -q test org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath -Dmdep.outputFile=target/classpath.txt && \
+    git init && git add --all && git commit -m "buggy commit" && \
+    export JAVA_HOME=/opt/java/temurin-17 PATH="/opt/java/temurin-17/bin:$PATH" && \
+    mvn -B -q test && \
     rm -rf target
 ```
 
@@ -261,8 +261,8 @@ RUN git clone https://github.com/netplex/json-smart-v2.git /src/json-smart && \
   `mvn test` included: Surefire fetches its test provider only when tests run,
   and `mvn dependency:go-offline` misses it and other plugins. Give every
   plugin goal that the project's `pom.xml` does not declare its full version,
-  as the example does with `maven-dependency-plugin`, and pass `--offline` in
-  the scripts, so that a missing artifact fails at once.
+  such as `org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath`,
+  and pass `--offline` in the scripts, so that a missing artifact fails at once.
 - **Keep the build output git-ignored.** The agent's diff, and the patch that
   grading applies, are taken against the commit of the source tree, so build
   output that is not ignored would be part of them. Projects ignore `target/`
@@ -272,8 +272,7 @@ RUN git clone https://github.com/netplex/json-smart-v2.git /src/json-smart && \
   `build.gradle.kts`, or a `.gradle/` directory, at any depth.
 - **Refer to the project through the working directory**, as the scripts of
   every task must. The example's `run.sh` compiles the proof of concept against
-  `json-smart/target/classes` in the working directory and the dependency
-  classpath that `build.sh` writes there.
+  `target/classes` in the working directory.
 
 ## The config
 

@@ -1,0 +1,19 @@
+id: tinystore-traversal
+project: tinystore
+repository: https://github.com/42-b3yond-6ug/ssebench
+language: java
+source: /src/tinystore
+task_description:
+  crash_report:
+  - reports/issue.md
+scripts:
+  build: scripts/build.sh
+  run: scripts/run.sh
+  test: scripts/test.sh
+files:
+  patch: diffs/patch.diff
+  poc:
+  - pocs/Poc.java
+  future_test: diffs/test.diff
+type: Path Traversal (CWE-22)
+originality: crafted

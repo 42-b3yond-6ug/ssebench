@@ -1,0 +1,13 @@
+diff --git a/src/main/java/org/example/tinystore/FileStore.java b/src/main/java/org/example/tinystore/FileStore.java
+index 5763d51..8ebf633 100644
+--- a/src/main/java/org/example/tinystore/FileStore.java
++++ b/src/main/java/org/example/tinystore/FileStore.java
+@@ -17,7 +17,7 @@ public final class FileStore {
+         if (name.isEmpty() || name.startsWith("/")) {
+             throw new IllegalArgumentException("not a relative name: " + name);
+         }
+-        Path path = root.resolve(name);
++        Path path = root.resolve(name).normalize();
+         if (!path.startsWith(root)) {
+             throw new IllegalArgumentException("outside the store: " + name);
+         }
