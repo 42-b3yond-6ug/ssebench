@@ -1,0 +1,25 @@
+id: json-smart-5b3205d
+project: json-smart
+repository: https://github.com/netplex/json-smart-v2
+language: java
+source: /src/json-smart
+task_description:
+  crash_report:
+  - reports/issue.md
+scripts:
+  build: scripts/build.sh
+  run: scripts/run.sh
+  test: scripts/test.sh
+files:
+  patch: diffs/patch.diff
+  poc:
+  - pocs/Poc.java
+  future_test: diffs/test.diff
+type: Uncontrolled Recursion (CWE-674)
+trigger_commit: 4d2c271e2ef39204cc2d32eb2c70a090d3671cb4
+patch_commit: 5b3205d051952d3100aa0db1535f6ba6226bd87a
+reference:
+- https://github.com/advisories/GHSA-493p-pfq6-5258
+- https://nvd.nist.gov/vuln/detail/CVE-2023-1370
+- https://github.com/netplex/json-smart-v2/commit/5b3205d051952d3100aa0db1535f6ba6226bd87a
+originality: public

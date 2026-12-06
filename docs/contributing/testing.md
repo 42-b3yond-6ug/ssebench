@@ -41,7 +41,7 @@ just verify --list
 
 | Part | What it does | CI job it mirrors |
 |---|---|---|
-| `e2e` | The `dummy` agent on a pilot task in sandbox and in sidecar mode, with the graded result checked; `exploit` runs of the example task `tests/datasets/example/gjson-196-bf4efcb-example`, the `reference` agent in sandbox mode and the `dummy` agent in sidecar mode; and the integrity bypass tests against both modes | Verify: end-to-end smoke run |
+| `e2e` | The `dummy` agent on a pilot task in sandbox and in sidecar mode, with the graded result checked; `exploit` runs of the example task `tests/datasets/example/gjson-196-bf4efcb-example`, the `reference` agent in sandbox mode and the `dummy` agent in sidecar mode; the integrity bypass tests against both modes; and the `reference` agent on the Java example task, every check passing | Verify: end-to-end smoke run |
 | `sdk` | The Python SDK against the daemon, in a container | Verify: SDK integration |
 | `kind` | `helm lint`, then the chart on a kind cluster with Calico and a pilot task with the `reference` agent, from `ssebench run` and from the web UI (`tests/helm/smoke.sh`) | Helm: install on kind |
 | `nix` | `nix flake check` | Verify: Nix flake check |
@@ -54,8 +54,8 @@ The integrity bypass tests start every container with 4 GiB of memory and at
 most 8 CPUs, or the host's CPU count when that is lower, as Docker refuses a
 limit above it. They and the `e2e` and `agents` parts use the fixture datasets
 in [`tests/datasets/`](https://github.com/42-b3yond-6ug/ssebench/tree/main/tests/datasets),
-which are not benchmark datasets: `example/` has a task of every task kind, and
-`node-example/` a TypeScript task.
+which are not benchmark datasets: `example/` has a task of every task kind,
+`node-example/` a TypeScript task and `java-example/` a Java task.
 
 The bypass tests of a task [exported to Harbor](/guides/harbor) are in
 `tests/integrity/harbor/`, outside `just verify`, since they need Harbor. They
