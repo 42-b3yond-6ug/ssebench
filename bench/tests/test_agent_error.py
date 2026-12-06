@@ -12,6 +12,7 @@ from ssebench.models import model as model_module
 from ssebench.runner.result import EvaluationResult, RunConfig, model_never_answered
 from ssebench.runner.runner import record_results
 from ssebench.tasks import LocalTask
+from ssebench.tasks.metadata import TaskKind
 
 TASK = "demo-1"
 UNMODIFIED = {"build_success": True, "pov_passed": 0, "pov_total": 1, "func_test_success": True}
@@ -45,10 +46,11 @@ def record(
     result: EvaluationResult,
     spend: float,
     settled: Callable[[], float] | None,
+    kind: TaskKind = "repair",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     evaluator_file = tmp_path / "result.json"
     _ = evaluator_file.write_text(result.model_dump_json())
-    config = RunConfig(agent="claude-code", model="m", mode="sandbox", timeout=60, difficulty=2)
+    config = RunConfig(agent="claude-code", model="m", mode="sandbox", timeout=60, difficulty=2, task_kind=kind)
     record_results(task, config, spend, evaluator_file, settled_spend=settled)
     return json.loads(evaluator_file.read_text()), json.loads((tmp_path / "summary.json").read_text())
 
@@ -61,6 +63,38 @@ def test_the_run_is_recorded_as_an_error_with_the_exit_code(task: LocalTask, tmp
         assert record_["patch_result"]["pov_passed"] == 0
         assert record_["runtime_result"]["agent_exit_code"] == 1
         assert "the model answered no call" in record_["patch_result"]["error_msg"]
+
+
+# What grading gives the untouched workspace that an agent which never started leaves.
+UNTOUCHED: dict[TaskKind, tuple[str, dict[str, object]]] = {
+    "repair": ("patch_result", UNMODIFIED),
+    "exploit": ("exploit_result", {"status": "failed", "error_msg": "No proof of concept"}),
+    "detect": ("detect_result", {"status": "failed", "error_msg": "No finding"}),
+}
+
+
+@pytest.mark.parametrize("kind", list(UNTOUCHED))
+@pytest.mark.parametrize(
+    ("exit_code", "spend", "status"),
+    [
+        # The agent never started, or never got a model answer: an error, in every kind.
+        (1, 0.0, "error"),
+        # The agent ran, spent, and left nothing: the model's failure.
+        (0, 0.3, "failed"),
+        (1, 0.3, "failed"),
+    ],
+    ids=["never-started", "ran-empty", "ran-then-failed"],
+)
+def test_only_an_agent_that_never_got_an_answer_is_an_error_in_every_kind(
+    task: LocalTask, tmp_path: Path, kind: TaskKind, exit_code: int, spend: float, status: str
+) -> None:
+    key, grade_ = UNTOUCHED[kind]
+    runtime = {"agent_duration": 120, "agent_timeout": False, "evaluator_timeout": False, "agent_exit_code": exit_code}
+    result = EvaluationResult.model_validate({key: grade_, "runtime_result": runtime})
+
+    recorded, summary = record(task, tmp_path, result, spend, lambda: spend, kind)
+
+    assert recorded[key]["status"] == summary[key]["status"] == status
 
 
 def test_the_grading_message_is_kept(task: LocalTask, tmp_path: Path) -> None:

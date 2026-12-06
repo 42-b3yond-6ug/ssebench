@@ -6,13 +6,17 @@ outside names. The network's only other member is `stub_llm.py`, reachable as
 `litellm:4000`, where the LiteLLM proxy would be; it answers every model call with
 "I'm done.". A test passes when the agent container exits with status 0, the agent
 made at least one model call (except `dummy`, which makes none), its wrapper
-reports a clean finish, the evaluator wrote a grade, and no container on the
-network tried to resolve a name outside it. A tool that only logs a failed update
+reports a clean finish, the evaluator graded the unchanged project as a failure, and
+no container on the network tried to resolve a name outside it. A tool that only logs a failed update
 check or download would pass the other checks, so a packet capture inside each
 container's network namespace looks for lookups that fail.
 
 Sandbox mode covers every agent; sidecar mode every agent that supports it
 (OpenCode does not).
+
+`test_an_agent_the_model_never_answers_is_an_error` starts the stub with `--refuse`:
+every model call fails, so each agent that calls a model must exit non-zero and the run
+must be recorded as an error, not graded as the model's failure.
 
 `test_builtin_tools_work_offline` starts the stub with `--tools`, so it drives the
 built-in tools of Claude Code, Codex, OpenCode and pi in sandbox mode: a search with
@@ -326,8 +330,46 @@ def test_agent_runs_offline(
         assert not calls, report
     grade = json.loads((run / "result.json").read_text())
     assert grade["patch_result"]["build_success"] is True, report
+    # The agent ran and changed nothing: a failure of the model, not an error.
+    assert grade["patch_result"]["status"] == "failed", report
     failed = offline_network.failed_lookups()
     assert not failed, "failed DNS lookups:\n" + "\n".join(failed) + f"\n{report}"
+
+
+@pytest.mark.parametrize("offline_network", [["--refuse"]], indirect=True, ids=["refused"])
+@pytest.mark.parametrize("case", [case for case in CASES if case.calls_model], ids=lambda case: case.agent)
+def test_an_agent_the_model_never_answers_is_an_error(
+    case: Case,
+    offline_network: OfflineNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An agent that never gets a model answer exits non-zero, and the run is an error."""
+    from ssebench import paths, stack
+    from ssebench.agents import Agent
+    from ssebench.runner import BenchmarkSandboxRunner
+    from ssebench.runner.layout import run_dir
+    from ssebench.tasks import LocalTask
+
+    monkeypatch.setattr(stack, "run_network", lambda egress: offline_network.name)
+    task = LocalTask(TASK, paths.default_dataset_dir())
+    model = StubModel(case.model)
+    runner = BenchmarkSandboxRunner(model, Agent(case.agent, task_name=task.name), task, AGENT_TIMEOUT, 2)  # pyright: ignore[reportArgumentType]
+    runner.build()
+
+    monkeypatch.chdir(tmp_path)
+    runner.run()
+
+    run = run_dir(TASK, case.agent, case.model, runner.run_id, tmp_path / "results")
+    calls = [r for r in offline_network.model_requests() if r["method"] == "POST"]
+    report = f"model calls: {len(calls)}\nagent.log:\n{(run / 'agent.log').read_text()[-3000:]}"
+    assert calls, report
+    for record in (json.loads((run / name).read_text()) for name in ("result.json", "summary.json")):
+        assert record["runtime_result"]["agent_exit_code"] not in (0, None), report
+        assert not record["runtime_result"]["agent_timeout"], report
+        assert record["patch_result"]["status"] == "error", report
+        assert "the model answered no call" in record["patch_result"]["error_msg"], report
+    assert last_dialog_entry(run).get("status") == "error", report
 
 
 @dataclass(frozen=True)
