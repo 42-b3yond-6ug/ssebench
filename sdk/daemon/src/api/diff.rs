@@ -246,18 +246,25 @@ impl Baseline {
         None
     }
 
-    /// The content of `path`, read as the tree's owner; none when it cannot.
+    /// The first 16 MiB of `path`, read as the tree's owner; none when it is
+    /// not a regular file or cannot be read. A device or a FIFO the agent puts
+    /// there would never end. The check and the read cannot be raced: this
+    /// runs once grading starts, when no process of the agent's is left.
     fn read_as_user(&self, path: &Path) -> Option<Vec<u8>> {
-        let mut cat = Command::new("cat");
-        cat.env_clear()
+        let mut read = Command::new("sh");
+        read.env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .arg("--")
+            .args([
+                "-c",
+                r#"test -f "$1" && exec head -c 16777216 -- "$1""#,
+                "sh",
+            ])
             .arg(path);
         if let Some((uid, gid)) = self.user {
             use std::os::unix::process::CommandExt;
-            cat.uid(uid).gid(gid);
+            read.uid(uid).gid(gid);
         }
-        run(cat, None).ok()
+        run(read, None).ok()
     }
 
     fn repo(&self) -> PathBuf {
