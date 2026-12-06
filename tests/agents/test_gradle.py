@@ -36,6 +36,7 @@ CHECK = """\
 echo "gradle_user_home=$GRADLE_USER_HOME"
 echo "ro_cache=$GRADLE_RO_DEP_CACHE"
 cd /src/json-path
+export JAVA_HOME=/opt/java/temurin-17
 ./gradlew --version | grep '^Gradle '
 gradle --version | grep '^Gradle '
 ./gradlew :json-path:test >"$HOME/gradle.log" 2>&1 && echo tested=yes || { echo tested=no; tail -n 40 "$HOME/gradle.log"; }
@@ -50,7 +51,8 @@ PLANT = """\
 mkdir -p "$GRADLE_USER_HOME/init.d"
 echo 'throw new GradleException("planted init script ran")' >"$GRADLE_USER_HOME/init.d/planted.gradle"
 cd /src/json-path
-./gradlew help >/dev/null 2>&1 && echo planted=ignored || echo planted=yes
+export JAVA_HOME=/opt/java/temurin-17
+./gradlew help 2>&1 | grep -q 'planted init script ran' && echo planted=yes || echo planted=ignored
 for f in /var/cache/gradle/gradle.properties /var/cache/gradle/wrapper/dists/*/*/gradle-*/bin/gradle; do
   echo 'x' >>"$f" 2>/dev/null && echo "wrote $f"
 done

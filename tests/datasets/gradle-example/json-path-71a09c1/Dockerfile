@@ -1,11 +1,6 @@
 ARG SSEBENCH_REGISTRY=ghcr.io/42-b3yond-6ug/ssebench
 FROM ${SSEBENCH_REGISTRY}/base-generic-jvm:1.3.0
 
-# The project's wrapper names Gradle 7.4.2, which runs on JDK 17 at the newest.
-# gradlew runs on JAVA_HOME, which also reaches the agent.
-ENV JAVA_HOME=/opt/java/temurin-17
-ENV PATH="$JAVA_HOME/bin:$PATH"
-
 WORKDIR /src/json-path
 
 RUN git clone https://github.com/json-path/JsonPath.git /src/json-path && \
@@ -16,10 +11,12 @@ RUN git clone https://github.com/json-path/JsonPath.git /src/json-path && \
 
 COPY sse/harness /ssebench/harness
 
-# Fetch everything the scripts use into the shared Gradle home: the wrapper's
-# Gradle, the build's plugins and every dependency of the build, the tests and
-# the proof of concept. Building a copy keeps build output out of the tree.
-RUN cp -r /src/json-path /tmp/warm && \
+# Fetch everything the scripts use into the shared Gradle home: the Gradle that
+# the wrapper names, the build's plugins and every dependency of the build, the
+# tests and the proof of concept. That Gradle, 7.4.2, runs on JDK 17 at the
+# newest. Building a copy keeps build output out of the tree.
+RUN export JAVA_HOME=/opt/java/temurin-17 PATH="/opt/java/temurin-17/bin:$PATH" && \
+    cp -r /src/json-path /tmp/warm && \
     cd /tmp/warm && \
     ./gradlew -I /ssebench/harness/runtime.gradle :json-path:stageRuntime :json-path:test && \
     rm -rf /tmp/warm
