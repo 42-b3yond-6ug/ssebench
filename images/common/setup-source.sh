@@ -51,11 +51,20 @@ su model -c "
     git commit -m 'buggy commit'
 "
 
-# Installed packages must stay out of the commit: the agent's diff and the
-# patch that grading applies are taken against it, and a check copies the
-# whole tree. A Node project's .gitignore lists node_modules, unless the case
-# image's Dockerfile installed into a tree whose .gitignore does not.
+# Installed packages and build output must stay out of the commit: the
+# agent's diff and the patch that grading applies are taken against it, and a
+# check copies the whole tree. A Node project's .gitignore lists node_modules,
+# and a Java project's its build directories, unless the case image's
+# Dockerfile installed or built in a tree whose .gitignore does not.
 case "${LANGUAGE}" in
+java)
+	tracked=$(su model -c "'$(dirname "$0")/tracked-build-output.sh' '${SOURCE_DIR}'")
+	if [ -n "${tracked}" ]; then
+		echo "setup-source.sh: build output in ${SOURCE_DIR} is not git-ignored; add it to .gitignore in the case image:" >&2
+		echo "${tracked}" | head -n 3 >&2
+		exit 1
+	fi
+	;;
 typescript | javascript)
 	tracked=$(su model -c "'$(dirname "$0")/tracked-node-modules.sh' '${SOURCE_DIR}'")
 	if [ -n "${tracked}" ]; then

@@ -191,13 +191,72 @@ def test_commands_that_set_node_path_to_the_source_are_found(node_tree: Path, fo
     ]
 
 
-def test_setup_source_checks_node_tasks_by_their_validated_language() -> None:
+def tracked_build_output(repo: Path) -> list[str]:
+    out = subprocess.run(
+        ["sh", str(COMMON / "tracked-build-output.sh"), str(repo)], check=True, capture_output=True, text=True
+    ).stdout
+    return sorted(out.splitlines())
+
+
+def test_tracked_java_build_output_is_found_next_to_its_build_file(tmp_path: Path) -> None:
+    repo = tmp_path / "src"
+    for path in (
+        "pom.xml",
+        "target/classes/App.class",
+        "core/pom.xml",
+        "core/target/surefire-reports/TEST-AppTest.xml",
+        "ignored/pom.xml",
+        "ignored/target/x.jar",
+        "lib/build.gradle.kts",
+        "lib/build/libs/lib.jar",
+        "app/build.gradle",
+        "app/build/classes/Main.class",
+        "app/src/main/java/target/Target.java",
+        ".gradle/8.5/checksums/x.bin",
+        "tools/.gradle/x.lock",
+        "docs/build/index.md",
+        "src/main/resources/target/data.txt",
+        "src/main/java/build/Builder.java",
+        "weird name/pom.xml",
+        "weird name/target/a b.class",
+    ):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        _ = (repo / path).write_text("x\n")
+    _ = (repo / ".gitignore").write_text("/ignored/target/\n")
+    _ = git(repo, "init", "-q")
+    _ = git(repo, "add", "-A")
+
+    assert tracked_build_output(repo) == [
+        ".gradle/8.5/checksums/x.bin",
+        "app/build/classes/Main.class",
+        "core/target/surefire-reports/TEST-AppTest.xml",
+        "lib/build/libs/lib.jar",
+        "target/classes/App.class",
+        "tools/.gradle/x.lock",
+        "weird name/target/a b.class",
+    ]
+
+
+def test_ignored_java_build_output_is_not_listed(tmp_path: Path) -> None:
+    repo = tmp_path / "src"
+    for path in ("pom.xml", "target/classes/App.class", "src/main/java/App.java"):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        _ = (repo / path).write_text("x\n")
+    _ = (repo / ".gitignore").write_text("target/\n")
+    _ = git(repo, "init", "-q")
+    _ = git(repo, "add", "-A")
+
+    assert tracked_build_output(repo) == []
+
+
+def test_setup_source_checks_node_and_java_tasks_by_their_validated_language() -> None:
     script = (COMMON / "setup-source.sh").read_text()
 
     assert 'LANGUAGE="${2:-}"' in script
-    assert 'case "${LANGUAGE}" in\ntypescript | javascript)' in script
+    assert 'case "${LANGUAGE}" in\njava)' in script
+    assert "\ntypescript | javascript)" in script
     assert "/ssebench/config.yaml" not in script
-    for helper in ("tracked-node-modules.sh", "node-path-shims.sh"):
+    for helper in ("tracked-node-modules.sh", "node-path-shims.sh", "tracked-build-output.sh"):
         assert helper in script
         assert os.access(COMMON / helper, os.X_OK)
     for image in ("sandbox", "sidecar-case"):
