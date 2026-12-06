@@ -303,7 +303,7 @@ part_nix() {
 part_agents() {
 	need docker uv
 	docker_up
-	build_base_image generic-go generic-node
+	build_base_image generic-go generic-node generic-jvm
 	uv run pytest tests/agents -m agents -q
 }
 

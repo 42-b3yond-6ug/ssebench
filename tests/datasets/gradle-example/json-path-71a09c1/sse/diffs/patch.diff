@@ -1,0 +1,17 @@
+diff --git a/json-path/src/main/java/com/jayway/jsonpath/internal/path/PathCompiler.java b/json-path/src/main/java/com/jayway/jsonpath/internal/path/PathCompiler.java
+index efb5913..27b6e06 100644
+--- a/json-path/src/main/java/com/jayway/jsonpath/internal/path/PathCompiler.java
++++ b/json-path/src/main/java/com/jayway/jsonpath/internal/path/PathCompiler.java
+@@ -625,7 +625,11 @@ public class PathCompiler {
+             fail("Property has not been closed - missing closing " + potentialStringDelimiter);
+         }
+ 
+-        int endBracketIndex = path.indexOfNextSignificantChar(endPosition, CLOSE_SQUARE_BRACKET) + 1;
++        int endBracketIndex = path.indexOfNextSignificantChar(endPosition, CLOSE_SQUARE_BRACKET);
++        if(endBracketIndex == -1) {
++            fail("Property has not been closed - missing closing ]");
++        }
++        endBracketIndex++;
+ 
+         path.setPosition(endBracketIndex);
+ 
