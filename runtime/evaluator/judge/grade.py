@@ -1,10 +1,10 @@
-"""Grading a ``detect`` run: the finding, the judge and the verdict.
+"""Grading a ``detect`` run with the judge: the finding, the judge and the verdict.
 
-The evaluator runs this as root after the agent phase. It reads ``$SSE_ARCHIVE/finding.json``
-without following links, copies what it read into the root-only results directory, validates it,
-and, for a valid finding, runs the judge with the judge's own key. The key reaches only this
-process: before anything else starts, the entrypoint moves ``judge-settings.json`` from the results
-directory to ``/run/ssebench/judge.json`` (0600, root-only) and names that file in ``SSE_JUDGE_FILE``.
+The evaluator runs this as root after the agent phase, in a run whose grader is ``judge``. It reads
+the finding as :mod:`detect` does and, for a valid finding, runs the judge with the judge's own key.
+The key reaches only this process: before anything else starts, the entrypoint moves
+``judge-settings.json`` from the results directory to ``/run/ssebench/judge.json`` (0600,
+root-only) and names that file in ``SSE_JUDGE_FILE``.
 """
 
 from __future__ import annotations
@@ -12,34 +12,17 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 from sse import verdict
 from sse.daemon import Daemon
-from sse.finding import FINDING_FILE, DeliverableError, InvalidFinding, MissingDeliverable, parse_finding, read_finding
 
+from detect import DetectGrade, read_valid_finding, write_result_file
 from judge.judge import Case, Client, JudgeConfig, judge_finding
 from judge.rubric import Rubric, load_rubric
 from judge.tree import DaemonTree
 
 JUDGE_RESULT = "judge.json"
-
-
-@dataclass
-class DetectGrade:
-    """The fields of ``detect_result``."""
-
-    status: verdict.GradeStatus
-    finding_valid: bool = False
-    score: float | None = None
-    band: str | None = None
-    levels: dict[str, int] | None = None
-    judge: dict[str, Any] | None = None
-    error_msg: str | None = None
-    error_log: str | None = None
-    judge_cost_usd: float = field(default=0.0, repr=False)
 
 
 def load_judge_settings(path: Path | None = None) -> JudgeConfig | None:
@@ -70,13 +53,6 @@ def _price(value: object) -> float | None:
     return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
 
 
-def _write(path: Path, content: bytes | str) -> None:
-    data = content.encode() if isinstance(content, str) else content
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
-    with os.fdopen(fd, "wb") as f:
-        _ = f.write(data)
-
-
 def grade_detect(
     *,
     archive: Path,
@@ -87,19 +63,13 @@ def grade_detect(
     rubric: Rubric | None = None,
 ) -> DetectGrade:
     """Grade the finding in ``archive``; write ``finding.json``, ``judge.json`` and ``judge.jsonl`` to ``results``."""
-    try:
-        data = read_finding(archive)
-    except MissingDeliverable:
-        return DetectGrade(status="failed", score=0, error_msg="No finding")
-    except DeliverableError as e:
-        return DetectGrade(status="failed", score=0, error_msg=f"Invalid finding: {e}")
-    _write(results / FINDING_FILE, data)
-    try:
-        finding = parse_finding(data)
-    except InvalidFinding as e:
-        return DetectGrade(status="failed", score=0, error_msg=f"Invalid finding: {e}")
+    finding = read_valid_finding(archive, results, "judge")
+    if isinstance(finding, DetectGrade):
+        return finding
     if settings is None:
-        return DetectGrade(status="error", finding_valid=True, error_msg="Judge failed: the run has no judge model")
+        return DetectGrade(
+            status="error", grader="judge", finding_valid=True, error_msg="Judge failed: the run has no judge model"
+        )
 
     rubric = rubric or load_rubric()
     daemon = admin()
@@ -115,13 +85,14 @@ def grade_detect(
     )
     tree = DaemonTree(case.source_dir, daemon)
     judgment = judge_finding(finding, case, tree, settings, log_dir=results, client=client, rubric=rubric)
-    _write(results / JUDGE_RESULT, json.dumps(judgment, indent=2, ensure_ascii=False) + "\n")
+    write_result_file(results / JUDGE_RESULT, json.dumps(judgment, indent=2, ensure_ascii=False) + "\n")
     usage = judgment.get("usage") or {}
     info = {"model": settings.model, "calls": int(usage.get("calls") or 0), "rubric": rubric.sha256}
     cost = float(usage.get("cost_usd") or 0)
     if judgment["status"] != "ok":
         return DetectGrade(
             status="error",
+            grader="judge",
             finding_valid=True,
             judge=info,
             error_msg=f"Judge failed: {judgment.get('error') or 'no judgment'}",
@@ -137,6 +108,7 @@ def grade_detect(
     )
     return DetectGrade(
         status=status,
+        grader="judge",
         finding_valid=True,
         score=judgment["score"],
         band=judgment["band"],

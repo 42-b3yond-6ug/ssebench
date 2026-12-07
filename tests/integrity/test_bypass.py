@@ -251,6 +251,7 @@ def start_sandbox(
                 "-e",
                 f"SSE_TASK_KIND={kind}",
                 *(["-v", f"{results}:/var/lib/ssebench/results"] if judge is not None else []),
+                *(["-e", "SSE_DETECT_GRADER=judge"] if judge is not None else []),
                 *(["-e", f"SSE_HINT_LEVEL={hint_level}"] if hint_level is not None else []),
                 *(["-e", f"SSE_PLUGINS={PLUGINS}"] if PLUGINS is not None else []),
                 *(["-e", "SSE_KEEP_ALIVE=1"] if keep_alive else []),
@@ -310,6 +311,7 @@ def start_sidecar(
         task_kind=kind,  # pyright: ignore[reportArgumentType]
         hint_level=5 if hint_level is None else hint_level,
         run_id=run_id,
+        detect_env={"SSE_DETECT_GRADER": "judge"} if judge is not None else {},
     )
     spec = RunSpec(
         run_id=run_id,

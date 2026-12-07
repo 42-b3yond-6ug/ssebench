@@ -36,6 +36,7 @@ import {
 } from "../../lib/taskKinds"
 import { settingValues } from "../../lib/agentSettings"
 import { StepReview, type StepReviewRef } from "./StepReview"
+import type { DetectGrader } from "../../types/container"
 import type {
   AgentSetting,
   TaskSource,
@@ -65,6 +66,7 @@ const REFERENCE_AGENT = "reference"
 const NO_RUN_OPTIONS: RunOptions = {
   taskKind: false,
   judge: false,
+  detectGrader: false,
   hintLevel: false,
   agentSetting: false,
 }
@@ -102,6 +104,7 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
   // What the user chose; the selected tasks may not support it
   const [kindChoice, setKindChoice] = useState<TaskKind>(DEFAULT_TASK_KIND)
   const [hintChoice, setHintChoice] = useState(DEFAULT_HINT_LEVEL)
+  const [detectGrader, setDetectGrader] = useState<DetectGrader>("vulngym")
   const [judgeModel, setJudgeModel] = useState("")
   const [judgeBudget, setJudgeBudget] = useState(DEFAULT_JUDGE_BUDGET)
   // By agent, then by setting, what the user typed
@@ -223,7 +226,11 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
     : [DEFAULT_HINT_LEVEL]
   const hintLevel =
     chooseAvailable(availableHintLevels, hintChoice) ?? DEFAULT_HINT_LEVEL
-  const isDetect = taskKind === "detect" && runOptions.judge
+  // A CLI without --detect-grader judges every detect run
+  const isDetect =
+    taskKind === "detect" &&
+    runOptions.judge &&
+    (!runOptions.detectGrader || detectGrader === "judge")
   const judgeValid =
     !isDetect || (!!judgeModel && isValidJudgeBudget(judgeBudget))
   const declaredSettings = runOptions.agentSetting
@@ -241,6 +248,11 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
   const options = {
     ...(taskKind && taskKind !== DEFAULT_TASK_KIND ? { taskKind } : {}),
     ...(hintLevel !== DEFAULT_HINT_LEVEL ? { hintLevel } : {}),
+    ...(taskKind === "detect" &&
+    runOptions.detectGrader &&
+    detectGrader === "judge"
+      ? { detectGrader }
+      : {}),
     ...(isDetect ? { judgeModel } : {}),
     ...(isDetect && judgeBudget !== DEFAULT_JUDGE_BUDGET
       ? { judgeBudget }
@@ -389,6 +401,8 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
             hintLevel={hintLevel}
             onHintLevelChange={setHintChoice}
             models={models}
+            detectGrader={detectGrader}
+            onDetectGraderChange={setDetectGrader}
             judgeModel={judgeModel}
             onJudgeModelChange={setJudgeModel}
             judgeBudget={judgeBudget}

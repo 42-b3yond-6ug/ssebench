@@ -80,7 +80,9 @@ export interface LaunchConfig {
   plugins?: string[]
   taskKind?: TaskKind
   hintLevel?: number
-  /** detect only */
+  /** detect only; `judge` only, since the location match is the CLI's default */
+  detectGrader?: "judge"
+  /** detect with the judge grader only */
   judgeModel?: string
   /** detect only; US dollars */
   judgeBudget?: number
@@ -414,6 +416,7 @@ export function getAgentSettings(): Record<string, AgentSetting[]> {
 export const ALL_RUN_OPTIONS: RunOptions = {
   taskKind: true,
   judge: true,
+  detectGrader: true,
   hintLevel: true,
   agentSetting: true,
 }
@@ -423,6 +426,7 @@ export function parseRunHelp(help: string): RunOptions {
   return {
     taskKind: /--task-kind\b/.test(help),
     judge: /--judge-model\b/.test(help) && /--judge-budget\b/.test(help),
+    detectGrader: /--detect-grader\b/.test(help),
     hintLevel: /--hint-level\b/.test(help),
     agentSetting: /--agent-setting\b/.test(help),
   }
@@ -533,6 +537,7 @@ export function validateLaunchConfig(
     input as Record<string, unknown>
   const { plugins, taskKind, hintLevel, judgeModel, judgeBudget } =
     input as Record<string, unknown>
+  const { detectGrader } = input as Record<string, unknown>
   const agentSettings = (input as Record<string, unknown>).agentSettings
 
   if (!task || !agent || !mode || !source) {
@@ -642,14 +647,30 @@ export function validateLaunchConfig(
     config.hintLevel = level
   }
 
-  // Only a detect run has a judge. Without a model here, the CLI takes
-  // SSEBENCH_JUDGE_MODEL, or refuses the run.
+  // A detect run is graded by the location match unless it names the judge;
+  // a CLI without --detect-grader judges every detect run.
+  if (detectGrader !== undefined && detectGrader !== null) {
+    if (detectGrader !== "vulngym" && detectGrader !== "judge") {
+      return fail("Unknown detect grader")
+    }
+    if (kind !== "detect") return fail("Only detect runs have a grader")
+    if (!runOptions.detectGrader) {
+      return fail("This ssebench has no --detect-grader")
+    }
+    if (detectGrader === "judge") config.detectGrader = detectGrader
+  }
+  const judged =
+    kind === "detect" &&
+    (!runOptions.detectGrader || config.detectGrader === "judge")
+  // Only a run graded by the judge has one. Without a model here, the CLI
+  // takes SSEBENCH_JUDGE_MODEL, or refuses the run.
   const hasJudge =
     (judgeModel !== undefined && judgeModel !== null) ||
     (judgeBudget !== undefined && judgeBudget !== null)
   if (hasJudge) {
     if (kind !== "detect") return fail("Only detect runs have a judge")
     if (!runOptions.judge) return fail("This ssebench has no --judge-model")
+    if (!judged) return fail("Only detect runs graded by the judge have one")
   }
   if (judgeModel !== undefined && judgeModel !== null) {
     if (typeof judgeModel !== "string" || !getModels().includes(judgeModel)) {
@@ -737,6 +758,9 @@ export function buildLaunchArgs(config: LaunchConfig, runId: string): string[] {
   }
   if (config.hintLevel !== undefined) {
     args.push(`--hint-level=${config.hintLevel}`)
+  }
+  if (config.detectGrader !== undefined) {
+    args.push(`--detect-grader=${config.detectGrader}`)
   }
   if (config.judgeModel !== undefined) {
     args.push(`--judge-model=${config.judgeModel}`)

@@ -430,6 +430,7 @@ const kindsTask = { ...valid, task: "kinds-task" }
 const noOptions = {
   taskKind: false,
   judge: false,
+  detectGrader: false,
   hintLevel: false,
   agentSetting: false,
 }
@@ -473,6 +474,7 @@ describe("validateLaunchConfig: kinds, hint levels, judge and settings", () => {
       ...kindsTask,
       taskKind: "detect",
       hintLevel: 2,
+      detectGrader: "judge",
       judgeModel: "test-model",
       judgeBudget: 0.25,
       agentSettings: { MAX_CALLS: 40, TEMPERATURE: 0.5 },
@@ -483,6 +485,7 @@ describe("validateLaunchConfig: kinds, hint levels, judge and settings", () => {
         ...kindsTask,
         taskKind: "detect",
         hintLevel: 2,
+        detectGrader: "judge",
         judgeModel: "test-model",
         judgeBudget: 0.25,
         agentSettings: { MAX_CALLS: 40, TEMPERATURE: 0.5 },
@@ -496,6 +499,26 @@ describe("validateLaunchConfig: kinds, hint levels, judge and settings", () => {
       noOptions
     )
     expect(result).toEqual({ ok: true, config: kindsTask as never })
+    const located = validateLaunchConfig({
+      ...kindsTask,
+      taskKind: "detect",
+      detectGrader: "vulngym",
+    })
+    expect(located).toEqual({
+      ok: true,
+      config: { ...kindsTask, taskKind: "detect" } as never,
+    })
+  })
+
+  test("takes a judge without --detect-grader from a CLI that judges every detect run", () => {
+    const older = { ...noOptions, taskKind: true, judge: true }
+    const judged = {
+      ...kindsTask,
+      taskKind: "detect",
+      judgeModel: "test-model",
+    }
+    expect(validateLaunchConfig(judged, older).ok).toBe(true)
+    expect(validateLaunchConfig(judged).ok).toBe(false)
   })
 
   test.each([
@@ -512,6 +535,12 @@ describe("validateLaunchConfig: kinds, hint levels, judge and settings", () => {
     ["an unknown judge model", { taskKind: "detect", judgeModel: "x; id" }],
     ["a judge budget of 0", { taskKind: "detect", judgeBudget: 0 }],
     ["a judge budget as text", { taskKind: "detect", judgeBudget: "1" }],
+    [
+      "a judge budget as text with the judge grader",
+      { taskKind: "detect", detectGrader: "judge", judgeBudget: "1" },
+    ],
+    ["an unknown grader", { taskKind: "detect", detectGrader: "llm" }],
+    ["a grader outside detect", { detectGrader: "judge" }],
     ["an undeclared setting", { agentSettings: { OTHER: 1 } }],
     ["a setting below its minimum", { agentSettings: { MAX_CALLS: 0 } }],
     ["a setting above its maximum", { agentSettings: { MAX_CALLS: 101 } }],
@@ -534,11 +563,20 @@ describe("validateLaunchConfig: kinds, hint levels, judge and settings", () => {
 
   test.each([
     ["taskKind", { taskKind: "detect" }],
-    ["judge", { taskKind: "detect", judgeModel: "test-model" }],
+    [
+      "judge",
+      { taskKind: "detect", detectGrader: "judge", judgeModel: "test-model" },
+    ],
+    ["detectGrader", { taskKind: "detect", detectGrader: "judge" }],
     ["hintLevel", { hintLevel: 0 }],
     ["agentSetting", { agentSettings: { MAX_CALLS: 3 } }],
   ])("rejects what the CLI lacks: %s", (option, change) => {
-    const offered = { ...noOptions, taskKind: true, [option]: false }
+    const offered = {
+      ...noOptions,
+      taskKind: true,
+      detectGrader: true,
+      [option]: false,
+    }
     expect(validateLaunchConfig({ ...kindsTask, ...change }, offered).ok).toBe(
       false
     )
@@ -563,15 +601,17 @@ describe("buildLaunchArgs: kinds, hint levels, judge and settings", () => {
         source: "local",
         taskKind: "detect",
         hintLevel: 0,
+        detectGrader: "judge",
         judgeModel: "test-model",
         judgeBudget: 0.25,
         agentSettings: { MAX_CALLS: 40 },
       },
       "run-3"
     )
-    expect(args.slice(-5)).toEqual([
+    expect(args.slice(-6)).toEqual([
       "--task-kind=detect",
       "--hint-level=0",
+      "--detect-grader=judge",
       "--judge-model=test-model",
       "--judge-budget=0.25",
       "--agent-setting=MAX_CALLS=40",
@@ -582,7 +622,7 @@ describe("buildLaunchArgs: kinds, hint levels, judge and settings", () => {
     const args = buildLaunchArgs(kindsTask as never, "run-4")
     expect(
       args.filter((a) =>
-        /^--(task-kind|hint-level|judge|agent-setting)/.test(a)
+        /^--(task-kind|hint-level|judge|detect-grader|agent-setting)/.test(a)
       )
     ).toEqual([])
   })
@@ -598,6 +638,10 @@ describe("parseRunHelp", () => {
         "  --task-kind KIND\n  --judge-model MODEL\n  --judge-budget USD\n"
       )
     ).toEqual({ ...noOptions, taskKind: true, judge: true })
+    expect(parseRunHelp("--detect-grader GRADER")).toEqual({
+      ...noOptions,
+      detectGrader: true,
+    })
     expect(
       parseRunHelp("--hint-level LEVEL --agent-setting NAME=VALUE")
     ).toEqual({ ...noOptions, hintLevel: true, agentSetting: true })

@@ -7,10 +7,20 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import ClassVar, final, override
+from typing import Any, ClassVar, final, override
 
 from sse.metadata import DEFAULT_HINT_LEVEL, HINT_LEVEL_ENV
-from sse.verdict import DEFAULT_TASK_KIND, RESULT_KEYS, TASK_KIND_ENV, TaskKind
+from sse.verdict import (
+    DEFAULT_DETECT_GRADER,
+    DEFAULT_TASK_KIND,
+    DETECT_GRADER_ENV,
+    LINE_TOLERANCE_ENV,
+    RESULT_KEYS,
+    TASK_KIND_ENV,
+    DetectGrader,
+    TaskKind,
+)
+from sse.vulngym import DEFAULT_LINE_TOLERANCE
 
 from ssebench.agents import Agent
 from ssebench.backends import (
@@ -285,6 +295,8 @@ class BenchmarkRunner(ABC):
         task_kind: TaskKind = DEFAULT_TASK_KIND,
         judge: Judge | None = None,
         hint_level: int = DEFAULT_HINT_LEVEL,
+        detect_grader: DetectGrader = DEFAULT_DETECT_GRADER,
+        line_tolerance: int = DEFAULT_LINE_TOLERANCE,
     ):
         self.model = model
         self.agent = agent
@@ -300,8 +312,12 @@ class BenchmarkRunner(ABC):
         check_task_kind(task.get_task_metadata(), task_kind)
         check_hint_level(task.get_task_metadata(), hint_level)
         self.task_kind: TaskKind = task_kind
-        if (task_kind == "detect") != (judge is not None):
-            raise UserError("a detect run needs a judge, and no other run has one")
+        if (task_kind == "detect" and detect_grader == "judge") != (judge is not None):
+            raise UserError("a detect run graded by the judge needs a judge, and no other run has one")
+        if line_tolerance < 0:
+            raise UserError(f"the line tolerance must be 0 or more, not {line_tolerance}")
+        self.detect_grader: DetectGrader = detect_grader
+        self.line_tolerance = line_tolerance
         if judge is not None and not self.backend.supports_judge:
             raise UserError(f"The {self.backend.name} backend cannot give a detect run its judge")
         self.judge = judge
@@ -341,6 +357,19 @@ class BenchmarkRunner(ABC):
             DIFFICULTY_LABEL: str(self.difficulty),
             HINT_LEVEL_LABEL: str(self.hint_level),
         }
+
+    def _detect_env(self) -> dict[str, str]:
+        """A detect run's grader and line tolerance, for the prompt, `check_finding` and the evaluator."""
+        if self.task_kind != "detect":
+            return {}
+        return {DETECT_GRADER_ENV: self.detect_grader, LINE_TOLERANCE_ENV: str(self.line_tolerance)}
+
+    def _detect_config(self) -> dict[str, Any]:
+        """The grader fields of the run's config: set in detect runs only."""
+        if self.task_kind != "detect":
+            return {}
+        tolerance = self.line_tolerance if self.detect_grader == "vulngym" else None
+        return {"detect_grader": self.detect_grader, "line_tolerance": tolerance}
 
     def _judge_settings(self) -> str | None:
         """The judge's settings, which the backend hands to the container that runs the evaluator alone."""
@@ -417,6 +446,8 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
         task_kind: TaskKind = DEFAULT_TASK_KIND,
         judge: Judge | None = None,
         hint_level: int = DEFAULT_HINT_LEVEL,
+        detect_grader: DetectGrader = DEFAULT_DETECT_GRADER,
+        line_tolerance: int = DEFAULT_LINE_TOLERANCE,
     ):
         super().__init__(
             model,
@@ -432,6 +463,8 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
             task_kind,
             judge,
             hint_level,
+            detect_grader,
+            line_tolerance,
         )
         if prebuilt and (tool_layer != DEFAULT_TOOL_LAYER or select_plugins):
             raise UserError(
@@ -475,6 +508,7 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
                 "SSE_DIFFICULTY": str(self.difficulty),
                 TASK_KIND_ENV: self.task_kind,
                 HINT_LEVEL_ENV: str(self.hint_level),
+                **self._detect_env(),
                 "TIMEOUT": str(self.timeout),
                 "SSE_KEEP_ALIVE": "1" if self.keep_container else "0",
                 **({"SSE_PLUGINS": ",".join(self.plugins)} if self.select_plugins else {}),
@@ -515,6 +549,7 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
             reference_run=is_reference_run(self.agent.agent_name),
             plugins=self.plugins,
             judge_model=self.judge.model_name if self.judge else None,
+            **self._detect_config(),
             agent_settings=self.agent.settings,
         )
 
@@ -561,6 +596,7 @@ class BenchmarkSidecarRunner(BenchmarkRunner):
                 difficulty=self.difficulty,
                 task_kind=self.task_kind,
                 hint_level=self.hint_level,
+                detect_env=self._detect_env(),
                 keep_alive=self.keep_container,
             ),
         )
@@ -583,5 +619,6 @@ class BenchmarkSidecarRunner(BenchmarkRunner):
             egress="open" if self.egress == "open" else "restricted",
             reference_run=is_reference_run(self.agent.agent_name),
             judge_model=self.judge.model_name if self.judge else None,
+            **self._detect_config(),
             agent_settings=self.agent.settings,
         )

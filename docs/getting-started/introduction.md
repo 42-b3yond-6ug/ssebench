@@ -18,7 +18,8 @@ reproducing, and do the project's tests pass, including the tests that came
 with the upstream fix? That is the default [task kind](/concepts/task-kinds),
 `repair`. The agent can instead be asked to write a proof of concept
 (`exploit`) or to report the bug (`detect`). Repair and exploit grades come
-from running code; only a `detect` finding is scored by a judge model. The
+from running code; a `detect` finding is scored by comparing its locations
+with the reference's, or by a judge model. The
 [pilot dataset](/dataset/pilot) has C, Go and Rust tasks, all of them `repair`
 tasks.
 

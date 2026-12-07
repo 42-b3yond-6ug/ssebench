@@ -66,8 +66,9 @@ ssebench run [-h] [--model NAME] --agent NAME --task ID [--local DIR]
              [--catalog PATH|URL] [--build] [--mode MODE] [--backend NAME] [--prebuilt]
              [--tool-layer NAME] [--plugin NAME] [--run-id ID] [--require-pass]
              [--timeout SECONDS] [--agent-setting NAME=VALUE] [--difficulty LEVEL]
-             [--task-kind KIND] [--judge-model MODEL] [--judge-budget USD]
-             [--hint-level LEVEL] [--keep-container] [--egress POLICY]
+             [--task-kind KIND] [--detect-grader GRADER] [--line-tolerance LINES]
+             [--judge-model MODEL] [--judge-budget USD] [--hint-level LEVEL]
+             [--keep-container] [--egress POLICY]
 ```
 
 | Option | Default | Description |
@@ -89,7 +90,9 @@ ssebench run [-h] [--model NAME] --agent NAME --task ID [--local DIR]
 | `--agent-setting NAME=VALUE` | `[]` | Give the agent a value for a setting that its `agent.yaml` declares (repeatable), such as `PI_MAX_CALLS` of the pi agent. The value must have the setting's type and bounds. The agent reads it from `/run/ssebench-agent/agent-settings.json`, never from its environment or arguments; the run's summary records it in `config.agent_settings` |
 | `--difficulty LEVEL` | 2 = `NO_FUTURE_TEST` | Which checks the agent's `test_patch` tool may run, from 0 (all) to 4 (none). One of 0, 1, 2, 3, 4 |
 | `--task-kind KIND` | `repair` | What the agent must deliver, and how it is graded: repair (fix the vulnerability), exploit (write a proof of concept) or detect (find and explain it). The task must declare the kind |
-| `--judge-model MODEL` |  | The model that judges a detect run's finding, one of `models/`; a key of its own is created for it, apart from the run's. Required for detect, unless `SSEBENCH_JUDGE_MODEL` names one; there is no default. We recommend `google/gemini-3.8-flash`, from another model family than the model under test |
+| `--detect-grader GRADER` | `vulngym` | How a detect run's finding is graded: vulngym (VulnGym's location match: the finding's entry point and root-cause location must each be within `--line-tolerance` lines of one reference entry; no model, no key) or judge (an LLM judge, `--judge-model`, compares it with the reference finding) |
+| `--line-tolerance LINES` | `5` | How many lines a location may be from the reference's with `--detect-grader` vulngym |
+| `--judge-model MODEL` |  | The model that judges a detect run's finding with `--detect-grader` judge, one of `models/`; a key of its own is created for it, apart from the run's. Required there, unless `SSEBENCH_JUDGE_MODEL` names one; there is no default. We recommend `google/gemini-3.8-flash`, from another model family than the model under test |
 | `--judge-budget USD` | `0.50` | What the judge of a detect run may spend, in US dollars |
 | `--hint-level LEVEL` | `5` | What the prompt reveals about the vulnerability, from 0 (nothing) through 1 to 4 (the levels of the task's hints file) to 5 (the task's report). A task without a hints file supports 0 and 5 only. One of 0, 1, 2, 3, 4, 5 |
 | `--keep-container` | off | Keep the container after the run, for example to inspect it from the web UI |
@@ -634,9 +637,9 @@ run it for the tasks a branch changed with `--changed-since origin/main`
 
 ```sh
 ssebench dataset verify [-h] [--dir DIR] [--changed-since REV] [--list] [-j JOBS]
-                        [-o OUTPUT] [--model MODEL] [--judge-model MODEL]
-                        [--difficulty DIFFICULTY] [--timeout TIMEOUT]
-                        [--retries RETRIES] [--summarize]
+                        [-o OUTPUT] [--model MODEL] [--detect-grader GRADER]
+                        [--judge-model MODEL] [--difficulty DIFFICULTY]
+                        [--timeout TIMEOUT] [--retries RETRIES] [--summarize]
                         [TASK ...]
 ```
 
@@ -649,7 +652,8 @@ ssebench dataset verify [-h] [--dir DIR] [--changed-since REV] [--list] [-j JOBS
 | `-j, --jobs JOBS` | `2` | Tasks to verify in parallel |
 | `-o, --output OUTPUT` | `results/dataset-verify` | Output directory |
 | `--model MODEL` | `claude-sonnet-4-6` | Model of the dummy runs, which make no model calls |
-| `--judge-model MODEL` |  | Judge of the reference agent's detect run, which must pass; without it, a detect task's reference finding is checked against the case image but not judged. The dummy's detect run makes no judge call |
+| `--detect-grader GRADER` | `vulngym` | How detect runs are graded: vulngym (the location match, no model) or judge |
+| `--judge-model MODEL` |  | With `--detect-grader` judge, the judge of the reference agent's detect run, which must pass; without it, a detect task's reference finding is checked against the case image but not judged. The dummy's detect run makes no judge call |
 | `--difficulty DIFFICULTY` | `2` | Difficulty level of the runs |
 | `--timeout TIMEOUT` | `3600` | Time limit of each run's agent and grading |
 | `--retries RETRIES` | `0` | Times to repeat a run that ends without a result, as when a build loses the network |
@@ -669,7 +673,8 @@ for each task, task kind and hint level, at one difficulty level. See
 ssebench dataset export [-h] --format {harbor} -o OUT [--task TASK] [--task-kind KIND]
                         [--hint-level LEVEL] [--difficulty LEVEL] [--seed HEX] [--build]
                         [--agent-timeout SECONDS] [--verifier-timeout SECONDS]
-                        [--cpus N] [--memory-mb MB] [--judge-model MODEL]
+                        [--cpus N] [--memory-mb MB] [--detect-grader GRADER]
+                        [--line-tolerance LINES] [--judge-model MODEL]
                         [--judge-base-url URL] [--judge-budget USD]
                         [DIR]
 ```
@@ -689,8 +694,10 @@ ssebench dataset export [-h] --format {harbor} -o OUT [--task TASK] [--task-kind
 | `--verifier-timeout SECONDS` | `3600` | How long grading may take |
 | `--cpus N` | no limit | CPUs of each container |
 | `--memory-mb MB` | no limit | Memory of each container |
-| `--judge-model MODEL` | `google/gemini-3.8-flash` | Judge of detect tasks, by the name its endpoint knows it by and `models/` gives its prices |
-| `--judge-base-url URL` | `https://openrouter.ai/api/v1` | OpenAI-compatible endpoint of the judge; the verifier of a detect task may reach its host and no other |
+| `--detect-grader GRADER` | `vulngym` | How the verifier of a detect task grades the finding: vulngym (the location match; the verifier has no network and needs no key) or judge (an LLM judge) |
+| `--line-tolerance LINES` | `5` | How many lines a location may be from the reference's with `--detect-grader` vulngym |
+| `--judge-model MODEL` | `google/gemini-3.8-flash` | With `--detect-grader` judge, the judge of detect tasks, by the name its endpoint knows it by and `models/` gives its prices |
+| `--judge-base-url URL` | `https://openrouter.ai/api/v1` | With `--detect-grader` judge, the judge's OpenAI-compatible endpoint; the verifier of a detect task may reach its host and no other |
 | `--judge-budget USD` | `0.5` | US dollars that one judgment may cost |
 
 <!-- end generated -->

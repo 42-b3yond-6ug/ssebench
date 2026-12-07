@@ -177,18 +177,21 @@ def code_problems(reference: ReferenceFinding, read: Callable[[str], str | None]
 def finding_from_reference(reference: ReferenceFinding) -> dict[str, Any]:
     """The finding that the `reference` agent submits: the reference, in the format agents write.
 
-    Its root-cause location is the critical operation, so a sound judge scores it as an exact match.
+    Its root-cause location is the critical operation and its first entry point the first entry's, so the vulngym
+    grader matches it and a sound judge scores it as an exact match.
     """
     entry = reference.entries[0]
     locations: list[dict[str, Any]] = []
     seen: set[tuple[str, tuple[int, int]]] = set()
 
-    def add(loc: Location, role: str) -> None:
-        if (loc.file, loc.span) not in seen:
+    def add(loc: Location, role: str, always: bool = False) -> None:
+        if always or (loc.file, loc.span) not in seen:
             seen.add((loc.file, loc.span))
             locations.append({"file": loc.file, "line": loc.line, "role": role})
 
     add(entry.critical_operation, "root_cause")
+    # The vulngym grader scores the first entry point, which may be the critical operation itself.
+    add(entry.entry_point, "entry_point", always=True)
     for e in reference.entries:
         add(e.entry_point, "entry_point")
     for e in reference.entries:

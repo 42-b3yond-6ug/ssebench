@@ -144,3 +144,54 @@ class TestDetect:
     def test_the_right_place_without_the_root_cause_fails(self) -> None:
         levels = {"location": 4, "root_cause": 2, "trigger": 4}
         assert verdict.detect(finding_valid=True, score=80, levels=levels) == "failed"
+
+
+# The grader of detect runs
+
+
+def test_the_detect_grader_defaults_to_vulngym(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SSE_DETECT_GRADER", raising=False)
+    assert verdict.detect_grader_from_env() == "vulngym"
+    monkeypatch.setenv("SSE_DETECT_GRADER", " judge ")
+    assert verdict.detect_grader_from_env() == "judge"
+
+
+@pytest.mark.parametrize("value", ["", "Judge", "llm"])
+def test_an_unknown_detect_grader_is_refused(value: str) -> None:
+    with pytest.raises(
+        ValueError, match="SSE_DETECT_GRADER must be one of vulngym, judge"
+    ):
+        _ = verdict.parse_detect_grader(value)
+
+
+def test_the_line_tolerance(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SSE_LINE_TOLERANCE", raising=False)
+    assert verdict.line_tolerance_from_env() == 5
+    monkeypatch.setenv("SSE_LINE_TOLERANCE", "0")
+    assert verdict.line_tolerance_from_env() == 0
+    for bad in ("", "-1", "2.5", "five"):
+        with pytest.raises(ValueError, match="SSE_LINE_TOLERANCE"):
+            _ = verdict.parse_line_tolerance(bad)
+
+
+@pytest.mark.parametrize(
+    ("valid", "scored", "usable", "matched", "status"),
+    [
+        (False, False, 1, False, "failed"),
+        (False, False, 0, False, "failed"),
+        (True, False, 0, False, "error"),
+        (True, True, 0, False, "error"),
+        (True, False, 1, False, "failed"),
+        (True, True, 1, False, "failed"),
+        (True, True, 2, True, "passed"),
+    ],
+)
+def test_the_status_of_a_location_match(
+    valid: bool, scored: bool, usable: int, matched: bool, status: str
+) -> None:
+    assert (
+        verdict.detect_match(
+            finding_valid=valid, scored=scored, usable_entries=usable, matched=matched
+        )
+        == status
+    )

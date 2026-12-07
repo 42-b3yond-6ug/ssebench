@@ -67,7 +67,7 @@ const [group, command, ...rest] = argv
 if (group === "run" && command === "--help") {
   console.log(
     state.runHelp ??
-      "usage: ssebench run [--task-kind KIND] [--judge-model MODEL] [--judge-budget USD] [--hint-level LEVEL] [--agent-setting NAME=VALUE]"
+      "usage: ssebench run [--task-kind KIND] [--detect-grader GRADER] [--judge-model MODEL] [--judge-budget USD] [--hint-level LEVEL] [--agent-setting NAME=VALUE]"
   )
   process.exit(0)
 }

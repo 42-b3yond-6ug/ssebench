@@ -62,8 +62,8 @@ The bypass tests of a task [exported to Harbor](/guides/harbor) are in
 `tests/integrity/harbor/`, outside `just verify`, since they need Harbor. They
 export the example task, attack it from the agent's container in Harbor trials,
 and check that Harbor's `oracle` agent scores 1 and its `nop` agent 0. Build the
-example's tool image, install Harbor, and point the tests at it; `detect` trials
-also need `SSEBENCH_JUDGE_API_KEY`:
+example's tool image, install Harbor, and point the tests at it; the `detect`
+trials graded by the judge also need `SSEBENCH_JUDGE_API_KEY`:
 
 ```sh
 uv run ssebench dataset export tests/datasets/example --format harbor --out /tmp/harbor-example --build

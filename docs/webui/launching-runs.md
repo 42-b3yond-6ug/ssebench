@@ -84,7 +84,8 @@ What the runs ask of the selected tasks:
 | Option | Choices | Default |
 |---|---|---|
 | Task kind | `repair`, `exploit` or `detect`, as in [Task kinds](/concepts/task-kinds); a kind that not every selected task declares is disabled | `repair` |
-| Judge model, judge budget | `detect` only: a model from `models/` and a budget in US dollars, as `--judge-model` and `--judge-budget`; see [Grading a finding](/concepts/grading#grading-a-finding) | No model, so you have to choose one; 0.50 |
+| Grader | `detect` only: the location match or the LLM judge, as `--detect-grader`; see [Grading a finding](/concepts/grading#grading-a-finding) | Location match |
+| Judge model, judge budget | With the LLM judge only: a model from `models/` and a budget in US dollars, as `--judge-model` and `--judge-budget` | No model, so you have to choose one; 0.50 |
 | Hint level | 0 to 5, as in [Hint levels](/concepts/hint-levels), for any kind; levels 1 to 4 only when every selected task has a hints file | 5, `REPORT` |
 
 ![The Kind step with detect chosen, hint level 2 and the judge's fields](/images/webui/launch-kind.png)
@@ -142,8 +143,8 @@ list --json` says so in `supports_agent_settings`), the step has a field for eac
 and bounds. An empty field leaves the setting unset; a value is passed as
 `--agent-setting NAME=VALUE`.
 
-The server asks the CLI once which of `--task-kind`, `--judge-model`,
-`--hint-level` and `--agent-setting` it takes (`ssebench run --help`), and the
+The server asks the CLI once which of `--task-kind`, `--detect-grader`,
+`--judge-model`, `--hint-level` and `--agent-setting` it takes (`ssebench run --help`), and the
 wizard hides the options that it does not, so the wizard also works with an older
 CLI in `SSEBENCH_CLI`.
 
@@ -183,8 +184,8 @@ ssebench run --model=<model> --agent=<agent> --task=<task> \
 
 with `--catalog=<location>` instead of `--local` for a catalog task, no `--model`
 for the `reference` agent, and `--difficulty`, `--timeout`, `--egress`,
-`--plugin`, `--task-kind`, `--hint-level`, `--judge-model`, `--judge-budget` and
-`--agent-setting` when you changed them. The command runs in `SSEBENCH_PATH` (the
+`--plugin`, `--task-kind`, `--hint-level`, `--detect-grader`, `--judge-model`,
+`--judge-budget` and `--agent-setting` when you changed them. The command runs in `SSEBENCH_PATH` (the
 checkout, by default the directory above `webui/`) with the environment of the
 web UI server, so `COMPOSE_PROJECT_NAME`, `LITELLM_PORT` and `SSEBENCH_REGISTRY`
 in that environment or in `.env` decide which proxy stack and images the run
@@ -196,7 +197,7 @@ is a fresh UUID for every launch, and the run's ID everywhere in the UI.
 
 The server accepts only a model from `models/`, an agent from `agents/`, plugins
 from `plugins.yaml`, a local task from the local dataset, a task kind and hint
-level that the local task declares, a judge for `detect` runs only, and settings
+level that the local task declares, a judge for `detect` runs graded by the judge only, and settings
 that the agent declares, of their type and within their bounds. It rejects
 anything else with a `400`. The kinds and levels of a catalog task are left to
 `ssebench run`, which refuses those the task does not declare before it starts

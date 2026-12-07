@@ -222,17 +222,17 @@ If testing itself fails, it returns `An internal testing failure occurred. Your 
 
 ## The `check_finding` Tool
 
-`check_finding` takes **no arguments**. It checks that `$SSE_ARCHIVE/finding.json` meets the [format of a finding](/concepts/task-kinds#the-finding), and it never calls the judge or compares the finding with the reference, so it says nothing about whether the finding is right. Every difficulty level allows it.
+`check_finding` takes **no arguments**. It checks that `$SSE_ARCHIVE/finding.json` meets the [format of a finding](/concepts/task-kinds#the-finding) as the run's grader (`SSE_DETECT_GRADER`) needs it: with `vulngym`, the default, a finding without an `entry_point` and a `root_cause` location, each with a line, is not valid. It never reads the reference or calls the judge, so it says nothing about whether the finding is right. Every difficulty level allows it.
 
-The result is one line, and a valid finding may be followed by `Note:` lines, advice that does not make it invalid, such as a location role that is not one of the known roles:
+The result is one line, and a valid finding may be followed by `Note:` lines, advice that does not make it invalid, such as a range that is scored at its first line:
 
 ```
-The finding is not valid: there is no /tmp/sse-archive/finding.json
+The finding is not valid: no location has the role entry_point; the first location with the role entry_point and the first with the role root_cause are scored, each at one line
 ```
 
 ```
 The finding is valid. Its content is graded only after you finish.
-Note: no location has the role root_cause, so the first location is scored
+Note: locations[0], the root_cause, gives a range; only its first line, 2595, is scored
 ```
 
 If the check itself fails, it returns the same internal-failure text as `test_patch`.

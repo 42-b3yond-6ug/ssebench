@@ -4,7 +4,7 @@ from typing import Annotated, Any, Literal, Self
 from pydantic import BaseModel, BeforeValidator, Field, SerializerFunctionWrapHandler, model_serializer, model_validator
 from sse import verdict
 from sse.metadata import DEFAULT_HINT_LEVEL
-from sse.verdict import DEFAULT_TASK_KIND, RESULT_KEYS, ExploitVerdict, GradeStatus, TaskKind
+from sse.verdict import DEFAULT_TASK_KIND, RESULT_KEYS, DetectGrader, ExploitVerdict, GradeStatus, TaskKind
 
 from ssebench.runner.plugin_report import PluginOutcome
 from ssebench.tasks.metadata import TaskMetadata, read_leniently
@@ -67,11 +67,15 @@ class DetectResult(BaseModel):
     """The grade of a `detect` run."""
 
     status: GradeStatus
+    # A result from before the vulngym grader was graded by the judge.
+    grader: DetectGrader = "judge"
     finding_valid: bool = False
     score: float | None = None
     band: Literal["exact", "close", "partial", "miss"] | None = None
     levels: dict[str, int] | None = None
     judge: JudgeInfo | None = None
+    # The vulngym grader's line tolerance, the finding's scored pair and how far each end is from each entry.
+    vulngym: dict[str, Any] | None = None
     error_msg: str | None = None
     error_log: str | None = None
 
@@ -137,11 +141,24 @@ def _describe_exploit(r: ExploitResult) -> str:
 def _describe_finding(r: DetectResult) -> str:
     if not r.finding_valid:
         return "finding invalid"
+    if r.grader == "vulngym":
+        return _describe_location_match(r)
     if r.score is None or r.levels is None:
         return "finding valid, no judgment"
     levels = ", ".join(f"{name.replace('_', ' ')} {level}" for name, level in r.levels.items())
     band = f" ({r.band})" if r.band else ""
     return f"finding valid, score {r.score:g}{band}: {levels}"
+
+
+def _describe_location_match(r: DetectResult) -> str:
+    report = r.vulngym or {}
+    tolerance = report.get("line_tolerance")
+    within = f" within {tolerance} lines" if tolerance is not None else ""
+    entries: list[dict[str, Any]] = report.get("entries") or []
+    if "entry_point" not in report:
+        return "finding valid, not scored"
+    matched = sum(1 for e in entries if e.get("matched"))
+    return f"finding valid, location match (vulngym{within}): {matched} of {len(entries)} reference entries matched"
 
 
 class _OneGrade(BaseModel):
@@ -196,6 +213,9 @@ class RunConfig(BaseModel):
     plugins: list[str] = []  # plugins enabled for the run, in plugins.yaml order
     # The model that judged a detect run's finding; None in the other kinds.
     judge_model: str | None = None
+    # How a detect run's finding was graded, and the vulngym grader's line tolerance; None in the other kinds.
+    detect_grader: DetectGrader | None = None
+    line_tolerance: int | None = None
     agent_settings: dict[str, int | float] = {}  # from --agent-setting, as the agent declares them
 
 

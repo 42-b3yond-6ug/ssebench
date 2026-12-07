@@ -307,7 +307,7 @@ Served on: admin socket only.
 
 The task's reference finding, the ground truth of a `detect` run.
 
-The file that the task config names as `detect.reference`, read from YAML and returned as JSON, with the hint text of every level of the task's hints file, whatever the run's hint level. Only the admin socket serves it, for the evaluator's judge.
+The file that the task config names as `detect.reference`, read from YAML and returned as JSON, with the hint text of every level of the task's hints file, whatever the run's hint level. Only the admin socket serves it, for the evaluator, which grades a finding against it.
 
 Served on: admin socket only.
 

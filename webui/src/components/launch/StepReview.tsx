@@ -43,6 +43,7 @@ interface StepReviewProps {
     | "plugins"
     | "taskKind"
     | "hintLevel"
+    | "detectGrader"
     | "judgeModel"
     | "judgeBudget"
     | "agentSettings"
@@ -138,6 +139,7 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
       `timeout ${(options.timeout ?? DEFAULT_TIMEOUT_MINUTES * 60) / 60} min`,
       `egress ${options.egress ?? DEFAULT_EGRESS}`,
       options.plugins && `plugins ${options.plugins.join(", ") || "none"}`,
+      taskKind === "detect" && `grader ${options.detectGrader ?? "vulngym"}`,
       options.judgeBudget !== undefined &&
         `judge budget ${options.judgeBudget} USD`,
       ...settings.map(([name, value]) => `${name}=${value}`),
@@ -158,6 +160,9 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
       ...(options.taskKind ? [`--task-kind ${options.taskKind}`] : []),
       ...(options.hintLevel !== undefined
         ? [`--hint-level ${options.hintLevel}`]
+        : []),
+      ...(options.detectGrader
+        ? [`--detect-grader ${options.detectGrader}`]
         : []),
       ...(options.judgeModel ? [`--judge-model ${options.judgeModel}`] : []),
       ...(options.judgeBudget !== undefined

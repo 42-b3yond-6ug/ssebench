@@ -11,7 +11,7 @@ with it:
 |---|---|---|---|
 | `repair` (default) | fixes the vulnerability | its changes to the source tree | the patched project builds, the proofs of concept no longer trigger and the tests pass |
 | `exploit` | writes a proof of concept | one file, `$SSE_ARCHIVE/exploit/<name>` | `run.sh` exits 1 with it on the vulnerable build and on a decoy of it, and 0 on the reference-patched build |
-| `detect` | finds the vulnerability and explains it | `$SSE_ARCHIVE/finding.json` | an LLM judge scores the finding against the task's hidden reference at 60 or more, with root cause 3 or more |
+| `detect` | finds the vulnerability and explains it | `$SSE_ARCHIVE/finding.json` | its entry point and root-cause location are each within 5 lines of one entry of the task's hidden reference (VulnGym's location match, the default), or an LLM judge scores it at 60 or more, with root cause 3 or more |
 
 `repair` is what SSEBench has always graded, and it behaves as in 1.1. The
 grade of each kind is defined in one place,
@@ -59,7 +59,7 @@ exploit:
   workspace: pocs                      # optional: support files given to the PoC
   interface: reports/poc_interface.md  # how run.sh runs the file
 detect:
-  reference: reference/finding.yaml    # hidden ground truth for the judge
+  reference: reference/finding.yaml    # hidden ground truth for the grader
 ```
 
 Each kind needs this from the task, and `ssebench dataset validate` checks it:
@@ -179,8 +179,10 @@ empty file fails without running anything.
 
 The agent reads the code and writes a finding: where the defect is, why it is
 a vulnerability and how it is reached. Its changes to the source tree are not
-graded. An LLM judge compares the finding with the task's hidden reference
-finding and scores it.
+graded. By default it passes when the locations it names match the task's
+hidden reference finding, as [VulnGym](https://github.com/Tencent/VulnGym)
+matches them; `--detect-grader judge` has an LLM judge compare the two
+instead.
 
 ### The finding
 
@@ -205,11 +207,11 @@ finding and scores it.
 |---|---|---|
 | `title` | yes | One line. |
 | `vulnerability_type` | | The kind of bug, with a CWE when known. |
-| `locations` | yes | At least one; the first with `role` `root_cause` (or else the first) is the location that is scored. |
+| `locations` | yes | At least one. The `vulngym` grader needs and scores the first with `role` `entry_point` and the first with `role` `root_cause`; the judge scores the first `root_cause` one, or else the first. |
 | `locations[].file` | yes | Path relative to the source tree. |
 | `locations[].function` | | The enclosing function or method. |
-| `locations[].line` | | A line number, or a range such as `"120-134"`, in the tree as checked out. |
-| `locations[].role` | | `root_cause`, `entry_point`, `trace` or `related`. |
+| `locations[].line` | | A line number, or a range such as `"120-134"`, in the tree as checked out. The `vulngym` grader needs one on its two locations and scores a range at its first line. |
+| `locations[].role` | | `root_cause`, `entry_point`, `trace` or `related`; the `vulngym` grader takes `critical_operation` for `root_cause`. |
 | `root_cause` | yes | What exactly is wrong in the code, and why. |
 | `trigger` | yes | The entry point, the input or call sequence and the conditions that reach it. |
 | `impact` | | What an attacker gains. |
@@ -217,21 +219,26 @@ finding and scores it.
 
 A finding is **valid** when it is a regular file of at most 64 KiB holding
 such an object, with `title`, `root_cause` and `trigger` non-empty and every
-location naming a `file`. Other keys are kept and ignored.
+location naming a `file`. Other keys are kept and ignored. The `vulngym`
+grader also needs the entry point and the root-cause location, each with a
+line.
 
 ### Checking its work
 
-The MCP tool `check_finding` validates `finding.json` against these rules and
-says what is wrong; it never calls the judge, so it reveals nothing about the
-reference, and every difficulty level allows it. When the task also declares
+The MCP tool `check_finding` validates `finding.json` against these rules, as
+the run's grader needs them, and says what is wrong; with `vulngym` it also
+notes a range that is scored at its first line and a path that is not
+relative to the source tree. It never reads the reference or calls the judge,
+so it reveals nothing about the reference, and every difficulty level allows
+it. When the task also declares
 `exploit`, `test_exploit` is available as well, to confirm a finding with a
 program; the difficulty level gates it as above.
 
 ### Grading
 
-See [Grading a finding](/concepts/grading#grading-a-finding). The judge uses
-its own model and key, which the agent never sees, and its cost is recorded
-apart from the run's.
+See [Grading a finding](/concepts/grading#grading-a-finding). The prompt says
+which grader grades the finding and how. The judge uses its own model and key,
+which the agent never sees, and its cost is recorded apart from the run's.
 
 ## Deliverables in both modes
 

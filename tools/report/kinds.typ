@@ -17,12 +17,16 @@
 // The grade object of the run's kind; a summary has exactly one.
 #let grade-of(r) = r.at(result-keys.at(kind-of(r)), default: (:))
 
+// How a detect run's finding was graded, which collect.py works out; none in the other kinds.
+#let grader-of(r) = r.at("grader", default: none)
+
 // The settings that a row of the report stands for.
 #let setting-of(r) = (
   r.config.model,
   r.config.agent,
   hint-level-of(r),
   difficulty-of(r),
+  grader-of(r),
 )
 
 #let fmt-percent(numerator, denominator) = {

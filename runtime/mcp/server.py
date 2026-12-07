@@ -46,7 +46,7 @@ def build_mcp(config: McpConfig):
         async def check_finding() -> str:  # pyright: ignore[reportUnusedFunction]
             """Check that your finding.json meets the required format. It never says whether the finding is right."""
             try:
-                return str(await asyncio.to_thread(check_finding_format))
+                return str(await asyncio.to_thread(check_finding_format, None, config.detect_grader))
             except Exception:
                 return INTERNAL_ERROR_PROMPT
 

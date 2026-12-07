@@ -184,14 +184,13 @@ verify` fails on any difference.
 5. Grade every kind of every task with the `reference` and `dummy` agents:
 
    ```sh
-   uv run ssebench dataset verify --dir <dataset> --judge-model google/gemini-3.8-flash
+   uv run ssebench dataset verify --dir <dataset>
    ```
 
    [Check every kind](/guides/add-a-task#check-every-kind) has the grades to
-   expect, including the malformed-PoC probe of the exit-code contract.
-   `--judge-model` makes the judge grade the `reference` agent's finding of
-   each `detect` task, which costs a model call per task; without it, the
-   finding is only checked against the case image.
+   expect, including the malformed-PoC probe of the exit-code contract. The
+   `reference` agent's finding of each `detect` task must match the reference
+   finding's locations, which needs no model.
 6. Read the prompt of a few tasks at a few levels. A run of the `reference`
    agent records it in `dialog.jsonl`:
 

@@ -1,5 +1,5 @@
 #import "@preview/digestify:0.1.0": *
-#import "kinds.typ": fmt-mean, grade-of
+#import "kinds.typ": fmt-mean, grade-of, grader-of
 
 // --- Constants & Styling ---
 #let c-pass = rgb("e6ffe6") // Light Green
@@ -283,11 +283,36 @@
   },
 )
 
+// A run graded by the vulngym grader: how far each scored location is from the reference entry that matched, or else
+// from the first one.
+#let location-match-table(results: (), preset: "default") = kind-table(
+  results,
+  preset,
+  ("Entry point", "Root cause"),
+  r => {
+    let report = grade-of(r).at("vulngym", default: none)
+    let entries = if report == none { () } else { report.at("entries", default: none) }
+    if entries == none or entries.len() == 0 {
+      return ("–", "–")
+    }
+    let matched = entries.filter(e => e.matched)
+    let entry = if matched.len() > 0 { matched.first() } else { entries.first() }
+    let delta(end) = {
+      let d = entry.at(end).delta
+      if d == none { "other file" } else if d > 0 { "+" + str(d) } else { str(d) }
+    }
+    (delta("entry_point"), delta("critical_operation"))
+  },
+  results => ("", ""),
+)
+
 #let task-table(kind: "repair", results: (), preset: "default") = {
   if kind == "repair" {
     repair-table(results: results, preset: preset)
   } else if kind == "exploit" {
     exploit-table(results: results, preset: preset)
+  } else if results.all(r => grader-of(r) != none and grader-of(r).starts-with("vulngym")) {
+    location-match-table(results: results, preset: preset)
   } else {
     detect-table(results: results, preset: preset)
   }

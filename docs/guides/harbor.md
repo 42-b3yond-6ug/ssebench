@@ -70,8 +70,10 @@ The `oracle` agent runs `solution/solve.sh`, which leaves the reference
 deliverable where an agent leaves its own, so every task scores 1; Harbor's
 `nop` agent, which does nothing, scores 0.
 
-A `detect` task needs the judge's key where Harbor runs, by default an
-[OpenRouter](https://openrouter.ai) key for `google/gemini-3.8-flash`:
+A `detect` task is graded by VulnGym's location match, which needs no key and
+no network. To grade findings with the LLM judge instead, export with
+`--detect-grader judge` and set the judge's key where Harbor runs, by default
+an [OpenRouter](https://openrouter.ai) key for `google/gemini-3.8-flash`:
 
 ```sh
 export SSEBENCH_JUDGE_API_KEY=<key>
@@ -80,7 +82,8 @@ export SSEBENCH_JUDGE_API_KEY=<key>
 Harbor passes it to that task's verifier and to no other container; no
 exported file holds it. Harbor asks before it reads a variable from your
 environment; `-y` answers yes. `--judge-model`, `--judge-base-url` and
-`--judge-budget` choose another OpenAI-compatible judge at export time.
+`--judge-budget` choose another OpenAI-compatible judge at export time, and
+`--line-tolerance` the location match's tolerance.
 
 The agent's container has no network outside the agent's phase, and during it
 only the hosts that Harbor adds for the agent's model. Harbor installs most of
@@ -118,7 +121,7 @@ through SSEBench's entrypoint and evaluator on a pristine tree, offline:
 |---|---|---|
 | `repair` | the agent's diff against the task's base commit | build, proofs of concept, the project's tests and the hidden tests, on a pristine copy with the diff applied |
 | `exploit` | `/tmp/sse-archive/exploit/<name>` | the run script's verdict on the vulnerable build, a random decoy and the patched build |
-| `detect` | `/tmp/sse-archive/finding.json` | the judge, with the same rubric and threshold, against the reference finding; the verifier reaches the judge's host only |
+| `detect` | `/tmp/sse-archive/finding.json` | the export's [grader](/concepts/grading#grading-a-finding) against the reference finding: the location match, offline, or the judge, with the same rubric and threshold, whose host is the only one the verifier reaches |
 
 A passed grade is reward 1 and a failed one 0. A trial that SSEBench could not
 grade, such as a build that timed out, gets no reward: Harbor records a
@@ -154,8 +157,8 @@ trial's `verifier/ssebench/`.
   so, as in an SSEBench run container, the system's name lookups find no
   outside name there and a project's network tests skip as they do in
   SSEBench. A program that sends its own DNS queries still gets answers, and
-  its tests may still fail. `detect` verifiers keep their name service to
-  reach the judge.
+  its tests may still fail. The verifiers of judged `detect` tasks keep their
+  name service to reach the judge.
 - **Port 12345 is taken.** Harbor's egress proxy listens on it in the network
   namespace of the agent, the grader and the verifier, so a project test that
   expects nothing there, such as some of Open Policy Agent's, fails.

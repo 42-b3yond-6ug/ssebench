@@ -4,14 +4,23 @@ import os
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel
 from sse import exploit as sdk_exploit
 from sse.daemon import Daemon
 from sse.grading import PatchResult as SDKPatchResult
 from sse.grading import grade
-from sse.verdict import RESULT_KEYS, ExploitVerdict, GradeStatus, TaskKind, task_kind_from_env
+from sse.verdict import (
+    RESULT_KEYS,
+    DetectGrader,
+    ExploitVerdict,
+    GradeStatus,
+    TaskKind,
+    detect_grader_from_env,
+    line_tolerance_from_env,
+    task_kind_from_env,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
@@ -58,11 +67,14 @@ class DetectResult(BaseModel):
     """The grade of a `detect` run."""
 
     status: GradeStatus
+    grader: DetectGrader = "judge"
     finding_valid: bool = False
     score: float | None = None
     band: Literal["exact", "close", "partial", "miss"] | None = None
     levels: dict[str, int] | None = None
     judge: JudgeInfo | None = None
+    # The vulngym grader's tolerance, the finding's scored pair and how far each end is from each reference entry.
+    vulngym: dict[str, Any] | None = None
     error_msg: str | None = None
     error_log: str | None = None
 
@@ -129,20 +141,23 @@ def repair_grader(grade_patch: Callable[[], SDKPatchResult] = grade) -> Grader:
 
 
 def detect_grader() -> Grader:
-    """Grade the finding in the archive with the judge, after the agent phase."""
-    from judge.grade import grade_detect, load_judge_settings
+    """Grade the finding in the archive with the run's grader, after the agent phase."""
+    from detect import grade_finding
 
-    def grade_finding() -> Grade:
-        grade = grade_detect(
+    def grade() -> Grade:
+        grader = detect_grader_from_env()
+        graded = grade_finding(
+            grader=grader,
             archive=Path(os.environ["SSE_ARCHIVE"]),
             results=result_path().parent,
-            settings=load_judge_settings(),
             admin=lambda: Daemon(os.environ.get("SSE_ADMIN_SOCKET") or "/run/ssebench/admin.sock"),
+            tolerance=line_tolerance_from_env(),
         )
-        logger.info(f"[evaluator] Judge cost: {grade.judge_cost_usd} USD")
-        return DetectResult.model_validate({k: v for k, v in vars(grade).items() if k in DetectResult.model_fields})
+        if grader == "judge":
+            logger.info(f"[evaluator] Judge cost: {graded.judge_cost_usd} USD")
+        return DetectResult.model_validate({k: v for k, v in vars(graded).items() if k in DetectResult.model_fields})
 
-    return grade_finding
+    return grade
 
 
 def save_graded_poc(name: str) -> Callable[[bytes], None]:

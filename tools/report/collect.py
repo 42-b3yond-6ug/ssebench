@@ -3,9 +3,9 @@
 A run writes results/<task>/<model>/<agent>/<run-id>/summary.json (see ssebench.runner.layout), so
 one task, model and agent can have many runs, with different settings. Which of them the report counts:
 
-  --runs latest  (default) the latest run of each task, model, agent, task kind, hint level and
-                 difficulty level: the one that started last. Those settings change what a run
-                 measures, so a run never stands in for one with other settings.
+  --runs latest  (default) the latest run of each task, model, agent, task kind, hint level,
+                 difficulty level and grader of a finding: the one that started last. Those settings
+                 change what a run measures, so a run never stands in for one with other settings.
   --runs all     every run. Each counts as a sample of its own, so the shares in the summary are
                  shares of runs; a task that ran more than once has a row for each run.
 
@@ -26,6 +26,7 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 from sse.verdict import RESULT_KEYS
+from sse.vulngym import DEFAULT_LINE_TOLERANCE
 
 from ssebench.runner.layout import RESULTS_DIR, SUMMARY_FILE, run_dir
 from ssebench.runner.result import PerTaskEvaluationResult
@@ -40,7 +41,7 @@ NEVER = datetime.min.replace(tzinfo=UTC)
 # A summary from before hint levels was a run at level 5, which shows the whole report.
 DEFAULT_HINT_LEVEL = 5
 
-Group = tuple[str, str, str, str, int, int]
+Group = tuple[str, str, str, str, int, int, str]
 
 
 @dataclass(frozen=True)
@@ -54,11 +55,12 @@ class Run:
     kind: str = "repair"
     hint_level: int = DEFAULT_HINT_LEVEL
     difficulty: int = 2
+    grader: str | None = None
 
     @property
     def group(self) -> Group:
         """The runs that stand for one another: one task, model and agent, with the same settings."""
-        return (self.task, self.model, self.agent, self.kind, self.hint_level, self.difficulty)
+        return (self.task, self.model, self.agent, self.kind, self.hint_level, self.difficulty, self.grader or "")
 
     @property
     def order(self) -> tuple[datetime, str]:
@@ -99,6 +101,9 @@ def load_run(path: Path, results: Path) -> Run | None:
     # A summary from before the field has no status; the report reads it, as derived when the summary was read.
     data[RESULT_KEYS[summary.kind]]["status"] = summary.grade.status
     hint_level = data["config"].get("hint_level")
+    grader = grader_of(summary)
+    # main.typ reads it to tell the rows of each grader apart.
+    data["grader"] = grader
     return Run(
         task,
         model,
@@ -109,7 +114,25 @@ def load_run(path: Path, results: Path) -> Run | None:
         kind=summary.config.task_kind,
         hint_level=hint_level if isinstance(hint_level, int) else DEFAULT_HINT_LEVEL,
         difficulty=summary.config.difficulty,
+        grader=grader,
     )
+
+
+def grader_of(summary: PerTaskEvaluationResult) -> str | None:
+    """How a detect run's finding was graded, with the vulngym grader's line tolerance; None in the other kinds.
+
+    A summary from before the vulngym grader was judged.
+    """
+    grade = summary.detect_result
+    if summary.kind != "detect" or grade is None:
+        return None
+    name = summary.config.detect_grader or grade.grader
+    if name != "vulngym":
+        return name
+    tolerance = summary.config.line_tolerance
+    if tolerance is None and grade.vulngym is not None:
+        tolerance = grade.vulngym.get("line_tolerance")
+    return f"vulngym ±{tolerance if tolerance is not None else DEFAULT_LINE_TOLERANCE}"
 
 
 def load_runs(results: Path) -> list[Run]:
@@ -165,7 +188,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--runs",
         choices=("latest", "all"),
         default="latest",
-        help="Count the latest run of each task, model, agent, task kind, hint level and difficulty level, or "
+        help="Count the latest run of each task, model, agent, task kind, hint level, difficulty level and grader, or "
         "every run (default: latest)",
     )
     args = parser.parse_args(argv)

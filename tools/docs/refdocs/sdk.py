@@ -29,6 +29,7 @@ MODULES = [
     "sse.exploit",
     "sse.verdict",
     "sse.finding",
+    "sse.vulngym",
     "sse.reference",
     "sse.helper",
     "sse.error",

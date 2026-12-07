@@ -4,7 +4,15 @@ import os
 from dataclasses import dataclass
 from enum import IntEnum
 
-from sse.verdict import DEFAULT_TASK_KIND, TASK_KIND_ENV, TaskKind, task_kind_from_env
+from sse.verdict import (
+    DEFAULT_DETECT_GRADER,
+    DEFAULT_TASK_KIND,
+    TASK_KIND_ENV,
+    DetectGrader,
+    TaskKind,
+    detect_grader_from_env,
+    task_kind_from_env,
+)
 
 
 class DifficultyLevel(IntEnum):
@@ -55,6 +63,8 @@ class McpConfig:
     test_config: TestConfig
     # Decides which tools the server offers: test_patch is the repair run's, test_exploit the exploit run's.
     task_kind: TaskKind = DEFAULT_TASK_KIND
+    # Decides what check_finding requires of a detect run's finding.
+    detect_grader: DetectGrader = DEFAULT_DETECT_GRADER
 
     # Backward compatibility property
     @property
@@ -66,11 +76,11 @@ def load_mcp_config() -> McpConfig:
     """Load configuration from environment variables.
 
     Raises:
-        ValueError: If SSE_DIFFICULTY or SSE_TASK_KIND is set to a value they do not take.
+        ValueError: If SSE_DIFFICULTY, SSE_TASK_KIND or SSE_DETECT_GRADER is set to a value they do not take.
     """
     kind = task_kind_from_env()
     print(f"[{TASK_KIND_ENV}] {kind}")
-    return McpConfig(TestConfig.from_difficulty(_difficulty()), kind)
+    return McpConfig(TestConfig.from_difficulty(_difficulty()), kind, detect_grader_from_env())
 
 
 def _difficulty() -> DifficultyLevel:
