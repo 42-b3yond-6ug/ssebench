@@ -12,9 +12,9 @@ Each exported task runs in two containers that share the agent's source tree and
 
 The verifier is a fresh container of the tool image, ``tests/``, that replays the capture through
 SSEBench's own runtime and evaluator (``verifier/grade.py``) and turns the grade into the reward.
-Grading thus reruns from scratch, offline, under the verifier's own network policy. A ``detect`` task
-is graded by the export's grader: VulnGym's location match by default, with no network, or the judge,
-whose key reaches only the verifier.
+Grading thus reruns from scratch, offline: unless it runs the judge, the verifier has no network at
+all, as in an SSEBench run. A ``detect`` task is graded by the export's grader: VulnGym's location
+match by default, or the judge, whose key reaches only the verifier.
 
 Harbor has no run-time settings for a task, so the task kind, the hint level and the difficulty level
 are fixed in each exported task. Below hint level 5 the agent must not learn the task's ID, and Harbor
@@ -395,6 +395,15 @@ def compose_file(task: ExportedTask, metadata: TaskMetadata, options: ExportOpti
     return f"# {GENERATED}\n" + json.dumps(compose, indent=2) + "\n"
 
 
+def verifier_compose_file() -> str:
+    """The verifier without a network. Harbor enforces its no-network policy with a transparent proxy that accepts
+    every TCP connection before it drops it and listens on port 12345 on every address, and lets names resolve: a test
+    that expects a dial to fail or time out, or that serves its own names, fails there and passes in an SSEBench run
+    container. Harbor keeps a network mode that a task's own compose file gives a service."""
+    compose = {"services": {"main": {"network_mode": "none"}}}
+    return f"# {GENERATED}\n" + json.dumps(compose, indent=2) + "\n"
+
+
 def tests_dockerfile(image: str) -> str:
     return f"""# {GENERATED}
 # The verifier: a fresh container of the task's tool image that grades what the grader captured.
@@ -493,6 +502,8 @@ def write_task(root: Path, task: ExportedTask, files: TaskFiles, options: Export
         "tests/grade.py": resources.files("ssebench.dataset.harbor.verifier").joinpath("grade.py").read_bytes(),
         "solution/solve.sh": solve_sh(task.kind, m),
     }
+    if not judged(task, options):
+        written["tests/docker-compose.yaml"] = verifier_compose_file()
     for name, content in solution_files(files, task.kind).items():
         written[f"solution/{name}"] = content
     for name, content in written.items():

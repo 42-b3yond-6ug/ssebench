@@ -39,8 +39,8 @@ var (
 	harborPoll       = 500 * time.Millisecond
 )
 
-// HostsFromFiles is the hosts line that the grader and the verifier put in
-// their own nsswitch.conf: names come from /etc/hosts only. Harbor's egress
+// HostsFromFiles is the hosts line that the grader puts in its own
+// nsswitch.conf: names come from /etc/hosts only. Harbor's egress
 // proxy resolves every name and accepts every connection before it drops it,
 // where an SSEBench run container can resolve no outside name, so a test suite
 // that skips its network tests in an SSEBench run would fail them here.

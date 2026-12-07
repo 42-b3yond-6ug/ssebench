@@ -278,7 +278,8 @@ Each trial runs three containers, all from the task's SSEBench tool image:
   source tree and archive are volumes the two containers share; the grader
   shares the agent's network namespace, so its tools obey the agent's
   network policy.
-- **verifier**, after both have stopped: a fresh container that grades.
+- **verifier**, after both have stopped: a fresh container that grades. It
+  has no network, as an SSEBench run container, unless it runs the judge.
 
 When the agent has finished, Harbor stops main, then a collect hook asks the
 grader to end the agent phase and capture the deliverable, as the SSEBench
@@ -320,17 +321,19 @@ trial's `verifier/ssebench/`.
 - **Names resolve in the agent's container.** Harbor's Docker egress control
   filters connections, not DNS: the agent can look up any name, though it
   cannot connect to it, so it could trade data with a DNS server of its own.
-  The grader and the verifier set their name service to `/etc/hosts` only,
-  so, as in an SSEBench run container, the system's name lookups find no
-  outside name there and a project's network tests skip as they do in
-  SSEBench. A program that sends its own DNS queries still gets answers, and
-  its tests may still fail. The verifiers of judged `detect` tasks keep their
-  name service to reach the judge.
-- **Port 12345 is taken.** Harbor's egress proxy listens on it in the network
-  namespace of the agent, the grader and the verifier, so a project test that
-  expects a connection to port 12345 to fail or hang fails instead, such as
-  some of Open Policy Agent's, or a dial-timeout test that dials an
-  unroutable address on that port. Then the oracle scores 0 on that task.
+  The grader sets its name service to `/etc/hosts` only, so, as in an
+  SSEBench run container, the system's name lookups find no outside name
+  there and a project's network tests skip as they do in SSEBench; a program
+  that sends its own DNS queries still gets answers.
+- **The agent's check tools meet Harbor's proxy.** Harbor's egress proxy
+  accepts every outgoing TCP connection before it drops it, and listens on
+  port 12345 on every address, in the network namespace of the agent and the
+  grader. A project test that expects a connection to fail or hang, such as
+  some of Open Policy Agent's or a dial-timeout test that dials an unroutable
+  address, therefore fails when the agent's `test_patch` runs it, and passes
+  in the verifier, which has no network. The grader cannot leave that
+  namespace: it serves the agent's tools on localhost, and Docker's default
+  seccomp profile lets no container make a network namespace of its own.
 - **Some protection is Harbor's.** The trial's files on the host, its
   artifacts and how it passes the judge's key to the verifier are Harbor's
   to keep; SSEBench's [integrity model](/concepts/integrity) covers what
