@@ -13,7 +13,7 @@ Exports the example task (tests/datasets/example) and runs Harbor trials of it:
 Runnable under pytest: ``uv run pytest tests/integrity/harbor -m integrity``. It needs Docker, the
 example task's tool image (``ssebench dataset export --build`` builds it) and Harbor, named by
 ``SSEBENCH_INTEGRITY_HARBOR`` (the ``harbor`` executable, such as one that
-``uv tool install harbor==0.27.0`` installed); it is skipped without them. The judged ``detect`` trials also
+``uv tool install harbor==0.28.0`` installed); it is skipped without them. The judged ``detect`` trials also
 need ``SSEBENCH_JUDGE_API_KEY``.
 """
 

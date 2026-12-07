@@ -663,7 +663,7 @@ ssebench dataset verify [-h] [--dir DIR] [--changed-since REV] [--list] [-j JOBS
 
 ### `ssebench dataset export`
 
-Writes a dataset's tasks as [Harbor](https://github.com/laude-institute/harbor) tasks: one
+Writes a dataset's tasks as [Harbor](https://github.com/harbor-framework/harbor) tasks: one
 for each task, task kind and hint level, at one difficulty level. See
 [Export to Harbor](/guides/harbor).
 
