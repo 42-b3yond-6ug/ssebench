@@ -178,10 +178,12 @@ chmod 444 ~/opencode-key/opencode.json
 
 Then mount the file and name it in `OPENCODE_CONFIG`, which OpenCode merges
 into the configuration Harbor writes. `--skip-credential-checks` lets Harbor
-start without the key in its environment:
+start without the key in its environment. Unset `OPENAI_API_KEY` too: when
+it finds no OpenRouter key, Harbor passes that variable's value to OpenCode
+as `OPENROUTER_API_KEY`, on the command line:
 
 ```sh
-unset OPENROUTER_API_KEY
+unset OPENROUTER_API_KEY OPENAI_API_KEY
 harbor run -p harbor-gjson/<task directory> -a opencode -m openrouter/<model> \
   -o jobs --job-name opencode -y --skip-credential-checks \
   --ae OPENCODE_CONFIG=/etc/opencode/key.json \
