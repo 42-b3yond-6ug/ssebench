@@ -67,7 +67,7 @@ trials graded by the judge also need `SSEBENCH_JUDGE_API_KEY`:
 
 ```sh
 uv run ssebench dataset export tests/datasets/example --format harbor --out /tmp/harbor-example --build
-uv tool install harbor==0.27.0
+uv tool install harbor==0.28.0
 SSEBENCH_INTEGRITY_HARBOR=$(command -v harbor) uv run pytest tests/integrity/harbor -m integrity
 ```
 

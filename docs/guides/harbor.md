@@ -5,28 +5,63 @@ outline: deep
 # Export to Harbor
 
 `ssebench dataset export --format harbor` writes a dataset's tasks in the task
-format of [Harbor](https://github.com/laude-institute/harbor), so that
+format of [Harbor](https://github.com/harbor-framework/harbor), so that
 Harbor's agents can run them and Harbor's verifier grades them with
 SSEBench's own grader. Harbor has no run-time settings for a task, so each
 task kind and hint level of a task becomes a Harbor task of its own, at one
 difficulty level for the whole export.
 
-## Export a dataset
+This page takes you from a checkout to graded Harbor trials: install Harbor,
+export a dataset, check the export with Harbor's `oracle` and `nop` agents,
+run a real agent and read the results. It was tested with Harbor 0.28.0 and
+its Docker environment.
 
-You need Docker with buildx and a checkout on which `just setup` has run.
-Harbor itself is needed only to run the result; the export was tested with
-Harbor 0.27.0.
+## Before you start
+
+- Linux with Docker and buildx. Harbor enforces each task's network policy
+  with nftables, so the kernel needs them.
+- A checkout on which `just setup` has run.
+- Disk: a task's images take 1 to 11 GB, and each trial's verifier builds the
+  project again in a container of its own, which can write several more GB
+  while it runs. Building also leaves BuildKit cache behind after the images
+  are removed.
+
+## Install Harbor
+
+```sh
+uv tool install harbor==0.28.0
+harbor --version
+```
+
+Harbor sends usage telemetry unless `HARBOR_TELEMETRY=0` is set in its
+environment:
+
+```sh
+export HARBOR_TELEMETRY=0
+```
+
+## Export a dataset
 
 ```sh
 uv run ssebench dataset export datasets/pilot --format harbor --out harbor-pilot --build
 ```
 
 `--build` builds each task's case image and SSEBench tool image, which the
-exported tasks run on; leave it out when they are already built. Filters are
-optional and repeatable: `--task`, `--task-kind` and `--hint-level` pick what
-to export, and `--difficulty` (default 2) sets which checks the agent's tools
-run. The [CLI reference](/reference/cli#ssebench-dataset-export) lists every
-option.
+exported tasks run on; leave it out when they are already built. The case
+images start from SSEBench's published base images, which Docker pulls; with
+`SSEBENCH_REGISTRY` set to a prefix of your own, build them first with
+`just base-images`. Filters are optional and repeatable: `--task`,
+`--task-kind` and `--hint-level` pick what to export, and `--difficulty`
+(default 2) sets which checks the agent's tools run. `--cpus` and
+`--memory-mb` cap each container of a trial. The
+[CLI reference](/reference/cli#ssebench-dataset-export) lists every option.
+The examples below use one pilot task, which has a `repair` variant at hint
+levels 0 and 5:
+
+```sh
+uv run ssebench dataset export datasets/pilot --format harbor --out harbor-gjson \
+  --task gjson-196-bf4efcb --cpus 8 --memory-mb 16384 --build
+```
 
 The export is deterministic: exporting again into the same directory replaces
 the earlier export and keeps its task names.
@@ -57,18 +92,24 @@ anyway, and the directory is named `<task>--<kind>--h5`.
 `instruction.md` is the prompt that an SSEBench run of the same kind and hint
 level gives, from the same prompt builder.
 
-## Run the tasks
+## Check the export
 
-Run one task or the whole export with Harbor's CLI:
+Run Harbor's `oracle` agent and its `nop` agent on the export before any real
+agent. `oracle` runs `solution/solve.sh`, which leaves the reference
+deliverable where an agent leaves its own, so every task must score 1; `nop`
+does nothing, so every task must score 0. Anything else is a problem with the
+export, the task or the host, which the trial's logs show (see
+[Read the results](#read-the-results)).
 
 ```sh
-harbor run -p harbor-pilot -a oracle
-harbor run -p harbor-pilot/<task directory> -a <agent> -m <model>
+harbor run -p harbor-gjson -a oracle -n 3 -o jobs --job-name oracle -y
+harbor run -p harbor-gjson -a nop -n 3 -o jobs --job-name nop -y
 ```
 
-The `oracle` agent runs `solution/solve.sh`, which leaves the reference
-deliverable where an agent leaves its own, so every task scores 1; Harbor's
-`nop` agent, which does nothing, scores 0.
+`-p` takes the export or one task directory in it, `-n` is how many trials run
+at once, and `-o` and `--job-name` say where the results go. `-y` answers yes
+to Harbor's questions, such as whether it may read a variable from your
+environment.
 
 A `detect` task is graded by VulnGym's location match, which needs no key and
 no network. To grade findings with the LLM judge instead, export with
@@ -80,19 +121,106 @@ export SSEBENCH_JUDGE_API_KEY=<key>
 ```
 
 Harbor passes it to that task's verifier and to no other container; no
-exported file holds it. Harbor asks before it reads a variable from your
-environment; `-y` answers yes. `--judge-model`, `--judge-base-url` and
+exported file holds it. `--judge-model`, `--judge-base-url` and
 `--judge-budget` choose another OpenAI-compatible judge at export time, and
 `--line-tolerance` the location match's tolerance.
 
+## Run an agent
+
+```sh
+harbor run -p harbor-gjson/<task directory> -a <agent> -m <model> -o jobs --job-name <name> -y
+```
+
 The agent's container has no network outside the agent's phase, and during it
-only the hosts that Harbor adds for the agent's model. Harbor installs most of
-its agents at setup, which needs the network: allow the hosts the agent's
-installer needs with `harbor run --allow-environment-host <host>`. They stay
-open after the agent's phase, while what the agent left running still runs,
-so never allow a host that serves source code, such as `github.com` or a
-package registry of the task's language. Terminus agents need no setup
-network: the agent's image has tmux.
+only the hosts that Harbor adds for the agent's model. That rules out
+installing an agent at setup, as Harbor does for most of its agents:
+`--allow-environment-host` would open the installer's hosts for the whole
+trial, the agent's phase included, and installers fetch from hosts that serve
+source code, such as `github.com` and package registries, where the agent
+could find the upstream fix. Two ways run an agent safely:
+
+- **Terminus** (`-a terminus-2`) installs nothing: it drives a tmux session,
+  which the agent's image has. It reads the check tools only as text in its
+  prompt and has no MCP client, so it cannot call them.
+- **An installed agent whose program you mount.** Harbor skips the install
+  when the agent's container already runs the agent's program, so mount it
+  read-only with `--mounts-json`. OpenCode, for example, is one executable,
+  which its npm package for your platform holds:
+
+  ```sh
+  npm pack opencode-linux-x64@1.19.6
+  mkdir opencode && tar -xzf opencode-linux-x64-1.19.6.tgz -C opencode
+  export OPENROUTER_API_KEY=<key>
+  harbor run -p harbor-gjson/<task directory> -a opencode -m openrouter/<model> \
+    -o jobs --job-name opencode -y \
+    --mounts-json '[{"type":"bind","source":"'"$PWD"'/opencode/package/bin/opencode","target":"/usr/local/bin/opencode","read_only":true}]'
+  ```
+
+  The mount applies to the agent's container only. Harbor gives OpenCode the
+  task's MCP server, so it can call `test_patch`, `test_exploit` and
+  `check_finding`, though a model may not call them unless told to.
+
+## Read the results
+
+Harbor prints each job's mean reward when it ends, and writes it all under
+`-o`:
+
+```text
+jobs/<job name>/
+├── result.json                   # the job: trials, errors, mean reward, rewards by trial
+└── <task directory>__<suffix>/   # one per trial
+    ├── result.json               # verifier_result.rewards.reward and exception_info
+    ├── trial.log
+    ├── agent/                    # the agent's logs; trajectory.json for most agents
+    ├── artifacts/var/lib/ssebench/capture/   # the deliverable the grader captured
+    └── verifier/
+        ├── reward.txt
+        ├── ssebench-entrypoint.log
+        └── ssebench/             # SSEBench's result.json, logs and graded source
+```
+
+A trial with a reward was graded: 1 passed, 0 failed. A trial without one
+has an `exception_info` that says why: setup, the agent, or grading failed,
+and `verifier/ssebench/result.json` and the logs beside it show what SSEBench
+saw. Trials below hint level 5 carry opaque names; `export.json` maps them
+to tasks, kinds and hint levels. This lists each trial's task, kind, hint
+level, reward and error:
+
+```sh
+for f in jobs/<job name>/*/result.json; do
+  jq -r --slurpfile x harbor-gjson/export.json '.task_name as $n
+    | ($x[0].tasks[] | select(.dir == $n)) as $t
+    | [$t.task, $t.kind, $t.hint_level, (.verifier_result.rewards.reward // "-"),
+       (.exception_info.exception_type // "")] | @tsv' "$f"
+done
+```
+
+`harbor view jobs` serves a web page that browses the jobs, their trials and
+the agents' trajectories.
+
+## Clean up
+
+Harbor removes each trial's containers, networks, volumes and images when
+the trial ends; it keeps the image of its egress sidecar,
+`harbor-prebuilt:harbor-docker-egress-control-sidecar--<hash>`. The tool and
+case images of the exported tasks stay, for the next run; `export.json` names each task's tool image, and `docker rmi`
+removes it and the case image, `<registry>/case/<dataset>/<task>`. BuildKit
+keeps the cache of every build after its image is gone: see
+`docker buildx du`.
+
+## Troubleshooting
+
+- **`all predefined address pools have been fully subnetted`.** Each running
+  trial has a Docker network of its own, and Docker's default address pools
+  hold about 30. Run fewer trials at once (`-n`), or give Docker larger pools
+  with `default-address-pools` in its `daemon.json`.
+- **The disk fills up.** A verifier builds the project from scratch, so a
+  large project can write several GB per trial: 7 GB each for a Go project
+  of about a million lines. Lower `-n` for such tasks.
+- **A trial is refused before it starts**, because Harbor's check of the
+  network policy timed out: see the note on busy Docker hosts under
+  [Differences from SSEBench runs](#differences-from-ssebench-runs), and run
+  it again.
 
 ## How a task runs
 
