@@ -142,6 +142,15 @@ def task_toml(out: Path, t: dict[str, Any]) -> dict[str, Any]:
     return tomllib.loads((out / t["dir"] / "task.toml").read_text())
 
 
+def verifier_network(out: Path, t: dict[str, Any]) -> str | None:
+    """The network mode that the task's own compose file gives the verifier's container, if it has one."""
+    path = out / t["dir"] / "tests" / "docker-compose.yaml"
+    if not path.exists():
+        return None
+    compose = json.loads(path.read_text().split("\n", 1)[1])
+    return compose["services"]["main"]["network_mode"]
+
+
 def test_the_agent_runs_unprivileged_and_offline(example: tuple[Path, dict[str, Any]]) -> None:
     out, index = example
     for t in index["tasks"]:
@@ -165,6 +174,7 @@ def test_by_default_no_verifier_has_a_network_and_detect_is_matched_by_location(
         verifier = config["verifier"]
         assert verifier["network_mode"] == "no-network"
         assert "env" not in verifier
+        assert verifier_network(out, t) == "none"
         settings = json.loads((out / t["dir"] / "tests" / "task.json").read_text())
         assert "judge" not in settings
         compose = json.loads((out / t["dir"] / "environment" / "docker-compose.yaml").read_text().split("\n", 1)[1])
@@ -188,6 +198,7 @@ def test_only_a_judged_detect_verifier_reaches_the_judge_and_only_it(tmp_path: P
             assert verifier["network_mode"] == "allowlist"
             assert verifier["allowed_hosts"] == ["openrouter.ai"]
             assert verifier["env"] == {JUDGE_KEY_ENV: "${" + JUDGE_KEY_ENV + "}"}
+            assert verifier_network(out, t) is None
             settings = json.loads((out / t["dir"] / "tests" / "task.json").read_text())
             assert settings["detect_grader"] == "judge"
             judge = settings["judge"]
@@ -198,6 +209,7 @@ def test_only_a_judged_detect_verifier_reaches_the_judge_and_only_it(tmp_path: P
         else:
             assert verifier["network_mode"] == "no-network"
             assert "env" not in verifier
+            assert verifier_network(out, t) == "none"
 
 
 def test_no_source_host_is_allowed(example: tuple[Path, dict[str, Any]]) -> None:
@@ -383,15 +395,15 @@ def test_a_detect_trial_without_the_judge_s_key_is_not_graded(tmp_path: Path, mo
 
 
 @pytest.mark.parametrize(
-    ("kind", "grader", "file", "lookups_kept"),
+    ("kind", "grader", "file"),
     [
-        ("repair", None, "patch.diff", False),
-        ("detect", "judge", "finding.json", True),
-        ("detect", "vulngym", "finding.json", False),
+        ("repair", None, "patch.diff"),
+        ("detect", "judge", "finding.json"),
+        ("detect", "vulngym", "finding.json"),
     ],
 )
-def test_grading_looks_names_up_for_the_judge_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, grader: str | None, file: str, lookups_kept: bool
+def test_grading_replays_under_the_task_s_grader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, grader: str | None, file: str
 ) -> None:
     paths = {name: tmp_path / name.lower() for name in ("CAPTURE", "RESULTS", "REPLAY", "LOGS")}
     for name, path in paths.items():
@@ -414,10 +426,6 @@ def test_grading_looks_names_up_for_the_judge_only(
     _ = (paths["CAPTURE"] / file).write_text("")
     _ = (paths["CAPTURE"] / "capture.json").write_text(json.dumps({"kind": kind, "file": file}))
     monkeypatch.setenv(JUDGE_KEY_ENV, "sk-test")
-    nsswitch = tmp_path / "nsswitch.conf"
-    original = "passwd: files\nhosts: files dns\n"
-    _ = nsswitch.write_text(original)
-    monkeypatch.setattr(grade, "NSSWITCH", nsswitch)
     entrypoint = tmp_path / "entrypoint"
     status = "detect_result" if kind == "detect" else "patch_result"
     result = {status: {"status": "passed"}, "runtime_result": {"agent_exit_code": 0}}
@@ -436,7 +444,6 @@ def test_grading_looks_names_up_for_the_judge_only(
     finally:
         _ = os.umask(saved)
     assert (paths["LOGS"] / "reward.txt").read_text() == "1\n"
-    assert nsswitch.read_text() == (original if lookups_kept else "hosts: files\npasswd: files\n")
     # SSEBench's runtime gets the umask of a container's main process, not Harbor's 0.
     assert (paths["RESULTS"] / "umask").read_text().strip() == "0022"
     assert (paths["RESULTS"] / "grader").read_text().strip() == ("" if grader is None else f"{grader} 4")
