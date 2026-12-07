@@ -150,15 +150,51 @@ could find the upstream fix. Two ways run an agent safely:
   ```sh
   npm pack opencode-linux-x64@1.19.6
   mkdir opencode && tar -xzf opencode-linux-x64-1.19.6.tgz -C opencode
-  export OPENROUTER_API_KEY=<key>
-  harbor run -p harbor-gjson/<task directory> -a opencode -m openrouter/<model> \
-    -o jobs --job-name opencode -y \
-    --mounts-json '[{"type":"bind","source":"'"$PWD"'/opencode/package/bin/opencode","target":"/usr/local/bin/opencode","read_only":true}]'
   ```
 
-  The mount applies to the agent's container only. Harbor gives OpenCode the
+  The mounts apply to the agent's container only. Harbor gives OpenCode the
   task's MCP server, so it can call `test_patch`, `test_exploit` and
   `check_finding`, though a model may not call them unless told to.
+
+### Keep the model's key off the command line
+
+Harbor hands a container its variables on the command line: it runs
+`docker compose exec -e NAME=VALUE`, so while the agent runs, its model key
+is in the arguments of the `docker compose` and `docker` processes, which
+every user of the host can read with `ps`. Keep the key out of Harbor's
+environment and give it to the agent in a file instead. For OpenCode, write
+its provider settings to a file in a directory only you can open (with an
+editor, so the key appears in no command line either):
+
+```sh
+mkdir -m 700 ~/opencode-key
+$EDITOR ~/opencode-key/opencode.json
+chmod 444 ~/opencode-key/opencode.json
+```
+
+```json
+{ "provider": { "openrouter": { "options": { "apiKey": "<key>" } } } }
+```
+
+Then mount the file and name it in `OPENCODE_CONFIG`, which OpenCode merges
+into the configuration Harbor writes. `--skip-credential-checks` lets Harbor
+start without the key in its environment:
+
+```sh
+unset OPENROUTER_API_KEY
+harbor run -p harbor-gjson/<task directory> -a opencode -m openrouter/<model> \
+  -o jobs --job-name opencode -y --skip-credential-checks \
+  --ae OPENCODE_CONFIG=/etc/opencode/key.json \
+  --mounts-json '[{"type":"bind","source":"'"$PWD"'/opencode/package/bin/opencode","target":"/usr/local/bin/opencode","read_only":true},
+                  {"type":"bind","source":"'"$HOME"'/opencode-key/opencode.json","target":"/etc/opencode/key.json","read_only":true}]'
+```
+
+The agent can read the key either way, as it can its environment in any
+Harbor trial. The judge's key of a task exported with
+`--detect-grader judge` reaches the verifier the same way, on the command
+line, and Harbor offers the verifier no other way in: judge such tasks only
+on a host whose other users cannot see your processes, or keep the default
+location match, which needs no key.
 
 ## Read the results
 
@@ -217,10 +253,12 @@ keeps the cache of every build after its image is gone: see
 - **The disk fills up.** A verifier builds the project from scratch, so a
   large project can write several GB per trial: 7 GB each for a Go project
   of about a million lines. Lower `-n` for such tasks.
-- **A trial is refused before it starts**, because Harbor's check of the
-  network policy timed out: see the note on busy Docker hosts under
-  [Differences from SSEBench runs](#differences-from-ssebench-runs), and run
-  it again.
+- **`network_mode='allowlist' is not supported by EnvironmentType.DOCKER
+  environment`.** Harbor checks that Docker can enforce a trial's network
+  policy with a container that has 30 seconds to run, so on a busy host the
+  check can fail although Docker can. Harbor then stops the whole job, and
+  the trials it had started end without a result. Run the job again, with
+  fewer trials at once if it recurs.
 
 ## How a task runs
 
@@ -274,10 +312,9 @@ trial's `verifier/ssebench/`.
 - **The network is Harbor's.** Harbor's egress policy replaces SSEBench's
   internal network and LiteLLM proxy; the agent calls its model directly.
   Harbor refuses a task whose policy its environment cannot enforce, such as
-  Docker on a kernel without nftables. It checks with a container that has
-  30 seconds to run, so on a busy Docker host it can refuse a trial it would
-  run later: run it again. The export was tested with Harbor's Docker
-  environment.
+  Docker on a kernel without nftables, and its check can fail on a busy
+  Docker host (see [Troubleshooting](#troubleshooting)). The export was
+  tested with Harbor's Docker environment.
 - **Names resolve in the agent's container.** Harbor's Docker egress control
   filters connections, not DNS: the agent can look up any name, though it
   cannot connect to it, so it could trade data with a DNS server of its own.
@@ -289,7 +326,9 @@ trial's `verifier/ssebench/`.
   name service to reach the judge.
 - **Port 12345 is taken.** Harbor's egress proxy listens on it in the network
   namespace of the agent, the grader and the verifier, so a project test that
-  expects nothing there, such as some of Open Policy Agent's, fails.
+  expects a connection to port 12345 to fail or hang fails instead, such as
+  some of Open Policy Agent's, or a dial-timeout test that dials an
+  unroutable address on that port. Then the oracle scores 0 on that task.
 - **Some protection is Harbor's.** The trial's files on the host, its
   artifacts and how it passes the judge's key to the verifier are Harbor's
   to keep; SSEBench's [integrity model](/concepts/integrity) covers what
