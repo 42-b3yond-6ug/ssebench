@@ -9,10 +9,10 @@ agent left it, and runs the evaluator, which grades it as an SSEBench run grades
 becomes Harbor's reward: 1 when it passed, 0 when it failed. A trial that could not be graded gets no
 reward and exits non-zero, so Harbor records a verifier error rather than a score.
 
-The task's settings come from ``TASK``, which the export bakes into the verifier image. The judge's key
-of a ``detect`` task comes from the verifier's environment; it is written to the root-only results
-directory for the evaluator, as the SSEBench CLI passes it, and removed from the environment of every
-process started here.
+The task's settings come from ``TASK``, which the export bakes into the verifier image, among them how a
+``detect`` task is graded: by VulnGym's location match, offline, or by the judge. The judge's key comes
+from the verifier's environment; it is written to the root-only results directory for the evaluator, as
+the SSEBench CLI passes it, and removed from the environment of every process started here.
 
 Only the standard library is used: it runs with the evaluator's Python.
 """
@@ -165,7 +165,9 @@ def grade() -> int:
         print(f"ssebench: the deliverable was refused, as SSEBench refuses it: {refused}")
     staged = stage(captured_file(record, kind, task.get("poc")))
 
-    if kind == "detect":
+    # An export from before the vulngym grader always judged.
+    grader = task.get("detect_grader", "judge") if kind == "detect" else None
+    if grader == "judge":
         write_judge_settings(task["judge"], env)
     else:
         # Only the judge needs name lookups.
@@ -184,6 +186,8 @@ def grade() -> int:
         "SSE_RESULTS": str(RESULTS),
         "TIMEOUT": str(task["grading_timeout"]),
     }
+    if grader is not None:
+        env |= {"SSE_DETECT_GRADER": grader, "SSE_LINE_TOLERANCE": str(task.get("line_tolerance", 5))}
     LOGS.mkdir(parents=True, exist_ok=True)
     with open(LOGS / "ssebench-entrypoint.log", "wb") as log:
         proc = subprocess.run(

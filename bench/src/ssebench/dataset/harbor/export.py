@@ -12,8 +12,9 @@ Each exported task runs in two containers that share the agent's source tree and
 
 The verifier is a fresh container of the tool image, ``tests/``, that replays the capture through
 SSEBench's own runtime and evaluator (``verifier/grade.py``) and turns the grade into the reward.
-Grading thus reruns from scratch, offline, under the verifier's own network policy, and the judge's
-key of a ``detect`` task reaches only the verifier.
+Grading thus reruns from scratch, offline, under the verifier's own network policy. A ``detect`` task
+is graded by the export's grader: VulnGym's location match by default, with no network, or the judge,
+whose key reaches only the verifier.
 
 Harbor has no run-time settings for a task, so the task kind, the hint level and the difficulty level
 are fixed in each exported task. Below hint level 5 the agent must not learn the task's ID, and Harbor
@@ -40,7 +41,8 @@ from urllib.parse import urlsplit
 
 from sse.metadata import Exploit, InterfaceItem, Metadata, TaskDescription
 from sse.prompt import build_prompt
-from sse.verdict import TaskKind
+from sse.verdict import DEFAULT_DETECT_GRADER, DETECT_GRADER_ENV, LINE_TOLERANCE_ENV, DetectGrader, TaskKind
+from sse.vulngym import DEFAULT_LINE_TOLERANCE
 
 from ssebench.errors import UserError
 from ssebench.middleware.tools import sandbox_image_name
@@ -99,6 +101,9 @@ class ExportOptions:
     build_timeout: int = 1800
     cpus: float | None = None
     memory_mb: int | None = None
+    detect_grader: DetectGrader = DEFAULT_DETECT_GRADER
+    """How the verifier of a detect task grades the finding."""
+    line_tolerance: int = DEFAULT_LINE_TOLERANCE
     judge_model: str = RECOMMENDED_JUDGE
     judge_base_url: str = DEFAULT_JUDGE_BASE_URL
     judge_budget: float = DEFAULT_JUDGE_BUDGET
@@ -203,12 +208,13 @@ def public_view(files: TaskFiles, kind: TaskKind, level: int) -> Metadata:
     )
 
 
-def instruction(files: TaskFiles, kind: TaskKind, level: int) -> str:
+def instruction(files: TaskFiles, kind: TaskKind, level: int, options: ExportOptions) -> str:
     """The prompt that SSEBench's agents get for this run, with the deliverable under the container's archive."""
     saved = os.environ.get("SSE_ARCHIVE")
     os.environ["SSE_ARCHIVE"] = ARCHIVE
     try:
-        return build_prompt(public_view(files, kind, level)) + "\n"
+        view = public_view(files, kind, level)
+        return build_prompt(view, grader=options.detect_grader, line_tolerance=options.line_tolerance) + "\n"
     finally:
         if saved is None:
             del os.environ["SSE_ARCHIVE"]
@@ -250,6 +256,18 @@ def judge_host(base_url: str) -> str:
     return host
 
 
+def judged(task: ExportedTask, options: ExportOptions) -> bool:
+    """Whether the task's verifier runs the judge, which needs its key and its endpoint."""
+    return task.kind == "detect" and options.detect_grader == "judge"
+
+
+def detect_env(task: ExportedTask, options: ExportOptions) -> dict[str, str]:
+    """A detect task's grader and line tolerance, for the grader's `check_finding` and the verifier's evaluator."""
+    if task.kind != "detect":
+        return {}
+    return {DETECT_GRADER_ENV: options.detect_grader, LINE_TOLERANCE_ENV: str(options.line_tolerance)}
+
+
 def task_toml(task: ExportedTask, metadata: TaskMetadata, options: ExportOptions) -> str:
     meta: dict[str, Any] = {
         "ssebench_version": VERSION,
@@ -257,6 +275,10 @@ def task_toml(task: ExportedTask, metadata: TaskMetadata, options: ExportOptions
         "ssebench_hint_level": task.hint_level,
         "ssebench_difficulty": options.difficulty,
     }
+    if task.kind == "detect":
+        meta["ssebench_detect_grader"] = options.detect_grader
+        if options.detect_grader == "vulngym":
+            meta["ssebench_line_tolerance"] = options.line_tolerance
     if task.hint_level == 5:
         meta["ssebench_task"] = task.task
     verifier: dict[str, Any] = {
@@ -264,7 +286,7 @@ def task_toml(task: ExportedTask, metadata: TaskMetadata, options: ExportOptions
         "environment_mode": "separate",
         "user": "root",
     }
-    if task.kind == "detect":
+    if judged(task, options):
         verifier |= {
             "network_mode": "allowlist",
             "allowed_hosts": [judge_host(options.judge_base_url)],
@@ -348,6 +370,7 @@ def compose_file(task: ExportedTask, metadata: TaskMetadata, options: ExportOpti
             "SSE_DIFFICULTY": str(options.difficulty),
             "SSE_HINT_LEVEL": str(task.hint_level),
             "SSE_ARCHIVE": ARCHIVE,
+            **detect_env(task, options),
         },
         "volumes": volumes,
         "healthcheck": {
@@ -393,6 +416,8 @@ def verifier_task(task: ExportedTask, metadata: TaskMetadata, options: ExportOpt
         "grading_timeout": max(60, options.verifier_timeout - 60),
     }
     if task.kind == "detect":
+        settings |= {"detect_grader": options.detect_grader, "line_tolerance": options.line_tolerance}
+    if judged(task, options):
         prices = options.judge_prices or (None, None)
         settings["judge"] = {
             "model": options.judge_model,
@@ -459,7 +484,7 @@ def write_task(root: Path, task: ExportedTask, files: TaskFiles, options: Export
     out.mkdir()
     written: dict[str, str | bytes] = {
         "task.toml": task_toml(task, m, options),
-        "instruction.md": instruction(files, task.kind, task.hint_level),
+        "instruction.md": instruction(files, task.kind, task.hint_level, options),
         "environment/Dockerfile": environment_dockerfile(task.image),
         "environment/docker-compose.yaml": compose_file(task, m, options),
         "tests/Dockerfile": tests_dockerfile(task.image),
@@ -558,7 +583,13 @@ def export_dataset(report: DatasetReport, tasks: Iterable[TaskReport], out: Path
         },
         "difficulty": options.difficulty,
         "seed": seed,
-        "judge": {"model": options.judge_model, "base_url": options.judge_base_url, "budget": options.judge_budget},
+        "detect_grader": options.detect_grader,
+        "line_tolerance": options.line_tolerance if options.detect_grader == "vulngym" else None,
+        "judge": (
+            {"model": options.judge_model, "base_url": options.judge_base_url, "budget": options.judge_budget}
+            if options.detect_grader == "judge"
+            else None
+        ),
         "tasks": [
             {"dir": t.dir, "task": t.task, "kind": t.kind, "hint_level": t.hint_level, "image": t.image}
             for t in export.tasks

@@ -3,6 +3,7 @@
  */
 
 import type { TaskKind } from "../lib/taskKinds"
+import type { DetectGrader } from "./container"
 
 /** A benchmark task */
 export interface Task {
@@ -43,7 +44,9 @@ export interface LaunchConfig {
   taskKind?: TaskKind
   /** 0 to 5; 5 when absent */
   hintLevel?: number
-  /** The model that judges a detect run's finding */
+  /** How a detect run's finding is graded; `vulngym`, the location match, when absent */
+  detectGrader?: DetectGrader
+  /** The model that judges a detect run's finding, with the `judge` grader */
   judgeModel?: string
   /** What the judge may spend, in US dollars; the CLI default when absent */
   judgeBudget?: number
@@ -67,6 +70,8 @@ export interface RunOptions {
   taskKind: boolean
   /** `--judge-model` and `--judge-budget` */
   judge: boolean
+  /** `--detect-grader`; without it, the CLI judges every detect run */
+  detectGrader: boolean
   /** `--hint-level` */
   hintLevel: boolean
   /** `--agent-setting` */

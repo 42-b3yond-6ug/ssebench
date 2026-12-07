@@ -19,7 +19,7 @@ needs_typst = pytest.mark.skipif(TYPST is None, reason="typst is not installed")
 
 def test_fixtures_match_the_result_schema():
     paths = find_summaries(FIXTURE_RESULTS)
-    assert len(paths) == 7
+    assert len(paths) == 8
     results = [PerTaskEvaluationResult.model_validate_json(path.read_text()) for path in paths]
     assert any(r.config.reference_run for r in results)
     assert {r.kind for r in results} == {"repair", "exploit", "detect"}
@@ -91,6 +91,7 @@ DETECT_SUMMARY = [
         "Spend",
         "Time",
         "Passed",
+        "Grader",
         "Score",
         "Exact / close / partial / miss",
         "Location",
@@ -106,12 +107,30 @@ DETECT_SUMMARY = [
         "$0.20",
         "3 min",
         "100%",
+        "judge",
         "77.5",
         "0 / 1 / 0 / 0",
         "3",
         "3",
         "4",
         "$0.04",
+    ],
+    # The same model and agent with the vulngym grader is a row of its own: the graders measure different things.
+    [
+        "claude-sonnet-4-6",
+        "claude-code",
+        "5",
+        "2",
+        "$0.10",
+        "2 min",
+        "0%",
+        "vulngym ±5",
+        "–",
+        "0 / 0 / 0 / 0",
+        "–",
+        "–",
+        "–",
+        "$0",
     ],
 ]
 EXPLOIT_TABLE = [
@@ -123,6 +142,11 @@ DETECT_TABLE = [
     ["ID", "Spend", "Time", "Score", "Band", "Loc.", "Root", "Trig.", "Grade"],
     ["gjson-196-bf4efcb", "$0.20", "3m", "77.5", "close", "3", "3", "4", "passed"],
     ["Avg", "$0.20", "3m", "77.5", "", "3", "3", "4", "100%"],
+]
+LOCATION_MATCH_TABLE = [
+    ["ID", "Spend", "Time", "Entry point", "Root cause", "Grade"],
+    ["gjson-196-bf4efcb", "$0.10", "2m", "0", "+24", "failed"],
+    ["Avg", "$0.10", "2m", "", "", "0%"],
 ]
 
 
@@ -147,6 +171,7 @@ def test_report_leaves_reference_runs_out_of_the_scores(tmp_path: Path):
         ],
         EXPLOIT_TABLE,
         DETECT_TABLE,
+        LOCATION_MATCH_TABLE,
     ]
 
 
@@ -193,4 +218,5 @@ def test_report_of_every_run_counts_each_trial_as_a_sample(tmp_path: Path):
         ],
         EXPLOIT_TABLE,
         DETECT_TABLE,
+        LOCATION_MATCH_TABLE,
     ]

@@ -26,7 +26,7 @@ from ssebench.runner.result import (
     PerTaskEvaluationResult,
     describe_grade,
 )
-from ssebench.runner.runner import record_results
+from ssebench.runner.runner import RunOutcome, record_results
 from ssebench.tasks import LocalTask
 from ssebench.tasks.kinds import check_task_kind
 from ssebench.tasks.manifest import READ_CONTEXT, Manifest
@@ -421,10 +421,40 @@ def test_an_exploit_result_has_only_its_grade() -> None:
         ),
         (DetectResult(status="failed"), "finding invalid"),
         (DetectResult(status="error", finding_valid=True), "finding valid, no judgment"),
+        (
+            DetectResult(
+                status="passed",
+                grader="vulngym",
+                finding_valid=True,
+                vulngym={
+                    "line_tolerance": 5,
+                    "entry_point": {"file": "a.go", "line": 3, "location": 1},
+                    "entries": [{"matched": False}, {"matched": True}],
+                },
+            ),
+            "finding valid, location match (vulngym within 5 lines): 1 of 2 reference entries matched",
+        ),
+        (
+            DetectResult(status="failed", grader="vulngym", finding_valid=True, vulngym={"line_tolerance": 5}),
+            "finding valid, not scored",
+        ),
     ],
 )
 def test_each_kind_describes_its_grade(grade: Any, line: str) -> None:
     assert describe_grade(grade) == line
+
+
+def test_the_cli_prints_the_runs_line_tolerance_without_a_match_report(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fixture = "tools/report/fixtures/results/gjson-196-bf4efcb/claude-sonnet-4-6/claude-code/20260605-090000-7d3a90"
+    data = json.loads((PILOT.parent.parent / fixture / "summary.json").read_text())
+    data["config"]["line_tolerance"] = 20
+    data["detect_result"] |= {"status": "failed", "finding_valid": False, "vulngym": None, "error_msg": "No finding"}
+
+    cli.report_outcome(RunOutcome(directory=tmp_path, summary=PerTaskEvaluationResult.model_validate(data)))
+
+    assert "Grader: vulngym, line tolerance 20" in capsys.readouterr().out.splitlines()
 
 
 def test_a_1_1_summary_reads_as_a_repair_run() -> None:

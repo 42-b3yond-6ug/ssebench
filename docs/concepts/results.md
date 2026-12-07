@@ -197,6 +197,8 @@ comes from the CLI. For the dummy run (the task config shortened):
     "reference_run": false,
     "plugins": [],
     "judge_model": null,
+    "detect_grader": null,
+    "line_tolerance": null,
     "agent_settings": {}
   },
   "patch_result": { "status": "failed", "build_success": true, "pov_passed": 0, "pov_total": 1, "…": "…" },
@@ -222,7 +224,9 @@ comes from the CLI. For the dummy run (the task config shortened):
 | `config.tool_layer` | The [tool layer](/concepts/image-layers#tool), `--tool-layer`; `null` in sidecar mode. |
 | `config.egress` | The [egress policy](/deployment/integrity-and-egress), `restricted` or `open`. |
 | `config.plugins` | The [plugins](/concepts/plugins-and-hooks) enabled for the run, from `--plugin` or `plugins.yaml`; empty when none ran. |
-| `config.judge_model` | The model that judged a `detect` run's finding, `--judge-model`; `null` in the other kinds. |
+| `config.judge_model` | The model that judged a `detect` run's finding, `--judge-model`; `null` unless the run was graded by the judge. |
+| `config.detect_grader` | How a `detect` run's finding was graded, `--detect-grader`: `vulngym` or `judge`; `null` in the other kinds. |
+| `config.line_tolerance` | The line tolerance of the `vulngym` grader, `--line-tolerance`; `null` otherwise. |
 | `config.reference_run` | `true` when the `reference` agent applied the task's known fix; see [Reference runs](#reference-runs). |
 | `config.agent_settings` | The [agent's settings](/guides/add-an-agent#settings) that `--agent-setting` gave it, such as `{"PI_MAX_CALLS": 100}`; empty when none. |
 | `patch_result`, `runtime_result` | As in `result.json`. |
@@ -284,15 +288,60 @@ exactly one grade object, named after the kind: `patch_result` for `repair`, as 
 
 ### `detect_result`
 
+`grader` says which [grader](/concepts/grading#grading-a-finding) graded the
+finding; a result from before it has none and was judged. With `vulngym`:
+
 ```json
 {
   "detect_result": {
     "status": "passed",
+    "grader": "vulngym",
+    "finding_valid": true,
+    "score": null,
+    "band": null,
+    "levels": null,
+    "judge": null,
+    "vulngym": {
+      "line_tolerance": 5,
+      "entry_point": {"file": "gjson.go", "line": 1873, "location": 1},
+      "root_cause": {"file": "gjson.go", "line": 2595, "location": 0},
+      "entries": [
+        {
+          "entry": 0,
+          "matched": true,
+          "entry_point": {"file": "gjson.go", "line": "1873-1881", "matched": true, "delta": 0},
+          "critical_operation": {"file": "gjson.go", "line": "2595-2596", "matched": true, "delta": 0}
+        }
+      ],
+      "skipped_entries": []
+    },
+    "error_msg": null,
+    "error_log": null
+  }
+}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `vulngym.line_tolerance` | int | How many lines a location may be from the reference's. |
+| `vulngym.entry_point`, `vulngym.root_cause` | object | The scored pair: its file, its line (the first line of a range) and its position in `locations`. Absent when the finding lacks one. |
+| `vulngym.entries` | list | One per usable reference entry: its position in the reference's `entries`, whether both ends matched, and for each end the reference's file and line, whether it matched and `delta`, the finding's line minus the nearest reference line (0 inside a range; `null` in another file). |
+| `vulngym.skipped_entries` | list | Reference entries left out for a line 0. |
+| `error_msg` | string or null | `No finding`, `Invalid finding: <reason>`, `Not scored: <what is missing>`, `No reference entry matched within <n> lines`, or, with `status` `error`, that the reference has no usable entry. |
+
+With `judge`:
+
+```json
+{
+  "detect_result": {
+    "status": "passed",
+    "grader": "judge",
     "finding_valid": true,
     "score": 81.25,
     "band": "close",
     "levels": {"location": 3, "root_cause": 3, "trigger": 4},
     "judge": {"model": "gemini-3.8-flash", "calls": 3, "rubric": "sha256:…"},
+    "vulngym": null,
     "error_msg": null,
     "error_log": "<the judge's summary>"
   }
@@ -312,8 +361,9 @@ exactly one grade object, named after the kind: `patch_result` for `repair`, as 
 ### Where the rest is recorded
 
 The [run directory](#the-run-directory) lists the files that `exploit` and
-`detect` runs add. `config.task_kind`, `config.hint_level` and
-`config.judge_model` record what the run asked for, and `judge_spend` what the
+`detect` runs add. `config.task_kind`, `config.hint_level`,
+`config.detect_grader`, `config.line_tolerance` and `config.judge_model`
+record what the run asked for, and `judge_spend` what the
 judge cost, in the [summary](#the-summary). `scriptrunner-<ms>.log` is written
 as for `repair`: one for each script, for each build of each variant.
 
@@ -328,10 +378,12 @@ and the web UI shows it from there; see
 ```text
 Result: build passed, PoC 1/1 passed, functional tests passed, intent tests passed
 Result: vulnerable build triggered, patched build not triggered, decoy build triggered
+Result: finding valid, location match (vulngym within 5 lines): 1 of 1 reference entries matched
 Result: finding valid, score 81.25 (close): location 3, root cause 3, trigger 4
 ```
 
-A `detect` run adds a line before the grade with the judge's model, its calls
+A `detect` run adds a line before the grade:
+`Grader: vulngym, line tolerance <n>`, or with the judge its model, its calls
 and its cost, in the form `Judge: <model>, <n> calls, spend <dollars> USD`.
 
 ### Reading 1.1 results, and 1.1 reading 1.2 results
@@ -396,7 +448,7 @@ report reads (`--runs latest|all`, `--results`, `--output`).
 
 The report has one section per [task kind](/concepts/task-kinds) that has
 runs, and in each a row per model, agent, hint level and difficulty level,
-since those settings change what a run measures. A summary without
+and for `detect` per grader, since those settings change what a run measures. A summary without
 `config.hint_level` counts as level 5. Each section shows the average spend
 and time and the share of runs that passed, and:
 
@@ -404,8 +456,10 @@ and time and the share of runs that passed, and:
   functional tests and passed the intent tests;
 - `exploit`: the shares that triggered on the vulnerable build and that did not
   trigger on the patched build;
-- `detect`: the average score, the count of runs in each band, the average
-  level of each dimension and the judge's total spend.
+- `detect`: the grader, and for judged runs the average score, the count of
+  runs in each band, the average level of each dimension and the judge's total
+  spend. A task table of `vulngym` runs gives, for each run, how many lines
+  each scored location was from the reference.
 
 The task tables that follow are grouped the same way, one per kind, model,
 agent, hint level and difficulty level.

@@ -304,7 +304,8 @@ not give the bug away.
 
 ### The judge's key
 
-A `detect` run has a second proxy key, for the judge. The CLI creates it for
+A `detect` run graded by the judge (`--detect-grader judge`) has a second
+proxy key, for the judge. The CLI creates it for
 the judge model only, with its own budget, and gives it only to the container
 that runs the evaluator: never as an environment variable, since every
 `docker exec` session in a container, whatever its user, inherits the

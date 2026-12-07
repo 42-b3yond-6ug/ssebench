@@ -174,6 +174,8 @@ class SidecarPair:
     difficulty: int
     task_kind: TaskKind = DEFAULT_TASK_KIND
     hint_level: int = DEFAULT_HINT_LEVEL
+    detect_env: dict[str, str] = field(default_factory=dict[str, str])
+    """A detect run's grader and line tolerance, which the MCP server's `check_finding` and the prompt read."""
     keep_alive: bool = False
     run_id: str = field(default_factory=lambda: uuid4().hex[:12])
     """Identifies this pair's containers and volumes, which carry it as the `ssebench.run` label."""
@@ -207,6 +209,7 @@ class SidecarPair:
             TASK_KIND_ENV: self.task_kind,
             HINT_LEVEL_ENV: str(self.hint_level),
             "SSE_RESULTS": RESULTS_PATH,
+            **self.detect_env,
         }
 
     def environment_env(self) -> dict[str, str]:

@@ -155,8 +155,8 @@ points out:
 
 An `exploit` or `detect` run hands in something other than a patch, so its
 Changes tab opens on a fourth button, **PoC** or **Finding**, once the run is
-graded: the proof of concept the grader ran, highlighted, or the finding the
-judge read, with its title, type, locations, root cause, trigger and impact.
+graded: the proof of concept the grader ran, highlighted, or the finding that
+was graded, with its title, type, locations, root cause, trigger and impact.
 Both come from the grader's copies in the run directory (`exploit/<poc>` and
 `finding.json`); a run that handed in neither says so there, with a link to the
 reference fix.
@@ -197,7 +197,14 @@ the exit status of `run.sh`, next to the verdict a working PoC gets there:
 green when they match, red when not. A vulnerable or patched build that did not
 run shows `not run`; a decoy that did not run is left out.
 
-A `detect` run shows the judge's score out of 100 and its band, whether the
+A `detect` run graded by the location match shows the scored entry point and
+root cause, whether the finding was valid, and for each reference entry how
+many lines each end is from the reference's (`on the line` inside its range,
+`other file` when the file differs); an entry matches when both ends are within
+the tolerance. The reason a run failed, such as a missing entry point, is shown
+above the entries.
+
+A `detect` run graded by the judge shows the judge's score out of 100 and its band, whether the
 finding was valid, the level from 0 to 4 of each dimension (location, root
 cause, trigger), the judge's summary, and the judge's model, calls and spend;
 **Reasoning per dimension** opens the judge's reason for each level. The reasons and the summary come from

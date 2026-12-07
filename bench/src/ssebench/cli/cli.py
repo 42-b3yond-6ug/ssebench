@@ -9,7 +9,16 @@ from pathlib import Path
 from typing import Literal
 
 from sse.metadata import DEFAULT_HINT_LEVEL, HINT_LEVELS
-from sse.verdict import DEFAULT_TASK_KIND, TASK_KINDS, TaskKind
+from sse.verdict import (
+    DEFAULT_DETECT_GRADER,
+    DEFAULT_TASK_KIND,
+    DETECT_GRADERS,
+    TASK_KINDS,
+    DetectGrader,
+    TaskKind,
+    parse_line_tolerance,
+)
+from sse.vulngym import DEFAULT_LINE_TOLERANCE
 
 from ssebench import arch, doctor, paths, settings, stack
 from ssebench.agents import Agent, parse_setting_arg
@@ -75,6 +84,8 @@ class RunArgs(argparse.Namespace):
         self.timeout: int
         self.difficulty: int
         self.task_kind: TaskKind
+        self.detect_grader: DetectGrader
+        self.line_tolerance: int
         self.judge_model: str | None
         self.judge_budget: float
         self.hint_level: int
@@ -92,6 +103,13 @@ def run_id_arg(value: str) -> str:
         return check_run_id(value)
     except ValueError as e:
         raise argparse.ArgumentTypeError(str(e)) from e
+
+
+def line_tolerance_arg(value: str) -> int:
+    try:
+        return parse_line_tolerance(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"must be an integer of 0 or more, not {value!r}") from None
 
 
 def agent_setting_arg(value: str) -> tuple[str, str]:
@@ -115,6 +133,9 @@ def report_outcome(outcome: RunOutcome) -> None:
     grade = outcome.summary.grade
     print(f"Result: {describe_grade(grade)}")
     judged = outcome.summary.detect_result
+    if judged is not None and judged.grader == "vulngym":
+        tolerance = outcome.summary.config.line_tolerance
+        print(f"Grader: vulngym, line tolerance {DEFAULT_LINE_TOLERANCE if tolerance is None else tolerance}")
     if judged is not None and judged.judge is not None:
         judge = judged.judge
         print(f"Judge: {judge.model}, {judge.calls} calls, spend {outcome.summary.judge_spend:g} USD")
@@ -200,8 +221,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         except ValueError as e:
             logger.error(e)
             return 1
+    detect_grader: DetectGrader = getattr(args, "detect_grader", DEFAULT_DETECT_GRADER)
+    line_tolerance: int = getattr(args, "line_tolerance", DEFAULT_LINE_TOLERANCE)
     try:
-        judge_name = judge_model(task_kind, getattr(args, "judge_model", None))
+        judge_name = judge_model(task_kind, detect_grader, getattr(args, "judge_model", None))
         budget = judge_budget(getattr(args, "judge_budget", DEFAULT_JUDGE_BUDGET))
     except UserError as e:
         logger.error(e)
@@ -272,6 +295,8 @@ def cmd_run(args: argparse.Namespace) -> int:
                 task_kind=task_kind,
                 judge=judge,
                 hint_level=hint_level,
+                detect_grader=detect_grader,
+                line_tolerance=line_tolerance,
             )
         case "sidecar":
             runner = BenchmarkSidecarRunner(
@@ -288,6 +313,8 @@ def cmd_run(args: argparse.Namespace) -> int:
                 task_kind=task_kind,
                 judge=judge,
                 hint_level=hint_level,
+                detect_grader=detect_grader,
+                line_tolerance=line_tolerance,
             )
         case _:
             logger.error(f"Unknown mode: {args.mode}")
@@ -520,12 +547,30 @@ def build_parser(commands: Sequence[Command] = ()) -> tuple[argparse.ArgumentPar
         f"(default: {DEFAULT_TASK_KIND})",
     )
     run_parser.add_argument(
+        "--detect-grader",
+        choices=DETECT_GRADERS,
+        default=DEFAULT_DETECT_GRADER,
+        metavar="GRADER",
+        help="How a detect run's finding is graded: vulngym (VulnGym's location match: the finding's entry point and "
+        "root-cause location must each be within --line-tolerance lines of one reference entry; no model, no key) "
+        f"or judge (an LLM judge, --judge-model, compares it with the reference finding) (default: "
+        f"{DEFAULT_DETECT_GRADER})",
+    )
+    run_parser.add_argument(
+        "--line-tolerance",
+        type=line_tolerance_arg,
+        default=DEFAULT_LINE_TOLERANCE,
+        metavar="LINES",
+        help=f"How many lines a location may be from the reference's with --detect-grader vulngym (default: "
+        f"{DEFAULT_LINE_TOLERANCE})",
+    )
+    run_parser.add_argument(
         "--judge-model",
         default=None,
         metavar="MODEL",
-        help="The model that judges a detect run's finding, one of models/; a key of its own is created for it, "
-        f"apart from the run's. Required for detect, unless {JUDGE_MODEL_ENV} names one; there is no default. "
-        f"We recommend {RECOMMENDED_JUDGE}, from another model family than the model under test",
+        help="The model that judges a detect run's finding with --detect-grader judge, one of models/; a key of its "
+        f"own is created for it, apart from the run's. Required there, unless {JUDGE_MODEL_ENV} names one; there is "
+        f"no default. We recommend {RECOMMENDED_JUDGE}, from another model family than the model under test",
     )
     run_parser.add_argument(
         "--judge-budget",

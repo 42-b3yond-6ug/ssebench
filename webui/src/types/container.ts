@@ -225,9 +225,47 @@ export interface ExploitResult {
 /** The judge's dimensions, each 0 to 4 */
 export type JudgeDimension = "location" | "root_cause" | "trigger"
 
+/** How a detect run's finding is graded */
+export type DetectGrader = "vulngym" | "judge"
+
+/** One end of a reference entry, as the finding's location compares with it */
+export interface LocationMatchEnd {
+  file: string
+  /** The reference's line, a number or a range such as "120-134" */
+  line: number | string
+  matched: boolean
+  /** The finding's line minus the nearest reference line, 0 inside a range; null when the files differ */
+  delta: number | null
+}
+
+/** A finding location that the vulngym grader scores */
+export interface ScoredLocation {
+  file: string
+  line: number
+  /** Its position in the finding's locations */
+  location: number
+}
+
+/** What the vulngym grader compared, from detect_result.vulngym */
+export interface LocationMatch {
+  line_tolerance: number
+  /** Absent when the finding lacks an entry point or a root-cause location */
+  entry_point?: ScoredLocation
+  root_cause?: ScoredLocation
+  entries?: {
+    entry: number
+    matched: boolean
+    entry_point: LocationMatchEnd
+    critical_operation: LocationMatchEnd
+  }[]
+  skipped_entries?: number[]
+}
+
 /** The grade of a detect run */
 export interface DetectResult {
   status: GradeStatus
+  /** Absent in a grade from before the vulngym grader, which the judge made */
+  grader?: DetectGrader
   finding_valid: boolean
   /** 0 to 100; null when the judge returned nothing */
   score: number | null
@@ -235,6 +273,7 @@ export interface DetectResult {
   band: string | null
   levels: Record<JudgeDimension, number> | null
   judge: { model: string; calls: number; rubric: string } | null
+  vulngym?: LocationMatch | null
   error_msg: string | null
   error_log: string | null
 }

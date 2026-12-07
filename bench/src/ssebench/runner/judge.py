@@ -1,4 +1,5 @@
-"""The judge of `detect` runs, as the CLI sets it up: its model, its own proxy key and its budget.
+"""The judge of `detect` runs graded by the judge (`--detect-grader judge`), as the CLI sets it up: its model, its
+own proxy key and its budget.
 
 The judge's key is created apart from the run's key, limited to the judge model and to the judge's
 budget. It reaches only the container that runs the evaluator, as a 0600 file in the run directory
@@ -14,7 +15,7 @@ import logging
 import math
 import time
 
-from sse.verdict import TaskKind
+from sse.verdict import DetectGrader, TaskKind
 
 from ssebench import settings
 from ssebench.backends import ProxyEndpoint
@@ -32,21 +33,24 @@ JUDGE_SPEND_SETTLE_SECONDS = 30
 """How long to wait for the proxy to book the judge's calls."""
 
 
-def judge_model(kind: TaskKind, requested: str | None) -> str | None:
-    """The judge model of a run of `kind`: `--judge-model`, else `SSEBENCH_JUDGE_MODEL`; None outside `detect`.
+def judge_model(kind: TaskKind, grader: DetectGrader, requested: str | None) -> str | None:
+    """The judge model of a run of `kind`: `--judge-model`, else `SSEBENCH_JUDGE_MODEL`; None unless the run is a
+    `detect` run graded by the judge.
 
     Raises:
-        UserError: If a `detect` run has neither, since there is no default judge, or names a model that
-            `models/` does not define.
+        UserError: If such a run has neither, since there is no default judge, or names a model that `models/` does
+            not define.
     """
-    if kind != "detect":
+    if kind != "detect" or grader != "judge":
         if requested:
-            logger.warning(f"Only detect runs have a judge; ignoring --judge-model {requested}")
+            logger.warning(
+                f"Only detect runs with --detect-grader judge have a judge; ignoring --judge-model {requested}"
+            )
         return None
     model = requested or settings.get(JUDGE_MODEL_ENV)
     if not model:
         raise UserError(
-            f"A detect run needs a judge model: pass --judge-model or set {JUDGE_MODEL_ENV}; "
+            f"A detect run graded by the judge needs a judge model: pass --judge-model or set {JUDGE_MODEL_ENV}; "
             f"we recommend {RECOMMENDED_JUDGE}, from another model family than the model under test"
         )
     require_defined(model)

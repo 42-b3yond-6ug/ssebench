@@ -95,16 +95,38 @@ def test_the_reference_agents_finding_is_valid_and_points_at_the_defect() -> Non
     assert {loc["role"] for loc in finding["locations"]} == {"root_cause", "entry_point", "trace"}
 
 
+def test_the_reference_agents_finding_passes_the_location_match() -> None:
+    from sse.vulngym import match_entries, scored_locations
+
+    data = reference()
+    finding = finding_from_reference(ReferenceFinding.model_validate(data))
+    assert match_entries(*scored_locations(finding), data["entries"], 0).matched
+
+
+def test_the_reference_agents_finding_keeps_an_entry_point_on_the_critical_operation() -> None:
+    from sse.vulngym import scored_locations
+
+    data = reference()
+    entry = data["entries"][0]
+    entry["entry_point"] = dict(entry["critical_operation"])
+    entry["trace"] = [dict(entry["critical_operation"])]
+    finding = finding_from_reference(ReferenceFinding.model_validate(data))
+    ep, rc = scored_locations(finding)
+    assert (ep.file, ep.line) == (rc.file, rc.line)
+
+
 def test_a_detect_run_needs_a_judge(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SSEBENCH_JUDGE_MODEL", raising=False)
     monkeypatch.setattr("ssebench.settings.dotenv", lambda: {})
-    with pytest.raises(Exception, match="A detect run needs a judge model"):
-        _ = judge_model("detect", None)
-    assert judge_model("repair", "anything") is None
+    with pytest.raises(Exception, match="A detect run graded by the judge needs a judge model"):
+        _ = judge_model("detect", "judge", None)
+    assert judge_model("repair", "judge", "anything") is None
+    assert judge_model("detect", "vulngym", "anything") is None
     monkeypatch.setattr("ssebench.runner.judge.require_defined", lambda model: None)
     monkeypatch.setenv("SSEBENCH_JUDGE_MODEL", "google/gemini-3.8-flash")
-    assert judge_model("detect", None) == "google/gemini-3.8-flash"
-    assert judge_model("detect", "gemini-3.8-flash") == "gemini-3.8-flash"
+    assert judge_model("detect", "judge", None) == "google/gemini-3.8-flash"
+    assert judge_model("detect", "judge", "gemini-3.8-flash") == "gemini-3.8-flash"
+    assert judge_model("detect", "vulngym", None) is None
 
 
 def test_the_judge_goes_only_to_the_evaluator_as_a_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -126,7 +148,9 @@ def test_the_judge_goes_only_to_the_evaluator_as_a_file(tmp_path: Path, monkeypa
     agent = Agent("dummy", task_name=task.name)
     docker = DockerBackend()
 
-    sandbox = BenchmarkSandboxRunner(NoModel(), agent, task, 60, 2, run_id="r1", task_kind="detect", judge=judge)
+    sandbox = BenchmarkSandboxRunner(
+        NoModel(), agent, task, 60, 2, run_id="r1", task_kind="detect", judge=judge, detect_grader="judge"
+    )
     sandbox.images = Images(agent="registry.test/agent")
     spec = sandbox.run_spec(tmp_path, None)
     assert spec.judge_settings is not None
@@ -147,22 +171,56 @@ def test_the_judge_goes_only_to_the_evaluator_as_a_file(tmp_path: Path, monkeypa
     written = run_dir / JUDGE_SETTINGS_FILE
     assert written.stat().st_mode & 0o777 == 0o600 and json.loads(written.read_text())["key"] == "sk-judge"
 
-    sidecar = BenchmarkSidecarRunner(NoModel(), agent, task, 60, 2, run_id="r1", task_kind="detect", judge=judge)
+    sidecar = BenchmarkSidecarRunner(
+        NoModel(), agent, task, 60, 2, run_id="r1", task_kind="detect", judge=judge, detect_grader="judge"
+    )
     sidecar.images = Images(agent="registry.test/agent", environment="registry.test/environment")
     spec = sidecar.run_spec(tmp_path, None)
     for command in (docker.environment_command(spec), docker.run_command(spec)):
         assert "sk-judge" not in " ".join(command)
     assert sidecar._run_config().judge_model == "google/gemini-3.8-flash"  # pyright: ignore[reportPrivateUsage]
+    assert sidecar._run_config().detect_grader == "judge"  # pyright: ignore[reportPrivateUsage]
+    assert sidecar._run_config().line_tolerance is None  # pyright: ignore[reportPrivateUsage]
+    assert spec.sidecar is not None and spec.sidecar.shared_env()["SSE_DETECT_GRADER"] == "judge"
 
-    with pytest.raises(Exception, match="a detect run needs a judge"):
-        _ = BenchmarkSandboxRunner(NoModel(), agent, task, 60, 2, task_kind="detect")
+    with pytest.raises(Exception, match="a detect run graded by the judge needs a judge"):
+        _ = BenchmarkSandboxRunner(NoModel(), agent, task, 60, 2, task_kind="detect", detect_grader="judge")
+    with pytest.raises(Exception, match="a detect run graded by the judge needs a judge"):
+        _ = BenchmarkSandboxRunner(NoModel(), agent, task, 60, 2, task_kind="detect", judge=judge)
+
+
+def test_a_vulngym_detect_run_has_no_judge_and_names_its_grader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ssebench.agents import Agent
+    from ssebench.backends import Images
+    from ssebench.models import NoModel
+    from ssebench.runner import BenchmarkSandboxRunner
+    from ssebench.tasks import LocalTask
+
+    monkeypatch.chdir(tmp_path)
+    task = LocalTask("gjson-196-bf4efcb-example", FIXTURE)
+    agent = Agent("dummy", task_name=task.name)
+    runner = BenchmarkSandboxRunner(NoModel(), agent, task, 60, 2, run_id="r1", task_kind="detect", line_tolerance=3)
+    runner.images = Images(agent="registry.test/agent")
+    spec = runner.run_spec(tmp_path, None)
+    assert spec.judge_settings is None
+    assert (spec.env["SSE_DETECT_GRADER"], spec.env["SSE_LINE_TOLERANCE"]) == ("vulngym", "3")
+    config = runner._run_config()  # pyright: ignore[reportPrivateUsage]
+    assert (config.detect_grader, config.line_tolerance, config.judge_model) == ("vulngym", 3, None)
+    repair = BenchmarkSandboxRunner(NoModel(), agent, task, 60, 2, run_id="r2")
+    repair.images = Images(agent="registry.test/agent")
+    assert "SSE_DETECT_GRADER" not in repair.run_spec(tmp_path, None).env
+    assert repair._run_config().detect_grader is None  # pyright: ignore[reportPrivateUsage]
+    with pytest.raises(Exception, match="0 or more"):
+        _ = BenchmarkSandboxRunner(NoModel(), agent, task, 60, 2, task_kind="detect", line_tolerance=-1)
 
 
 def test_a_judge_without_prices_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("ssebench.runner.judge.require_defined", lambda model: None)
     monkeypatch.setattr("ssebench.runner.judge.model_prices", lambda model: None)
     with pytest.raises(Exception, match="no input_cost_per_token and output_cost_per_token"):
-        _ = judge_model("detect", "free-model")
+        _ = judge_model("detect", "judge", "free-model")
 
 
 def test_judge_spend_waits_for_every_call_the_evaluator_counted(monkeypatch: pytest.MonkeyPatch) -> None:

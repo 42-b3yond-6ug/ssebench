@@ -25,6 +25,7 @@
   repair: ("Build", "PoC", "Func", "Intent"),
   exploit: ("Triggered", "Not on the fix"),
   detect: (
+    "Grader",
     "Score",
     "Exact / close / partial / miss",
     "Location",
@@ -118,7 +119,7 @@
   if results == none or results.len() == 0 {
     return
   }
-  let (model, agent, hint-level, difficulty) = setting
+  let (model, agent, hint-level, difficulty, grader) = setting
 
   let count = results.len()
   let avg-time = results.map(r => r.runtime_result.agent_duration).sum() / count
@@ -130,7 +131,7 @@
   } else if kind == "exploit" {
     exploit-cells(results)
   } else {
-    detect-cells(results)
+    (grader, ..detect-cells(results))
   }
 
   (

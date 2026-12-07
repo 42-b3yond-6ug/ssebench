@@ -33,6 +33,7 @@ from typing import Any, Literal
 import yaml
 from pydantic import ValidationError
 from sse.finding import InvalidFinding, parse_finding
+from sse.verdict import DEFAULT_DETECT_GRADER, DetectGrader
 
 from ssebench import paths
 from ssebench.models import NO_MODEL
@@ -280,7 +281,8 @@ class Options:
     egress: str = "restricted"
     # Runs that end without a result, such as a case image build that lost the network, are retried.
     retries: int = 0
-    # The judge of the reference agent's detect run; without one, that run is left out.
+    # How detect runs are graded; with the judge, the reference agent's run needs judge_model or is left out.
+    detect_grader: DetectGrader = DEFAULT_DETECT_GRADER
     judge_model: str | None = None
 
 
@@ -310,6 +312,8 @@ def run_command(opts: Options, task: str, agent: str, run_id: str, kind: str = "
     if kind != "repair":
         cmd += ["--task-kind", kind]
     if kind == "detect":
+        cmd += ["--detect-grader", opts.detect_grader]
+    if kind == "detect" and opts.detect_grader == "judge":
         # The dummy leaves no finding, so its judge is never called; a detect run still needs one named.
         cmd += ["--judge-model", opts.judge_model or opts.model]
     return cmd
@@ -524,7 +528,8 @@ def verify_task(opts: Options, task: TaskReport) -> TaskVerdict:
         for agent in AGENTS:
             verdict.runs[agent] = run_agent(opts, task, agent)
     if "detect" in verdict.kinds:
-        detect_agents = (DUMMY, REFERENCE) if opts.judge_model else (DUMMY,)
+        graded = opts.detect_grader == "vulngym" or opts.judge_model is not None
+        detect_agents = (DUMMY, REFERENCE) if graded else (DUMMY,)
         for agent in detect_agents:
             summary, run = _run(opts, task, agent, "detect")
             verdict.runs[f"{agent}-detect"] = _with_run(judge_detect(agent, summary), run)

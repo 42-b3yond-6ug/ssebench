@@ -54,7 +54,7 @@ needs.
 | `timeout` | How long the agent may run, in seconds. The container enforces it itself; a backend can derive a hard deadline from it. |
 | `keep` | Leave the containers and volumes in place when the run ends (`--keep-container`). |
 | `sidecar` | Sidecar mode only: a `SidecarPair`, described below. |
-| `judge_settings` | A `detect` run only: the judge's model, key and budget, as JSON. It holds a key, so it is left out of the `repr`. The backend puts it in `judge-settings.json` of the run directory, mode 0600, for the container the run waits for; the entrypoint reads and deletes it before anything starts. A backend that cannot do that leaves `supports_judge` `False`, and `ssebench run` refuses a `detect` run on it. |
+| `judge_settings` | A `detect` run graded by the judge only: the judge's model, key and budget, as JSON. It holds a key, so it is left out of the `repr`. The backend puts it in `judge-settings.json` of the run directory, mode 0600, for the container the run waits for; the entrypoint reads and deletes it before anything starts. A backend that cannot do that leaves `supports_judge` `False`, and `ssebench run` refuses `--detect-grader judge` on it. |
 | `agent_settings` | The agent's settings from `--agent-setting`, as a mapping of names to values. The backend puts them in `agent-settings.json` of the run directory, mode 0600, which the entrypoint reads, deletes and publishes to the agent at `/run/ssebench-agent/agent-settings.json`. A backend that cannot leaves `supports_agent_settings` `False`, and `ssebench run` refuses `--agent-setting` on it. |
 
 A `Mount` names a place in the container, a `target`, and where its content

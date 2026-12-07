@@ -66,7 +66,27 @@ def test_check_finding_validates_the_archive(monkeypatch: pytest.MonkeyPatch, tm
     _ = (tmp_path / "finding.json").write_text(
         '{"title": "t", "root_cause": "r", "trigger": "x", "locations": [{"file": "a.go", "role": "root_cause"}]}'
     )
+    assert call().startswith("The finding is not valid: no location has the role entry_point")
+    _ = (tmp_path / "finding.json").write_text(
+        '{"title": "t", "root_cause": "r", "trigger": "x", "locations": [{"file": "a.go", "line": 9, "role": '
+        '"root_cause"}, {"file": "b.go", "line": 3, "role": "entry_point"}]}'
+    )
     assert call() == "The finding is valid. Its content is graded only after you finish."
+
+
+def test_check_finding_follows_the_judge_grader(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _ = server_tools(monkeypatch, "detect")
+    server = sys.modules["server"]
+    config = sys.modules["config"]
+    test_config = config.TestConfig.from_difficulty(config.DifficultyLevel(4))
+    mcp = server.build_mcp(config.McpConfig(test_config, "detect", "judge"))
+    monkeypatch.setenv("SSE_ARCHIVE", str(tmp_path))
+    _ = (tmp_path / "finding.json").write_text(
+        '{"title": "t", "root_cause": "r", "trigger": "x", "locations": [{"file": "a.go", "role": "root_cause"}]}'
+    )
+    result = asyncio.run(mcp.call_tool("check_finding", {}))
+    text = "".join(getattr(block, "text", "") for block in result.content)
+    assert text == "The finding is valid. Its content is graded only after you finish."
 
 
 @pytest.mark.parametrize("kind", ["exploit", "detect"])

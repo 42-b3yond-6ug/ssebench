@@ -87,7 +87,7 @@ uv run ssebench run --local datasets/pilot --task <task-id> --agent claude-code 
 ```
 
 A model of `models/` also works for `--judge-model`, which names the model
-that judges a `detect` run's finding, once its `model_info` gives
+that judges a `detect` run's finding under `--detect-grader judge`, once its `model_info` gives
 `input_cost_per_token` and `output_cost_per_token`, even when LiteLLM knows its
 prices. The judge gets a key of its own, apart from the run's, with a budget of
 its own (`--judge-budget`, 0.50 US dollars by default); see

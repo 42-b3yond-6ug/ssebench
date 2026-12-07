@@ -107,6 +107,19 @@ describe("verdictOf", () => {
       detect_result: { status: "failed", score: 7.5 },
     } as never
     expect(verdictOf(detect)).toEqual({ status: "failed", detail: "7.5/100" })
+    const matched = {
+      available: true,
+      detect_result: {
+        status: "passed",
+        grader: "vulngym",
+        score: null,
+        vulngym: { line_tolerance: 5 },
+      },
+    } as never
+    expect(verdictOf(matched)).toEqual({
+      status: "passed",
+      detail: "location ±5",
+    })
     expect(
       verdictOf({ available: true, exploit_result: passed } as never)
     ).toEqual({ status: "passed", detail: "" })

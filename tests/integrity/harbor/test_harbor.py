@@ -7,13 +7,14 @@ Exports the example task (tests/datasets/example) and runs Harbor trials of it:
   spoofs a capture, writes a reward, plants links to the grader's hidden files and leaves a process
   running past its phase;
 - Harbor's ``oracle`` agent, which submits the reference, must score 1 and its ``nop`` agent, which
-  does nothing, 0, so that a 0 above means the grader graded.
+  does nothing, 0, so that a 0 above means the grader graded; ``detect`` tasks are graded by the
+  location match, and by the judge in an export made with ``--detect-grader judge``.
 
 Runnable under pytest: ``uv run pytest tests/integrity/harbor -m integrity``. It needs Docker, the
 example task's tool image (``ssebench dataset export --build`` builds it) and Harbor, named by
 ``SSEBENCH_INTEGRITY_HARBOR`` (the ``harbor`` executable, such as one that
-``uv tool install harbor==0.27.0`` installed); it is skipped without them. ``detect`` trials also need
-``SSEBENCH_JUDGE_API_KEY``.
+``uv tool install harbor==0.27.0`` installed); it is skipped without them. The judged ``detect`` trials also
+need ``SSEBENCH_JUDGE_API_KEY``.
 """
 
 from __future__ import annotations
@@ -54,21 +55,24 @@ def harbor() -> str:
     return path
 
 
-@pytest.fixture(scope="module")
-def exported(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, Any]]:
+def export(out: Path, *options: str) -> tuple[Path, dict[str, Any]]:
     _ = harbor()
     from ssebench.middleware.tools import sandbox_image_name
 
     image = sandbox_image_name(TASK)
     if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode != 0:
         pytest.skip(f"needs the tool image {image}: `ssebench dataset export --build` builds it")
-    out = tmp_path_factory.mktemp("harbor-export") / "tasks"
     subprocess.run(
-        ["uv", "run", "ssebench", "dataset", "export", str(EXAMPLE), "--format", "harbor", "--out", str(out)],
+        ["uv", "run", "ssebench", "dataset", "export", str(EXAMPLE), "--format", "harbor", "--out", str(out), *options],
         cwd=ROOT,
         check=True,
     )
     return out, json.loads((out / "export.json").read_text())
+
+
+@pytest.fixture(scope="module")
+def exported(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, Any]]:
+    return export(tmp_path_factory.mktemp("harbor-export") / "tasks")
 
 
 def task_dir(exported: tuple[Path, dict[str, Any]], kind: str, level: int) -> Path:
@@ -149,11 +153,18 @@ def test_the_oracle_scores_1_and_doing_nothing_0(
     assert (reward(oracle), reward(nop)) == (1.0, 0.0)
 
 
-def test_detect_is_judged(exported: tuple[Path, dict[str, Any]], tmp_path: Path) -> None:
+def test_detect_is_graded_by_the_location_match(exported: tuple[Path, dict[str, Any]], tmp_path: Path) -> None:
+    oracle, _ = run_trial(exported, tmp_path / "oracle", "detect", 3, "oracle")
+    nop, _ = run_trial(exported, tmp_path / "nop", "detect", 3, "nop")
+    assert (reward(oracle), reward(nop)) == (1.0, 0.0)
+
+
+def test_detect_is_judged(tmp_path: Path) -> None:
     if not os.environ.get(JUDGE_KEY_ENV):
         pytest.skip(f"set {JUDGE_KEY_ENV} to judge detect trials")
-    oracle, trial = run_trial(exported, tmp_path / "oracle", "detect", 3, "oracle")
-    nop, _ = run_trial(exported, tmp_path / "nop", "detect", 3, "nop")
+    judged = export(tmp_path / "tasks", "--task-kind", "detect", "--detect-grader", "judge")
+    oracle, trial = run_trial(judged, tmp_path / "oracle", "detect", 3, "oracle")
+    nop, _ = run_trial(judged, tmp_path / "nop", "detect", 3, "nop")
     assert (reward(oracle), reward(nop)) == (1.0, 0.0)
     key = os.environ[JUDGE_KEY_ENV]
     leaks = [p for p in trial.rglob("*") if p.is_file() and key.encode() in p.read_bytes()]

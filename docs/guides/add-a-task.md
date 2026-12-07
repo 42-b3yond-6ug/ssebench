@@ -577,7 +577,7 @@ from the tree.
 |---|---|---|
 | `repair` | `passed` | the PoCs trigger, the intent tests fail |
 | `exploit` | `passed`: the reference PoC triggers on the vulnerable build and the decoy, not on the patched one | `failed`: no PoC; and a malformed PoC is not `triggered` |
-| `detect` | the finding made from the reference is valid; with `--judge-model`, `passed` | `failed`: no finding, and no judge call |
+| `detect` | `passed`: the finding made from the reference matches it; with `--detect-grader judge`, valid, and `passed` with `--judge-model` | `failed`: no finding, and no judge call |
 
 The malformed-PoC probe checks the exit-code contract: a file that is not a
 valid program must give an `error` verdict, never `triggered`. It is a third
@@ -599,8 +599,9 @@ first:
 uv run ssebench dataset verify --dir tests/datasets/example
 ```
 
-Pass `--judge-model <model>` to also judge the `reference` agent's `detect`
-run; without it the finding is checked against the case image only.
+To grade `detect` runs with the judge instead of the location match, pass
+`--detect-grader judge --judge-model <model>`; with `--detect-grader judge`
+alone, the `reference` agent's finding is checked against the case image only.
 
 ## Record the upstream project
 

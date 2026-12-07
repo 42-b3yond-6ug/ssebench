@@ -6,7 +6,8 @@ hostile: it refuses a symbolic link in any component below the archive directory
 that is not a regular file, and reads at most :data:`MAX_FINDING_BYTES`.
 
 :func:`parse_finding` applies the format rules. It says nothing about whether the finding is
-right; only the judge, after the agent phase, compares it with the reference.
+right; only the grader, after the agent phase, compares it with the reference: VulnGym's location
+match (:mod:`sse.vulngym`) by default, or the judge.
 """
 
 from __future__ import annotations
@@ -18,6 +19,14 @@ import stat
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+from sse.verdict import DetectGrader, detect_grader_from_env
+from sse.vulngym import (
+    ROOT_CAUSE_ROLES,
+    UnscoredFinding,
+    normalize_path,
+    scored_locations,
+)
 
 __all__ = [
     "FINDING_FILE",
@@ -41,7 +50,9 @@ MAX_FINDING_BYTES = 64 * 1024
 """The largest finding that is read; a larger file is invalid."""
 
 LOCATION_ROLES = ("root_cause", "entry_point", "trace", "related")
-"""The roles a location can have. The first ``root_cause`` location, or else the first, is scored."""
+"""The roles a location can have. The ``vulngym`` grader scores the first ``entry_point`` and the
+first ``root_cause`` location, and takes ``critical_operation`` for ``root_cause``; the judge scores
+the first ``root_cause`` location, or else the first."""
 
 REQUIRED_TEXT = ("title", "root_cause", "trigger")
 
@@ -204,11 +215,19 @@ class FindingCheck:
         return "\n".join([text, *(f"Note: {note}" for note in self.notes)])
 
 
-def check_finding(archive: str | os.PathLike[str] | None = None) -> FindingCheck:
+def check_finding(
+    archive: str | os.PathLike[str] | None = None, grader: DetectGrader | None = None
+) -> FindingCheck:
     """Read and validate the finding in ``archive``, by default ``$SSE_ARCHIVE``.
 
-    It checks the format only and never compares the finding with the reference.
+    It checks the format only and never compares the finding with the reference. With the
+    ``vulngym`` grader, ``grader`` or else ``SSE_DETECT_GRADER``, a finding is valid only with the
+    entry point and the root-cause location that the grader scores.
+
+    Raises:
+        ValueError: If ``grader`` is None and ``SSE_DETECT_GRADER`` names no grader.
     """
+    grader = grader or detect_grader_from_env()
     try:
         finding = parse_finding(read_finding(archive))
     except MissingDeliverable:
@@ -217,16 +236,39 @@ def check_finding(archive: str | os.PathLike[str] | None = None) -> FindingCheck
         return FindingCheck(False, str(e))
     notes: list[str] = []
     locations: list[dict[str, Any]] = finding["locations"]
+    known = LOCATION_ROLES + (ROOT_CAUSE_ROLES if grader == "vulngym" else ())
     for i, location in enumerate(locations):
         role = location.get("role")
-        if role is not None and role not in LOCATION_ROLES:
+        if role is not None and role not in known:
             notes.append(
                 f"locations[{i}].role {role!r} is not one of {', '.join(LOCATION_ROLES)}"
             )
-    if not any(location.get("role") == "root_cause" for location in locations):
-        notes.append(
-            "no location has the role root_cause, so the first location is scored"
+    if grader == "judge":
+        if not any(location.get("role") == "root_cause" for location in locations):
+            notes.append(
+                "no location has the role root_cause, so the first location is scored"
+            )
+        return FindingCheck(True, finding=finding, notes=notes)
+    try:
+        pair = scored_locations(finding)
+    except UnscoredFinding as e:
+        return FindingCheck(
+            False,
+            f"{e}; the first location with the role entry_point and the first with the role "
+            "root_cause are scored, each at one line",
         )
+    for name, located in zip(("entry_point", "root_cause"), pair, strict=True):
+        if located.range_start:
+            notes.append(
+                f"locations[{located.index}], the {name}, gives a range; only its first line, "
+                f"{located.line}, is scored"
+            )
+        path = normalize_path(located.file)
+        if path.startswith("/") or path.split("/", 1)[0] == "..":
+            notes.append(
+                f"locations[{located.index}].file {located.file!r} is not relative to the source tree, "
+                "so it matches no reference location"
+            )
     return FindingCheck(True, finding=finding, notes=notes)
 
 

@@ -75,8 +75,8 @@ and the agent never reads them:
 - the hints file (`hints`), which the hint level uses to show part of the
   description, from nothing at level 0 to the full report at the default
   level 5;
-- the reference finding (`detect.reference`), which the judge of a `detect`
-  run compares the agent's finding with.
+- the reference finding (`detect.reference`), which a `detect` run's
+  finding is graded against.
 
 In `exploit` and `detect` runs the agent also never gets the result of a
 reference proof of concept or of the hidden tests.

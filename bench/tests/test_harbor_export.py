@@ -155,18 +155,46 @@ def test_the_agent_runs_unprivileged_and_offline(example: tuple[Path, dict[str, 
         assert hook["service"] == "grader" and hook["user"] == "root"
 
 
-def test_only_a_detect_verifier_reaches_the_judge_and_only_it(example: tuple[Path, dict[str, Any]]) -> None:
+def test_by_default_no_verifier_has_a_network_and_detect_is_matched_by_location(
+    example: tuple[Path, dict[str, Any]],
+) -> None:
     out, index = example
+    assert (index["detect_grader"], index["line_tolerance"], index["judge"]) == ("vulngym", 5, None)
+    for t in index["tasks"]:
+        config = task_toml(out, t)
+        verifier = config["verifier"]
+        assert verifier["network_mode"] == "no-network"
+        assert "env" not in verifier
+        settings = json.loads((out / t["dir"] / "tests" / "task.json").read_text())
+        assert "judge" not in settings
+        compose = json.loads((out / t["dir"] / "environment" / "docker-compose.yaml").read_text().split("\n", 1)[1])
+        grader_env = compose["services"]["grader"]["environment"]
+        if t["kind"] == "detect":
+            assert (settings["detect_grader"], settings["line_tolerance"]) == ("vulngym", 5)
+            assert (grader_env["SSE_DETECT_GRADER"], grader_env["SSE_LINE_TOLERANCE"]) == ("vulngym", "5")
+            assert config["metadata"]["ssebench_detect_grader"] == "vulngym"
+            assert "within 5 lines of it" in (out / t["dir"] / "instruction.md").read_text()
+        else:
+            assert "detect_grader" not in settings and "SSE_DETECT_GRADER" not in grader_env
+
+
+def test_only_a_judged_detect_verifier_reaches_the_judge_and_only_it(tmp_path: Path) -> None:
+    out = tmp_path / "out"
+    index = export(out, detect_grader="judge", hint_levels=[5])
+    assert index["judge"]["model"] == "google/gemini-3.8-flash" and index["line_tolerance"] is None
     for t in index["tasks"]:
         verifier = task_toml(out, t)["verifier"]
         if t["kind"] == "detect":
             assert verifier["network_mode"] == "allowlist"
             assert verifier["allowed_hosts"] == ["openrouter.ai"]
             assert verifier["env"] == {JUDGE_KEY_ENV: "${" + JUDGE_KEY_ENV + "}"}
-            judge = json.loads((out / t["dir"] / "tests" / "task.json").read_text())["judge"]
+            settings = json.loads((out / t["dir"] / "tests" / "task.json").read_text())
+            assert settings["detect_grader"] == "judge"
+            judge = settings["judge"]
             assert judge["model"] == "google/gemini-3.8-flash"
             assert judge["base_url"] == "https://openrouter.ai/api/v1"
             assert (judge["input_cost_per_token"], judge["output_cost_per_token"]) == PRICES
+            assert "on the root cause itself" in (out / t["dir"] / "instruction.md").read_text()
         else:
             assert verifier["network_mode"] == "no-network"
             assert "env" not in verifier
@@ -355,17 +383,32 @@ def test_a_detect_trial_without_the_judge_s_key_is_not_graded(tmp_path: Path, mo
 
 
 @pytest.mark.parametrize(
-    ("kind", "file", "lookups_kept"), [("repair", "patch.diff", False), ("detect", "finding.json", True)]
+    ("kind", "grader", "file", "lookups_kept"),
+    [
+        ("repair", None, "patch.diff", False),
+        ("detect", "judge", "finding.json", True),
+        ("detect", "vulngym", "finding.json", False),
+    ],
 )
 def test_grading_looks_names_up_for_the_judge_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, file: str, lookups_kept: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, grader: str | None, file: str, lookups_kept: bool
 ) -> None:
     paths = {name: tmp_path / name.lower() for name in ("CAPTURE", "RESULTS", "REPLAY", "LOGS")}
     for name, path in paths.items():
         path.mkdir()
         monkeypatch.setattr(grade, name, path)
-    task = {"kind": kind, "hint_level": 3, "difficulty": 2, "source": "/src/x", "poc": None, "grading_timeout": 60}
-    task["judge"] = {"model": "m", "base_url": "https://judge.example/v1", "budget": 0.5}
+    task: dict[str, Any] = {
+        "kind": kind,
+        "hint_level": 3,
+        "difficulty": 2,
+        "source": "/src/x",
+        "poc": None,
+        "grading_timeout": 60,
+    }
+    if grader is not None:
+        task |= {"detect_grader": grader, "line_tolerance": 4}
+    if grader == "judge":
+        task["judge"] = {"model": "m", "base_url": "https://judge.example/v1", "budget": 0.5}
     monkeypatch.setattr(grade, "TASK", tmp_path / "task.json")
     _ = (tmp_path / "task.json").write_text(json.dumps(task))
     _ = (paths["CAPTURE"] / file).write_text("")
@@ -378,7 +421,11 @@ def test_grading_looks_names_up_for_the_judge_only(
     entrypoint = tmp_path / "entrypoint"
     status = "detect_result" if kind == "detect" else "patch_result"
     result = {status: {"status": "passed"}, "runtime_result": {"agent_exit_code": 0}}
-    script = f'#!/bin/sh\necho \'{json.dumps(result)}\' > "$SSE_RESULTS/result.json"\numask > "$SSE_RESULTS/umask"\n'
+    script = (
+        f'#!/bin/sh\necho \'{json.dumps(result)}\' > "$SSE_RESULTS/result.json"\numask > "$SSE_RESULTS/umask"\n'
+        'echo "$SSE_DETECT_GRADER $SSE_LINE_TOLERANCE" > "$SSE_RESULTS/grader"\n'
+        'ls "$SSE_RESULTS" > "$SSE_RESULTS/listing"\n'
+    )
     _ = entrypoint.write_text(script)
     entrypoint.chmod(0o755)
     monkeypatch.setattr(grade, "ENTRYPOINT", str(entrypoint))
@@ -392,6 +439,9 @@ def test_grading_looks_names_up_for_the_judge_only(
     assert nsswitch.read_text() == (original if lookups_kept else "hosts: files\npasswd: files\n")
     # SSEBench's runtime gets the umask of a container's main process, not Harbor's 0.
     assert (paths["RESULTS"] / "umask").read_text().strip() == "0022"
+    assert (paths["RESULTS"] / "grader").read_text().strip() == ("" if grader is None else f"{grader} 4")
+    judged = "judge-settings.json" in (paths["RESULTS"] / "listing").read_text()
+    assert judged == (grader == "judge")
 
 
 def test_the_verifier_gets_the_task_s_settings(example: tuple[Path, dict[str, Any]]) -> None:

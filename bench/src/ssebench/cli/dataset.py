@@ -8,6 +8,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from sse.verdict import DEFAULT_DETECT_GRADER, DETECT_GRADERS
+from sse.vulngym import DEFAULT_LINE_TOLERANCE
+
 from ssebench import paths, pipe, stack
 from ssebench.dataset import publish, schema, verify
 from ssebench.dataset.generate import MANIFEST, InvalidDatasetError, build_manifest, recorded_commit, render_manifest
@@ -91,11 +94,20 @@ def add_parser(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]"
         help=f"Model of the dummy runs, which make no model calls (default: {verify.DEFAULT_DUMMY_MODEL})",
     )
     _ = check.add_argument(
+        "--detect-grader",
+        choices=DETECT_GRADERS,
+        default=DEFAULT_DETECT_GRADER,
+        metavar="GRADER",
+        help="How detect runs are graded: vulngym (the location match, no model) or judge (default: "
+        f"{DEFAULT_DETECT_GRADER})",
+    )
+    _ = check.add_argument(
         "--judge-model",
         default=None,
         metavar="MODEL",
-        help="Judge of the reference agent's detect run, which must pass; without it, a detect task's reference "
-        "finding is checked against the case image but not judged. The dummy's detect run makes no judge call",
+        help="With --detect-grader judge, the judge of the reference agent's detect run, which must pass; without it, "
+        "a detect task's reference finding is checked against the case image but not judged. The dummy's detect run "
+        "makes no judge call",
     )
     _ = check.add_argument("--difficulty", type=int, default=2, help="Difficulty level of the runs (default: 2)")
     _ = check.add_argument("--timeout", type=int, default=3600, help="Time limit of each run's agent and grading")
@@ -232,18 +244,34 @@ def add_parser(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]"
         "--memory-mb", type=int, metavar="MB", help="Memory of each container (default: no limit)"
     )
     _ = harbor_export.add_argument(
+        "--detect-grader",
+        choices=DETECT_GRADERS,
+        default=DEFAULT_DETECT_GRADER,
+        metavar="GRADER",
+        help="How the verifier of a detect task grades the finding: vulngym (the location match; the verifier has no "
+        f"network and needs no key) or judge (an LLM judge) (default: {DEFAULT_DETECT_GRADER})",
+    )
+    _ = harbor_export.add_argument(
+        "--line-tolerance",
+        type=int,
+        default=DEFAULT_LINE_TOLERANCE,
+        metavar="LINES",
+        help=f"How many lines a location may be from the reference's with --detect-grader vulngym (default: "
+        f"{DEFAULT_LINE_TOLERANCE})",
+    )
+    _ = harbor_export.add_argument(
         "--judge-model",
         default=RECOMMENDED_JUDGE,
         metavar="MODEL",
-        help=f"Judge of detect tasks, by the name its endpoint knows it by and models/ gives its prices "
-        f"(default: {RECOMMENDED_JUDGE})",
+        help=f"With --detect-grader judge, the judge of detect tasks, by the name its endpoint knows it by and models/ "
+        f"gives its prices (default: {RECOMMENDED_JUDGE})",
     )
     _ = harbor_export.add_argument(
         "--judge-base-url",
         default=DEFAULT_JUDGE_BASE_URL,
         metavar="URL",
-        help=f"OpenAI-compatible endpoint of the judge; the verifier of a detect task may reach its host and no "
-        f"other (default: {DEFAULT_JUDGE_BASE_URL})",
+        help=f"With --detect-grader judge, the judge's OpenAI-compatible endpoint; the verifier of a detect task may "
+        f"reach its host and no other (default: {DEFAULT_JUDGE_BASE_URL})",
     )
     _ = harbor_export.add_argument(
         "--judge-budget",
@@ -355,6 +383,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         difficulty=args.difficulty,
         timeout=args.timeout,
         retries=args.retries,
+        detect_grader=args.detect_grader,
         judge_model=args.judge_model,
     )
     if not args.summarize:
@@ -467,7 +496,9 @@ def cmd_export(args: argparse.Namespace) -> int:
         tasks = verify.select_tasks(report, args.task)
         kinds: list[str] | None = args.task_kind
         prices = None
-        if kinds is None or "detect" in kinds:
+        if args.line_tolerance < 0:
+            raise UserError(f"--line-tolerance must be 0 or more, not {args.line_tolerance}")
+        if args.detect_grader == "judge" and (kinds is None or "detect" in kinds):
             if any(t.metadata and "detect" in t.metadata.kinds for t in tasks):
                 prices = model_prices(args.judge_model)
                 if prices is None:
@@ -484,6 +515,8 @@ def cmd_export(args: argparse.Namespace) -> int:
             verifier_timeout=args.verifier_timeout,
             cpus=args.cpus,
             memory_mb=args.memory_mb,
+            detect_grader=args.detect_grader,
+            line_tolerance=args.line_tolerance,
             judge_model=args.judge_model,
             judge_base_url=args.judge_base_url,
             judge_budget=judge_budget(args.judge_budget),

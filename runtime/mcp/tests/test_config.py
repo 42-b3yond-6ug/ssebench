@@ -54,3 +54,13 @@ def test_invalid_task_kinds_are_rejected(monkeypatch: pytest.MonkeyPatch, value:
     monkeypatch.setenv("SSE_TASK_KIND", value)
     with pytest.raises(ValueError, match="SSE_TASK_KIND must be one of repair, exploit, detect"):
         _ = config.load_mcp_config()
+
+
+def test_the_detect_grader_comes_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SSE_DETECT_GRADER", raising=False)
+    assert config.load_mcp_config().detect_grader == "vulngym"
+    monkeypatch.setenv("SSE_DETECT_GRADER", "judge")
+    assert config.load_mcp_config().detect_grader == "judge"
+    monkeypatch.setenv("SSE_DETECT_GRADER", "model")
+    with pytest.raises(ValueError, match="SSE_DETECT_GRADER must be one of vulngym, judge"):
+        _ = config.load_mcp_config()

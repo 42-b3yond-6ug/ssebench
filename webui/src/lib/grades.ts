@@ -51,8 +51,9 @@ export interface Verdict {
 
 /**
  * The verdict of an evaluation result, or null while there is no grade.
- * A failed repair names the checks it failed; a detect grade always gives
- * its score, which is what tells one finding from another.
+ * A failed repair names the checks it failed; a judged finding always gives
+ * its score, which is what tells one finding from another, and a location
+ * match its line tolerance.
  */
 export function verdictOf(
   result: EvaluationResultResponse | null
@@ -80,7 +81,14 @@ export function verdictOf(
     return { status, detail: poc === null ? "no PoC" : "" }
   }
   if (result.detect_result) {
-    const { status, score } = result.detect_result
+    const { status, score, grader, vulngym } = result.detect_result
+    if (grader === "vulngym") {
+      const tolerance = vulngym?.line_tolerance
+      return {
+        status,
+        detail: tolerance === undefined ? "" : `location ±${tolerance}`,
+      }
+    }
     return { status, detail: score === null ? "" : `${score}/100` }
   }
   return null

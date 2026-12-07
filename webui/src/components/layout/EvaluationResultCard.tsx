@@ -3,8 +3,9 @@
  *
  * One card per task kind. Whether the run passed comes from the grade's
  * `status` alone, which only the evaluator works out; the kind's own fields
- * only add detail: the checks of a repair, the builds an exploit ran on, the
- * judge's levels and reasons for a finding.
+ * only add detail: the checks of a repair, the builds an exploit ran on, and
+ * for a finding the location match of the vulngym grader or the judge's
+ * levels and reasons.
  */
 
 import { useState } from "react"
@@ -20,6 +21,7 @@ import type {
   GradeStatus,
   JudgeDimension,
   Judgment,
+  LocationMatchEnd,
   PatchResult,
 } from "../../types/container"
 
@@ -116,10 +118,7 @@ const PENDING_TEXT: Record<TaskKind, [string, string]> = {
     "Evaluating exploit...",
     "Running the proof of concept on each build",
   ],
-  detect: [
-    "Judging finding...",
-    "The judge compares the finding with the reference",
-  ],
+  detect: ["Grading finding...", "Comparing the finding with the reference"],
 }
 
 const ERROR_TEXT: Record<TaskKind, string> = {
@@ -128,7 +127,7 @@ const ERROR_TEXT: Record<TaskKind, string> = {
   exploit:
     "This run says nothing about the model: a build failed, or the run was not graded.",
   detect:
-    "This run says nothing about the model: the judge returned no judgment, or the run was not graded.",
+    "This run says nothing about the model: the judge returned no judgment, the reference has no usable location, or the run was not graded.",
 }
 
 /** What the reference agent hands in, by kind */
@@ -256,13 +255,16 @@ function ResultCard({
 
       {graded?.kind === "repair" && <RepairChecks result={graded.grade} />}
       {graded?.kind === "exploit" && <ExploitBuilds result={graded.grade} />}
-      {graded?.kind === "detect" && (
-        <DetectJudgment
-          result={graded.grade}
-          judgment={result.judgment}
-          judgeSpend={result.judge_spend}
-        />
-      )}
+      {graded?.kind === "detect" &&
+        (graded.grade.grader === "vulngym" ? (
+          <DetectLocationMatch result={graded.grade} />
+        ) : (
+          <DetectJudgment
+            result={graded.grade}
+            judgment={result.judgment}
+            judgeSpend={result.judge_spend}
+          />
+        ))}
 
       {/* Runtime Stats: only what tells something; the duration is the session card's */}
       {runtime_result &&
@@ -528,6 +530,89 @@ function BuildRow({
         <div className="text-fg-4 mt-0.5 pl-22">
           expected {verdictText(expected)}
         </div>
+      )}
+    </div>
+  )
+}
+
+// =============================================================================
+// Detect, vulngym grader: the scored locations and how far each is from each
+// reference entry
+// =============================================================================
+
+function formatDelta(end: LocationMatchEnd): string {
+  if (end.delta === null) return "other file"
+  if (end.delta === 0) return "on the line"
+  return `${end.delta > 0 ? "+" : ""}${end.delta} lines`
+}
+
+function DetectLocationMatch({ result }: { result: DetectResult }) {
+  const report = result.vulngym
+  const scored = [
+    { label: "Entry point", location: report?.entry_point },
+    { label: "Root cause", location: report?.root_cause },
+  ]
+  return (
+    <div className="space-y-2.5 text-xs">
+      <div className="flex items-baseline gap-2">
+        <span className="text-fg-1 font-medium">Location match</span>
+        <span className="bg-bg-2 text-fg-3 rounded px-1.5 py-0.5">
+          VulnGym
+          {report ? ` ±${report.line_tolerance} lines` : ""}
+        </span>
+        <span
+          className={`ml-auto ${result.finding_valid ? "text-fg-4" : "text-gruvbox-red"}`}
+          title="Whether finding.json had the required fields"
+        >
+          {result.finding_valid ? "Valid format" : "Invalid format"}
+        </span>
+      </div>
+
+      {report?.entry_point && (
+        <div className="space-y-1">
+          {scored.map(({ label, location }) => (
+            <div key={label} className="flex gap-2">
+              <span className="text-fg-3 w-24 shrink-0 text-[11px] font-medium uppercase">
+                {label}
+              </span>
+              <span className="text-fg-1 min-w-0 font-mono break-all">
+                {location ? `${location.file}:${location.line}` : "–"}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {result.error_msg && result.status !== "passed" && (
+        <div className="text-fg-2 leading-relaxed">{result.error_msg}</div>
+      )}
+
+      {report?.entries && report.entries.length > 0 && (
+        <ul className="space-y-1" aria-label="Reference entries">
+          {report.entries.map((entry) => (
+            <li
+              key={entry.entry}
+              className="border-border-subtle flex flex-wrap items-baseline gap-x-2 border-t pt-1"
+            >
+              <span
+                className={entry.matched ? "text-gruvbox-green" : "text-fg-4"}
+              >
+                Entry {entry.entry + 1}
+                {entry.matched ? ": matched" : ""}
+              </span>
+              <span className="text-fg-3">
+                entry point{" "}
+                <span className="font-mono">
+                  {formatDelta(entry.entry_point)}
+                </span>
+                , root cause{" "}
+                <span className="font-mono">
+                  {formatDelta(entry.critical_operation)}
+                </span>
+              </span>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   )

@@ -150,8 +150,8 @@ Sidecar mode is experimental. See [Sandbox and sidecar](/concepts/sandbox-and-si
    bug) and the [difficulty level](/concepts/difficulty-levels) (which checks
    the agent may run).
 2. **Prepare.** The CLI starts the LiteLLM proxy if needed, creates a key for
-   the run (a `detect` run also gets a key for its judge), and builds the
-   image layers.
+   the run (a `detect` run graded by the judge also gets a key for its judge),
+   and builds the image layers.
 3. **Start.** The task container starts. Before it starts anything else, the
    entrypoint takes the agent's settings and the judge's settings from the
    results directory (see [Settings files](#settings-files)). Then it starts
@@ -218,8 +218,8 @@ container could read:
 - the agent's settings (`--agent-setting`, declared in the agent's
   `agent.yaml`) reach the agent as `/run/ssebench-agent/agent-settings.json`,
   a file that root creates afresh before anything starts;
-- a `detect` run's judge settings (the judge's model, key and budget) reach
-  the evaluator alone, through a root-only file.
+- the judge settings of a `detect` run graded by the judge (the judge's
+  model, key and budget) reach the evaluator alone, through a root-only file.
 
 The entrypoint reads and deletes both files from the results directory before
 it starts any other process. See [The judge's key](/concepts/integrity#the-judge-s-key).

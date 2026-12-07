@@ -80,12 +80,16 @@ over #tasks.len() testcases.
 == Summary
 
 Each task kind has a section, with a row for each model, agent, hint level
-and difficulty level, since those settings change what a run measures.
+and difficulty level, and for a finding its grader, since those settings
+change what a run measures.
 
 #let present-kinds = kinds.filter(k => results.any(r => kind-of(r) == k))
 // The settings of a kind's rows, in a stable order.
 #let settings(subset) = (
-  subset.map(setting-of).dedup().sorted(key: s => s.map(str).join("\u{0}"))
+  subset
+    .map(setting-of)
+    .dedup()
+    .sorted(key: s => s.map(v => if v == none { "" } else { str(v) }).join("\u{0}"))
 )
 
 #for (i, kind) in present-kinds.enumerate() {
@@ -109,10 +113,11 @@ and difficulty level, since those settings change what a run measures.
 #for kind in present-kinds {
   let subset = results.filter(r => kind-of(r) == kind)
   for s in settings(subset) {
-    let (model, agent, hint-level, difficulty) = s
+    let (model, agent, hint-level, difficulty, grader) = s
     let runs = subset.filter(r => setting-of(r) == s)
+    let graded-by = if grader == none [] else [, grader #grader]
     [
-      === #kind-titles.at(kind): #model, #agent, hint level #hint-level, difficulty #difficulty
+      === #kind-titles.at(kind): #model, #agent, hint level #hint-level, difficulty #difficulty#graded-by
       #columns(if preset == "anonymous" { 2 } else { 1 })[
         #task-table(kind: kind, results: runs, preset: preset)]
     ]

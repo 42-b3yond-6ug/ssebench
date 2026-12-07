@@ -231,7 +231,7 @@ notes: >-
 | `exploit.workspace` | | A directory below `/ssebench`, not `/ssebench` itself, that holds `exploit.poc` and the support files a PoC needs, such as a Go module. The agent gets a copy without the files in `files.poc`. |
 | `exploit.interface` | with `exploit` | Markdown that tells the agent how `run.sh` runs its file: the language, the command, the working directory, what it provides. Shown in `exploit` prompts at every hint level. |
 | `exploit.timeout` | | Seconds that one run of `run.sh` may take in an `exploit` run. Default 300. |
-| `detect.reference` | with `detect` | The [reference finding](#reference-finding) the judge compares a finding with. Root-only. |
+| `detect.reference` | with `detect` | The [reference finding](#reference-finding) a finding is graded against. Root-only. |
 | `files.upstream_test` | | Upstream's tests of the fix, as a diff, when the task's own `future_test` replaces them. Kept for reference; nothing runs it. |
 | `notes` | | Free text for maintainers and reviewers. Never shown to the agent. |
 
@@ -270,7 +270,7 @@ root_cause: >-
   which Go parses as (len >= 2 && json[0] == '[') || json[0] == '{' ...
 trigger: >-                      # optional
   gjson.Get with a path that runs @pretty then @join with the preserve option ...
-notes: >-                        # optional; the judge reads it
+notes: >-                        # optional; the judge reads it, if the run has one
   Single-site fix in gjson.go ...
 entries:
 - category: Denial of Service
@@ -315,6 +315,10 @@ exactly those lines of the vulnerable tree, and `desc` what the line does in
 the attack. `ssebench dataset validate` checks the structure;
 `ssebench dataset verify`, which has the case image, checks every `code`
 against the tree.
+
+The location match grades a finding against each entry's `entry_point` and
+`critical_operation` lines; a range matches anywhere within it, give or take
+the line tolerance. See [The location match](/concepts/grading#the-location-match).
 
 ## Dataset version
 

@@ -209,15 +209,38 @@ def test_the_kind_comes_from_the_daemon_and_defaults_to_repair() -> None:
     assert parse_metadata(project | {"kind": "detect"}).kind == "detect"
 
 
-def test_a_detect_run_matches_its_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("grader", "level"), [*(("vulngym", level) for level in range(6)), ("judge", 5)]
+)
+def test_a_detect_run_matches_its_snapshot(
+    monkeypatch: pytest.MonkeyPatch, grader: str, level: int
+) -> None:
     monkeypatch.setenv("SSE_ARCHIVE", "/tmp/sse-archive")
-    snapshot = SNAPSHOTS / f"{EXAMPLE_TASK}.detect.L5.prompt.md"
-    task = pilot_metadata(EXAMPLE_TASK, EXAMPLE)
+    monkeypatch.setenv("SSE_DETECT_GRADER", grader)
+    monkeypatch.delenv("SSE_LINE_TOLERANCE", raising=False)
+    name = "detect" if grader == "vulngym" else f"detect-{grader}"
+    snapshot = SNAPSHOTS / f"{EXAMPLE_TASK}.{name}.L{level}.prompt.md"
+    task = hinted_metadata(level)
     task.kind = "detect"
     prompt = build_prompt(task)
     if os.environ.get("SSEBENCH_UPDATE_SNAPSHOTS") == "1":
         _ = snapshot.write_text(prompt + "\n")
     assert prompt + "\n" == snapshot.read_text()
+
+
+def test_the_detect_prompt_says_how_it_is_graded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("SSE_DETECT_GRADER", raising=False)
+    monkeypatch.setenv("SSE_LINE_TOLERANCE", "3")
+    task = metadata(issue="Overflow.", kind="detect")
+    vulngym = build_prompt(task)
+    assert "within 3 lines of it" in vulngym
+    assert "with the role `entry_point`" in vulngym
+    assert build_prompt(task, line_tolerance=8).count("within 8 lines") == 2
+    judge = build_prompt(task, grader="judge")
+    assert "within" not in judge.split("## Grading")[1]
+    assert "on the root cause itself, which matters most" in judge
 
 
 def exploit_metadata(**changes: object) -> Metadata:

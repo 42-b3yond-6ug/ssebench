@@ -21,7 +21,10 @@ from sse.finding import (
 
 VALID = {
     "title": "Get panics on a one-byte '{' element",
-    "locations": [{"file": "gjson.go", "line": "2595-2596", "role": "root_cause"}],
+    "locations": [
+        {"file": "gjson.go", "line": 2596, "role": "root_cause"},
+        {"file": "gjson.go", "line": 1873, "role": "entry_point"},
+    ],
     "root_cause": "The guard groups as (len >= 2 && '[') || '{'.",
     "trigger": "gjson.Get with @join over a truncated element.",
 }
@@ -148,7 +151,69 @@ def test_only_paths_below_the_archive(tmp_path: Path, relative: str) -> None:
 
 def test_notes_do_not_make_a_finding_invalid(tmp_path: Path) -> None:
     write(tmp_path, VALID | {"locations": [{"file": "gjson.go", "role": "cause"}]})
-    check = check_finding(tmp_path)
+    check = check_finding(tmp_path, grader="judge")
     assert check.valid
     assert any("'cause' is not one of" in note for note in check.notes)
     assert any("first location is scored" in note for note in check.notes)
+
+
+# The vulngym grader
+
+
+def test_the_grader_comes_from_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(tmp_path, VALID | {"locations": [{"file": "gjson.go", "role": "root_cause"}]})
+    monkeypatch.setenv("SSE_DETECT_GRADER", "judge")
+    assert check_finding(tmp_path).valid
+    monkeypatch.delenv("SSE_DETECT_GRADER")
+    assert not check_finding(tmp_path).valid
+    monkeypatch.setenv("SSE_DETECT_GRADER", "oracle")
+    with pytest.raises(ValueError, match="SSE_DETECT_GRADER"):
+        _ = check_finding(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("locations", "problem"),
+    [
+        (
+            [{"file": "gjson.go", "line": 2596, "role": "root_cause"}],
+            "no location has the role entry_point",
+        ),
+        (
+            [
+                {"file": "gjson.go", "role": "root_cause"},
+                {"file": "gjson.go", "line": 1873, "role": "entry_point"},
+            ],
+            "locations[0], the root_cause, needs a line",
+        ),
+    ],
+)
+def test_vulngym_needs_the_scored_pair(
+    tmp_path: Path, locations: list[dict[str, object]], problem: str
+) -> None:
+    write(tmp_path, VALID | {"locations": locations})
+    check = check_finding(tmp_path, grader="vulngym")
+    assert not check.valid and check.problem is not None
+    assert check.problem.startswith(problem)
+    assert "each at one line" in check.problem
+    assert str(check).startswith("The finding is not valid:")
+
+
+def test_vulngym_notes_a_range_and_a_path_outside_the_tree(tmp_path: Path) -> None:
+    locations = [
+        {
+            "file": "/src/gjson/gjson.go",
+            "line": "2595-2596",
+            "role": "critical_operation",
+        },
+        {"file": "gjson.go", "line": 1873, "role": "entry_point"},
+    ]
+    write(tmp_path, VALID | {"locations": locations})
+    check = check_finding(tmp_path, grader="vulngym")
+    assert check.valid
+    assert check.notes == [
+        "locations[0], the root_cause, gives a range; only its first line, 2595, is scored",
+        "locations[0].file '/src/gjson/gjson.go' is not relative to the source tree, so it matches no "
+        "reference location",
+    ]

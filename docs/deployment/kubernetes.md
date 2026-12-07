@@ -29,7 +29,8 @@ between them before they start.
 
 It refuses two more options with an error, because the run's results volume
 starts empty and has no way to carry their files in: `--agent-setting`, and
-`--task-kind detect`, whose judge needs its settings in that volume.
+`--detect-grader judge`, whose judge needs its settings in that volume. A
+`detect` run graded by the location match, the default, needs no file and runs.
 
 ## Requirements
 

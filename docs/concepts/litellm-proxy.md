@@ -108,8 +108,8 @@ the CLI reads the user's spend (`GET /user/info`) and records it as `spend` in
 the [run summary](/concepts/results#the-summary). Since every run has its own
 user, that is exactly what the run cost.
 
-A `detect` run has a second user and key, for the judge that grades the
-finding. It may use only the judge model (`--judge-model`) and has its own
+A `detect` run graded by the judge (`--detect-grader judge`) has a second
+user and key, for the judge. It may use only the judge model (`--judge-model`) and has its own
 budget (`--judge-budget`, 0.50 US dollars by default). The agent never gets
 this key: the CLI hands it to the evaluator alone, through a root-only file
 (see [The judge's key](/concepts/integrity#the-judge-s-key)). Its cost is
