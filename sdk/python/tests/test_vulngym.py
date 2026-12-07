@@ -315,6 +315,11 @@ def test_only_the_first_location_of_each_role_is_scored() -> None:
             "needs a line",
         ),
         (
+            # More digits than Python converts: the finding fails rather than erroring out of grading.
+            [loc("a.go", 1, "entry_point"), loc("b.go", "9" * 5000, "root_cause")],
+            "locations[1], the root_cause, needs a line",
+        ),
+        (
             [loc("a.go", 1, "entry_point"), {"line": 2, "role": "root_cause"}],
             "locations[1], the root_cause, has no file",
         ),

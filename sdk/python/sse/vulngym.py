@@ -84,8 +84,12 @@ def reference_span(line: object) -> tuple[int, int] | None:
     m = _LINE.match(line)
     if not m:
         return None
-    start = int(m.group(1))
-    end = int(m.group(2) or start)
+    try:
+        start = int(m.group(1))
+        end = int(m.group(2) or start)
+    except ValueError:
+        # Past Python's limit on the digits of an int: no line, so the finding fails, never errors.
+        return None
     return (start, end) if start <= end else None
 
 
