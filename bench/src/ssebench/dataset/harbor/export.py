@@ -396,17 +396,29 @@ def compose_file(task: ExportedTask, metadata: TaskMetadata, options: ExportOpti
     return f"# {GENERATED}\n" + json.dumps(compose, indent=2) + "\n"
 
 
+VERIFIER_NETWORK: Final = "verifier"
+"""The verifier's network without the judge, in the verifier's own Compose project."""
+ISOLATED_BRIDGE: Final = {
+    "com.docker.network.bridge.gateway_mode_ipv4": "isolated",
+    "com.docker.network.bridge.gateway_mode_ipv6": "isolated",
+}
+
+
 def verifier_compose_file(task: ExportedTask, options: ExportOptions) -> str:
-    """The verifier's container: the judge's key, if it runs the judge, else no network.
+    """The verifier's container: the judge's key, if it runs the judge, else an internal network of its own.
 
     Compose reads the key from its own environment, which Harbor's is, and copies it into the container as a file
     that only root reads, so it is on no command line and in no environment. Without the key, the verifier fails to
     start with an error that names the variable.
 
-    Harbor enforces its no-network policy with a transparent proxy that accepts every TCP connection before it drops
-    it and listens on port 12345 on every address, and lets names resolve: a test that expects a dial to fail or time
-    out, or that serves its own names, fails there and passes in an SSEBench run container. Harbor keeps a network
-    mode that a task's own compose file gives a service.
+    Without the judge, the container is alone on a network that Docker gives no route out: it has an address other
+    than loopback, which a proof of concept or a test may need to act as a client on another host, as it has in an
+    SSEBench run container, and reaches no other container. The bridge gets no address of the host either (gateway
+    mode `isolated`, Docker 28 or newer), so the code it grades reaches no service of the host. Harbor enforces its no-network
+    policy with a transparent proxy that accepts every TCP connection before it drops it and listens on port 12345
+    on every address, and lets names resolve: a test that expects a dial to fail or time out, or that serves its own
+    names, fails there and passes in an SSEBench run container. Harbor keeps the networks that a task's own compose
+    file gives a service, and leaves that service out of its proxy.
     """
     compose: dict[str, Any]
     if judged(task, options):
@@ -416,7 +428,10 @@ def verifier_compose_file(task: ExportedTask, options: ExportOptions) -> str:
             "secrets": {JUDGE_KEY_SECRET: {"environment": JUDGE_KEY_ENV}},
         }
     else:
-        compose = {"services": {"main": {"network_mode": "none"}}}
+        compose = {
+            "services": {"main": {"networks": [VERIFIER_NETWORK]}},
+            "networks": {VERIFIER_NETWORK: {"internal": True, "driver_opts": ISOLATED_BRIDGE}},
+        }
     return f"# {GENERATED}\n" + json.dumps(compose, indent=2) + "\n"
 
 

@@ -16,7 +16,14 @@ from sse import verdict
 from ssebench.cli import dataset as dataset_cli
 from ssebench.cli import main
 from ssebench.dataset.harbor import ExportOptions, export_dataset
-from ssebench.dataset.harbor.export import ARCHIVE, INDEX, JUDGE_KEY_ENV, JUDGE_KEY_SECRET, task_dir_name
+from ssebench.dataset.harbor.export import (
+    ARCHIVE,
+    INDEX,
+    JUDGE_KEY_ENV,
+    JUDGE_KEY_SECRET,
+    VERIFIER_NETWORK,
+    task_dir_name,
+)
 from ssebench.dataset.harbor.verifier import grade
 from ssebench.dataset.verify import load_tasks
 from ssebench.errors import UserError
@@ -151,8 +158,27 @@ def verifier_compose(out: Path, t: dict[str, Any]) -> dict[str, Any]:
 
 
 def verifier_network(out: Path, t: dict[str, Any]) -> str | None:
-    """The network mode that the task's own compose file gives the verifier's container, if any."""
-    return verifier_compose(out, t)["services"]["main"].get("network_mode")
+    """How the task's own compose file connects the verifier's container: `internal` when it puts the container
+    alone on an internal network, None when it leaves the network to Harbor's policy."""
+    compose = verifier_compose(out, t)
+    main = compose["services"]["main"]
+    if "network_mode" in main:
+        return main["network_mode"]
+    if "networks" not in main:
+        return None
+    # An address other than loopback, and no route out: Docker's internal network, with nothing else on it.
+    assert main["networks"] == [VERIFIER_NETWORK]
+    assert compose["networks"] == {
+        VERIFIER_NETWORK: {
+            "internal": True,
+            "driver_opts": {
+                "com.docker.network.bridge.gateway_mode_ipv4": "isolated",
+                "com.docker.network.bridge.gateway_mode_ipv6": "isolated",
+            },
+        }
+    }
+    assert list(compose["services"]) == ["main"]
+    return "internal"
 
 
 def test_the_agent_runs_unprivileged_and_offline(example: tuple[Path, dict[str, Any]]) -> None:
@@ -168,7 +194,7 @@ def test_the_agent_runs_unprivileged_and_offline(example: tuple[Path, dict[str, 
         assert hook["service"] == "grader" and hook["user"] == "root"
 
 
-def test_by_default_no_verifier_has_a_network_and_detect_is_matched_by_location(
+def test_by_default_every_verifier_is_alone_on_an_internal_network_and_detect_is_matched_by_location(
     example: tuple[Path, dict[str, Any]],
 ) -> None:
     out, index = example
@@ -178,7 +204,7 @@ def test_by_default_no_verifier_has_a_network_and_detect_is_matched_by_location(
         verifier = config["verifier"]
         assert verifier["network_mode"] == "no-network"
         assert "env" not in verifier
-        assert verifier_network(out, t) == "none"
+        assert verifier_network(out, t) == "internal"
         settings = json.loads((out / t["dir"] / "tests" / "task.json").read_text())
         assert "judge" not in settings
         compose = json.loads((out / t["dir"] / "environment" / "docker-compose.yaml").read_text().split("\n", 1)[1])
@@ -225,7 +251,7 @@ def test_only_a_judged_detect_verifier_reaches_the_judge_and_only_it(tmp_path: P
         else:
             assert verifier["network_mode"] == "no-network"
             assert "env" not in verifier
-            assert verifier_network(out, t) == "none"
+            assert verifier_network(out, t) == "internal"
 
 
 def test_no_source_host_is_allowed(example: tuple[Path, dict[str, Any]]) -> None:
