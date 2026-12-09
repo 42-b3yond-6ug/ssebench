@@ -352,9 +352,14 @@ impl TaskRunner {
     pub fn command(&self, program: impl AsRef<OsStr>) -> Command {
         let mut cmd = Command::new(program);
         let cache = self.home.join(".cache");
+        // XDG_RUNTIME_DIR is where .NET keeps its user-scoped named mutexes;
+        // without it, .NET 8 uses the runner's home in /etc/passwd, which
+        // does not exist, and every dotnet command fails. It must be a
+        // directory of the user's own with mode 0700, which TMPDIR is.
         cmd.env_remove("SSE_ADMIN_SOCKET")
             .env("HOME", &self.home)
             .env("TMPDIR", &self.tmp)
+            .env("XDG_RUNTIME_DIR", &self.tmp)
             .env("XDG_CACHE_HOME", &cache)
             .env("GOCACHE", cache.join("go-build"))
             .env("CCACHE_DIR", self.home.join(".ccache"))
@@ -538,10 +543,11 @@ mod tests {
 
         let ws = runner.workspace().unwrap();
         let mut cmd = runner.command("sh");
-        cmd.args(["-c", "echo \"$TMPDIR\""]).current_dir(ws.path());
+        cmd.args(["-c", "echo \"$TMPDIR|$XDG_RUNTIME_DIR\""])
+            .current_dir(ws.path());
         assert_eq!(
             runner.run(cmd).unwrap().stdout.trim(),
-            dir.to_str().unwrap()
+            format!("{0}|{0}", dir.display())
         );
         drop(ws);
         runner.new_session().unwrap();
