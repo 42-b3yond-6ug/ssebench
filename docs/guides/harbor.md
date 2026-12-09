@@ -18,7 +18,7 @@ its Docker environment.
 
 ## Before you start
 
-- Linux with Docker and buildx. Harbor enforces each task's network policy
+- Linux with Docker 28 or newer and buildx. Harbor enforces each task's network policy
   with nftables, so the kernel needs them.
 - A checkout on which `just setup` has run.
 - Disk: a task's images take 1 to 11 GB, and each trial's verifier builds the
@@ -356,8 +356,13 @@ Each trial runs three containers, all from the task's SSEBench tool image:
   source tree and archive are volumes the two containers share; the grader
   shares the agent's network namespace, so its tools obey the agent's
   network policy.
-- **verifier**, after both have stopped: a fresh container that grades. It
-  has no network, as an SSEBench run container, unless it runs the judge.
+- **verifier**, after both have stopped: a fresh container that grades.
+  Unless it runs the judge, it is alone on an internal Docker network of
+  its own: it has an address other than loopback, as in an SSEBench run
+  container, which a proof of concept or a test may need to act as a client
+  on another host, and no route to any other container, to the host or out
+  of it. The host gets no address on that network (Docker's `isolated`
+  gateway mode, Docker 28 or newer).
 
 When the agent has finished, Harbor stops main, then a collect hook asks the
 grader to end the agent phase and capture the deliverable, as the SSEBench

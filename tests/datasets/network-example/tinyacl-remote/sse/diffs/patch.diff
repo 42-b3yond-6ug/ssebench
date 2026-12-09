@@ -1,0 +1,11 @@
+diff --git a/acl.go b/acl.go
+index 95d138d..900aab2 100644
+--- a/acl.go
++++ b/acl.go
+@@ -27,5 +27,5 @@ func IsLocal(remote string) bool {
+ 	if ip == nil {
+ 		return false
+ 	}
+-	return ip.IsLoopback() || ip.IsPrivate()
++	return ip.IsLoopback()
+ }

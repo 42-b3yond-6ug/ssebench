@@ -9,6 +9,7 @@ benchmark datasets: no catalog, report or release counts them.
 | [`node-example/`](node-example/) | A TypeScript task on `base-generic-node`: `defu-3942bfb`, a prototype pollution in [defu](https://github.com/unjs/defu) ([GHSA-737v-mqg7-c878](https://github.com/advisories/GHSA-737v-mqg7-c878)), with pnpm and a pinned Node.js. `bench/tests/test_dataset_validate.py` validates it and `tests/agents/test_node.py` runs agents on it. |
 | [`java-example/`](java-example/) | A Java task on `base-generic-jvm`: `tinystore-traversal`, a path traversal in `tinystore`, a small Maven project written for this fixture, which the case image copies from the task folder. It builds with JDK 17 rather than the default JDK 21. `bench/tests/test_dataset_validate.py` validates it and `just verify e2e` grades it with the reference agent. |
 | [`csharp-example/`](csharp-example/) | A C# task on `base-generic-dotnet`, with every task kind: `tinyheaders-crlf`, a header injection in `tinyheaders`, a small library with xUnit tests written for this fixture, which the case image copies from the task folder. Its `global.json` picks SDK 8 rather than the default SDK 10, and its proof of concept is a console project that builds against the tree under test. `bench/tests/test_dataset_validate.py` validates it and `just verify e2e` grades every kind with the reference and dummy agents. |
+| [`network-example/`](network-example/) | A Go task whose proof of concept needs an address other than loopback: `tinyacl-remote`, an access check in `tinyacl`, a small library written for this fixture, which the case image copies from the task folder, that lets any private address through as if it were loopback. Its proof of concept acts as a client on another host from the container's own private address, so it can trigger only where the container has one, as an SSEBench run container and a Harbor verifier do; with loopback alone it cannot run (`run.sh` exits 125). `bench/tests/test_dataset_validate.py` validates it and the Harbor integrity tests grade it. |
 | [`gradle-example/`](gradle-example/) | A Java task built with a Gradle wrapper on `base-generic-jvm`: `json-path-71a09c1`, a stack overflow in [JsonPath](https://github.com/json-path/JsonPath) ([GHSA-pfh2-hfmq-phg5](https://github.com/advisories/GHSA-pfh2-hfmq-phg5)), on the Gradle 7.4.2 that its wrapper names and JDK 17. `bench/tests/test_dataset_validate.py` validates it and `tests/agents/test_gradle.py` runs agents on it. |
 
 Grade one with the reference and dummy agents as a dataset task is graded:
@@ -26,6 +27,9 @@ uv run ssebench dataset verify --dir tests/datasets/gradle-example
 
 make -C images/base-images generic-dotnet
 uv run ssebench dataset verify --dir tests/datasets/csharp-example
+
+make -C images/base-images generic-go
+uv run ssebench dataset verify --dir tests/datasets/network-example
 ```
 
 The case images clone their projects at build time. The upstream fix, the

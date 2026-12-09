@@ -22,6 +22,7 @@ NODE_EXAMPLE = CHECKOUT / "tests" / "datasets" / "node-example"
 JAVA_EXAMPLE = CHECKOUT / "tests" / "datasets" / "java-example"
 GRADLE_EXAMPLE = CHECKOUT / "tests" / "datasets" / "gradle-example"
 CSHARP_EXAMPLE = CHECKOUT / "tests" / "datasets" / "csharp-example"
+NETWORK_EXAMPLE = CHECKOUT / "tests" / "datasets" / "network-example"
 SCHEMA_DIR = CHECKOUT / "datasets" / "schema"
 
 MakeTask = Callable[..., Path]
@@ -84,6 +85,13 @@ def test_csharp_example_is_valid() -> None:
 
     assert report.ok, report.format_errors()
     assert [(t.id, t.base) for t in report.tasks] == [("tinyheaders-crlf", "base-generic-dotnet:1.3.0")]
+
+
+def test_network_example_is_valid() -> None:
+    report = validate_dataset(NETWORK_EXAMPLE)
+
+    assert report.ok, report.format_errors()
+    assert [(t.id, t.base) for t in report.tasks] == [("tinyacl-remote", "base-generic-go:1.0.0")]
 
 
 def test_committed_schemas_are_current() -> None:

@@ -1,0 +1,24 @@
+id: tinyacl-remote
+project: tinyacl
+repository: https://github.com/42-b3yond-6ug/ssebench
+language: go
+source: /src/tinyacl
+task_description:
+  crash_report:
+  - reports/issue.md
+scripts:
+  build: scripts/build.sh
+  run: scripts/run.sh
+  test: scripts/test.sh
+files:
+  patch: diffs/patch.diff
+  poc:
+  - pocs/poc.go
+type: Improper access control (CWE-284)
+originality: crafted
+kinds: [repair, exploit]
+exploit:
+  poc: pocs/poc.go
+  workspace: pocs
+  interface: reports/poc_interface.md
+  timeout: 120
