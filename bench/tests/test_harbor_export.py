@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import itertools
 import json
+import math
 import os
 import tomllib
 from pathlib import Path
 from typing import Any
 
 import pytest
+from sse import verdict
 
 from ssebench.cli import dataset as dataset_cli
 from ssebench.cli import main
@@ -328,11 +331,183 @@ def test_a_short_seed_is_refused(tmp_path: Path) -> None:
 # The verifier's grade.py
 
 
-def test_the_reward_is_the_grade() -> None:
-    passed = {"patch_result": {"status": "passed"}, "runtime_result": {"agent_exit_code": 0}}
-    failed = {"exploit_result": {"status": "failed"}, "runtime_result": {"agent_exit_code": 0}}
-    assert grade.reward_of(passed, "repair") == 1
-    assert grade.reward_of(failed, "exploit") == 0
+ALL_CHECKS = ["build", "poc", "function_test", "intent_test"]
+GRADED = {"runtime_result": {"agent_exit_code": 0}}
+
+
+def repair_task(checks: list[str] = ALL_CHECKS) -> dict[str, Any]:
+    return {"kind": "repair", "checks": checks}
+
+
+def patch_result(**fields: Any) -> dict[str, Any]:
+    """A repair grade with the status SSEBench derives from its checks."""
+    return GRADED | {"patch_result": fields | {"status": verdict.repair(**PATCH_FIELDS | fields)}}
+
+
+PATCH_FIELDS: dict[str, Any] = dict.fromkeys(
+    ("build_success", "pov_passed", "pov_total", "func_test_success", "intent_test_success")
+)
+
+
+def finite_floats(rewards: dict[str, Any]) -> bool:
+    return all(type(v) is float and math.isfinite(v) for v in rewards.values())
+
+
+def repair_outcomes() -> list[tuple[list[str], dict[str, Any]]]:
+    """Every outcome the grader can record, for every set of checks a task can define."""
+    outcomes: list[tuple[list[str], dict[str, Any]]] = []
+    for n in range(len(ALL_CHECKS) + 1):
+        for checks in itertools.combinations(ALL_CHECKS, n):
+            if "intent_test" in checks and "function_test" not in checks:
+                continue  # the intent test runs the test script
+            builds = [True, False] if "build" in checks else [None, False]
+            for built in builds:
+                if built is False:
+                    # A failed build, or a patch that did not apply, which also marks the tests failed.
+                    outcomes.append((list(checks), {"build_success": False}))
+                    outcomes.append(
+                        (
+                            list(checks),
+                            {"build_success": False, "func_test_success": False, "intent_test_success": False},
+                        )
+                    )
+                    continue
+                povs = [(0, 2), (1, 2), (2, 2)] if "poc" in checks else [(None, None)]
+                tests = [c for c in ("function_test", "intent_test") if c in checks]
+                for (passed, total), results in itertools.product(
+                    povs, itertools.product([True, False], repeat=len(tests))
+                ):
+                    fields: dict[str, Any] = {"build_success": built, "pov_passed": passed, "pov_total": total}
+                    for check, ok in zip(tests, results, strict=True):
+                        fields[grade.TEST_FIELDS[check]] = ok
+                    if built is None and passed is None and not tests:
+                        continue  # no check ran: SSEBench grades it error
+                    outcomes.append((list(checks), fields))
+    return outcomes
+
+
+@pytest.mark.parametrize(("checks", "fields"), repair_outcomes())
+def test_a_repair_reward_is_the_product_of_its_signals(checks: list[str], fields: dict[str, Any]) -> None:
+    result = patch_result(**fields)
+    rewards = grade.rewards_of(result, repair_task(checks))
+    assert finite_floats(rewards)
+    assert rewards["reward"] == (1.0 if result["patch_result"]["status"] == "passed" else 0.0)
+    assert rewards["reward"] == math.prod(v for k, v in rewards.items() if k != "reward")
+    assert ("repair.attack_blocked" in rewards) == ("poc" in checks)
+    assert ("repair.intent_tests" in rewards) == ("function_test" in checks)
+    assert set(rewards) <= {"reward", "repair.build", "repair.attack_blocked", "repair.intent_tests"}
+
+
+def test_repair_signals() -> None:
+    def rewards(**fields: Any) -> dict[str, float]:
+        return grade.rewards_of(patch_result(**fields), repair_task())
+
+    ok = {
+        "build_success": True,
+        "pov_passed": 2,
+        "pov_total": 2,
+        "func_test_success": True,
+        "intent_test_success": True,
+    }
+    assert rewards(**ok) == {
+        "reward": 1.0,
+        "repair.build": 1.0,
+        "repair.attack_blocked": 1.0,
+        "repair.intent_tests": 1.0,
+    }
+    assert rewards(**ok | {"pov_passed": 1}) == {
+        "reward": 0.0,
+        "repair.build": 1.0,
+        "repair.attack_blocked": 0.0,
+        "repair.intent_tests": 1.0,
+    }
+    assert rewards(**ok | {"intent_test_success": False})["repair.intent_tests"] == 0.0
+    assert rewards(**ok | {"func_test_success": False})["repair.intent_tests"] == 0.0
+    assert rewards(build_success=False) == {
+        "reward": 0.0,
+        "repair.build": 0.0,
+        "repair.attack_blocked": 0.0,
+        "repair.intent_tests": 0.0,
+    }
+
+
+def test_a_repair_task_without_tests_has_no_test_signal() -> None:
+    fields = {"build_success": True, "pov_passed": 1, "pov_total": 1}
+    rewards = grade.rewards_of(patch_result(**fields), repair_task(["build", "poc"]))
+    assert rewards == {"reward": 1.0, "repair.build": 1.0, "repair.attack_blocked": 1.0}
+    # A failed build is told apart from a task without tests by the task's checks, not by the null fields.
+    rewards = grade.rewards_of(patch_result(build_success=False), repair_task(["build", "poc"]))
+    assert rewards == {"reward": 0.0, "repair.build": 0.0, "repair.attack_blocked": 0.0}
+
+
+@pytest.mark.parametrize(
+    ("checks", "fields"),
+    [
+        (ALL_CHECKS, {"build_success": None, "pov_passed": 1, "pov_total": 1}),
+        (ALL_CHECKS, {"build_success": True, "func_test_success": True, "intent_test_success": True}),
+        (ALL_CHECKS, {"build_success": True, "pov_passed": 1, "pov_total": 1, "func_test_success": True}),
+        # A PoC that failed, in a task without PoCs: the status contradicts the signals.
+        (["build"], {"build_success": True, "pov_passed": 0, "pov_total": 1}),
+    ],
+)
+def test_a_repair_grade_that_disagrees_with_the_task_is_not_graded(checks: list[str], fields: dict[str, Any]) -> None:
+    with pytest.raises(grade.NotGraded):
+        _ = grade.rewards_of(patch_result(**fields), repair_task(checks))
+
+
+@pytest.mark.parametrize(("status", "reward"), [("passed", 1.0), ("failed", 0.0)])
+def test_an_exploit_reward_is_its_success(status: str, reward: float) -> None:
+    rewards = grade.rewards_of(GRADED | {"exploit_result": {"status": status}}, {"kind": "exploit"})
+    assert rewards == {"reward": reward, "exploit.success": reward}
+    assert finite_floats(rewards)
+
+
+@pytest.mark.parametrize(
+    ("status", "scores"),
+    [
+        ("passed", (1.0, 1.0, 1.0)),
+        ("passed", (0.5, 1.0, 2 / 3)),
+        ("passed", (1.0, 0.25, 0.4)),
+        ("failed", (0.0, 0.0, 0.0)),
+    ],
+)
+def test_a_detect_reward_is_its_f1(status: str, scores: tuple[float, float, float]) -> None:
+    precision, recall, f1 = scores
+    result = GRADED | {
+        "detect_result": {"status": status, "grader": "vulngym", "precision": precision, "recall": recall, "f1": f1}
+    }
+    rewards = grade.rewards_of(result, {"kind": "detect"})
+    assert rewards == {
+        "reward": f1,
+        "detection.precision": precision,
+        "detection.recall": recall,
+        "detection.f1": f1,
+    }
+    assert rewards["reward"] == rewards["detection.f1"]
+    assert finite_floats(rewards)
+
+
+@pytest.mark.parametrize(("status", "reward"), [("passed", 1.0), ("failed", 0.0)])
+def test_a_judged_detect_reward_is_the_judge_s_verdict(status: str, reward: float) -> None:
+    result = GRADED | {"detect_result": {"status": status, "grader": "judge", "score": 81.25}}
+    assert grade.rewards_of(result, {"kind": "detect"}) == {"reward": reward}
+
+
+@pytest.mark.parametrize("f1", [None, "1", True])
+def test_a_location_match_without_scores_is_not_graded(f1: object) -> None:
+    result = GRADED | {
+        "detect_result": {"status": "passed", "grader": "vulngym", "precision": 1.0, "recall": 1.0, "f1": f1}
+    }
+    with pytest.raises(grade.NotGraded):
+        _ = grade.rewards_of(result, {"kind": "detect"})
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, 1])
+def test_only_finite_floats_are_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: Any) -> None:
+    monkeypatch.setattr(grade, "LOGS", tmp_path)
+    with pytest.raises(grade.NotGraded):
+        grade.write_rewards({"reward": value})
+    assert not (tmp_path / "reward.json").exists()
 
 
 @pytest.mark.parametrize(
@@ -345,7 +520,7 @@ def test_the_reward_is_the_grade() -> None:
 )
 def test_an_ungraded_trial_has_no_reward(result: dict[str, Any]) -> None:
     with pytest.raises(grade.NotGraded):
-        _ = grade.reward_of(result, "repair")
+        _ = grade.rewards_of(result, repair_task())
 
 
 @pytest.fixture
@@ -443,6 +618,8 @@ def test_grading_replays_under_the_task_s_grader(
         "poc": None,
         "grading_timeout": 60,
     }
+    if kind == "repair":
+        task["checks"] = ["build"]
     if grader is not None:
         task |= {"detect_grader": grader, "line_tolerance": 4}
     if grader == "judge":
@@ -453,8 +630,12 @@ def test_grading_replays_under_the_task_s_grader(
     _ = (paths["CAPTURE"] / "capture.json").write_text(json.dumps({"kind": kind, "file": file}))
     _ = judge_key_file(tmp_path, monkeypatch, "sk-test")
     entrypoint = tmp_path / "entrypoint"
-    status = "detect_result" if kind == "detect" else "patch_result"
-    result = {status: {"status": "passed"}, "runtime_result": {"agent_exit_code": 0}}
+    grade_object: dict[str, Any] = (
+        {"detect_result": {"status": "passed", "grader": grader, "precision": 0.5, "recall": 1.0, "f1": 0.75}}
+        if kind == "detect"
+        else {"patch_result": {"status": "passed", "build_success": True}}
+    )
+    result = grade_object | {"runtime_result": {"agent_exit_code": 0}}
     script = (
         f'#!/bin/sh\necho \'{json.dumps(result)}\' > "$SSE_RESULTS/result.json"\numask > "$SSE_RESULTS/umask"\n'
         'echo "$SSE_DETECT_GRADER $SSE_LINE_TOLERANCE" > "$SSE_RESULTS/grader"\n'
@@ -469,7 +650,21 @@ def test_grading_replays_under_the_task_s_grader(
         assert grade.grade() == 0
     finally:
         _ = os.umask(saved)
-    assert (paths["LOGS"] / "reward.txt").read_text() == "1\n"
+    rewards = json.loads((paths["LOGS"] / "reward.json").read_text())
+    assert (
+        rewards
+        == {
+            ("repair", None): {"reward": 1.0, "repair.build": 1.0},
+            ("detect", "judge"): {"reward": 1.0},
+            ("detect", "vulngym"): {
+                "reward": 0.75,
+                "detection.precision": 0.5,
+                "detection.recall": 1.0,
+                "detection.f1": 0.75,
+            },
+        }[(kind, grader)]
+    )
+    assert not (paths["LOGS"] / "reward.txt").exists()
     # SSEBench's runtime gets the umask of a container's main process, not Harbor's 0.
     assert (paths["RESULTS"] / "umask").read_text().strip() == "0022"
     assert (paths["RESULTS"] / "grader").read_text().strip() == ("" if grader is None else f"{grader} 4")
@@ -489,3 +684,7 @@ def test_the_verifier_gets_the_task_s_settings(example: tuple[Path, dict[str, An
         "poc": "poc.go",
         "grading_timeout": 3540,
     }
+    [t] = tasks_of(index, kind="repair", hint_level=1)
+    settings = json.loads((out / t["dir"] / "tests" / "task.json").read_text())
+    # The checks the task defines, which the rewards tell apart from checks a failed build skipped.
+    assert settings["checks"] == ["build", "poc", "function_test", "intent_test"]

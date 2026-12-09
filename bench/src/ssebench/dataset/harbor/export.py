@@ -44,6 +44,7 @@ from sse.prompt import build_prompt
 from sse.verdict import DEFAULT_DETECT_GRADER, DETECT_GRADER_ENV, LINE_TOLERANCE_ENV, DetectGrader, TaskKind
 from sse.vulngym import DEFAULT_LINE_TOLERANCE
 
+from ssebench.dataset.generate import checks
 from ssebench.errors import UserError
 from ssebench.middleware.tools import sandbox_image_name
 from ssebench.runner.judge import DEFAULT_JUDGE_BUDGET, RECOMMENDED_JUDGE
@@ -439,6 +440,9 @@ def verifier_task(task: ExportedTask, metadata: TaskMetadata, options: ExportOpt
         "poc": posixpath.basename(metadata.exploit_poc()) if task.kind == "exploit" else None,
         "grading_timeout": max(60, options.verifier_timeout - 60),
     }
+    if task.kind == "repair":
+        # The reward tells a check the task lacks from one the grade skipped after a failed build.
+        settings["checks"] = checks(metadata)
     if task.kind == "detect":
         settings |= {"detect_grader": options.detect_grader, "line_tolerance": options.line_tolerance}
     if judged(task, options):
