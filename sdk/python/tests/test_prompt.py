@@ -236,10 +236,12 @@ def test_the_detect_prompt_says_how_it_is_graded(
     task = metadata(issue="Overflow.", kind="detect")
     vulngym = build_prompt(task)
     assert "within 3 lines of it" in vulngym
-    assert "with the role `entry_point`" in vulngym
+    assert '"paths": [' in vulngym
+    assert "at most 5." in vulngym and "more than 5 paths scores 0" in vulngym
     assert build_prompt(task, line_tolerance=8).count("within 8 lines") == 2
     judge = build_prompt(task, grader="judge")
     assert "within" not in judge.split("## Grading")[1]
+    assert "paths" not in judge
     assert "on the root cause itself, which matters most" in judge
 
 

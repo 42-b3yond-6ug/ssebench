@@ -551,8 +551,9 @@ def build_parser(commands: Sequence[Command] = ()) -> tuple[argparse.ArgumentPar
         choices=DETECT_GRADERS,
         default=DEFAULT_DETECT_GRADER,
         metavar="GRADER",
-        help="How a detect run's finding is graded: vulngym (VulnGym's location match: the finding's entry point and "
-        "root-cause location must each be within --line-tolerance lines of one reference entry; no model, no key) "
+        help="How a detect run's finding is graded: vulngym (VulnGym's location match: each path of the finding, an "
+        "entry point and a root-cause location, matches a reference entry when both ends are within --line-tolerance "
+        "lines of it; it passes when one matches and is scored by precision, recall and F1; no model, no key) "
         f"or judge (an LLM judge, --judge-model, compares it with the reference finding) (default: "
         f"{DEFAULT_DETECT_GRADER})",
     )

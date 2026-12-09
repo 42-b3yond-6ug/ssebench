@@ -18,6 +18,7 @@ from sse.finding import (
     read_deliverable,
     read_finding,
 )
+from sse.vulngym import MAX_PATHS
 
 VALID = {
     "title": "Get panics on a one-byte '{' element",
@@ -216,4 +217,93 @@ def test_vulngym_notes_a_range_and_a_path_outside_the_tree(tmp_path: Path) -> No
         "locations[0], the root_cause, gives a range; only its first line, 2595, is scored",
         "locations[0].file '/src/gjson/gjson.go' is not relative to the source tree, so it matches no "
         "reference location",
+    ]
+
+
+# Several paths
+
+PATH = {
+    "entry_point": {"file": "gjson.go", "line": 1873},
+    "root_cause": {"file": "gjson.go", "line": 2596},
+}
+
+
+def test_paths_are_optional_and_kept() -> None:
+    assert "paths" not in parse_finding(json.dumps(VALID).encode())
+    finding = VALID | {"paths": [PATH, PATH | {"note": "kept"}]}
+    assert parse_finding(json.dumps(finding).encode()) == finding
+
+
+@pytest.mark.parametrize(
+    ("paths", "problem"),
+    [
+        ([], "paths must be a non-empty list"),
+        (PATH, "paths must be a non-empty list"),
+        (
+            [PATH] * (MAX_PATHS + 1),
+            f"paths has {MAX_PATHS + 1} paths, more than the {MAX_PATHS} allowed",
+        ),
+        ([PATH, "gjson.go:1873"], "paths[1] must be an object"),
+        (
+            [{"entry_point": PATH["entry_point"]}],
+            "paths[0].root_cause must be an object",
+        ),
+        (
+            [PATH | {"entry_point": {"line": 1873}}],
+            "paths[0].entry_point.file must be a non-empty string",
+        ),
+    ],
+)
+def test_path_format_rules(paths: object, problem: str) -> None:
+    with pytest.raises(InvalidFinding) as e:
+        _ = parse_finding(json.dumps(VALID | {"paths": paths}).encode())
+    assert str(e.value) == problem
+
+
+@pytest.mark.parametrize("grader", ["vulngym", "judge"])
+def test_more_paths_than_the_cap_is_not_valid_for_either_grader(
+    tmp_path: Path, grader: str
+) -> None:
+    write(tmp_path, VALID | {"paths": [PATH] * (MAX_PATHS + 1)})
+    check = check_finding(tmp_path, grader=grader)  # pyright: ignore[reportArgumentType]
+    assert (
+        not check.valid
+        and check.problem is not None
+        and "more than the 5 allowed" in check.problem
+    )
+    write(tmp_path, VALID | {"paths": [PATH] * MAX_PATHS})
+    assert check_finding(tmp_path, grader=grader).valid  # pyright: ignore[reportArgumentType]
+
+
+def test_vulngym_needs_a_line_on_every_path(tmp_path: Path) -> None:
+    broken = PATH | {"root_cause": {"file": "gjson.go"}}
+    # The locations' roles do not stand in for a path.
+    write(tmp_path, VALID | {"paths": [PATH, broken]})
+    check = check_finding(tmp_path, grader="vulngym")
+    assert str(check) == (
+        'The finding is not valid: paths[1].root_cause needs a line: a line number, or a range such as "120-134"; '
+        "each of the paths, at most 5, is scored, each at one line"
+    )
+    assert check_finding(tmp_path, grader="judge").valid
+
+
+def test_vulngym_scores_paths_without_the_locations_roles(tmp_path: Path) -> None:
+    write(tmp_path, VALID | {"locations": [{"file": "gjson.go"}], "paths": [PATH]})
+    assert check_finding(tmp_path, grader="vulngym").valid
+
+
+def test_vulngym_notes_a_range_and_a_path_outside_the_tree_on_paths(
+    tmp_path: Path,
+) -> None:
+    ranged = {
+        "entry_point": {"file": "../gjson.go", "line": 1873},
+        "root_cause": {"file": "gjson.go", "line": "2595-2596"},
+    }
+    write(tmp_path, VALID | {"paths": [PATH, ranged]})
+    check = check_finding(tmp_path, grader="vulngym")
+    assert check.valid
+    assert check.notes == [
+        "paths[1].entry_point.file '../gjson.go' is not relative to the source tree, so it matches no "
+        "reference location",
+        "paths[1].root_cause gives a range; only its first line, 2595, is scored",
     ]

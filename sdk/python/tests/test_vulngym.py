@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
 
 from sse.vulngym import (
     DEFAULT_LINE_TOLERANCE,
+    MAX_PATHS,
     Located,
     UnscoredFinding,
     match_entries,
+    match_paths,
     normalize_path,
     reference_span,
     scored_locations,
+    scored_paths,
 )
 
 
@@ -337,3 +341,172 @@ def test_a_finding_without_the_pair_is_not_scored(
 def test_a_finding_without_locations_is_not_scored() -> None:
     with pytest.raises(UnscoredFinding):
         _ = scored_locations({"title": "x"})
+
+
+# Several paths, matched one-to-one
+
+
+def path(ep: tuple[str, int | str], rc: tuple[str, int | str]) -> dict[str, Any]:
+    return {
+        "entry_point": {"file": ep[0], "line": ep[1]},
+        "root_cause": {"file": rc[0], "line": rc[1]},
+    }
+
+
+TWO_ENTRIES = [
+    entry(point("a.go", 10), point("op.go", 50)),
+    entry(point("b.go", 20), point("op.go", 50)),
+]
+
+
+def scores(
+    paths: list[dict[str, Any]], entries: list[dict[str, Any]]
+) -> tuple[float, float, float]:
+    match = match_paths(scored_paths({"paths": paths}), entries)
+    return match.precision, match.recall, match.f1
+
+
+def test_a_finding_without_paths_has_one_path_from_its_locations() -> None:
+    found = finding(loc("op.go", 50, "root_cause"), loc("a.go", 10, "entry_point"))
+    (only,) = scored_paths(found)
+    assert only.index is None
+    assert (only.entry_point.file, only.entry_point.line, only.entry_point.index) == (
+        "a.go",
+        10,
+        1,
+    )
+    assert (only.root_cause.file, only.root_cause.line, only.root_cause.index) == (
+        "op.go",
+        50,
+        0,
+    )
+
+
+def test_paths_replace_the_locations_roles() -> None:
+    found = finding(loc("x.go", 1, "root_cause"), loc("x.go", 2, "entry_point"))
+    found["paths"] = [path(("a.go", 10), ("op.go", "50-52"))]
+    (only,) = scored_paths(found)
+    assert only.index == 0
+    assert (
+        only.entry_point.file,
+        only.root_cause.line,
+        only.root_cause.range_start,
+    ) == ("a.go", 50, True)
+
+
+def test_every_reference_path_found_scores_one() -> None:
+    paths = [path(("b.go", 20), ("op.go", 50)), path(("a.go", 12), ("op.go", 48))]
+    assert scores(paths, TWO_ENTRIES) == (1.0, 1.0, 1.0)
+
+
+def test_a_wrong_extra_path_lowers_precision() -> None:
+    paths = [path(("a.go", 10), ("op.go", 50)), path(("c.go", 1), ("op.go", 50))]
+    precision, recall, f1 = scores(paths, TWO_ENTRIES[:1])
+    assert (precision, recall) == (0.5, 1.0)
+    assert f1 == pytest.approx(2 / 3)
+
+
+def test_a_missing_path_lowers_recall() -> None:
+    precision, recall, f1 = scores([path(("a.go", 10), ("op.go", 50))], TWO_ENTRIES)
+    assert (precision, recall) == (1.0, 0.5)
+    assert f1 == pytest.approx(2 / 3)
+
+
+def test_one_path_against_one_entry_scores_one_or_zero() -> None:
+    assert scores([path(("a.go", 10), ("op.go", 50))], TWO_ENTRIES[:1]) == (
+        1.0,
+        1.0,
+        1.0,
+    )
+    assert scores([path(("a.go", 10), ("op.go", 70))], TWO_ENTRIES[:1]) == (
+        0.0,
+        0.0,
+        0.0,
+    )
+
+
+def test_a_path_listed_twice_counts_once() -> None:
+    same = path(("a.go", 10), ("op.go", 50))
+    match = match_paths(scored_paths({"paths": [same, same, same]}), TWO_ENTRIES)
+    assert match.matched == 1
+    assert [p.matched_entry for p in match.paths] == [0, None, None]
+    assert (match.precision, match.recall) == (pytest.approx(1 / 3), 0.5)
+
+
+def test_paths_near_one_entry_count_once() -> None:
+    paths = [path(("a.go", 10 + d), ("op.go", 50 - d)) for d in range(MAX_PATHS)]
+    match = match_paths(scored_paths({"paths": paths}), TWO_ENTRIES)
+    assert match.matched == 1 and match.recall == 0.5
+
+
+def test_the_matching_is_maximal_not_greedy() -> None:
+    # The first path matches both entries (a wide tolerance), the second only the first entry: greedy
+    # matching would pair the first path with the first entry and leave the second path unmatched.
+    entries = [
+        entry(point("a.go", 10), point("op.go", 50)),
+        entry(point("a.go", 20), point("op.go", 50)),
+    ]
+    paths = [path(("a.go", 15), ("op.go", 50)), path(("a.go", 9), ("op.go", 50))]
+    match = match_paths(scored_paths({"paths": paths}), entries, tolerance=5)
+    assert [p.matched_entry for p in match.paths] == [1, 0]
+    assert (match.precision, match.recall, match.f1) == (1.0, 1.0, 1.0)
+
+
+def test_unusable_entries_are_left_out_of_recall() -> None:
+    entries = [*TWO_ENTRIES, entry(point("c.go", 0), point("op.go", 50))]
+    match = match_paths(
+        scored_paths({"paths": [path(("a.go", 10), ("op.go", 50))]}), entries
+    )
+    assert (match.reference_paths, match.skipped, match.recall) == (2, [2], 0.5)
+
+
+def test_no_usable_entry_scores_zero() -> None:
+    match = match_paths(
+        scored_paths({"paths": [path(("a.go", 10), ("op.go", 50))]}), []
+    )
+    assert (match.reference_paths, match.precision, match.recall, match.f1) == (
+        0,
+        0.0,
+        0.0,
+        0.0,
+    )
+
+
+def test_a_negative_tolerance_is_refused() -> None:
+    with pytest.raises(ValueError, match="0 or more"):
+        _ = match_paths([], TWO_ENTRIES, -1)
+
+
+@pytest.mark.parametrize(
+    ("paths", "problem"),
+    [
+        ([], "paths must be a non-empty list"),
+        ({"0": {}}, "paths must be a non-empty list"),
+        (
+            [path(("a.go", 10), ("op.go", 50))] * (MAX_PATHS + 1),
+            f"more than the {MAX_PATHS} allowed",
+        ),
+        (["a.go:10"], "paths[0] must be an object"),
+        (
+            [{"entry_point": {"file": "a.go", "line": 10}}],
+            "paths[0].root_cause must be an object",
+        ),
+        ([path(("", 10), ("op.go", 50))], "paths[0].entry_point has no file"),
+        (
+            [path(("a.go", 10), ("op.go", 50)), path(("a.go", 10), ("op.go", 0))],
+            "paths[1].root_cause needs a line",
+        ),
+    ],
+)
+def test_a_path_that_cannot_be_scored_leaves_the_finding_unscored(
+    paths: object, problem: str
+) -> None:
+    with pytest.raises(UnscoredFinding, match=re.escape(problem)):
+        _ = scored_paths({"paths": paths})
+
+
+def test_up_to_the_cap_is_scored() -> None:
+    assert (
+        len(scored_paths({"paths": [path(("a.go", 10), ("op.go", 50))] * MAX_PATHS}))
+        == MAX_PATHS
+    )

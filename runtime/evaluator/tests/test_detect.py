@@ -131,3 +131,69 @@ def test_the_judge_grader_runs_the_judge(tmp_path: Path, monkeypatch: pytest.Mon
     )
     assert (graded.status, graded.grader) == ("error", "judge")
     assert graded.error_msg == "Judge failed: the run has no judge model"
+
+
+def path(ep: tuple[str, int], rc: tuple[str, int]) -> dict[str, Any]:
+    return {"entry_point": {"file": ep[0], "line": ep[1]}, "root_cause": {"file": rc[0], "line": rc[1]}}
+
+
+def test_a_one_path_finding_scores_its_match(tmp_path: Path) -> None:
+    graded, _ = grade(tmp_path, FINDING)
+    assert (graded.precision, graded.recall, graded.f1) == (1.0, 0.5, pytest.approx(2 / 3))
+    graded, _ = grade(tmp_path, FINDING, {"entries": REFERENCE["entries"][1:]})
+    assert (graded.status, graded.precision, graded.recall, graded.f1) == ("passed", 1.0, 1.0, 1.0)
+    graded, _ = grade(tmp_path, FINDING, tolerance=1)
+    assert (graded.status, graded.precision, graded.recall, graded.f1) == ("failed", 0.0, 0.0, 0.0)
+
+
+def test_several_paths_are_matched_one_to_one(tmp_path: Path) -> None:
+    paths = [
+        path(("demo.go", 12), ("demo.go", 6)),
+        path(("demo.go", 12), ("demo.go", 6)),
+        path(("other.go", 3), ("demo.go", 5)),
+    ]
+    graded, _ = grade(tmp_path, FINDING | {"paths": paths})
+    assert (graded.status, graded.error_msg) == ("passed", None)
+    assert (graded.precision, graded.recall) == (pytest.approx(2 / 3), 1.0)
+    assert graded.f1 == pytest.approx(0.8)
+    report = graded.vulngym
+    assert report is not None
+    assert (report["submitted_paths"], report["reference_paths"], report["matched_paths"]) == (3, 2, 2)
+    assert [p["matched_entry"] for p in report["paths"]] == [1, None, 0]
+    assert report["paths"][2]["entry_point"] == {"file": "other.go", "line": 3, "path": 2}
+    # One-path readers see the first matched path.
+    assert report["entry_point"] == report["paths"][0]["entry_point"]
+    assert report["entries"] == report["paths"][0]["entries"]
+
+
+def test_one_path_readers_see_the_first_matched_path(tmp_path: Path) -> None:
+    paths = [path(("demo.go", 400), ("demo.go", 6)), path(("other.go", 1), ("demo.go", 6))]
+    graded, _ = grade(tmp_path, FINDING | {"paths": paths})
+    report = graded.vulngym
+    assert report is not None and report["entry_point"]["path"] == 1
+
+
+def test_a_finding_without_a_scorable_path_scores_zero(tmp_path: Path) -> None:
+    for finding in (
+        FINDING | {"locations": FINDING["locations"][:1]},
+        FINDING | {"paths": [path(("demo.go", 12), ("demo.go", 6)), path(("demo.go", 12), ("demo.go", 0))]},
+    ):
+        graded, _ = grade(tmp_path, finding)
+        assert (graded.status, graded.finding_valid) == ("failed", True)
+        assert (graded.precision, graded.recall, graded.f1) == (0.0, 0.0, 0.0)
+        assert graded.error_msg is not None and graded.error_msg.startswith("Not scored: ")
+
+
+def test_an_invalid_or_missing_finding_scores_zero(tmp_path: Path) -> None:
+    for finding in (None, {"title": "x"}, FINDING | {"paths": [path(("demo.go", 12), ("demo.go", 6))] * 6}):
+        # None comes first, before any finding is written.
+        graded, daemon = grade(tmp_path, finding)
+        assert (graded.status, graded.finding_valid) == ("failed", False)
+        assert (graded.precision, graded.recall, graded.f1) == (0.0, 0.0, 0.0)
+        assert daemon.paths == []
+
+
+def test_a_broken_reference_has_no_scores(tmp_path: Path) -> None:
+    graded, _ = grade(tmp_path, FINDING, {"entries": []})
+    assert graded.status == "error"
+    assert (graded.precision, graded.recall, graded.f1) == (None, None, None)

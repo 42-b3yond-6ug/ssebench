@@ -73,8 +73,12 @@ class DetectResult(BaseModel):
     band: Literal["exact", "close", "partial", "miss"] | None = None
     levels: dict[str, int] | None = None
     judge: JudgeInfo | None = None
-    # The vulngym grader's tolerance, the finding's scored pair and how far each end is from each reference entry.
+    # The vulngym grader's tolerance, the finding's scored paths and how far each end is from each reference entry.
     vulngym: dict[str, Any] | None = None
+    # The vulngym grader's scores over paths; None from the judge, or when the reference has no usable entry.
+    precision: float | None = None
+    recall: float | None = None
+    f1: float | None = None
     error_msg: str | None = None
     error_log: str | None = None
 

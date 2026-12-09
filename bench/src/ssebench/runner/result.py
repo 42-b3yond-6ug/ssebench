@@ -74,8 +74,12 @@ class DetectResult(BaseModel):
     band: Literal["exact", "close", "partial", "miss"] | None = None
     levels: dict[str, int] | None = None
     judge: JudgeInfo | None = None
-    # The vulngym grader's line tolerance, the finding's scored pair and how far each end is from each entry.
+    # The vulngym grader's line tolerance, the finding's scored paths and how far each end is from each entry.
     vulngym: dict[str, Any] | None = None
+    # The vulngym grader's scores over paths; None from the judge, or when the reference has no usable entry.
+    precision: float | None = None
+    recall: float | None = None
+    f1: float | None = None
     error_msg: str | None = None
     error_log: str | None = None
 
@@ -154,11 +158,19 @@ def _describe_location_match(r: DetectResult) -> str:
     report = r.vulngym or {}
     tolerance = report.get("line_tolerance")
     within = f" within {tolerance} lines" if tolerance is not None else ""
-    entries: list[dict[str, Any]] = report.get("entries") or []
     if "entry_point" not in report:
         return "finding valid, not scored"
-    matched = sum(1 for e in entries if e.get("matched"))
-    return f"finding valid, location match (vulngym{within}): {matched} of {len(entries)} reference entries matched"
+    if "paths" not in report:
+        # A result from before findings had several paths.
+        entries: list[dict[str, Any]] = report.get("entries") or []
+        matched = sum(1 for e in entries if e.get("matched"))
+        return f"finding valid, location match (vulngym{within}): {matched} of {len(entries)} reference entries matched"
+    scores = "" if r.f1 is None else f"; precision {r.precision:.2f}, recall {r.recall:.2f}, F1 {r.f1:.2f}"
+    matched = report.get("matched_paths")
+    return (
+        f"finding valid, location match (vulngym{within}): {matched} of {report.get('submitted_paths')} paths "
+        f"matched, covering {matched} of {report.get('reference_paths')} reference entries{scores}"
+    )
 
 
 class _OneGrade(BaseModel):

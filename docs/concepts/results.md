@@ -303,18 +303,52 @@ finding; a result from before it has none and was judged. With `vulngym`:
     "judge": null,
     "vulngym": {
       "line_tolerance": 5,
-      "entry_point": {"file": "gjson.go", "line": 1873, "location": 1},
-      "root_cause": {"file": "gjson.go", "line": 2595, "location": 0},
+      "submitted_paths": 2,
+      "reference_paths": 1,
+      "matched_paths": 1,
+      "paths": [
+        {
+          "entry_point": {"file": "gjson.go", "line": 1873, "path": 0},
+          "root_cause": {"file": "gjson.go", "line": 2595, "path": 0},
+          "matched_entry": 0,
+          "entries": [
+            {
+              "entry": 0,
+              "matched": true,
+              "entry_point": {"file": "gjson.go", "line": 1873, "matched": true, "delta": 0},
+              "critical_operation": {"file": "gjson.go", "line": "2595-2596", "matched": true, "delta": 0}
+            }
+          ]
+        },
+        {
+          "entry_point": {"file": "gjson.go", "line": 2210, "path": 1},
+          "root_cause": {"file": "gjson.go", "line": 2595, "path": 1},
+          "matched_entry": null,
+          "entries": [
+            {
+              "entry": 0,
+              "matched": false,
+              "entry_point": {"file": "gjson.go", "line": 1873, "matched": false, "delta": 337},
+              "critical_operation": {"file": "gjson.go", "line": "2595-2596", "matched": true, "delta": 0}
+            }
+          ]
+        }
+      ],
+      "entry_point": {"file": "gjson.go", "line": 1873, "path": 0},
+      "root_cause": {"file": "gjson.go", "line": 2595, "path": 0},
       "entries": [
         {
           "entry": 0,
           "matched": true,
-          "entry_point": {"file": "gjson.go", "line": "1873-1881", "matched": true, "delta": 0},
+          "entry_point": {"file": "gjson.go", "line": 1873, "matched": true, "delta": 0},
           "critical_operation": {"file": "gjson.go", "line": "2595-2596", "matched": true, "delta": 0}
         }
       ],
       "skipped_entries": []
     },
+    "precision": 0.5,
+    "recall": 1.0,
+    "f1": 0.6666666666666666,
     "error_msg": null,
     "error_log": null
   }
@@ -323,9 +357,12 @@ finding; a result from before it has none and was judged. With `vulngym`:
 
 | Field | Type | Meaning |
 |---|---|---|
+| `status` | string | `passed` when at least one path matched a reference entry, so `f1` is above 0. |
+| `precision`, `recall`, `f1` | number or null | The [scores over paths](/concepts/grading#the-location-match), 0 to 1: matched paths over submitted paths, matched entries over usable reference entries, and their harmonic mean. 0 for a missing, invalid or unscored finding; `null` when the reference has no usable entry, and with `judge`. |
 | `vulngym.line_tolerance` | int | How many lines a location may be from the reference's. |
-| `vulngym.entry_point`, `vulngym.root_cause` | object | The scored pair: its file, its line (the first line of a range) and its position in `locations`. Absent when the finding lacks one. |
-| `vulngym.entries` | list | One per usable reference entry: its position in the reference's `entries`, whether both ends matched, and for each end the reference's file and line, whether it matched and `delta`, the finding's line minus the nearest reference line (0 inside a range; `null` in another file). |
+| `vulngym.submitted_paths`, `vulngym.reference_paths`, `vulngym.matched_paths` | int | How many paths the finding gave, how many reference entries are usable, and how many pairs the one-to-one matching made. |
+| `vulngym.paths` | list | One per submitted path, in order: its `entry_point` and `root_cause`, each with its file, its line (the first line of a range) and its position in `paths` (`path`), or in `locations` (`location`) for a finding without `paths`; `matched_entry`, the reference entry the matching gave it, or `null`; and `entries`, one per usable reference entry: its position in the reference's `entries`, whether both ends matched, and for each end the reference's file and line, whether it matched and `delta`, the finding's line minus the nearest reference line (0 inside a range; `null` in another file). A path can match an entry in `entries` and still have no `matched_entry`, when another path took that entry. |
+| `vulngym.entry_point`, `vulngym.root_cause`, `vulngym.entries` | | The same for one path, the first that was matched or else the first, as a result of a one-path finding records it. Absent, with `paths`, when a path cannot be scored. |
 | `vulngym.skipped_entries` | list | Reference entries left out for a line 0. |
 | `error_msg` | string or null | `No finding`, `Invalid finding: <reason>`, `Not scored: <what is missing>`, `No reference entry matched within <n> lines`, or, with `status` `error`, that the reference has no usable entry. |
 
@@ -342,6 +379,9 @@ With `judge`:
     "levels": {"location": 3, "root_cause": 3, "trigger": 4},
     "judge": {"model": "gemini-3.8-flash", "calls": 3, "rubric": "sha256:…"},
     "vulngym": null,
+    "precision": null,
+    "recall": null,
+    "f1": null,
     "error_msg": null,
     "error_log": "<the judge's summary>"
   }

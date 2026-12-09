@@ -11,7 +11,7 @@ with it:
 |---|---|---|---|
 | `repair` (default) | fixes the vulnerability | its changes to the source tree | the patched project builds, the proofs of concept no longer trigger and the tests pass |
 | `exploit` | writes a proof of concept | one file, `$SSE_ARCHIVE/exploit/<name>` | `run.sh` exits 1 with it on the vulnerable build and on a decoy of it, and 0 on the reference-patched build |
-| `detect` | finds the vulnerability and explains it | `$SSE_ARCHIVE/finding.json` | its entry point and root-cause location are each within 5 lines of one entry of the task's hidden reference (VulnGym's location match, the default), or an LLM judge scores it at 60 or more, with root cause 3 or more |
+| `detect` | finds the vulnerability and explains it | `$SSE_ARCHIVE/finding.json` | one of its paths, an entry point and a root-cause location, is within 5 lines of one entry of the task's hidden reference on both ends (VulnGym's location match, the default; it also scores precision, recall and F1 over the paths), or an LLM judge scores it at 60 or more, with root cause 3 or more |
 
 `repair` is what SSEBench has always graded, and it behaves as in 1.1. The
 grade of each kind is defined in one place,
@@ -179,9 +179,9 @@ empty file fails without running anything.
 
 The agent reads the code and writes a finding: where the defect is, why it is
 a vulnerability and how it is reached. Its changes to the source tree are not
-graded. By default it passes when the locations it names match the task's
-hidden reference finding, as [VulnGym](https://github.com/Tencent/VulnGym)
-matches them; `--detect-grader judge` has an LLM judge compare the two
+graded. By default it passes when one of the paths it names matches the
+task's hidden reference finding, as [VulnGym](https://github.com/Tencent/VulnGym)
+matches locations, and it is scored by precision, recall and F1 over its paths; `--detect-grader judge` has an LLM judge compare the two
 instead.
 
 ### The finding
@@ -196,6 +196,12 @@ instead.
     {"file": "gjson.go", "function": "unwrap", "line": "2595-2596", "role": "root_cause"},
     {"file": "gjson.go", "function": "Get", "line": 1873, "role": "entry_point"}
   ],
+  "paths": [
+    {
+      "entry_point": {"file": "gjson.go", "function": "Get", "line": 1873},
+      "root_cause": {"file": "gjson.go", "function": "unwrap", "line": 2595}
+    }
+  ],
   "root_cause": "The guard `len(json) >= 2 && json[0] == '[' || json[0] == '{'` groups as (len >= 2 && '[') || '{', so a one-byte \"{\" is sliced as json[1:0].",
   "trigger": "gjson.Get with a path that runs @pretty and then @join with {\"preserve\":true} over an array with a truncated \"{\" element.",
   "impact": "Any caller that passes untrusted JSON or paths can be crashed.",
@@ -207,21 +213,27 @@ instead.
 |---|---|---|
 | `title` | yes | One line. |
 | `vulnerability_type` | | The kind of bug, with a CWE when known. |
-| `locations` | yes | At least one. The `vulngym` grader needs and scores the first with `role` `entry_point` and the first with `role` `root_cause`; the judge scores the first `root_cause` one, or else the first. |
+| `locations` | yes | At least one. The judge scores the first with `role` `root_cause`, or else the first. The `vulngym` grader scores `paths`; without them, it needs and scores the first with `role` `entry_point` and the first with `role` `root_cause`, as one path. |
 | `locations[].file` | yes | Path relative to the source tree. |
 | `locations[].function` | | The enclosing function or method. |
-| `locations[].line` | | A line number, or a range such as `"120-134"`, in the tree as checked out. The `vulngym` grader needs one on its two locations and scores a range at its first line. |
+| `locations[].line` | | A line number, or a range such as `"120-134"`, in the tree as checked out. Without `paths`, the `vulngym` grader needs one on its two locations and scores a range at its first line. |
 | `locations[].role` | | `root_cause`, `entry_point`, `trace` or `related`; the `vulngym` grader takes `critical_operation` for `root_cause`. |
+| `paths` | | One to 5 vulnerable paths, one for each materially different way to reach the defect. The `vulngym` grader scores them; the judge does not. |
+| `paths[].entry_point` | with `paths` | Where attacker-controlled input first enters the project: a `file`, relative to the source tree, and a `line`, which the `vulngym` grader needs and scores at its first line; `function` is optional. |
+| `paths[].root_cause` | with `paths` | The defective operation itself, in the same form. |
 | `root_cause` | yes | What exactly is wrong in the code, and why. |
 | `trigger` | yes | The entry point, the input or call sequence and the conditions that reach it. |
 | `impact` | | What an attacker gains. |
 | `fix` | | How the code should change. Not scored. |
 
 A finding is **valid** when it is a regular file of at most 64 KiB holding
-such an object, with `title`, `root_cause` and `trigger` non-empty and every
-location naming a `file`. Other keys are kept and ignored. The `vulngym`
-grader also needs the entry point and the root-cause location, each with a
-line.
+such an object, with `title`, `root_cause` and `trigger` non-empty, every
+location naming a `file`, and `paths`, if given, holding one to 5 paths whose
+two ends each name a `file`. Other keys are kept and ignored. The `vulngym`
+grader also needs every path's two ends with a line, or, without `paths`, the
+entry point and the root-cause location, each with a line. A finding written
+before `paths` existed, with one entry point and one root-cause location, is
+valid and graded as one path.
 
 ### Checking its work
 

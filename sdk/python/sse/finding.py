@@ -22,10 +22,11 @@ from typing import Any
 
 from sse.verdict import DetectGrader, detect_grader_from_env
 from sse.vulngym import (
+    MAX_PATHS,
     ROOT_CAUSE_ROLES,
     UnscoredFinding,
     normalize_path,
-    scored_locations,
+    scored_paths,
 )
 
 __all__ = [
@@ -50,9 +51,9 @@ MAX_FINDING_BYTES = 64 * 1024
 """The largest finding that is read; a larger file is invalid."""
 
 LOCATION_ROLES = ("root_cause", "entry_point", "trace", "related")
-"""The roles a location can have. The ``vulngym`` grader scores the first ``entry_point`` and the
-first ``root_cause`` location, and takes ``critical_operation`` for ``root_cause``; the judge scores
-the first ``root_cause`` location, or else the first."""
+"""The roles a location can have. The ``vulngym`` grader scores the finding's ``paths``; without them,
+the first ``entry_point`` and the first ``root_cause`` location, taking ``critical_operation`` for
+``root_cause``. The judge scores the first ``root_cause`` location, or else the first."""
 
 REQUIRED_TEXT = ("title", "root_cause", "trigger")
 
@@ -158,8 +159,10 @@ def parse_finding(data: bytes) -> dict[str, Any]:
     """Return the finding in ``data`` if it is valid.
 
     Valid means: UTF-8 JSON holding one object, with ``title``, ``root_cause`` and ``trigger``
-    non-empty strings and ``locations`` a non-empty list of objects that each name a ``file``.
-    Other keys are kept and ignored.
+    non-empty strings and ``locations`` a non-empty list of objects that each name a ``file``; and
+    ``paths``, if the finding has it, a list of one to :data:`~sse.vulngym.MAX_PATHS` objects, each
+    with an ``entry_point`` and a ``root_cause`` object that name a ``file``. Other keys are kept
+    and ignored.
 
     Raises:
         InvalidFinding: With every rule the finding breaks.
@@ -189,6 +192,8 @@ def parse_finding(data: bytes) -> dict[str, Any]:
                 problems.append(f"locations[{i}] must be an object")
             elif not _text(location.get("file")):
                 problems.append(f"locations[{i}].file must be a non-empty string")
+    if "paths" in finding:
+        problems += _path_problems(finding["paths"])
     if problems:
         raise InvalidFinding("; ".join(problems))
     return finding
@@ -221,8 +226,9 @@ def check_finding(
     """Read and validate the finding in ``archive``, by default ``$SSE_ARCHIVE``.
 
     It checks the format only and never compares the finding with the reference. With the
-    ``vulngym`` grader, ``grader`` or else ``SSE_DETECT_GRADER``, a finding is valid only with the
-    entry point and the root-cause location that the grader scores.
+    ``vulngym`` grader, ``grader`` or else ``SSE_DETECT_GRADER``, a finding is valid only when the
+    grader can score every path: each of its ``paths``, or without them the first entry point and
+    the first root-cause location, with a file and a line.
 
     Raises:
         ValueError: If ``grader`` is None and ``SSE_DETECT_GRADER`` names no grader.
@@ -250,26 +256,58 @@ def check_finding(
             )
         return FindingCheck(True, finding=finding, notes=notes)
     try:
-        pair = scored_locations(finding)
+        paths = scored_paths(finding)
     except UnscoredFinding as e:
-        return FindingCheck(
-            False,
-            f"{e}; the first location with the role entry_point and the first with the role "
-            "root_cause are scored, each at one line",
+        scored = (
+            f"each of the paths, at most {MAX_PATHS}, is scored"
+            if "paths" in finding
+            else "without paths, the first location with the role entry_point and the first with "
+            "the role root_cause are scored"
         )
-    for name, located in zip(("entry_point", "root_cause"), pair, strict=True):
-        if located.range_start:
-            notes.append(
-                f"locations[{located.index}], the {name}, gives a range; only its first line, "
-                f"{located.line}, is scored"
+        return FindingCheck(False, f"{e}; {scored}, each at one line")
+    for path in paths:
+        for name, located in (
+            ("entry_point", path.entry_point),
+            ("root_cause", path.root_cause),
+        ):
+            where, file = (
+                (
+                    f"locations[{located.index}], the {name},",
+                    f"locations[{located.index}].file",
+                )
+                if path.index is None
+                else (f"paths[{path.index}].{name}", f"paths[{path.index}].{name}.file")
             )
-        path = normalize_path(located.file)
-        if path.startswith("/") or path.split("/", 1)[0] == "..":
-            notes.append(
-                f"locations[{located.index}].file {located.file!r} is not relative to the source tree, "
-                "so it matches no reference location"
-            )
+            if located.range_start:
+                notes.append(
+                    f"{where} gives a range; only its first line, {located.line}, is scored"
+                )
+            relative = normalize_path(located.file)
+            if relative.startswith("/") or relative.split("/", 1)[0] == "..":
+                notes.append(
+                    f"{file} {located.file!r} is not relative to the source tree, "
+                    "so it matches no reference location"
+                )
     return FindingCheck(True, finding=finding, notes=notes)
+
+
+def _path_problems(paths: object) -> list[str]:
+    if not isinstance(paths, list) or not paths:
+        return ["paths must be a non-empty list"]
+    if len(paths) > MAX_PATHS:  # pyright: ignore[reportUnknownArgumentType]
+        return [f"paths has {len(paths)} paths, more than the {MAX_PATHS} allowed"]  # pyright: ignore[reportUnknownArgumentType]
+    problems: list[str] = []
+    for i, path in enumerate(paths):  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+        if not isinstance(path, dict):
+            problems.append(f"paths[{i}] must be an object")
+            continue
+        for name in ("entry_point", "root_cause"):
+            end = path.get(name)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            if not isinstance(end, dict):
+                problems.append(f"paths[{i}].{name} must be an object")
+            elif not _text(end.get("file")):  # pyright: ignore[reportUnknownMemberType]
+                problems.append(f"paths[{i}].{name}.file must be a non-empty string")
+    return problems
 
 
 def _is_link(name: str, dir_fd: int) -> bool:
