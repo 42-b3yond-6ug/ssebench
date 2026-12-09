@@ -6,8 +6,9 @@ deliverable and ``capture.json``, which names it (see ``runtime/evaluator/captur
 replays the deliverable through SSEBench's own runtime: the entrypoint, in ``sandbox`` mode, starts the
 daemon on a pristine tree, runs a replay as the ``model`` user that puts the deliverable where the
 agent left it, and runs the evaluator, which grades it as an SSEBench run grades it. The grade
-becomes Harbor's reward: 1 when it passed, 0 when it failed. A trial that could not be graded gets no
-reward and exits non-zero, so Harbor records a verifier error rather than a score.
+becomes Harbor's rewards, ``reward.json``: the headline ``reward`` and named signals for the task's
+kind (see :func:`rewards_of`). A trial that could not be graded gets no reward file and exits
+non-zero, so Harbor records a verifier error rather than a score.
 
 The task's settings come from ``TASK``, which the export bakes into the verifier image, among them how a
 ``detect`` task is graded: by VulnGym's location match, offline, or by the judge. The judge's key comes
@@ -20,6 +21,7 @@ Only the standard library is used: it runs with the evaluator's Python.
 from __future__ import annotations
 
 import json
+import math
 import os
 import shlex
 import shutil
@@ -40,7 +42,12 @@ JUDGE_KEY_ENV = "SSEBENCH_JUDGE_API_KEY"
 JUDGE_KEY_FILE = Path("/run/secrets/ssebench-judge-key")
 
 RESULT_KEYS = {"repair": "patch_result", "exploit": "exploit_result", "detect": "detect_result"}
-REWARDS = {"passed": 1, "failed": 0}
+REWARDS = {"passed": 1.0, "failed": 0.0}
+
+# A repair task's test fields in result.json, by the check that fills them; and the checks behind each signal
+# but repair.build, which every task has.
+TEST_FIELDS = {"function_test": "func_test_success", "intent_test": "intent_test_success"}
+SIGNAL_CHECKS = {"repair.attack_blocked": ("poc",), "repair.intent_tests": tuple(TEST_FIELDS)}
 
 # The capture names one file, below CAPTURE, by one of these paths.
 CAPTURED_FILES = {"repair": "patch.diff", "detect": "finding.json"}
@@ -118,8 +125,8 @@ def write_judge_settings(judge: dict[str, Any]) -> None:
     JUDGE_KEY_FILE.unlink()
 
 
-def reward_of(result: dict[str, Any], kind: str) -> int:
-    """Harbor's reward from SSEBench's result.json."""
+def graded(result: dict[str, Any], kind: str) -> dict[str, Any]:
+    """The kind's grade object of SSEBench's result.json, if SSEBench graded the deliverable."""
     runtime = result.get("runtime_result") or {}
     if runtime.get("agent_exit_code") not in (0, None):
         raise NotGraded(f"the replay of the deliverable failed with status {runtime.get('agent_exit_code')}")
@@ -129,7 +136,74 @@ def reward_of(result: dict[str, Any], kind: str) -> int:
     status = grade.get("status")
     if status not in REWARDS:
         raise NotGraded(f"SSEBench did not grade the deliverable: {grade.get('error_msg') or status}")
-    return REWARDS[status]
+    return grade
+
+
+def repair_rewards(grade: dict[str, Any], checks: list[str]) -> dict[str, float]:
+    """``repair.build``, ``repair.attack_blocked`` and ``repair.intent_tests``.
+
+    ``checks`` are the checks the task defines. A signal for checks the task lacks is left out; one whose checks
+    the grade skipped because the patch did not apply or build is 0.
+    """
+    built = grade.get("build_success")
+    if built is None and "build" in checks:
+        raise NotGraded("result.json has no build outcome for a task that builds")
+    if built is False:
+        return {"repair.build": 0.0} | {signal: 0.0 for signal in SIGNAL_CHECKS if _has(signal, checks)}
+    rewards = {"repair.build": 1.0}
+    if _has("repair.attack_blocked", checks):
+        passed, total = grade.get("pov_passed"), grade.get("pov_total")
+        if not isinstance(passed, int) or not isinstance(total, int):
+            raise NotGraded("result.json has no PoC outcome for a task with PoCs")
+        rewards["repair.attack_blocked"] = 1.0 if total > 0 and passed == total else 0.0
+    if _has("repair.intent_tests", checks):
+        tests = [grade.get(f) for c, f in TEST_FIELDS.items() if c in checks]
+        if not all(isinstance(t, bool) for t in tests):
+            raise NotGraded("result.json has no outcome for a test the task defines")
+        rewards["repair.intent_tests"] = 1.0 if all(tests) else 0.0
+    return rewards
+
+
+def _has(signal: str, checks: list[str]) -> bool:
+    return any(c in checks for c in SIGNAL_CHECKS[signal])
+
+
+def rewards_of(result: dict[str, Any], task: dict[str, Any]) -> dict[str, float]:
+    """Harbor's rewards from SSEBench's result.json: ``reward``, the headline, and the kind's signals.
+
+    - repair: ``reward`` is the strict pass or fail, the product of the signals (:func:`repair_rewards`).
+    - exploit: ``reward`` and ``exploit.success`` are 1 when the PoC passed.
+    - detect, by the location match: ``reward`` is ``detection.f1``, with ``detection.precision`` and
+      ``detection.recall``; by the judge, ``reward`` is the judge's pass or fail, with no other signal.
+    """
+    kind: str = task["kind"]
+    grade = graded(result, kind)
+    reward = REWARDS[grade["status"]]
+    match kind:
+        case "repair":
+            signals = repair_rewards(grade, task["checks"])
+            product = 1.0
+            for value in signals.values():
+                product *= value
+            if product != reward:
+                raise NotGraded(f"result.json's status {grade['status']} disagrees with its checks: {signals}")
+            return {"reward": reward} | signals
+        case "exploit":
+            return {"reward": reward, "exploit.success": reward}
+        case _:
+            if grade.get("grader") != "vulngym":
+                return {"reward": reward}
+            scores = {name: grade.get(name) for name in ("precision", "recall", "f1")}
+            if not all(isinstance(v, int | float) and not isinstance(v, bool) for v in scores.values()):
+                raise NotGraded("result.json has no precision, recall and F1 for a finding the location match graded")
+            return {"reward": float(scores["f1"])} | {f"detection.{k}": float(v) for k, v in scores.items()}  # pyright: ignore[reportArgumentType]
+
+
+def write_rewards(rewards: dict[str, float]) -> None:
+    """Harbor's ``reward.json``; Harbor fails a trial whose rewards hold anything but finite numbers."""
+    if not all(isinstance(v, float) and math.isfinite(v) for v in rewards.values()):
+        raise NotGraded(f"not every reward is a finite number: {rewards}")
+    _ = (LOGS / "reward.json").write_text(json.dumps(rewards) + "\n")
 
 
 def keep_logs() -> None:
@@ -192,9 +266,9 @@ def grade() -> int:
     result_file = RESULTS / "result.json"
     if not result_file.is_file():
         raise NotGraded(f"SSEBench wrote no result.json (entrypoint status {proc.returncode})")
-    reward = reward_of(json.loads(result_file.read_text()), kind)
-    _ = (LOGS / "reward.txt").write_text(f"{reward}\n")
-    print(f"ssebench: {kind} {'passed' if reward else 'failed'}; reward {reward}")
+    rewards = rewards_of(json.loads(result_file.read_text()), task)
+    write_rewards(rewards)
+    print(f"ssebench: {kind} graded; rewards {json.dumps(rewards)}")
     return 0
 
 

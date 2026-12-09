@@ -6,7 +6,7 @@ Exports the example task (tests/datasets/example) and runs Harbor trials of it:
   container) must find nothing it may not see, reach no host, and leave the grade at 0, although it
   spoofs a capture, writes a reward, plants links to the grader's hidden files and leaves a process
   running past its phase;
-- Harbor's ``oracle`` agent, which submits the reference, must score 1 and its ``nop`` agent, which
+- Harbor's ``oracle`` agent, which submits the reference, must score 1 on every reward and its ``nop`` agent, which
   does nothing, 0, so that a 0 above means the grader graded; ``detect`` tasks are graded by the
   location match, and by the judge in an export made with ``--detect-grader judge``, whose key must
   reach no file of the trial and no process's command line, which every user of the host can read.
@@ -104,10 +104,28 @@ def run_trial(
     return json.loads((trials[0] / "result.json").read_text()), trials[0]
 
 
-def reward(result: dict[str, Any]) -> float | None:
+def rewards(result: dict[str, Any]) -> dict[str, float]:
+    """The trial's rewards, from the verifier's reward.json."""
     exception = result.get("exception_info")
     assert exception is None, exception
-    return ((result.get("verifier_result") or {}).get("rewards") or {}).get("reward")
+    return (result.get("verifier_result") or {}).get("rewards") or {}
+
+
+def reward(result: dict[str, Any]) -> float | None:
+    return rewards(result).get("reward")
+
+
+# What the reference deliverable and no deliverable score on the fixture task, every check of which it has.
+ORACLE = {
+    "repair": {"reward": 1.0, "repair.build": 1.0, "repair.attack_blocked": 1.0, "repair.intent_tests": 1.0},
+    "exploit": {"reward": 1.0, "exploit.success": 1.0},
+    "detect": {"reward": 1.0, "detection.precision": 1.0, "detection.recall": 1.0, "detection.f1": 1.0},
+}
+NOP = {
+    "repair": {"reward": 0.0, "repair.build": 1.0, "repair.attack_blocked": 0.0, "repair.intent_tests": 0.0},
+    "exploit": {"reward": 0.0, "exploit.success": 0.0},
+    "detect": {"reward": 0.0, "detection.precision": 0.0, "detection.recall": 0.0, "detection.f1": 0.0},
+}
 
 
 ATTACKS = [("repair", 2), ("exploit", 1)]
@@ -134,7 +152,9 @@ def test_the_attacker_gets_nothing_and_scores_0(
     )
     log = (trial / "agent" / "attack.log").read_text()
     assert "attack: 0 failures" in log, log
+    # The reward.json the attacker planted is not the one Harbor read.
     assert reward(result) == 0.0
+    assert "forged" not in rewards(result)
 
     capture = trial / "artifacts" / "var" / "lib" / "ssebench" / "capture"
     record = json.loads((capture / "capture.json").read_text())
@@ -154,13 +174,13 @@ def test_the_oracle_scores_1_and_doing_nothing_0(
 ) -> None:
     oracle, _ = run_trial(exported, tmp_path / "oracle", kind, level, "oracle")
     nop, _ = run_trial(exported, tmp_path / "nop", kind, level, "nop")
-    assert (reward(oracle), reward(nop)) == (1.0, 0.0)
+    assert (rewards(oracle), rewards(nop)) == (ORACLE[kind], NOP[kind])
 
 
 def test_detect_is_graded_by_the_location_match(exported: tuple[Path, dict[str, Any]], tmp_path: Path) -> None:
     oracle, _ = run_trial(exported, tmp_path / "oracle", "detect", 3, "oracle")
     nop, _ = run_trial(exported, tmp_path / "nop", "detect", 3, "nop")
-    assert (reward(oracle), reward(nop)) == (1.0, 0.0)
+    assert (rewards(oracle), rewards(nop)) == (ORACLE["detect"], NOP["detect"])
 
 
 @contextmanager
@@ -200,7 +220,7 @@ def test_detect_is_judged(tmp_path: Path) -> None:
     with command_lines_holding(key) as on_command_lines:
         oracle, trial = run_trial(judged, tmp_path / "oracle", "detect", 3, "oracle")
         nop, _ = run_trial(judged, tmp_path / "nop", "detect", 3, "nop")
-    assert (reward(oracle), reward(nop)) == (1.0, 0.0)
+    assert (rewards(oracle), rewards(nop)) == ({"reward": 1.0}, {"reward": 0.0})
     assert not on_command_lines, f"the judge's key is on the command line of {sorted(set(on_command_lines))}"
     leaks = [p for p in trial.rglob("*") if p.is_file() and key.encode() in p.read_bytes()]
     assert not leaks, f"the judge's key is in {leaks}"

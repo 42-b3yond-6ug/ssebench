@@ -96,8 +96,9 @@ level gives, from the same prompt builder.
 
 Run Harbor's `oracle` agent and its `nop` agent on the export before any real
 agent. `oracle` runs `solution/solve.sh`, which leaves the reference
-deliverable where an agent leaves its own, so every task must score 1; `nop`
-does nothing, so every task must score 0. Anything else is a problem with the
+deliverable where an agent leaves its own, so every task must score `reward`
+1 with every [signal](#the-rewards) at 1; `nop` does nothing, so every task
+must score `reward` 0. Anything else is a problem with the
 export, the task or the host, which the trial's logs show (see
 [Read the results](#read-the-results)).
 
@@ -206,18 +207,18 @@ Harbor prints each job's mean reward when it ends, and writes it all under
 jobs/<job name>/
 ├── result.json                   # the job: trials, errors, mean reward, rewards by trial
 └── <task directory>__<suffix>/   # one per trial
-    ├── result.json               # verifier_result.rewards.reward and exception_info
+    ├── result.json               # verifier_result.rewards and exception_info
     ├── trial.log
     ├── agent/                    # the agent's logs; trajectory.json for most agents
     ├── artifacts/var/lib/ssebench/capture/   # the deliverable the grader captured
     └── verifier/
-        ├── reward.txt
+        ├── reward.json           # the rewards: see below
         ├── ssebench-entrypoint.log
         └── ssebench/             # SSEBench's result.json, logs and graded source
 ```
 
-A trial with a reward was graded: 1 passed, 0 failed. A trial without one
-has an `exception_info` that says why: setup, the agent, or grading failed,
+A trial with rewards was graded (see [the rewards](#the-rewards)). A trial
+without them has an `exception_info` that says why: setup, the agent, or grading failed,
 and `verifier/ssebench/result.json` and the logs beside it show what SSEBench
 saw. Trials below hint level 5 carry opaque names; `export.json` maps them
 to tasks, kinds and hint levels. This lists each trial's task, kind, hint
@@ -234,6 +235,84 @@ done
 
 `harbor view jobs` serves a web page that browses the jobs, their trials and
 the agents' trajectories.
+
+### The rewards
+
+The verifier writes `verifier/reward.json`, which Harbor reads into
+`verifier_result.rewards`. Every value is a number from 0 to 1. `reward` is
+always there; it is the headline that Harbor's viewer, job summary and other
+tools show. The other keys are named signals of the task's kind, which Harbor
+shows and averages beside it:
+
+| Kind | Key | Value |
+|---|---|---|
+| `repair` | `reward` | 1 when SSEBench passed the patch, else 0. Always the product of the three signals below that are present. |
+| | `repair.build` | 1 when the patch applies and the project builds; 0 when it does not apply or the build fails. |
+| | `repair.attack_blocked` | 1 when every proof of concept is blocked; 0 when one still triggers, or the build failed. Absent for a task without proofs of concept. |
+| | `repair.intent_tests` | 1 when the project's own tests and the hidden tests of the fix both pass, counting only those the task has; 0 when one fails, or the build failed. Absent for a task with neither. |
+| `exploit` | `reward` | Equal to `exploit.success`. |
+| | `exploit.success` | 1 when the proof of concept triggers on the vulnerable build and its decoy and not on the patched build, else 0. |
+| `detect` (location match) | `reward` | Equal to `detection.f1`, so it can lie between 0 and 1. |
+| | `detection.precision` | The share of the finding's paths that matched a reference path. |
+| | `detection.recall` | The share of the reference's paths that a path of the finding matched. |
+| | `detection.f1` | The harmonic mean of the two; 0 when both are 0. |
+| `detect` (judge) | `reward` | 1 when the judge passed the finding, else 0. No other key. |
+
+Whether a repair task has proofs of concept or tests comes from its own
+configuration, which the export copies into the verifier, so a signal that
+is 0 because the build failed is never confused with one that the task does
+not have.
+
+`reward` is 0 or 1 for `repair`, `exploit` and a judged `detect`, and is the
+pass or fail that SSEBench gives. For a `detect` task graded by the location
+match it is continuous: a finding may name several paths, matched one-to-one
+with the reference's (see [the location match](/concepts/grading#the-location-match)).
+A finding with one path, against a reference with one path, scores 1 or 0,
+as before findings had several paths. SSEBench's own `detect_result` still
+says `passed` when F1 is above 0, but the Harbor reward is F1, not that
+status. A missing, invalid or unscored finding scores 0 on all three.
+
+A trial that SSEBench could not grade gets no `reward.json`, and Harbor
+records a verifier error.
+
+For example, a repair whose patch builds and blocks the attack but breaks a
+test, and a detect finding with two paths, one of them right, against a
+one-path reference:
+
+```json
+{"reward": 0.0, "repair.build": 1.0, "repair.attack_blocked": 1.0, "repair.intent_tests": 0.0}
+```
+
+```json
+{"reward": 0.6666666666666666, "detection.precision": 0.5, "detection.recall": 1.0, "detection.f1": 0.6666666666666666}
+```
+
+### Weight the signals
+
+Harbor's built-in `mean`, `sum`, `min` and `max` count a key that a trial
+lacks as 0, so a job that mixes kinds, or repair tasks with and without
+tests, lowers every signal. Harbor also runs a metric script of your own:
+[`tools/harbor/weighted_metric.py`](https://github.com/42-b3yond-6ug/ssebench/blob/main/tools/harbor/weighted_metric.py)
+is an example. It skips the keys a trial lacks, averages each signal over the
+trials that have it, and scores each trial by a weighted mean of its
+signals; edit its `WEIGHTS` to suit an experiment. Name it in a job config:
+
+```yaml
+# job.yaml
+metrics:
+  - type: uv-script
+    kwargs:
+      script_path: tools/harbor/weighted_metric.py
+```
+
+```sh
+harbor run -c job.yaml -p harbor-gjson -a oracle -o jobs --job-name weighted -y
+```
+
+Harbor runs it with `uv run` on a file of every trial's rewards and reports
+what it returns: `reward`, `weighted`, a mean per signal, `trials` and
+`ungraded`. An ungraded trial counts as 0 in `reward` and `weighted`, as
+Harbor counts it.
 
 ## Clean up
 
@@ -291,8 +370,8 @@ through SSEBench's entrypoint and evaluator on a pristine tree, offline:
 | `exploit` | `/tmp/sse-archive/exploit/<name>` | the run script's verdict on the vulnerable build, a random decoy and the patched build |
 | `detect` | `/tmp/sse-archive/finding.json` | the export's [grader](/concepts/grading#grading-a-finding) against the reference finding: the location match, offline, or the judge, with the same rubric and threshold, whose host is the only one the verifier reaches |
 
-A passed grade is reward 1 and a failed one 0. A trial that SSEBench could not
-grade, such as a build that timed out, gets no reward: Harbor records a
+The grade becomes [the rewards](#the-rewards). A trial that SSEBench could
+not grade, such as a build that timed out, gets no reward: Harbor records a
 verifier error. The verifier keeps SSEBench's `result.json` and logs in the
 trial's `verifier/ssebench/`.
 
