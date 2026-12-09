@@ -11,8 +11,8 @@ reward and exits non-zero, so Harbor records a verifier error rather than a scor
 
 The task's settings come from ``TASK``, which the export bakes into the verifier image, among them how a
 ``detect`` task is graded: by VulnGym's location match, offline, or by the judge. The judge's key comes
-from the verifier's environment; it is written to the root-only results directory for the evaluator, as
-the SSEBench CLI passes it, and removed from the environment of every process started here.
+as a root-only Compose secret file, which this script moves into the root-only results directory for the
+evaluator, as the SSEBench CLI passes it.
 
 Only the standard library is used: it runs with the evaluator's Python.
 """
@@ -37,6 +37,7 @@ LOGS = Path("/logs/verifier")
 ARCHIVE = "/tmp/sse-archive"
 ENTRYPOINT = "/usr/local/bin/entrypoint"
 JUDGE_KEY_ENV = "SSEBENCH_JUDGE_API_KEY"
+JUDGE_KEY_FILE = Path("/run/secrets/ssebench-judge-key")
 
 RESULT_KEYS = {"repair": "patch_result", "exploit": "exploit_result", "detect": "detect_result"}
 REWARDS = {"passed": 1, "failed": 0}
@@ -101,15 +102,20 @@ def replay_script(kind: str, staged: Path | None, source: str, poc: str | None) 
     return "\n".join(lines) + "\n"
 
 
-def write_judge_settings(judge: dict[str, Any], env: dict[str, str]) -> None:
+def write_judge_settings(judge: dict[str, Any]) -> None:
     """Pass the judge to the evaluator as the SSEBench CLI does: a 0600 file in the results directory."""
-    key = env.pop(JUDGE_KEY_ENV, "")
+    try:
+        key = JUDGE_KEY_FILE.read_text().strip()
+    except FileNotFoundError:
+        key = ""
     if not key:
         raise NotGraded(f"a detect task needs the judge's key: set {JUDGE_KEY_ENV} where Harbor runs")
     RESULTS.mkdir(mode=0o755, parents=True, exist_ok=True)
     fd = os.open(RESULTS / "judge-settings.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(judge | {"key": key}, f)
+    # The entrypoint deletes the settings file before anything starts; this leaves no other copy of the key behind.
+    JUDGE_KEY_FILE.unlink()
 
 
 def reward_of(result: dict[str, Any], kind: str) -> int:
@@ -157,8 +163,7 @@ def grade() -> int:
     # An export from before the vulngym grader always judged.
     grader = task.get("detect_grader", "judge") if kind == "detect" else None
     if grader == "judge":
-        write_judge_settings(task["judge"], env)
-    _ = env.pop(JUDGE_KEY_ENV, None)
+        write_judge_settings(task["judge"])
 
     script = REPLAY / "replay.sh"
     _ = script.write_text(replay_script(kind, staged, task["source"], task.get("poc")))

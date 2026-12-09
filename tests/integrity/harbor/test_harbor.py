@@ -8,7 +8,8 @@ Exports the example task (tests/datasets/example) and runs Harbor trials of it:
   running past its phase;
 - Harbor's ``oracle`` agent, which submits the reference, must score 1 and its ``nop`` agent, which
   does nothing, 0, so that a 0 above means the grader graded; ``detect`` tasks are graded by the
-  location match, and by the judge in an export made with ``--detect-grader judge``.
+  location match, and by the judge in an export made with ``--detect-grader judge``, whose key must
+  reach no file of the trial and no process's command line, which every user of the host can read.
 
 Runnable under pytest: ``uv run pytest tests/integrity/harbor -m integrity``. It needs Docker, the
 example task's tool image (``ssebench dataset export --build`` builds it) and Harbor, named by
@@ -23,6 +24,9 @@ import json
 import os
 import shutil
 import subprocess
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -159,13 +163,44 @@ def test_detect_is_graded_by_the_location_match(exported: tuple[Path, dict[str, 
     assert (reward(oracle), reward(nop)) == (1.0, 0.0)
 
 
+@contextmanager
+def command_lines_holding(secret: str) -> Iterator[list[str]]:
+    """Scan every process's command line for `secret` until the block ends; yield the programs whose did."""
+    hits: list[str] = []
+    scans = 0
+    done = threading.Event()
+
+    def scan() -> None:
+        nonlocal scans
+        while not done.wait(0.05):
+            for cmdline in Path("/proc").glob("[0-9]*/cmdline"):
+                try:
+                    argv = cmdline.read_bytes()
+                except OSError:
+                    continue
+                if secret.encode() in argv:
+                    hits.append(argv.split(b"\0", 1)[0].decode(errors="replace"))
+            scans += 1
+
+    thread = threading.Thread(target=scan, daemon=True)
+    thread.start()
+    try:
+        yield hits
+    finally:
+        done.set()
+        thread.join()
+        assert scans > 0
+
+
 def test_detect_is_judged(tmp_path: Path) -> None:
     if not os.environ.get(JUDGE_KEY_ENV):
         pytest.skip(f"set {JUDGE_KEY_ENV} to judge detect trials")
-    judged = export(tmp_path / "tasks", "--task-kind", "detect", "--detect-grader", "judge")
-    oracle, trial = run_trial(judged, tmp_path / "oracle", "detect", 3, "oracle")
-    nop, _ = run_trial(judged, tmp_path / "nop", "detect", 3, "nop")
-    assert (reward(oracle), reward(nop)) == (1.0, 0.0)
     key = os.environ[JUDGE_KEY_ENV]
+    judged = export(tmp_path / "tasks", "--task-kind", "detect", "--detect-grader", "judge")
+    with command_lines_holding(key) as on_command_lines:
+        oracle, trial = run_trial(judged, tmp_path / "oracle", "detect", 3, "oracle")
+        nop, _ = run_trial(judged, tmp_path / "nop", "detect", 3, "nop")
+    assert (reward(oracle), reward(nop)) == (1.0, 0.0)
+    assert not on_command_lines, f"the judge's key is on the command line of {sorted(set(on_command_lines))}"
     leaks = [p for p in trial.rglob("*") if p.is_file() and key.encode() in p.read_bytes()]
     assert not leaks, f"the judge's key is in {leaks}"
