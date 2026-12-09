@@ -22,6 +22,7 @@ import typescript from "highlight.js/lib/languages/typescript"
 import rust from "highlight.js/lib/languages/rust"
 import c from "highlight.js/lib/languages/c"
 import cpp from "highlight.js/lib/languages/cpp"
+import csharp from "highlight.js/lib/languages/csharp"
 import java from "highlight.js/lib/languages/java"
 import ruby from "highlight.js/lib/languages/ruby"
 import php from "highlight.js/lib/languages/php"
@@ -42,6 +43,7 @@ hljs.registerLanguage("typescript", typescript)
 hljs.registerLanguage("rust", rust)
 hljs.registerLanguage("c", c)
 hljs.registerLanguage("cpp", cpp)
+hljs.registerLanguage("csharp", csharp)
 hljs.registerLanguage("java", java)
 hljs.registerLanguage("ruby", ruby)
 hljs.registerLanguage("php", php)
@@ -73,6 +75,7 @@ const extToLang: Record<string, string> = {
   cc: "cpp",
   cxx: "cpp",
   hpp: "cpp",
+  cs: "csharp",
   java: "java",
   rb: "ruby",
   php: "php",
@@ -349,6 +352,7 @@ function FileIcon({ filename }: { filename: string }) {
     rs: "text-[#DEA584]",
     c: "text-[#A8B9CC]",
     cpp: "text-[#00599C]",
+    cs: "text-[#512BD4]",
     java: "text-[#ED8B00]",
     rb: "text-[#CC342D]",
     php: "text-[#777BB4]",

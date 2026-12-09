@@ -500,9 +500,78 @@ def test_java_hunk_headers_without_a_function_name_none(header: str) -> None:
     assert Reference(language="java", patch=f"@@ -1,2 +1,2 @@ {header}\n").hunk_functions() == set()
 
 
-@pytest.mark.parametrize("language", ["java", "typescript", "c"])
 @pytest.mark.parametrize(
-    "context", [" " * 20_000, "public " * 5_000, "<" * 20_000, "@a " * 5_000 + "x", "a." * 10_000 + " "]
+    ("header", "name"),
+    [
+        # Git's default hunk headers: the type declaration in column 0 of a file-scoped namespace, or the
+        # namespace.
+        ("public sealed class HeaderWriter", "HeaderWriter"),
+        ("namespace TinyHeaders.Http", None),
+        ("internal static partial class Native", "Native"),
+        ("public readonly record struct Point(int X, int Y)", "Point"),
+        ("public record Person(string Name);", "Person"),
+        ("[Serializable] public class Cache<TKey, TValue> : IDisposable where TKey : notnull", "Cache"),
+        ('[Obsolete("use Write")] public struct Old', "Old"),
+        ("public interface IParser<T>", "IParser"),
+        ("public enum Mode : byte", "Mode"),
+        # With `*.cs diff=csharp`: the member, cut at 80 characters.
+        ("    public HeaderWriter Add(string name, string value)", "Add"),
+        ("    public HeaderWriter(string name)", "HeaderWriter"),
+        ("    private static async Task<IReadOnlyList<string>> LoadAsync(Stream s, Cancellat", "LoadAsync"),
+        ("    public static T Parse<T>(string text) where T : new()", "Parse"),
+        ("    public (int Start, int End) Span(string text)", "Span"),
+        ("    internal string? Find(string key)", "Find"),
+        ("    protected virtual byte[] Read(int count)", "Read"),
+        ("    public int[,] Grid(int n)", "Grid"),
+        ("    public Dictionary<string, List<int>> Index(string text)", "Index"),
+        ("    List<int>?[] Buckets(int n)", "Buckets"),
+        ("    void IDisposable.Dispose()", "Dispose"),
+        ("    [Fact] public void RejectsLineBreaks()", "RejectsLineBreaks"),
+        ('    [HttpGet("{id}")] public async Task<IActionResult> Get(int id)', "Get"),
+        ('    public override string ToString() => Block + "\\r\\n";', "ToString"),
+        ("    public string Block => _block.ToString();", "Block"),
+        ("    public int Count { get; private set; }", "Count"),
+        ("    public static bool operator ==(Point a, Point b)", None),
+    ],
+)
+def test_csharp_hunk_headers_name_their_function(header: str, name: str | None) -> None:
+    ref = Reference(language="csharp", patch=f"@@ -1,2 +1,2 @@ {header}\n")
+
+    assert ref.hunk_functions() == ({name} if name else set())
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "using System.Text;",
+        "    return Parse(input);",
+        "    if (value.Contains('\\n'))",
+        "    throw new ArgumentException(name);",
+        "    await Task.Delay(10);",
+        "    var x = Foo(y);",
+        "    foreach (var c in name)",
+        "    lock (_gate)",
+        "    } else if (depth > max) {",
+        "    yield return Next();",
+        "    using var stream = File.OpenRead(path);",
+    ],
+)
+def test_csharp_hunk_headers_without_a_function_name_none(header: str) -> None:
+    assert Reference(language="csharp", patch=f"@@ -1,2 +1,2 @@ {header}\n").hunk_functions() == set()
+
+
+@pytest.mark.parametrize("language", ["csharp", "java", "typescript", "c"])
+@pytest.mark.parametrize(
+    "context",
+    [
+        " " * 20_000,
+        "public " * 5_000,
+        "<" * 20_000,
+        "@a " * 5_000 + "x",
+        "a." * 10_000 + " ",
+        "[a] " * 5_000,
+        "(" * 20_000,
+    ],
 )
 def test_a_long_hand_written_hunk_header_is_read_quickly(language: str, context: str) -> None:
     ref = Reference(language=language, patch=f"@@ -1,2 +1,2 @@ {context}\n")
@@ -524,6 +593,9 @@ def test_a_long_hand_written_hunk_header_is_read_quickly(language: str, context:
         ("c", "int limit(void) {}"),
         ("go", "func NewSet() map[string]struct{} {}"),
         ("java", "public int limit() { return max; }"),
+        ("csharp", "public int Limit() { return _max; }"),
+        ("csharp", "public int Limit => _max;"),
+        ("csharp", "public void Reset() { _count = 0; }"),
         ("typescript", "load(): Promise<{ max: number }> { this.x = 1 }"),
     ],
 )
@@ -542,6 +614,8 @@ def test_a_signature_with_a_body_is_refused(language: str, signature: str) -> No
         ("typescript", "load(): Promise<{ max: number }>"),
         ("rust", "pub(crate) fn limit(&self) -> usize;"),
         ("java", "public static <T> T parse(String text, Class<T> type) throws ParseException"),
+        ("csharp", "public static T Parse<T>(string text) where T : new()"),
+        ("csharp", "public int Count { get; private set; }"),
     ],
 )
 def test_a_signature_without_a_body_is_accepted(language: str, signature: str) -> None:

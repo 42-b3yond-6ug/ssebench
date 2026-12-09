@@ -1,0 +1,22 @@
+class: >-
+  This code has an HTTP header injection weakness (CWE-113): text that a caller passes in can end the
+  line it belongs to and start new lines of its own, so a client receives content the service never
+  meant to send.
+file: >-
+  The vulnerable code is in the TinyHeaders library, in src/TinyHeaders/HeaderWriter.cs.
+function: >-
+  Look at HeaderWriter.Add. It checks that the header name is a token, then appends the name, a colon
+  and the trimmed value, and ends the line with CRLF. Nothing looks inside the value itself.
+issue: |-
+  Issue report: a header value can add headers of its own.
+
+  HeaderWriter writes the header block of an HTTP/1.1 message, one line for each
+  header that a service adds. Services pass it values that come from their users.
+
+  How it is triggered: add a header whose value holds a carriage return and line
+  feed followed by another "Name: value" pair, such as a value of hello, CRLF, and
+  Set-Cookie: session=attacker.
+
+  Expected: the value stays on its own header line, or the writer refuses it.
+  Actual: the block holds a second header line, Set-Cookie: session=attacker, that
+  the service never added.

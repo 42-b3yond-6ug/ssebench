@@ -176,7 +176,7 @@ Schema, which `ssebench dataset schema` exports.
 | `id` | string | yes |  | Task ID, equal to the task's folder name. |
 | `project` | string | yes |  | Name of the upstream project. |
 | `repository` | string | yes |  | URL of the upstream repository. |
-| `language` | `c` \| `go` \| `java` \| `rust` \| `typescript` \| `javascript` | yes |  | Language of the project. The case image builds on the base image of that language: base-generic-c, base-generic-go, base-generic-jvm for java, base-generic-rust, or base-generic-node for typescript and javascript. |
+| `language` | `c` \| `csharp` \| `go` \| `java` \| `rust` \| `typescript` \| `javascript` | yes |  | Language of the project. The case image builds on the base image of that language: base-generic-c, base-generic-dotnet for csharp, base-generic-go, base-generic-jvm for java, base-generic-rust, or base-generic-node for typescript and javascript. |
 | `source` | string | yes |  | Absolute path of the project's source tree in the case image. |
 | `task_description` | object | yes |  | What the agent is told about the vulnerability. At least one field must be set. |
 | `task_description.issue` | string | yes |  |  |

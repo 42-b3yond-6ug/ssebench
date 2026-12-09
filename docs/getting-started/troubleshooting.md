@@ -248,8 +248,9 @@ Fix the key in `.env`, restart the proxy with `ssebench proxy up`, and run again
   builds the case image from the task's folder.
 - **A build cannot pull a base image.** Case images build on
   `base-generic-c`, `base-generic-go`, `base-generic-rust`,
-  `base-generic-node` or `base-generic-jvm`. Docker pulls the one a task pins,
-  and `just base-images` builds all five yourself, which also helps when you are offline.
+  `base-generic-node`, `base-generic-jvm` or `base-generic-dotnet`. Docker pulls
+  the one a task pins, and `just base-images` builds all six yourself, which also
+  helps when you are offline.
 - **A case image fails to build.** The task's `Dockerfile` clones the upstream
   project at a pinned commit and downloads its dependencies, so a build needs the
   network and the upstream repositories to still exist. Pulling the published case

@@ -22,6 +22,7 @@ FENCES = {
     "c": "c",
     "c++": "cpp",
     "cpp": "cpp",
+    "csharp": "csharp",
     "java": "java",
     "rust": "rust",
     "typescript": "ts",

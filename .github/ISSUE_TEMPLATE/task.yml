@@ -33,6 +33,7 @@ body:
       label: Language
       options:
         - C
+        - C#
         - Go
         - Java
         - Rust

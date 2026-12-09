@@ -45,6 +45,8 @@ The toolchain for the task's language, shared by every task in that language:
   or JavaScript task installs the Node.js and package-manager versions its
   project pins;
 - `generic-jvm`: JDK 8, 11, 17 and 21 and Maven, for Java tasks;
+- `generic-dotnet`: the .NET SDKs 8, 9 and 10 and the .NET 6 runtime, for C#
+  tasks;
 
 plus git and common build utilities. The base images are defined in
 `images/base-images/`.

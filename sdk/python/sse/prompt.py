@@ -27,6 +27,7 @@ LANGUAGE_NAMES = {
     "c": "C",
     "c++": "C++",
     "cpp": "C++",
+    "csharp": "C#",
     "go": "Go",
     "java": "Java",
     "javascript": "JavaScript",

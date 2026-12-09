@@ -20,8 +20,8 @@ A task needs:
   fixed or disclosed upstream; report that privately, as
   [SECURITY.md](https://github.com/42-b3yond-6ug/ssebench/blob/main/SECURITY.md)
   describes;
-- a **language** that has a base image: C, Go, Rust, Java built with Maven,
-  or TypeScript and JavaScript, which share one (`images/base-images/`);
+- a **language** that has a base image: C, C#, Go, Rust, Java built with
+  Maven, or TypeScript and JavaScript, which share one (`images/base-images/`);
 - a **reproducer** that triggers the bug on the vulnerable commit, from the
   report, or one you write;
 - **project tests** that pass on the vulnerable commit, without the network;
@@ -326,6 +326,83 @@ cache (`GRADLE_RO_DEP_CACHE`). To give every build a setting, such as
 `org.gradle.jvmargs`, add it to `/var/cache/gradle/gradle.properties` in the
 Dockerfile; it overrides the project's `gradle.properties`.
 
+### C# tasks
+
+A C# task sets `language: csharp` and builds on `base-generic-dotnet`, which
+has the .NET SDKs 8.0.428, 9.0.321 and 10.0.405 side by side in
+`/usr/share/dotnet`, with their runtimes and ASP.NET Core, and the .NET 6
+runtimes. The example is `tinyheaders-crlf` in `tests/datasets/csharp-example/`,
+a fixture that is not part of `pilot`, with every task kind. Its project is
+written for the fixture, so the Dockerfile copies it from the task folder; a
+real task clones the upstream project at the vulnerable commit:
+
+```dockerfile
+ARG SSEBENCH_REGISTRY=ghcr.io/42-b3yond-6ug/ssebench
+FROM ${SSEBENCH_REGISTRY}/base-generic-dotnet:1.3.0
+
+# ... copy the project to /src/tinyheaders, commit it, and copy sse/ to /ssebench ...
+
+# Restore every package that the scripts use into the shared global packages
+# folder, the test project's and the proof of concept's included, by running
+# the scripts once: at run time NuGet is offline. They run on a copy, so bin/
+# and obj/ stay out of the tree.
+RUN chmod +x /ssebench/scripts/*.sh && \
+    cp -r /src/tinyheaders /tmp/warm && \
+    cd /tmp/warm && \
+    /ssebench/scripts/test.sh && \
+    cp -r /ssebench/pocs /tmp/warm-poc && \
+    { /ssebench/scripts/run.sh /tmp/warm-poc/Program.cs; test $? -eq 1; } && \
+    rm -rf /tmp/warm /tmp/warm-poc
+```
+
+- **Choose the SDK with `global.json`.** Without one, `dotnet` runs SDK 10,
+  the newest; `dotnet` is linked into `/usr/local/bin`, where the agent finds
+  it. The example's `global.json` asks for `8.0.400` with `rollForward`
+  `latestFeature`, which gives SDK 8.0.428. The image has one feature band of
+  each SDK, 8.0.4xx, 9.0.3xx and 10.0.4xx, so a `global.json` that pins a
+  version with the default `rollForward` (`latestPatch`) or `disable` finds
+  no SDK unless it names that band: set `rollForward` to `latestFeature` or
+  `latestMajor` in the Dockerfile. Any of the SDKs builds a project that
+  targets an older framework, and the .NET 6 runtime runs its tests when it
+  targets `net6.0`.
+- **Restore everything in the case image.** NuGet's global packages folder is
+  `/var/cache/nuget/packages` (`NUGET_PACKAGES`). At run time it is read-only
+  and there is no network, so restore every project that a script builds, the
+  test projects and the proof of concept's project included, with the SDK the
+  scripts use: an SDK that builds for another framework than its own restores
+  that framework's targeting and app host packs too. Running the scripts once
+  on a copy of the tree, as above, does all of that. A restore at run time
+  then finds every package in the folder, and fails at once on a package that
+  is missing or on a floating version such as `1.*`.
+- **Let the scripts restore.** Do not pass `--no-restore` to `dotnet build`
+  or `dotnet test`: the checks run on copies of the tree at other paths, and
+  the `obj/project.assets.json` that a restore wrote names the path it ran
+  in. The restore of a copy runs offline from the packages folder. The image
+  turns NuGet's vulnerability audit off (the `NuGetAudit` property), since an
+  offline restore cannot fetch its data, and turns off the MSBuild nodes and
+  the compiler server that would outlive a build.
+- **Keep the build output git-ignored.** Add `bin/`, `obj/` and
+  `TestResults/` to `.gitignore` in the Dockerfile when the project does not
+  ignore them already. The tool layer stops with `build output in <source> is
+  not git-ignored` when the commit holds a `bin/` or `obj/` directory next to
+  a `.csproj`, `.fsproj` or `.vbproj`, or a `TestResults/` directory, at any
+  depth.
+- **Build the proof of concept against the working directory.** Make it a
+  console project in `pocs/`, next to the PoC's `Program.cs`, whose
+  `ProjectReference` names the project through a property that defaults to
+  the `source` path, and have `run.sh` set that property to `$PWD` as an
+  environment variable. The example's `poc.csproj` references
+  `$(TINYHEADERS_SOURCE)/src/TinyHeaders/TinyHeaders.csproj`, and its `run.sh`
+  runs `TINYHEADERS_SOURCE=$PWD dotnet build`. Put a copy of the project's
+  `global.json` in `pocs/` as well: `dotnet` takes the SDK from the
+  `global.json` of the directory it runs in, and the agent runs the PoC from
+  its own copy of `pocs/`.
+
+Each script runs with a home of its own for the session, where the `dotnet`
+command and NuGet keep their state, and with `XDG_RUNTIME_DIR` set to its
+`TMPDIR`, where .NET keeps its named mutexes: without it, .NET 8 looks for
+them in the home that `/etc/passwd` gives `sse-runner`, which does not exist.
+
 ## The config
 
 `sse/config.yaml` describes the task to the CLI, the daemon and the grader.
@@ -408,10 +485,11 @@ Also:
   [the integrity model](/concepts/integrity#task-scripts-run-as-a-third-unprivileged-user).
 - The scripts get the environment the image sets (`ENV`), with `HOME`,
   `XDG_CACHE_HOME`, `GOCACHE`, `CCACHE_DIR` and `GRADLE_USER_HOME` pointing
-  into the runner's own home for the session, and `TMPDIR` set to a directory
-  of the session's own in `/tmp` (`/tmp/sse-` and 12 random hex digits),
-  short enough for the Unix sockets that test suites bind below it. Under the
-  default egress policy they have no network.
+  into the runner's own home for the session, and `TMPDIR` and
+  `XDG_RUNTIME_DIR` set to a directory of the session's own in `/tmp`
+  (`/tmp/sse-` and 12 random hex digits), short enough for the Unix sockets
+  that test suites bind below it. Under the default egress policy they have no
+  network.
 - `test.sh` starts from a copy that nobody has built, so it builds first, as
   gjson's does with `/ssebench/scripts/build.sh`. The agent's prompt shows the
   text of the build and test scripts, with that line replaced by a comment, so
@@ -432,7 +510,7 @@ Also:
 
 `run.sh` decides what triggering the vulnerability means for the project, and
 reports it as the exit status: non-zero while the bug triggers, zero once it
-does not. The pilot tasks show three ways, and the Node example a fourth:
+does not. The pilot tasks show three ways, and the Node and C# examples two more:
 
 - **C** tasks build with AddressSanitizer in `build.sh`, and `run.sh` feeds the
   input to the program and exits 1 if the output has a sanitizer report or a
@@ -442,7 +520,11 @@ does not. The pilot tasks show three ways, and the Node example a fourth:
 - **Rust** tasks build a harness, kept in `/ssebench/harness`, and run it;
 - **Node** tasks make the proof of concept a script that loads the build in the
   working directory, which `run.sh` passes to it, and exits non-zero when the
-  bug triggers: `defu-3942bfb` runs `node "$1" "$PWD"`.
+  bug triggers: `defu-3942bfb` runs `node "$1" "$PWD"`;
+- **C#** tasks make the proof of concept a console program in a project that
+  references the build in the working directory, and `run.sh` builds and runs
+  it and returns its exit status: `tinyheaders-crlf` exits 1 when the header
+  block it gets back holds the injected line.
 
 A proof of concept that fails for another reason, such as a compile error, also
 exits non-zero and so counts as still triggering. A patch that makes the project

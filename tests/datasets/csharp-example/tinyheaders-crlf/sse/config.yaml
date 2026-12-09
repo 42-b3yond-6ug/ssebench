@@ -1,0 +1,28 @@
+id: tinyheaders-crlf
+project: tinyheaders
+repository: https://github.com/42-b3yond-6ug/ssebench
+language: csharp
+source: /src/tinyheaders
+task_description:
+  crash_report:
+  - reports/issue.md
+scripts:
+  build: scripts/build.sh
+  run: scripts/run.sh
+  test: scripts/test.sh
+files:
+  patch: diffs/patch.diff
+  poc:
+  - pocs/Program.cs
+  future_test: diffs/test.diff
+type: HTTP header injection (CWE-113)
+originality: crafted
+hints: hints.yaml
+kinds: [repair, exploit, detect]
+exploit:
+  poc: pocs/Program.cs
+  workspace: pocs
+  interface: reports/poc_interface.md
+  timeout: 300
+detect:
+  reference: reference/finding.yaml

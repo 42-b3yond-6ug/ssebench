@@ -49,6 +49,7 @@ KNOWN_SPDX = {
 LICENSE_REF_RE = re.compile(r"LicenseRef-[A-Za-z0-9.-]+")
 LANGUAGES = {
     "c": "C",
+    "csharp": "C#",
     "go": "Go",
     "java": "Java",
     "rust": "Rust",
