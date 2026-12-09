@@ -44,10 +44,10 @@ RUN ln -s /usr/share/dotnet/dotnet /usr/local/bin/dotnet && \
 
 # No telemetry, banner, development certificate or workload update check: the
 # first two write to the home directory, the last two need a network. Builds
-# leave no MSBuild node or compiler server running after they finish, so none
-# outlives a check. NuGetAudit is an MSBuild property: auditing fetches
-# vulnerability data that an offline restore cannot reach, and its warnings
-# fail projects that treat warnings as errors.
+# leave no MSBuild node or compiler server running after they finish, unless
+# a project sets UseSharedCompilation itself. NuGetAudit is an MSBuild
+# property: auditing fetches vulnerability data that an offline restore cannot
+# reach, and its warnings fail projects that treat warnings as errors.
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     DOTNET_NOLOGO=1 \
     DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
