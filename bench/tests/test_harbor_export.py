@@ -13,7 +13,7 @@ import pytest
 from ssebench.cli import dataset as dataset_cli
 from ssebench.cli import main
 from ssebench.dataset.harbor import ExportOptions, export_dataset
-from ssebench.dataset.harbor.export import ARCHIVE, INDEX, JUDGE_KEY_ENV, task_dir_name
+from ssebench.dataset.harbor.export import ARCHIVE, INDEX, JUDGE_KEY_ENV, JUDGE_KEY_SECRET, task_dir_name
 from ssebench.dataset.harbor.verifier import grade
 from ssebench.dataset.verify import load_tasks
 from ssebench.errors import UserError
@@ -142,13 +142,14 @@ def task_toml(out: Path, t: dict[str, Any]) -> dict[str, Any]:
     return tomllib.loads((out / t["dir"] / "task.toml").read_text())
 
 
+def verifier_compose(out: Path, t: dict[str, Any]) -> dict[str, Any]:
+    """The task's own compose file of the verifier's container."""
+    return json.loads((out / t["dir"] / "tests" / "docker-compose.yaml").read_text().split("\n", 1)[1])
+
+
 def verifier_network(out: Path, t: dict[str, Any]) -> str | None:
-    """The network mode that the task's own compose file gives the verifier's container, if it has one."""
-    path = out / t["dir"] / "tests" / "docker-compose.yaml"
-    if not path.exists():
-        return None
-    compose = json.loads(path.read_text().split("\n", 1)[1])
-    return compose["services"]["main"]["network_mode"]
+    """The network mode that the task's own compose file gives the verifier's container, if any."""
+    return verifier_compose(out, t)["services"]["main"].get("network_mode")
 
 
 def test_the_agent_runs_unprivileged_and_offline(example: tuple[Path, dict[str, Any]]) -> None:
@@ -197,7 +198,19 @@ def test_only_a_judged_detect_verifier_reaches_the_judge_and_only_it(tmp_path: P
         if t["kind"] == "detect":
             assert verifier["network_mode"] == "allowlist"
             assert verifier["allowed_hosts"] == ["openrouter.ai"]
-            assert verifier["env"] == {JUDGE_KEY_ENV: "${" + JUDGE_KEY_ENV + "}"}
+            # On no command line: Compose copies the key from its environment into a root-only file.
+            assert "env" not in verifier
+            compose = verifier_compose(out, t)
+            assert compose["secrets"] == {JUDGE_KEY_SECRET: {"environment": JUDGE_KEY_ENV}}
+            [secret] = compose["services"]["main"]["secrets"]
+            assert secret == {
+                "source": JUDGE_KEY_SECRET,
+                "target": JUDGE_KEY_SECRET,
+                "uid": "0",
+                "gid": "0",
+                "mode": 0o400,
+            }
+            assert grade.JUDGE_KEY_FILE == Path("/run/secrets") / JUDGE_KEY_SECRET
             assert verifier_network(out, t) is None
             settings = json.loads((out / t["dir"] / "tests" / "task.json").read_text())
             assert settings["detect_grader"] == "judge"
@@ -374,24 +387,37 @@ def test_the_replay_quotes_what_it_is_given() -> None:
     assert "cp /run/r/deliverable \"$SSE_ARCHIVE/exploit/\"'a b;c.go'" in script
 
 
-def test_the_judge_s_key_goes_to_a_root_only_file_and_leaves_the_environment(
+def judge_key_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str | None) -> Path:
+    """The Compose secret that holds the judge's key, if any."""
+    path = tmp_path / JUDGE_KEY_SECRET
+    if key is not None:
+        _ = path.write_text(key)
+    monkeypatch.setattr(grade, "JUDGE_KEY_FILE", path)
+    return path
+
+
+def test_the_judge_s_key_moves_from_its_secret_to_a_root_only_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(grade, "RESULTS", tmp_path)
-    env = {JUDGE_KEY_ENV: "sk-test", "PATH": "/bin"}
+    monkeypatch.setattr(grade, "RESULTS", tmp_path / "results")
+    secret = judge_key_file(tmp_path, monkeypatch, "sk-test")
     judge = {"model": "m", "base_url": "https://judge.example/v1", "budget": 0.5}
-    grade.write_judge_settings(judge, env)
-    settings = tmp_path / "judge-settings.json"
+    grade.write_judge_settings(judge)
+    settings = tmp_path / "results" / "judge-settings.json"
     assert settings.stat().st_mode & 0o777 == 0o600
     assert json.loads(settings.read_text()) == judge | {"key": "sk-test"}
-    assert env == {"PATH": "/bin"}
+    assert not secret.exists()
 
 
-def test_a_detect_trial_without_the_judge_s_key_is_not_graded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(grade, "RESULTS", tmp_path)
+@pytest.mark.parametrize("key", [None, ""])
+def test_a_detect_trial_without_the_judge_s_key_is_not_graded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str | None
+) -> None:
+    monkeypatch.setattr(grade, "RESULTS", tmp_path / "results")
+    _ = judge_key_file(tmp_path, monkeypatch, key)
     with pytest.raises(grade.NotGraded, match=JUDGE_KEY_ENV):
-        grade.write_judge_settings({"model": "m", "base_url": "u"}, {})
-    assert not (tmp_path / "judge-settings.json").exists()
+        grade.write_judge_settings({"model": "m", "base_url": "u"})
+    assert not (tmp_path / "results" / "judge-settings.json").exists()
 
 
 @pytest.mark.parametrize(
@@ -425,7 +451,7 @@ def test_grading_replays_under_the_task_s_grader(
     _ = (tmp_path / "task.json").write_text(json.dumps(task))
     _ = (paths["CAPTURE"] / file).write_text("")
     _ = (paths["CAPTURE"] / "capture.json").write_text(json.dumps({"kind": kind, "file": file}))
-    monkeypatch.setenv(JUDGE_KEY_ENV, "sk-test")
+    _ = judge_key_file(tmp_path, monkeypatch, "sk-test")
     entrypoint = tmp_path / "entrypoint"
     status = "detect_result" if kind == "detect" else "patch_result"
     result = {status: {"status": "passed"}, "runtime_result": {"agent_exit_code": 0}}

@@ -64,7 +64,9 @@ HARBOR_SCHEMA_VERSION: Final = "1.4"
 DEFAULT_DIFFICULTY: Final = 2
 DEFAULT_JUDGE_BASE_URL: Final = "https://openrouter.ai/api/v1"
 JUDGE_KEY_ENV: Final = "SSEBENCH_JUDGE_API_KEY"
-"""The host environment variable that Harbor passes to the verifier of a detect task as the judge's key."""
+"""The host environment variable that Docker Compose hands the verifier of a judged detect task as a secret."""
+JUDGE_KEY_SECRET: Final = "ssebench-judge-key"
+"""The secret's name, and its file under ``/run/secrets`` in the verifier, where ``verifier/grade.py`` reads it."""
 
 # The container layout, which the runtime shares with SSEBench runs.
 ARCHIVE: Final = "/tmp/sse-archive"
@@ -287,11 +289,9 @@ def task_toml(task: ExportedTask, metadata: TaskMetadata, options: ExportOptions
         "user": "root",
     }
     if judged(task, options):
-        verifier |= {
-            "network_mode": "allowlist",
-            "allowed_hosts": [judge_host(options.judge_base_url)],
-            "env": {JUDGE_KEY_ENV: "${" + JUDGE_KEY_ENV + "}"},
-        }
+        # The key comes in the verifier's compose file, not in `env`: Harbor hands `env` to `docker compose exec -e`,
+        # where every user of the host can read it in the process list.
+        verifier |= {"network_mode": "allowlist", "allowed_hosts": [judge_host(options.judge_base_url)]}
     else:
         verifier["network_mode"] = "no-network"
     collect = {
@@ -395,12 +395,27 @@ def compose_file(task: ExportedTask, metadata: TaskMetadata, options: ExportOpti
     return f"# {GENERATED}\n" + json.dumps(compose, indent=2) + "\n"
 
 
-def verifier_compose_file() -> str:
-    """The verifier without a network. Harbor enforces its no-network policy with a transparent proxy that accepts
-    every TCP connection before it drops it and listens on port 12345 on every address, and lets names resolve: a test
-    that expects a dial to fail or time out, or that serves its own names, fails there and passes in an SSEBench run
-    container. Harbor keeps a network mode that a task's own compose file gives a service."""
-    compose = {"services": {"main": {"network_mode": "none"}}}
+def verifier_compose_file(task: ExportedTask, options: ExportOptions) -> str:
+    """The verifier's container: the judge's key, if it runs the judge, else no network.
+
+    Compose reads the key from its own environment, which Harbor's is, and copies it into the container as a file
+    that only root reads, so it is on no command line and in no environment. Without the key, the verifier fails to
+    start with an error that names the variable.
+
+    Harbor enforces its no-network policy with a transparent proxy that accepts every TCP connection before it drops
+    it and listens on port 12345 on every address, and lets names resolve: a test that expects a dial to fail or time
+    out, or that serves its own names, fails there and passes in an SSEBench run container. Harbor keeps a network
+    mode that a task's own compose file gives a service.
+    """
+    compose: dict[str, Any]
+    if judged(task, options):
+        secret = {"source": JUDGE_KEY_SECRET, "target": JUDGE_KEY_SECRET, "uid": "0", "gid": "0", "mode": 0o400}
+        compose = {
+            "services": {"main": {"secrets": [secret]}},
+            "secrets": {JUDGE_KEY_SECRET: {"environment": JUDGE_KEY_ENV}},
+        }
+    else:
+        compose = {"services": {"main": {"network_mode": "none"}}}
     return f"# {GENERATED}\n" + json.dumps(compose, indent=2) + "\n"
 
 
@@ -497,13 +512,12 @@ def write_task(root: Path, task: ExportedTask, files: TaskFiles, options: Export
         "environment/Dockerfile": environment_dockerfile(task.image),
         "environment/docker-compose.yaml": compose_file(task, m, options),
         "tests/Dockerfile": tests_dockerfile(task.image),
+        "tests/docker-compose.yaml": verifier_compose_file(task, options),
         "tests/task.json": verifier_task(task, m, options),
         "tests/test.sh": TEST_SH,
         "tests/grade.py": resources.files("ssebench.dataset.harbor.verifier").joinpath("grade.py").read_bytes(),
         "solution/solve.sh": solve_sh(task.kind, m),
     }
-    if not judged(task, options):
-        written["tests/docker-compose.yaml"] = verifier_compose_file()
     for name, content in solution_files(files, task.kind).items():
         written[f"solution/{name}"] = content
     for name, content in written.items():

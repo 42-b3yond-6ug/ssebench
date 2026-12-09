@@ -120,8 +120,11 @@ an [OpenRouter](https://openrouter.ai) key for `google/gemini-3.8-flash`:
 export SSEBENCH_JUDGE_API_KEY=<key>
 ```
 
-Harbor passes it to that task's verifier and to no other container; no
-exported file holds it. `--judge-model`, `--judge-base-url` and
+Docker Compose, which Harbor runs with its environment, copies the key into
+that task's verifier as a file only root can read, and into no other
+container. It is on no command line and in no exported file. Without it, the
+verifier cannot start: the trial records an error that names the variable,
+after the agent has run. `--judge-model`, `--judge-base-url` and
 `--judge-budget` choose another OpenAI-compatible judge at export time, and
 `--line-tolerance` the location match's tolerance.
 
@@ -192,11 +195,7 @@ harbor run -p harbor-gjson/<task directory> -a opencode -m openrouter/<model> \
 ```
 
 The agent can read the key either way, as it can its environment in any
-Harbor trial. The judge's key of a task exported with
-`--detect-grader judge` reaches the verifier the same way, on the command
-line, and Harbor offers the verifier no other way in: judge such tasks only
-on a host whose other users cannot see your processes, or keep the default
-location match, which needs no key.
+Harbor trial.
 
 ## Read the results
 
@@ -334,9 +333,8 @@ trial's `verifier/ssebench/`.
   in the verifier, which has no network. The grader cannot leave that
   namespace: it serves the agent's tools on localhost, and Docker's default
   seccomp profile lets no container make a network namespace of its own.
-- **Some protection is Harbor's.** The trial's files on the host, its
-  artifacts and how it passes the judge's key to the verifier are Harbor's
-  to keep; SSEBench's [integrity model](/concepts/integrity) covers what
+- **Some protection is Harbor's.** The trial's files on the host and its
+  artifacts are Harbor's to keep; SSEBench's [integrity model](/concepts/integrity) covers what
   happens inside the containers.
 
 The bypass tests in `tests/integrity/harbor/` attack an exported task from
