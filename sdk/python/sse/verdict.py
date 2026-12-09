@@ -279,13 +279,13 @@ def detect_match(
 
     Args:
         finding_valid: Whether the agent left a finding in the required format.
-        scored: Whether it has the entry point and the root-cause location that the match scores.
+        scored: Whether the match can score every path of the finding (:func:`sse.vulngym.scored_paths`).
         usable_entries: How many entries of the reference finding can be matched.
-        matched: Whether the scored pair matched any one of them.
+        matched: Whether any path matched any one of them, which is when its F1 is above 0.
 
     ``failed`` without a valid finding; ``error`` when the reference has no usable entry, since then
-    the task, not the finding, is broken; ``failed`` without the scored pair; ``passed`` when the
-    pair matched an entry; else ``failed``.
+    the task, not the finding, is broken; ``failed`` when a path cannot be scored; ``passed`` when a
+    path matched an entry; else ``failed``.
     """
     if not finding_valid:
         return "failed"

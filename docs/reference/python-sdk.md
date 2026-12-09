@@ -1071,13 +1071,13 @@ Return the status of a `detect` grade by VulnGym's location match.
 **Arguments:**
 
 - `finding_valid`: Whether the agent left a finding in the required format.
-- `scored`: Whether it has the entry point and the root-cause location that the match scores.
+- `scored`: Whether the match can score every path of the finding (`sse.vulngym.scored_paths`).
 - `usable_entries`: How many entries of the reference finding can be matched.
-- `matched`: Whether the scored pair matched any one of them.
+- `matched`: Whether any path matched any one of them, which is when its F1 is above 0.
 
 `failed` without a valid finding; `error` when the reference has no usable entry, since then
-the task, not the finding, is broken; `failed` without the scored pair; `passed` when the
-pair matched an entry; else `failed`.
+the task, not the finding, is broken; `failed` when a path cannot be scored; `passed` when a
+path matched an entry; else `failed`.
 
 ## `sse.finding`
 
@@ -1114,9 +1114,9 @@ The largest finding that is read; a larger file is invalid.
 LOCATION_ROLES
 ```
 
-The roles a location can have. The `vulngym` grader scores the first `entry_point` and the
-first `root_cause` location, and takes `critical_operation` for `root_cause`; the judge scores
-the first `root_cause` location, or else the first.
+The roles a location can have. The `vulngym` grader scores the finding's `paths`; without them,
+the first `entry_point` and the first `root_cause` location, taking `critical_operation` for
+`root_cause`. The judge scores the first `root_cause` location, or else the first.
 
 ### `class DeliverableError`
 
@@ -1200,8 +1200,10 @@ def parse_finding(data: bytes) -> dict[str, Any]
 Return the finding in `data` if it is valid.
 
 Valid means: UTF-8 JSON holding one object, with `title`, `root_cause` and `trigger`
-non-empty strings and `locations` a non-empty list of objects that each name a `file`.
-Other keys are kept and ignored.
+non-empty strings and `locations` a non-empty list of objects that each name a `file`; and
+`paths`, if the finding has it, a list of one to `MAX_PATHS` objects, each
+with an `entry_point` and a `root_cause` object that name a `file`. Other keys are kept
+and ignored.
 
 **Raises:**
 
@@ -1240,8 +1242,9 @@ def check_finding(
 Read and validate the finding in `archive`, by default `$SSE_ARCHIVE`.
 
 It checks the format only and never compares the finding with the reference. With the
-`vulngym` grader, `grader` or else `SSE_DETECT_GRADER`, a finding is valid only with the
-entry point and the root-cause location that the grader scores.
+`vulngym` grader, `grader` or else `SSE_DETECT_GRADER`, a finding is valid only when the
+grader can score every path: each of its `paths`, or without them the first entry point and
+the first root-cause location, with a file and a line.
 
 **Raises:**
 
@@ -1251,8 +1254,11 @@ entry point and the root-cause location that the grader scores.
 
 VulnGym's location match: the default grade of a `detect` run.
 
-A finding passes when its entry point and its root-cause location both land within a few lines of
-the entry point and the critical operation of one entry of the task's reference finding. Nothing is
+A finding names one or more vulnerable paths, each an entry point and a root-cause location. A path
+matches an entry of the task's reference finding when both its ends land within a few lines of the
+entry's entry point and critical operation. Each submitted path matches at most one entry and each
+entry at most one path, by a maximum one-to-one matching; precision is the share of submitted paths
+matched, recall the share of the reference's entries matched, and F1 their harmonic mean. Nothing is
 asked of a model, so the grade needs no key and no network.
 
 The match is VulnGym's own (https://github.com/Tencent/VulnGym, `examples/evaluate.py` at commit
@@ -1261,8 +1267,10 @@ is within the tolerance, 5 by default, the direction is strict (entry point to e
 operation to critical operation), a reference entry with line 0 on either end is left out, and a
 task is covered when any one of its entries matches. Two things go beyond it, since a finding and a
 reference here are not VulnGym's records: a reference line may be a range `"a-b"`, which a line
-within `[a - tolerance, b + tolerance]` matches, and only the first `entry_point` and the first
-`root_cause` location of a finding are scored, so listing many locations cannot spray.
+within `[a - tolerance, b + tolerance]` matches; and the paths are a finding's `paths`, at most
+`MAX_PATHS`, or else the one path of its first `entry_point` and first `root_cause`
+location, so listing many locations cannot spray. VulnGym scores one advisory as covered or not; the
+precision, recall and F1 over paths are SSEBench's.
 
 ### `DEFAULT_LINE_TOLERANCE`
 
@@ -1279,6 +1287,16 @@ ENTRY_POINT_ROLE
 ```
 
 The role of the finding's location that is matched with a reference entry point.
+
+### `MAX_PATHS`
+
+```python
+MAX_PATHS
+```
+
+The most paths a finding may list. The grade passes when any one path matches, so each path is
+another guess at it; the cap bounds that, and is above the four entries of the largest reference
+finding known, so a full answer always fits.
 
 ### `ROOT_CAUSE_ROLES`
 
@@ -1334,7 +1352,7 @@ One location of a finding as it is scored: a path and a single line.
 |---|---|---|
 | `file` | `str` |  |
 | `line` | `int` |  |
-| `index` | `int` | Its position in the finding's `locations`. |
+| `index` | `int` | Its position in the finding's `locations`; for an end of a path in `paths`, the path's position there. |
 | `range_start` | `bool` | Whether its `line` was a range, scored at its first line. |
 
 ### `scored_locations()`
@@ -1352,6 +1370,37 @@ a `line`, an integer or a range such as `"120-134"`, which is scored at its firs
 **Raises:**
 
 - `UnscoredFinding`: With everything that is missing.
+
+### `class ScoredPath`
+
+```python
+@dataclass
+class ScoredPath(entry_point: Located, root_cause: Located, index: int | None)
+```
+
+One path of a finding as it is scored: an entry point and a root-cause location.
+
+| Field | Type | Description |
+|---|---|---|
+| `entry_point` | `Located` |  |
+| `root_cause` | `Located` |  |
+| `index` | `int \| None` | Its position in the finding's `paths`; `None` for the path made of the finding's first `entry_point` and first `root_cause` location, when it has no `paths`. |
+
+### `scored_paths()`
+
+```python
+def scored_paths(finding: Mapping[str, Any]) -> list[ScoredPath]
+```
+
+The paths of the finding that the match scores.
+
+They are the finding's `paths`, each an object with an `entry_point` and a `root_cause`
+location, which each need a `file` and a `line` as in `scored_locations`. A finding
+without `paths` has one path, the pair of `scored_locations`.
+
+**Raises:**
+
+- `UnscoredFinding`: With everything that is missing, if any path cannot be scored, `paths` is empty or not a list, or it has more than `MAX_PATHS` paths.
 
 ### `class Endpoint`
 
@@ -1465,6 +1514,103 @@ Match the finding's pair with each reference entry, as VulnGym matches a finding
 - `entry_point`: The finding's entry point, from `scored_locations`.
 - `root_cause`: The finding's root-cause location, from `scored_locations`.
 - `entries`: The reference finding's `entries`, each with an `entry_point` and a `critical_operation` that have a `file` and a `line`.
+- `tolerance`: The largest `|Δline|` that matches, on each end.
+
+**Raises:**
+
+- `ValueError`: If `tolerance` is negative.
+
+### `class PathMatch`
+
+```python
+@dataclass
+class PathMatch(
+    path: ScoredPath,
+    entries: list[EntryMatch],
+    matched_entry: int | None,
+)
+```
+
+How one submitted path compares with every usable reference entry.
+
+| Field | Type | Description |
+|---|---|---|
+| `path` | `ScoredPath` |  |
+| `entries` | `list[EntryMatch]` | One per usable entry, in the reference's order. |
+| `matched_entry` | `int \| None` | The reference entry, by position, that the one-to-one matching gave this path; `None` if it gave it none, even when the path matches an entry that another path took. |
+
+### `class PathsMatch`
+
+```python
+@dataclass
+class PathsMatch(
+    line_tolerance: int,
+    paths: list[PathMatch],
+    reference_paths: int,
+    skipped: list[int] = field(default_factory=list[int]),
+)
+```
+
+The one-to-one matching of a finding's paths with a reference's usable entries.
+
+| Field | Type | Description |
+|---|---|---|
+| `line_tolerance` | `int` |  |
+| `paths` | `list[PathMatch]` | One per submitted path, in the finding's order. |
+| `reference_paths` | `int` | How many reference entries are usable. |
+| `skipped` | `list[int]` | The entries left out, by position: those with line 0, or no usable line, on either end. |
+
+#### `PathsMatch.matched`
+
+```python
+matched: int
+```
+
+How many pairs of a submitted path and a reference entry the matching made.
+
+#### `PathsMatch.precision`
+
+```python
+precision: float
+```
+
+The share of the submitted paths that were matched.
+
+#### `PathsMatch.recall`
+
+```python
+recall: float
+```
+
+The share of the usable reference entries that were matched.
+
+#### `PathsMatch.f1`
+
+```python
+f1: float
+```
+
+The harmonic mean of precision and recall; 0 when both are 0.
+
+### `match_paths()`
+
+```python
+def match_paths(
+    paths: Sequence[ScoredPath],
+    entries: Sequence[object],
+    tolerance: int = DEFAULT_LINE_TOLERANCE,
+) -> PathsMatch
+```
+
+Match a finding's paths one-to-one with the reference entries, as many pairs as can be.
+
+A path and an entry can pair when the path matches the entry as `match_entries` matches a
+pair, so a path listed twice, or two paths near one entry, count once.
+
+**Arguments:**
+
+- `paths`: The finding's paths, from `scored_paths`.
+- `entries`: The reference finding's `entries`.
 - `tolerance`: The largest `|Δline|` that matches, on each end.
 
 **Raises:**

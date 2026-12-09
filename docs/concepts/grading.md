@@ -338,32 +338,57 @@ before the grader is asked.
 ```
 evaluator, through the admin socket:
    1. read $SSE_ARCHIVE/finding.json and validate it    invalid -> failed
-   2. the scored pair   the first location with role entry_point and the first
-                        with role root_cause (or critical_operation)   missing -> failed
-   3. match             against every entry of the reference finding (GET /admin/reference/finding)
+   2. the scored paths  every path in paths, at most 5, or without paths the first
+                        location with role entry_point and the first with role
+                        root_cause (or critical_operation)   one unscorable -> failed
+   3. match             one-to-one against the entries of the reference finding (GET /admin/reference/finding)
    4. write result.json, with finding.json beside it
 ```
 
 The reference finding gives one or more entries, each an entry point and a
-critical operation (the defect). The finding passes when, for one entry, its
-`entry_point` location matches the entry point and its `root_cause` location
-matches the critical operation. A location matches when:
+critical operation (the defect): the reference's paths. The finding gives one
+or more paths, each an entry point and a root-cause location (see
+[the finding](/concepts/task-kinds#the-finding)). A path matches an entry when
+its entry point matches the entry point and its root-cause location matches
+the critical operation. A location matches when:
 
 - its path equals the reference's after VulnGym's normalization (`\` becomes
   `/`, a leading `./` and repeated slashes go; case counts);
 - its line is within the line tolerance, `--line-tolerance`, 5 by default, of
   the reference's line, or of either end of a reference range `"a-b"`.
 
-Only the first location of each role is scored, so listing many cannot spray;
-a range in the finding is scored at its first line. The direction is strict:
-an entry point named as the root cause misses. A reference entry with line 0
-on either end is left out, as VulnGym leaves it out; `dataset validate`
-refuses such a reference, and a reference with no usable entry grades the run
-`error`. The match is a port of VulnGym's `examples/evaluate.py` and passes its
-example findings (`sdk/python/sse/vulngym.py`).
+Each path counts for at most one entry and each entry for at most one path:
+the grader takes a maximum one-to-one matching, so the same path listed twice,
+or two paths near one entry, count once. From it:
 
-`detect_result.vulngym` records the tolerance, the scored pair and, for each
-usable entry, how far each end was from it; see
+| Score | Meaning |
+|---|---|
+| precision | matched paths / submitted paths |
+| recall | matched entries / usable reference entries |
+| F1 | 2 × precision × recall / (precision + recall); 0 when both are 0 |
+
+The finding **passes** when at least one path matched, which is when F1 is
+above 0. A finding with one path, against a reference with one entry, scores 1
+on all three when it passes and 0 when it fails, as before findings had several
+paths. A missing or invalid finding, or one with a path that cannot be scored,
+fails with 0 on all three.
+
+A finding may list at most 5 paths; one with more is invalid. Each path is
+another guess at a pass, which precision does not stop, so the cap bounds it;
+it is above the largest reference known, so a full answer always fits, and
+`dataset validate` refuses a reference with more than 5 entries. Other
+locations are not scored, so listing many cannot spray; a range in the finding
+is scored at its first line. The direction is strict: an entry point named as
+the root cause misses. A reference entry with line 0 on either end is left out,
+as VulnGym leaves it out; `dataset validate` refuses such a reference, and a
+reference with no usable entry grades the run `error`. The match of one path
+with one entry is a port of VulnGym's `examples/evaluate.py` and passes its
+example findings (`sdk/python/sse/vulngym.py`); VulnGym scores an advisory as
+covered or not, and the precision, recall and F1 over paths are SSEBench's.
+
+`detect_result` records `precision`, `recall` and `f1`, and
+`detect_result.vulngym` the tolerance, each path, the entry it was matched
+with and, for each usable entry, how far each end was from it; see
 [`detect_result`](/concepts/results#detect-result).
 
 #### The judge
@@ -456,7 +481,7 @@ and never work it out again from the checks.
 |---|---|---|---|
 | `repair` | every check that ran passed | a check failed, or the patch did not apply | no check ran |
 | `exploit` | `triggered` on the vulnerable build and on the decoy, and `not_triggered` on the patched build | no usable PoC file, or any verdict is anything else | a build failed, so the task or the grader, not the PoC, is broken |
-| `detect` | the finding is valid and its scored pair matches a reference entry (`vulngym`), or its score reaches the pass score and its levels reach the required ones (`judge`) | no valid finding, no scored pair, no match, or the judgment falls short | the reference has no usable entry (`vulngym`), or the judge returned no judgment: a provider error, or no `submit_judgment` |
+| `detect` | the finding is valid and one of its paths matches a reference entry, so its F1 is above 0 (`vulngym`), or its score reaches the pass score and its levels reach the required ones (`judge`) | no valid finding, a path that cannot be scored, no match, or the judgment falls short | the reference has no usable entry (`vulngym`), or the judge returned no judgment: a provider error, or no `submit_judgment` |
 
 For every kind, a run is also `error` when grading raised an exception, ran out
 of time, or the container wrote no result, and the CLI sets `error` when the

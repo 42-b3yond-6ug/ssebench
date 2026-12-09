@@ -435,6 +435,26 @@ def test_an_exploit_result_has_only_its_grade() -> None:
             "finding valid, location match (vulngym within 5 lines): 1 of 2 reference entries matched",
         ),
         (
+            DetectResult(
+                status="passed",
+                grader="vulngym",
+                finding_valid=True,
+                precision=2 / 3,
+                recall=1.0,
+                f1=0.8,
+                vulngym={
+                    "line_tolerance": 5,
+                    "submitted_paths": 3,
+                    "reference_paths": 2,
+                    "matched_paths": 2,
+                    "paths": [],
+                    "entry_point": {"file": "a.go", "line": 3, "path": 0},
+                },
+            ),
+            "finding valid, location match (vulngym within 5 lines): 2 of 3 paths matched, covering 2 of 2 "
+            "reference entries; precision 0.67, recall 1.00, F1 0.80",
+        ),
+        (
             DetectResult(status="failed", grader="vulngym", finding_valid=True, vulngym={"line_tolerance": 5}),
             "finding valid, not scored",
         ),

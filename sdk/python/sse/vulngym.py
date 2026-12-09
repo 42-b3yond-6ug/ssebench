@@ -1,7 +1,10 @@
 """VulnGym's location match: the default grade of a ``detect`` run.
 
-A finding passes when its entry point and its root-cause location both land within a few lines of
-the entry point and the critical operation of one entry of the task's reference finding. Nothing is
+A finding names one or more vulnerable paths, each an entry point and a root-cause location. A path
+matches an entry of the task's reference finding when both its ends land within a few lines of the
+entry's entry point and critical operation. Each submitted path matches at most one entry and each
+entry at most one path, by a maximum one-to-one matching; precision is the share of submitted paths
+matched, recall the share of the reference's entries matched, and F1 their harmonic mean. Nothing is
 asked of a model, so the grade needs no key and no network.
 
 The match is VulnGym's own (https://github.com/Tencent/VulnGym, ``examples/evaluate.py`` at commit
@@ -10,8 +13,10 @@ is within the tolerance, 5 by default, the direction is strict (entry point to e
 operation to critical operation), a reference entry with line 0 on either end is left out, and a
 task is covered when any one of its entries matches. Two things go beyond it, since a finding and a
 reference here are not VulnGym's records: a reference line may be a range ``"a-b"``, which a line
-within ``[a - tolerance, b + tolerance]`` matches, and only the first ``entry_point`` and the first
-``root_cause`` location of a finding are scored, so listing many locations cannot spray.
+within ``[a - tolerance, b + tolerance]`` matches; and the paths are a finding's ``paths``, at most
+:data:`MAX_PATHS`, or else the one path of its first ``entry_point`` and first ``root_cause``
+location, so listing many locations cannot spray. VulnGym scores one advisory as covered or not; the
+precision, recall and F1 over paths are SSEBench's.
 """
 
 from __future__ import annotations
@@ -27,13 +32,19 @@ __all__ = [
     "ROOT_CAUSE_ROLES",
     "Endpoint",
     "EntryMatch",
+    "MAX_PATHS",
     "Located",
     "Match",
+    "PathMatch",
+    "PathsMatch",
+    "ScoredPath",
     "UnscoredFinding",
     "match_entries",
+    "match_paths",
     "normalize_path",
     "reference_span",
     "scored_locations",
+    "scored_paths",
     "usable_entries",
 ]
 
@@ -42,6 +53,11 @@ DEFAULT_LINE_TOLERANCE = 5
 
 ENTRY_POINT_ROLE = "entry_point"
 """The role of the finding's location that is matched with a reference entry point."""
+
+MAX_PATHS = 5
+"""The most paths a finding may list. The grade passes when any one path matches, so each path is
+another guess at it; the cap bounds that, and is above the four entries of the largest reference
+finding known, so a full answer always fits."""
 
 ROOT_CAUSE_ROLES = ("root_cause", "critical_operation")
 """The roles of the finding's location that is matched with a reference critical operation;
@@ -110,7 +126,8 @@ class Located:
     file: str
     line: int
     index: int
-    """Its position in the finding's ``locations``."""
+    """Its position in the finding's ``locations``; for an end of a path in ``paths``, the path's position
+    there."""
     range_start: bool = False
     """Whether its ``line`` was a range, scored at its first line."""
 
@@ -158,6 +175,73 @@ def scored_locations(finding: Mapping[str, Any]) -> tuple[Located, Located]:
     if problems:
         raise UnscoredFinding("; ".join(problems))
     return pair[0], pair[1]
+
+
+@dataclass(frozen=True)
+class ScoredPath:
+    """One path of a finding as it is scored: an entry point and a root-cause location."""
+
+    entry_point: Located
+    root_cause: Located
+    index: int | None
+    """Its position in the finding's ``paths``; ``None`` for the path made of the finding's first
+    ``entry_point`` and first ``root_cause`` location, when it has no ``paths``."""
+
+
+def scored_paths(finding: Mapping[str, Any]) -> list[ScoredPath]:
+    """The paths of the finding that the match scores.
+
+    They are the finding's ``paths``, each an object with an ``entry_point`` and a ``root_cause``
+    location, which each need a ``file`` and a ``line`` as in :func:`scored_locations`. A finding
+    without ``paths`` has one path, the pair of :func:`scored_locations`.
+
+    Raises:
+        UnscoredFinding: With everything that is missing, if any path cannot be scored, ``paths`` is
+            empty or not a list, or it has more than :data:`MAX_PATHS` paths.
+    """
+    paths = finding.get("paths")
+    if paths is None:
+        entry_point, root_cause = scored_locations(finding)
+        return [ScoredPath(entry_point, root_cause, None)]
+    if not isinstance(paths, list) or not paths:
+        raise UnscoredFinding("paths must be a non-empty list")
+    if len(paths) > MAX_PATHS:  # pyright: ignore[reportUnknownArgumentType]
+        raise UnscoredFinding(
+            f"paths has {len(paths)} paths, more than the {MAX_PATHS} allowed"  # pyright: ignore[reportUnknownArgumentType]
+        )
+    problems: list[str] = []
+    scored: list[ScoredPath] = []
+    for i, path in enumerate(paths):  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+        if not isinstance(path, Mapping):
+            problems.append(f"paths[{i}] must be an object")
+            continue
+        ends: list[Located] = []
+        for name in ("entry_point", "root_cause"):
+            end = path.get(name)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            where = f"paths[{i}].{name}"
+            if not isinstance(end, Mapping):
+                problems.append(f"{where} must be an object with a file and a line")
+                continue
+            file = end.get("file")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            raw = end.get("line")  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            line = _finding_line(raw)
+            if not isinstance(file, str) or not file.strip():
+                problems.append(f"{where} has no file")
+            elif line is None:
+                problems.append(
+                    f'{where} needs a line: a line number, or a range such as "120-134"'
+                )
+            else:
+                ends.append(
+                    Located(
+                        file, line, i, range_start=isinstance(raw, str) and "-" in raw
+                    )
+                )
+        if len(ends) == 2:
+            scored.append(ScoredPath(ends[0], ends[1], i))
+    if problems:
+        raise UnscoredFinding("; ".join(problems))
+    return scored
 
 
 @dataclass(frozen=True)
@@ -303,3 +387,101 @@ def match_entries(
             )
         )
     return result
+
+
+@dataclass(frozen=True)
+class PathMatch:
+    """How one submitted path compares with every usable reference entry."""
+
+    path: ScoredPath
+    entries: list[EntryMatch]
+    """One per usable entry, in the reference's order."""
+    matched_entry: int | None
+    """The reference entry, by position, that the one-to-one matching gave this path; ``None`` if it
+    gave it none, even when the path matches an entry that another path took."""
+
+
+@dataclass(frozen=True)
+class PathsMatch:
+    """The one-to-one matching of a finding's paths with a reference's usable entries."""
+
+    line_tolerance: int
+    paths: list[PathMatch]
+    """One per submitted path, in the finding's order."""
+    reference_paths: int
+    """How many reference entries are usable."""
+    skipped: list[int] = field(default_factory=list[int])
+    """The entries left out, by position: those with line 0, or no usable line, on either end."""
+
+    @property
+    def matched(self) -> int:
+        """How many pairs of a submitted path and a reference entry the matching made."""
+        return sum(1 for p in self.paths if p.matched_entry is not None)
+
+    @property
+    def precision(self) -> float:
+        """The share of the submitted paths that were matched."""
+        return self.matched / len(self.paths) if self.paths else 0.0
+
+    @property
+    def recall(self) -> float:
+        """The share of the usable reference entries that were matched."""
+        return self.matched / self.reference_paths if self.reference_paths else 0.0
+
+    @property
+    def f1(self) -> float:
+        """The harmonic mean of precision and recall; 0 when both are 0."""
+        p, r = self.precision, self.recall
+        return 2 * p * r / (p + r) if p + r else 0.0
+
+
+def match_paths(
+    paths: Sequence[ScoredPath],
+    entries: Sequence[object],
+    tolerance: int = DEFAULT_LINE_TOLERANCE,
+) -> PathsMatch:
+    """Match a finding's paths one-to-one with the reference entries, as many pairs as can be.
+
+    A path and an entry can pair when the path matches the entry as :func:`match_entries` matches a
+    pair, so a path listed twice, or two paths near one entry, count once.
+
+    Args:
+        paths: The finding's paths, from :func:`scored_paths`.
+        entries: The reference finding's ``entries``.
+        tolerance: The largest ``|Δline|`` that matches, on each end.
+
+    Raises:
+        ValueError: If ``tolerance`` is negative.
+    """
+    if tolerance < 0:
+        raise ValueError(f"the line tolerance must be 0 or more, not {tolerance}")
+    per_path = [
+        match_entries(p.entry_point, p.root_cause, entries, tolerance) for p in paths
+    ]
+    usable = usable_entries(entries)
+    candidates = [[e.entry for e in m.entries if e.matched] for m in per_path]
+    # Kuhn's augmenting paths: maximum bipartite matching; the inputs are a handful of paths and entries.
+    owner: dict[int, int] = {}
+
+    def augment(path: int, seen: set[int]) -> bool:
+        for entry in candidates[path]:
+            if entry in seen:
+                continue
+            seen.add(entry)
+            if entry not in owner or augment(owner[entry], seen):
+                owner[entry] = path
+                return True
+        return False
+
+    for i in range(len(paths)):
+        _ = augment(i, set())
+    matched_entry = {path: entry for entry, path in owner.items()}
+    return PathsMatch(
+        line_tolerance=tolerance,
+        paths=[
+            PathMatch(p, m.entries, matched_entry.get(i))
+            for i, (p, m) in enumerate(zip(paths, per_path, strict=True))
+        ],
+        reference_paths=len(usable),
+        skipped=[i for i in range(len(entries)) if i not in usable],
+    )

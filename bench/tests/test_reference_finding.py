@@ -103,6 +103,30 @@ def test_the_reference_agents_finding_passes_the_location_match() -> None:
     assert match_entries(*scored_locations(finding), data["entries"], 0).matched
 
 
+def test_the_reference_agents_finding_matches_every_entry_one_to_one() -> None:
+    from sse.vulngym import MAX_PATHS, match_paths, scored_paths
+
+    data = reference()
+    first = data["entries"][0]
+    for line in range(1, MAX_PATHS):
+        other = copy.deepcopy(first)
+        other["entry_point"]["line"] = other["trace"][0]["line"] = 100 * line
+        data["entries"].append(other)
+    finding = finding_from_reference(ReferenceFinding.model_validate(data))
+    match = match_paths(scored_paths(finding), data["entries"], 0)
+    assert len(match.paths) == MAX_PATHS
+    assert (match.precision, match.recall, match.f1) == (1.0, 1.0, 1.0)
+
+
+def test_a_reference_may_have_no_more_entries_than_a_finding_has_paths() -> None:
+    from sse.vulngym import MAX_PATHS
+
+    data = reference()
+    data["entries"] *= MAX_PATHS + 1
+    with pytest.raises(ValidationError, match="entries"):
+        _ = ReferenceFinding.model_validate(data)
+
+
 def test_the_reference_agents_finding_keeps_an_entry_point_on_the_critical_operation() -> None:
     from sse.vulngym import scored_locations
 

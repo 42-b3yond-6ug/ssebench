@@ -302,7 +302,7 @@ entries:
 | `root_cause` | yes | One to three sentences: what is wrong and why it is exploitable. |
 | `trigger` | | How the defect is reached, in words. The `reference` agent's finding uses it. |
 | `notes` | | Ambiguities, other sites the fix touches, judgment calls. |
-| `entries` | yes | One per materially different public entry point; all share one critical operation. |
+| `entries` | yes | One per materially different public entry point, at most 5, the most paths a finding may list; all share one critical operation. Each is one path that the `vulngym` grader matches a finding's paths with. |
 | `entries[].category` | yes | One of: Denial of Service, Authentication Bypass, Authorization Bypass, Injection, Cross-Site Scripting, Path Traversal, Open Redirect, Cryptographic Weakness, Integrity Verification Bypass, Information Disclosure, Request Forgery, Logic Error. |
 | `entries[].category_detail` | yes | A short phrase naming the mechanism. |
 | `entries[].critical_operation` | yes | The defective operation itself, not the line where the fix goes: the unguarded slice, allocation, write or redirect. |

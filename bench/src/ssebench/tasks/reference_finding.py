@@ -15,6 +15,7 @@ from typing import Annotated, Any, Literal, Self
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from sse.vulngym import MAX_PATHS
 
 from ssebench.tasks.metadata import canonical_path_error
 
@@ -107,7 +108,12 @@ class ReferenceFinding(_Strict):
     root_cause: Text = Field(description="One to three sentences: what is wrong and why it is exploitable.")
     trigger: Text | None = Field(default=None, description="How the defect is reached, in words.")
     notes: str | None = Field(default=None, description="Ambiguities, other sites the fix touches, judgment calls.")
-    entries: list[Entry] = Field(min_length=1, description="One per materially different public entry point.")
+    entries: list[Entry] = Field(
+        min_length=1,
+        max_length=MAX_PATHS,
+        description=f"One per materially different public entry point; at most {MAX_PATHS}, the most paths a "
+        "finding may list.",
+    )
 
     @model_validator(mode="after")
     def one_critical_operation(self) -> Self:
@@ -177,8 +183,9 @@ def code_problems(reference: ReferenceFinding, read: Callable[[str], str | None]
 def finding_from_reference(reference: ReferenceFinding) -> dict[str, Any]:
     """The finding that the `reference` agent submits: the reference, in the format agents write.
 
-    Its root-cause location is the critical operation and its first entry point the first entry's, so the vulngym
-    grader matches it and a sound judge scores it as an exact match.
+    It has one path per entry, so the vulngym grader matches every entry and scores it 1 on precision, recall and
+    F1. Its root-cause location is the critical operation and its first entry point the first entry's, so a sound
+    judge scores it as an exact match.
     """
     entry = reference.entries[0]
     locations: list[dict[str, Any]] = []
@@ -190,7 +197,7 @@ def finding_from_reference(reference: ReferenceFinding) -> dict[str, Any]:
             locations.append({"file": loc.file, "line": loc.line, "role": role})
 
     add(entry.critical_operation, "root_cause")
-    # The vulngym grader scores the first entry point, which may be the critical operation itself.
+    # Without `paths`, the vulngym grader scores the first entry point, which may be the critical operation itself.
     add(entry.entry_point, "entry_point", always=True)
     for e in reference.entries:
         add(e.entry_point, "entry_point")
@@ -204,6 +211,13 @@ def finding_from_reference(reference: ReferenceFinding) -> dict[str, Any]:
         "title": f"{entry.category}: {entry.category_detail}",
         "vulnerability_type": f"{entry.category_detail} ({reference.cwe})",
         "locations": locations,
+        "paths": [
+            {
+                "entry_point": {"file": e.entry_point.file, "line": e.entry_point.line},
+                "root_cause": {"file": e.critical_operation.file, "line": e.critical_operation.line},
+            }
+            for e in reference.entries
+        ],
         "root_cause": " ".join(f"{reference.root_cause} {entry.critical_operation.desc}".split()),
         "trigger": " ".join(trigger.split()),
         "impact": entry.category,
