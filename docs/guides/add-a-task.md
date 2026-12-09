@@ -380,7 +380,9 @@ RUN chmod +x /ssebench/scripts/*.sh && \
   in. The restore of a copy runs offline from the packages folder. The image
   turns NuGet's vulnerability audit off (the `NuGetAudit` property), since an
   offline restore cannot fetch its data, and turns off the MSBuild nodes and
-  the compiler server that would outlive a build.
+  the compiler server that would outlive a build, unless the project turns
+  the compiler server on itself (`UseSharedCompilation`); the daemon kills
+  whatever a check leaves running either way.
 - **Keep the build output git-ignored.** Add `bin/`, `obj/` and
   `TestResults/` to `.gitignore` in the Dockerfile when the project does not
   ignore them already. The tool layer stops with `build output in <source> is
