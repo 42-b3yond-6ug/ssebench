@@ -138,7 +138,56 @@ _JAVA = _Language(
     ),
     body=re.compile(r"\breturn\b|\bif\s*\(|\bfor\s*\(|\bwhile\s*\(|\bswitch\s*\(|\bthrow\b|;\s*\S"),
 )
-_LANGUAGES = {"go": _GO, "rust": _RUST, "c": _C, "java": _JAVA, "typescript": _NODE, "javascript": _NODE}
+_CSHARP_ATTRIBUTES = r"(?:\[[^\[\]]*\]\s*)*"
+_CSHARP_MODIFIERS = (
+    r"(?:(?:public|protected|private|internal|static|sealed|abstract|virtual|override|readonly|async|extern|unsafe"
+    r"|new|partial|file|required|volatile|const|ref)\s+)"
+)
+# A return or member type: a name with type arguments, a tuple, nullable and array suffixes.
+_CSHARP_TYPE = r"(?:[\w.]+(?:<[^()]*>)?|\([^()]*\))\??(?:\[[,\s]*\]\??)*"
+_CSHARP = _Language(
+    poc_boilerplate=re.compile(
+        r"^(using |namespace |global using |#|\[|//|/\*|\*|\)|\}|\{|"
+        r"(?:(?:public|internal|static|sealed)\s+)*class Program\b|"
+        r"(?:(?:public|private|static|async)\s+)*(?:void|int|Task|Task<int>)\s+Main\()"
+    ),
+    # Git's default hunk header is the last line that starts in column 0: the type declaration in a
+    # file-scoped namespace, or the namespace itself. With `*.cs diff=csharp` it is the member.
+    functions=(
+        re.compile(
+            rf"^\s*{_CSHARP_ATTRIBUTES}{_CSHARP_MODIFIERS}*"
+            r"(?:class|struct|interface|enum|record(?:\s+(?:class|struct))?)\s+([A-Za-z_]\w*)"
+        ),
+        re.compile(
+            rf"^\s*{_CSHARP_ATTRIBUTES}{_CSHARP_MODIFIERS}*"
+            # A return type unless it is a constructor, then the interface of an explicit implementation.
+            rf"(?:(?!(?:return|new|throw|else|case|await|yield|using|var|goto|in|is|as)\b){_CSHARP_TYPE}\s+"
+            r"(?:[A-Za-z_]\w*(?:<[^()]*>)?\.)*)?"
+            r"([A-Za-z_]\w*)\s*(?:<[^()]*>)?\s*\("
+        ),
+        # A property or an expression-bodied one; a modifier tells it from a statement.
+        re.compile(rf"^\s*{_CSHARP_ATTRIBUTES}{_CSHARP_MODIFIERS}+{_CSHARP_TYPE}\s+([A-Za-z_]\w*)\s*(?:=>|\{{)"),
+    ),
+    keywords=frozenset(
+        {"if", "for", "foreach", "while", "switch", "catch", "using", "lock", "fixed", "return", "new", "throw"}
+        | {"nameof", "typeof", "sizeof", "default", "base", "this", "when", "checked", "unchecked", "operator"}
+        | {"namespace", "get", "set", "init", "add", "remove", "await", "stackalloc"}
+    ),
+    # Accessor lists ({ get; private set; }) are signatures, not bodies.
+    body=re.compile(
+        r"\breturn\b|\bif\s*\(|\bfor(?:each)?\s*\(|\bwhile\s*\(|\bswitch\s*\(|\bthrow\b|=>"
+        r"|;\s*(?!(?:(?:private|protected|internal)\s+)?(?:get|set|init)\b|\})\S"
+    ),
+)
+_LANGUAGES = {
+    "go": _GO,
+    "rust": _RUST,
+    "c": _C,
+    "csharp": _CSHARP,
+    "java": _JAVA,
+    "typescript": _NODE,
+    "javascript": _NODE,
+}
 
 
 def _norm(text: str) -> str:

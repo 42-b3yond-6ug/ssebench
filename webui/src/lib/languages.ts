@@ -6,6 +6,7 @@ const LANGUAGE_NAMES: Record<string, string> = {
   c: "C",
   "c++": "C++",
   cpp: "C++",
+  csharp: "C#",
   go: "Go",
   rust: "Rust",
   typescript: "TypeScript",

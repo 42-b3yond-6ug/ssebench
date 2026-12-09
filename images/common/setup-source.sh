@@ -63,11 +63,11 @@ su model -c "
 # Installed packages and build output must stay out of the commit: the
 # agent's diff and the patch that grading applies are taken against it, and a
 # check copies the whole tree. A Node project's .gitignore lists node_modules,
-# and a Java project's its build directories, unless the case image's
+# and a Java or C# project's its build directories, unless the case image's
 # Dockerfile installed or built in a tree whose .gitignore does not.
 case "${LANGUAGE}" in
-java)
-	tracked=$(su model -c "'$(dirname "$0")/tracked-build-output.sh' '${SOURCE_DIR}'")
+java | csharp)
+	tracked=$(su model -c "'$(dirname "$0")/tracked-build-output.sh' '${SOURCE_DIR}' '${LANGUAGE}'")
 	if [ -n "${tracked}" ]; then
 		echo "setup-source.sh: build output in ${SOURCE_DIR} is not git-ignored; add it to .gitignore in the case image:" >&2
 		echo "${tracked}" | head -n 3 >&2

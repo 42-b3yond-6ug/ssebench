@@ -1,0 +1,39 @@
+# The reference finding of this detect task: the hidden ground truth that a
+# finding is compared with.
+cwe: CWE-113
+confidence: high
+root_cause: HeaderWriter.Add validates the header name but appends the value unchecked. A value holding
+  CR or LF ends the header line early, and what follows the line break becomes another header line of
+  the block.
+trigger: 'HeaderWriter.Add with any valid name and a value such as "hello\r\nSet-Cookie: session=attacker";
+  the block then holds a Set-Cookie header line.'
+notes: Single-site fix in HeaderWriter.cs. Trim removes line breaks only at the ends of the value, not
+  inside it.
+entries:
+- category: Injection
+  category_detail: CRLF injection into an HTTP header block
+  entry_point:
+    file: src/TinyHeaders/HeaderWriter.cs
+    line: 14
+    code: "    public HeaderWriter Add(string name, string value)"
+    desc: Add is the public API that services pass the header name and the user-supplied value to.
+  critical_operation:
+    file: src/TinyHeaders/HeaderWriter.cs
+    line: 20
+    code: "        _block.Append(name).Append(\": \").Append(value.Trim()).Append(\"\\r\\n\");"
+    desc: The value is appended to the block without a check for CR or LF, so a line break inside it
+      starts a new header line.
+  trace:
+  - file: src/TinyHeaders/HeaderWriter.cs
+    line: 14
+    code: "    public HeaderWriter Add(string name, string value)"
+    desc: Add is called with the attacker's value.
+  - file: src/TinyHeaders/HeaderWriter.cs
+    line: 16
+    code: "        if (!IsToken(name))"
+    desc: Only the name is validated.
+  - file: src/TinyHeaders/HeaderWriter.cs
+    line: 20
+    code: "        _block.Append(name).Append(\": \").Append(value.Trim()).Append(\"\\r\\n\");"
+    desc: The value goes into the block as it is, line breaks included.
+  reviewed: false

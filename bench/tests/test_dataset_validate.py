@@ -21,6 +21,7 @@ PILOT = CHECKOUT / "datasets" / "pilot"
 NODE_EXAMPLE = CHECKOUT / "tests" / "datasets" / "node-example"
 JAVA_EXAMPLE = CHECKOUT / "tests" / "datasets" / "java-example"
 GRADLE_EXAMPLE = CHECKOUT / "tests" / "datasets" / "gradle-example"
+CSHARP_EXAMPLE = CHECKOUT / "tests" / "datasets" / "csharp-example"
 SCHEMA_DIR = CHECKOUT / "datasets" / "schema"
 
 MakeTask = Callable[..., Path]
@@ -76,6 +77,13 @@ def test_gradle_example_is_valid() -> None:
 
     assert report.ok, report.format_errors()
     assert [(t.id, t.base) for t in report.tasks] == [("json-path-71a09c1", "base-generic-jvm:1.3.0")]
+
+
+def test_csharp_example_is_valid() -> None:
+    report = validate_dataset(CSHARP_EXAMPLE)
+
+    assert report.ok, report.format_errors()
+    assert [(t.id, t.base) for t in report.tasks] == [("tinyheaders-crlf", "base-generic-dotnet:1.3.0")]
 
 
 def test_committed_schemas_are_current() -> None:
@@ -143,6 +151,7 @@ def test_id_must_equal_folder_name(tmp_path: Path, make_task: MakeTask) -> None:
     ("language", "base"),
     [
         ("c", "base-generic-c"),
+        ("csharp", "base-generic-dotnet"),
         ("go", "base-generic-go"),
         ("java", "base-generic-jvm"),
         ("rust", "base-generic-rust"),
@@ -162,7 +171,7 @@ def test_an_unsupported_language_is_reported_with_the_supported_ones(tmp_path: P
     _ = make_task(tmp_path, "demo-1", {"language": "python"})
 
     assert (
-        "sse/config.yaml: language: Input should be 'c', 'go', 'java', 'rust', 'typescript' or 'javascript'"
+        "sse/config.yaml: language: Input should be 'c', 'csharp', 'go', 'java', 'rust', 'typescript' or 'javascript'"
         in errors_of(tmp_path)
     )
 

@@ -191,9 +191,12 @@ def test_commands_that_set_node_path_to_the_source_are_found(node_tree: Path, fo
     ]
 
 
-def tracked_build_output(repo: Path) -> list[str]:
+def tracked_build_output(repo: Path, language: str = "java") -> list[str]:
     out = subprocess.run(
-        ["sh", str(COMMON / "tracked-build-output.sh"), str(repo)], check=True, capture_output=True, text=True
+        ["sh", str(COMMON / "tracked-build-output.sh"), str(repo), language],
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout
     return sorted(out.splitlines())
 
@@ -249,11 +252,63 @@ def test_ignored_java_build_output_is_not_listed(tmp_path: Path) -> None:
     assert tracked_build_output(repo) == []
 
 
-def test_setup_source_checks_node_and_java_tasks_by_their_validated_language() -> None:
+def test_tracked_csharp_build_output_is_found_next_to_its_project_file(tmp_path: Path) -> None:
+    repo = tmp_path / "src"
+    for path in (
+        "src/Lib/Lib.csproj",
+        "src/Lib/bin/Debug/net8.0/Lib.dll",
+        "src/Lib/obj/project.assets.json",
+        "src/Fs/Fs.fsproj",
+        "src/Fs/obj/Debug/Fs.AssemblyInfo.fs",
+        "src/Vb/Vb.vbproj",
+        "src/Vb/bin/Vb.dll",
+        "tests/Lib.Tests/Lib.Tests.csproj",
+        "tests/Lib.Tests/TestResults/run.trx",
+        "TestResults/coverage.xml",
+        "ignored/Ignored.csproj",
+        "ignored/obj/x.json",
+        "tools/bin/run.sh",
+        "src/Lib/Models/obj/Shape.cs",
+        "weird name/W.csproj",
+        "weird name/obj/a b.json",
+        "lib/pom.xml",
+        "lib/target/lib.jar",
+    ):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        _ = (repo / path).write_text("x\n")
+    _ = (repo / ".gitignore").write_text("/ignored/obj/\n")
+    _ = git(repo, "init", "-q")
+    _ = git(repo, "add", "-A")
+
+    assert tracked_build_output(repo, "csharp") == [
+        "TestResults/coverage.xml",
+        "src/Fs/obj/Debug/Fs.AssemblyInfo.fs",
+        "src/Lib/bin/Debug/net8.0/Lib.dll",
+        "src/Lib/obj/project.assets.json",
+        "src/Vb/bin/Vb.dll",
+        "tests/Lib.Tests/TestResults/run.trx",
+        "weird name/obj/a b.json",
+    ]
+
+
+def test_ignored_csharp_build_output_is_not_listed(tmp_path: Path) -> None:
+    repo = tmp_path / "src"
+    for path in ("App.csproj", "bin/Debug/App.dll", "obj/project.assets.json", "Program.cs"):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        _ = (repo / path).write_text("x\n")
+    _ = (repo / ".gitignore").write_text("bin/\nobj/\nTestResults/\n")
+    _ = git(repo, "init", "-q")
+    _ = git(repo, "add", "-A")
+
+    assert tracked_build_output(repo, "csharp") == []
+
+
+def test_setup_source_checks_node_java_and_csharp_tasks_by_their_validated_language() -> None:
     script = (COMMON / "setup-source.sh").read_text()
 
     assert 'LANGUAGE="${2:-}"' in script
-    assert 'case "${LANGUAGE}" in\njava)' in script
+    assert 'case "${LANGUAGE}" in\njava | csharp)' in script
+    assert "tracked-build-output.sh' '${SOURCE_DIR}' '${LANGUAGE}'" in script
     assert "\ntypescript | javascript)" in script
     assert "/ssebench/config.yaml" not in script
     for helper in ("tracked-node-modules.sh", "node-path-shims.sh", "tracked-build-output.sh"):

@@ -11,8 +11,9 @@ inside Docker and grades the patch the agent leaves behind.
 
 Each run uses an image built from four layers:
 
-1. **base**: toolchain for the language (`images/base-images/generic-{c,go,rust,node,jvm}`;
-   `generic-node` serves TypeScript and JavaScript tasks, `generic-jvm` Java tasks);
+1. **base**: toolchain for the language (`images/base-images/generic-{c,go,rust,node,jvm,dotnet}`;
+   `generic-node` serves TypeScript and JavaScript tasks, `generic-jvm` Java tasks,
+   `generic-dotnet` C# tasks);
 2. **case**: the project at the vulnerable commit plus build dependencies, from
    the task's `Dockerfile`;
 3. **tool**: the SSEBench runtime (entrypoint, daemon, SDK, MCP server,

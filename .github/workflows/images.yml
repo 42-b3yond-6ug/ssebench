@@ -88,6 +88,10 @@ jobs:
               - *shared
               - VERSION
               - images/base-images/generic-jvm/**
+            base-generic-dotnet:
+              - *shared
+              - VERSION
+              - images/base-images/generic-dotnet/**
             runtime:
               - *shared
               - VERSION
@@ -142,6 +146,8 @@ jobs:
                "description": "SSEBench base image for TypeScript and JavaScript tasks"},
               {"name": "base-generic-jvm", "context": "images/base-images", "file": "images/base-images/generic-jvm/Dockerfile",
                "description": "SSEBench base image for Java tasks"},
+              {"name": "base-generic-dotnet", "context": "images/base-images", "file": "images/base-images/generic-dotnet/Dockerfile",
+               "description": "SSEBench base image for C# tasks"},
               {"name": "runtime", "context": ".", "file": "images/runtime/Dockerfile",
                "description": "The static ssebench-daemon and the SSEBench container entrypoint"},
               {"name": "litellm", "context": ".", "file": "images/litellm/Dockerfile",

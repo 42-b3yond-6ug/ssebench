@@ -1,0 +1,39 @@
+diff --git a/tests/TinyHeaders.Tests/LineBreakTests.cs b/tests/TinyHeaders.Tests/LineBreakTests.cs
+new file mode 100644
+index 0000000..32b58ad
+--- /dev/null
++++ b/tests/TinyHeaders.Tests/LineBreakTests.cs
+@@ -0,0 +1,33 @@
++using TinyHeaders;
++using Xunit;
++
++namespace TinyHeaders.Tests;
++
++public class LineBreakTests
++{
++    [Theory]
++    [InlineData("a\r\nInjected: yes")]
++    [InlineData("a\nInjected: yes")]
++    [InlineData("a\rInjected: yes")]
++    public void AValueCannotStartAnotherHeader(string value)
++    {
++        string block;
++        try
++        {
++            block = new HeaderWriter().Add("X-Note", value).Block;
++        }
++        catch (ArgumentException)
++        {
++            return;
++        }
++        string line = block[..^2];
++        Assert.DoesNotContain("\r", line);
++        Assert.DoesNotContain("\n", line);
++    }
++
++    [Fact]
++    public void ValuesWithoutLineBreaksStillWork()
++    {
++        Assert.Equal("X-Note: a: b; c=d\r\n", new HeaderWriter().Add("X-Note", "a: b; c=d").Block);
++    }
++}

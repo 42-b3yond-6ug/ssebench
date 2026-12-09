@@ -1,0 +1,15 @@
+diff --git a/src/TinyHeaders/HeaderWriter.cs b/src/TinyHeaders/HeaderWriter.cs
+index 62283ed..58e14ad 100644
+--- a/src/TinyHeaders/HeaderWriter.cs
++++ b/src/TinyHeaders/HeaderWriter.cs
+@@ -17,6 +17,10 @@ public sealed class HeaderWriter
+         {
+             throw new ArgumentException($"not a header name: {name}", nameof(name));
+         }
++        if (value.AsSpan().IndexOfAny('\r', '\n') >= 0)
++        {
++            throw new ArgumentException("a header value cannot hold a line break", nameof(value));
++        }
+         _block.Append(name).Append(": ").Append(value.Trim()).Append("\r\n");
+         return this;
+     }
