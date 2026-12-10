@@ -513,6 +513,13 @@ Also:
   gjson's does with `/ssebench/scripts/build.sh`. The agent's prompt shows the
   text of the build and test scripts, with that line replaced by a comment, so
   they must not say anything that gives the answer away.
+- A step that uses a file under `/ssebench`, such as a support file in
+  `/ssebench/harness`, is one the agent cannot run: the prompt leaves out every
+  line that names such a path, with the comment lines directly above it. Put
+  such a step on its own line, after the steps the agent can run as well, and
+  describe it in the comment above it; json-path's `build.sh` compiles the
+  project first, then stages the proof of concept's jars with the harness's
+  init script.
 - Refer to the project through the working directory. The scripts run on
   copies, so a check that names the source by its absolute path tests the tree
   at that path, not the copy it was meant to check, and in grading it fails:

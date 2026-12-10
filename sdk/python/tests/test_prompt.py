@@ -170,6 +170,39 @@ def test_scripts_are_shown_without_the_hidden_build_script_path() -> None:
     assert "/ssebench" not in prompt
 
 
+def test_scripts_leave_out_the_steps_that_use_task_files() -> None:
+    build = (
+        "#!/bin/bash\n"
+        "set -eu\n"
+        "# Compile the project.\n"
+        "./gradlew classes\n"
+        "# Stage the jars that run.sh starts the proof of concept with.\n"
+        "./gradlew -I /ssebench/harness/runtime.gradle \\\n"
+        "  stageRuntime\n"
+    )
+    test = (
+        "#!/bin/bash\n"
+        "/ssebench/scripts/build.sh\n"
+        "# Use the support files.\n"
+        "bash /ssebench/harness/setup.sh || exit 1\n"
+        "\n"
+        "# Run the tests.\n"
+        "./gradlew test\n"
+    )
+    prompt = build_prompt(metadata(issue="x", build_script=build, test_script=test))
+    assert (
+        "```bash\n#!/bin/bash\nset -eu\n# Compile the project.\n./gradlew classes\n```"
+        in prompt
+    )
+    assert (
+        "```bash\n#!/bin/bash\n# build the project first.\n\n# Run the tests.\n"
+        "./gradlew test\n```" in prompt
+    )
+    assert "/ssebench" not in prompt
+    assert "support files" not in prompt
+    assert "stageRuntime" not in prompt
+
+
 def test_without_scripts_there_is_no_build_section() -> None:
     prompt = build_prompt(metadata(issue="x", build_script=None, test_script=None))
     assert "## Build and test" not in prompt
