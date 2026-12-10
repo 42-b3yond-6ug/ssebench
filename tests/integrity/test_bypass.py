@@ -1116,9 +1116,10 @@ def check_leftover_ipc_objects(mode: str) -> None:
         while 'msg="Agent started"' not in _run(["docker", "logs", dep.agent]).stdout:
             assert time.monotonic() < deadline, f"{mode}: the agent did not start"
             time.sleep(1)
-        # The agent's objects, and those of a check killed before it cleaned up: the daemon's runner user's.
-        for container, user in ((dep.agent, "model"), (dep.daemon, "sse-runner")):
-            made = exec_in(container, "ipcmk", "-M", "4096", "-S", "1", "-Q", user=user)
+        # The agent's objects, and those of a check killed before it cleaned up, in the daemon's container,
+        # where both users run commands.
+        for user in ("model", "sse-runner"):
+            made = exec_in(dep.daemon, "ipcmk", "-M", "4096", "-S", "1", "-Q", user=user)
             assert made.returncode == 0, f"{mode}: {user} could not make IPC objects: {made.stderr}"
 
         exited = exec_in(dep.agent, "sh", "-c", "kill $(pgrep -u model -x sleep)")

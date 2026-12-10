@@ -111,8 +111,9 @@ fn remove_ipc(objects: &[(IpcKind, libc::c_int)]) -> io::Result<()> {
 ///
 /// Only the child changes its credentials, so the daemon's own stay as they
 /// are. Its real and saved uids stay root's, so no process of `uid` can
-/// signal or trace it, and it is made undumpable before it switches, so none
-/// can read the memory it shares with the daemon at fork. `f` runs after a
+/// signal or trace it, and it is made undumpable, after the switch that would
+/// reset that to the host's `fs.suid_dumpable`, so none can read the memory
+/// it shares with the daemon at fork. `f` runs after a
 /// fork of a multithreaded process: it must not allocate or take locks.
 fn as_effective_uid(uid: u32, f: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     // SAFETY: the child makes only system calls (through `f`, which must do
@@ -128,13 +129,13 @@ fn as_effective_uid(uid: u32, f: impl FnOnce() -> io::Result<()>) -> io::Result<
         // which is the whole child, without glibc's signalling of threads
         // that the fork did not copy.
         let errno = unsafe {
-            if libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) < 0
-                || libc::syscall(
-                    libc::SYS_setresuid,
-                    -1 as libc::c_long,
-                    libc::c_long::from(uid),
-                    -1 as libc::c_long,
-                ) < 0
+            if libc::syscall(
+                libc::SYS_setresuid,
+                -1 as libc::c_long,
+                libc::c_long::from(uid),
+                -1 as libc::c_long,
+            ) < 0
+                || libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) < 0
             {
                 Err(io::Error::last_os_error())
             } else {
