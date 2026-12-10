@@ -2,12 +2,13 @@
 
 The tests use json-path-71a09c1 from tests/datasets/gradle-example, whose case image fetched the
 Gradle 7.4.2 that the project's wrapper names, and every dependency, into the shared Gradle home of
-base-generic-jvm. Each runs a one-command agent in a real sandbox run with no network. In the first,
-as `model`, it runs the project's own `./gradlew` and the image's `gradle`, which need its Gradle
-home and nothing else: no network, no daemon left behind, no change in the diff, and a shared home
-it cannot write. In the second it plants an init script in its own Gradle home and tries to change
-the shared one; grading, whose scripts run with a Gradle home of their own, must see neither. None
-makes a model call, so they need no proxy and no key.
+base-generic-jvm, and installed Gradle 8.14.8 with install-gradle. Each runs a one-command agent in
+a real sandbox run with no network. In the first, as `model`, it runs the project's own `./gradlew`
+and the image's `gradle`, which need its Gradle home and nothing else: no network, no daemon left
+behind, no change in the diff, and a shared home it cannot write. In the second it plants an init
+script in its own Gradle home and tries to change the shared one; grading, whose scripts run with a
+Gradle home of their own, must see neither. None makes a model call, so they need no proxy and no
+key.
 
     make -C images/base-images generic-jvm
     uv run pytest tests/agents -m agents -k gradle

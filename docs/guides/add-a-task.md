@@ -219,8 +219,8 @@ RUN git clone https://github.com/unjs/defu.git /src/defu && \
 ### Java tasks
 
 A Java task sets `language: java` and builds on `base-generic-jvm`, which has
-Temurin JDK 8, 11, 17 and 21 in `/opt/java/temurin-<version>`, Maven 3.9 and
-Gradle 8.14.8. This section covers Maven; a Gradle project also follows
+Temurin JDK 8, 11, 17 and 21 in `/opt/java/temurin-<version>` and Maven
+3.9.11, but no Gradle. This section covers Maven; a Gradle project also follows
 [Gradle projects](#gradle-projects). The example is `tinystore-traversal` in
 `tests/datasets/java-example/`, a fixture that is not part of `pilot`. Its
 project is written for the fixture, so the Dockerfile copies it from the task
@@ -274,6 +274,19 @@ RUN git config --global user.name "tmp" && \
 - **Refer to the project through the working directory**, as the scripts of
   every task must. The example's `run.sh` compiles the proof of concept against
   `target/classes` in the working directory.
+- **Check what the build tool bundles.** Maven's `lib/` holds release jars of
+  the libraries Maven itself uses, and the agent can read them, since it runs
+  Maven. When the project under test is one of them, the release there may
+  already have the fix. Pin a Maven whose copy predates the fix with
+  `install-maven <version>`, as root in the Dockerfile before the build:
+  it installs that release from Maven Central in place of the default, checks
+  it against the checksum Central publishes, and links `mvn` into
+  `/usr/local/bin`. Maven reads `MAVEN_ARGS` only from 3.9 on, so
+  `install-maven` also names the shared repository in
+  `/opt/maven/conf/settings.xml`; Maven reads the JDKs of
+  `conf/toolchains.xml` from 3.3.1 on. An older Maven may not run on JDK 21:
+  pick the JDK in the scripts as above. The same holds for the libraries in a
+  Gradle distribution's `lib/`.
 
 #### Gradle projects
 
@@ -299,8 +312,12 @@ RUN export JAVA_HOME=/opt/java/temurin-17 PATH="/opt/java/temurin-17/bin:$PATH" 
 
 - **Use the project's wrapper.** `./gradlew` downloads the Gradle version
   that `gradle/wrapper/gradle-wrapper.properties` names, so each task gets the
-  version its project was built with. A project without a wrapper uses the
-  image's `gradle`. Use Gradle 6.2 or newer: older versions cannot read the
+  version its project was built with. The base image has no `gradle`: for a
+  project without a wrapper, run `install-gradle <version>` as root in the
+  Dockerfile, with the Gradle version the project was built with. It installs
+  that release from services.gradle.org in `/opt/gradle/gradle-<version>`,
+  checks it against the published SHA-256, and links `gradle` into
+  `/usr/local/bin`. Use Gradle 6.2 or newer: older versions cannot read the
   dependency cache at run time.
 - **Choose a JDK that the project's Gradle runs on**, as for Maven: the
   wrapper runs on `JAVA_HOME`. Of the image's JDKs, Gradle 7 runs on 17 at the

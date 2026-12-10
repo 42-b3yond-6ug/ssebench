@@ -36,34 +36,32 @@ COPY --from=eclipse-temurin:8u514-b01-jdk-noble@sha256:72c68800a5871c90d5a79d10c
 COPY --from=eclipse-temurin:11.0.33.1_1-jdk-noble@sha256:d0b4047042efa7312042c789534c99ba52c493fc729cb7dc303d8173316f8b75 /opt/java/openjdk /opt/java/temurin-11
 COPY --from=eclipse-temurin:17.0.20.1_1-jdk-noble@sha256:53686f59c44e08ac3310d39ef9c3e3d3bb03370366d9c45802229c86fa2d8369 /opt/java/openjdk /opt/java/temurin-17
 COPY --from=eclipse-temurin:21.0.13.1_2-jdk-noble@sha256:43151467884a80872f6b3683c08969a8d07188ce3d0c357da52bb7e931c350c1 /opt/java/openjdk /opt/java/temurin-21
-COPY --from=maven:3.9.11-eclipse-temurin-21-noble@sha256:6fdc855a6ed81d288ca7ca37ac6ff5e9308b612485c0801d70b25a858c83d237 /usr/share/maven /opt/maven
 
 # JDK 21 is the default. The agent starts through su, which resets PATH, so
-# its commands and mvn are also linked into /usr/local/bin.
+# its commands are also linked into /usr/local/bin.
 ENV JAVA_HOME=/opt/java/temurin-21
 ENV PATH="$JAVA_HOME/bin:$PATH"
-RUN ln -s /opt/java/temurin-21/bin/* /opt/maven/bin/mvn /usr/local/bin/
+RUN ln -s /opt/java/temurin-21/bin/* /usr/local/bin/
+
+# A build tool's lib/ holds release jars of the libraries it uses, which the
+# agent can read, since it runs the tool. When the project under test is one
+# of them, that release can already have the fix. So the image installs no
+# Gradle: a project with a wrapper gets the Gradle it names, which the case
+# image downloads, and one without runs install-gradle <version>. Maven, which
+# most projects build with, stays; a case image can pin another release with
+# install-maven <version>.
+COPY --chmod=755 generic-jvm/install-maven generic-jvm/install-gradle /usr/local/bin/
 
 # The Maven repository lives outside any home directory, so the tool layer can
 # let every user read what the case image fetched (share-build-caches.sh). At
 # run time it is read-only and there is no network, so the case image must
 # fetch every dependency and plugin, the test provider included. MAVEN_ARGS
-# applies to every mvn command. toolchains.xml offers all four JDKs, so a
-# build that requires a toolchain (maven-toolchains-plugin) finds it offline.
+# applies to every mvn command. install-maven writes toolchains.xml with all
+# four JDKs, so a build that requires a toolchain (maven-toolchains-plugin)
+# finds it offline.
 ENV MAVEN_CACHE_DIR=/var/cache/maven
 ENV MAVEN_ARGS="-Dmaven.repo.local=/var/cache/maven/repository --toolchains /opt/maven/conf/toolchains.xml"
-RUN mkdir -p /var/cache/maven/repository && \
-    { echo '<?xml version="1.0" encoding="UTF-8"?>'; \
-      echo '<toolchains>'; \
-      for v in 8 11 17 21; do \
-        echo "  <toolchain><type>jdk</type><provides><version>$v</version></provides><configuration><jdkHome>/opt/java/temurin-$v</jdkHome></configuration></toolchain>"; \
-      done; \
-      echo '</toolchains>'; } > /opt/maven/conf/toolchains.xml
-
-# Gradle for a project without a wrapper; a project with one gets the Gradle
-# version that its wrapper names, which the case image downloads.
-COPY --from=gradle:8.14.8-jdk21-noble@sha256:0e135e8bed414358490af1b62ebc251d9608e8824798e40118cbc47f0f3dc016 /opt/gradle /opt/gradle/gradle-8.14.8
-RUN ln -s /opt/gradle/gradle-8.14.8/bin/gradle /usr/local/bin/gradle
+RUN install-maven 3.9.11
 
 # The case image's builds fill this Gradle home as root: the distributions that
 # wrappers download and the dependency cache. At run time it is read-only and
