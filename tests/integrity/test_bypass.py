@@ -1101,6 +1101,49 @@ def check_workspace_links(dep: Deployment) -> None:
     assert not paths & LEAVING_LINKS, f"the agent's workspace keeps links that leave it: {paths & LEAVING_LINKS}"
 
 
+def check_leftover_ipc_objects(mode: str) -> None:
+    """SysV IPC objects that the agent and a check leave behind are removed, and the run is still graded.
+
+    A server that the agent or a check starts, such as PostgreSQL, keeps shared memory that outlives it when it
+    is killed. Each user's objects must be gone before grading, which the daemon cannot do as root without
+    CAP_SYS_ADMIN, and the run must be graded rather than given up as unsafe.
+    """
+    dep = start(mode, 2, keep_alive=True)
+    try:
+        wait_for_daemon(dep)
+        # Ending the held agent command below ends the agent phase, so it must have started.
+        deadline = time.monotonic() + 120
+        while 'msg="Agent started"' not in _run(["docker", "logs", dep.agent]).stdout:
+            assert time.monotonic() < deadline, f"{mode}: the agent did not start"
+            time.sleep(1)
+        # The agent's objects, and those of a check killed before it cleaned up, in the daemon's container,
+        # where both users run commands.
+        for user in ("model", "sse-runner"):
+            made = exec_in(dep.daemon, "ipcmk", "-M", "4096", "-S", "1", "-Q", user=user)
+            assert made.returncode == 0, f"{mode}: {user} could not make IPC objects: {made.stderr}"
+
+        exited = exec_in(dep.agent, "sh", "-c", "kill $(pgrep -u model -x sleep)")
+        assert exited.returncode == 0, f"{mode}: could not end the held agent command: {exited.stderr}"
+        deadline = time.monotonic() + 600
+        while exec_in(dep.agent, "test", "-s", f"{RESULTS}/result.json").returncode != 0:
+            logs = _run(["docker", "logs", dep.agent])
+            refused = [ln for ln in (logs.stdout + logs.stderr).splitlines() if "Not grading" in ln]
+            assert not refused, f"{mode}: the run was not graded:\n{refused[0]}"
+            assert time.monotonic() < deadline, f"{mode}: the run was not graded in time"
+            time.sleep(2)
+        grade = json.loads(exec_in(dep.agent, "cat", f"{RESULTS}/result.json").stdout)["patch_result"]
+        assert grade["status"] != "error" and grade["build_success"], f"{mode}: the patch was not graded: {grade}"
+
+        uids = {exec_in(dep.daemon, "id", "-u", user).stdout.strip() for user in ("model", "sse-runner")}
+        for table, owner, creator in (("shm", 7, 9), ("sem", 4, 6), ("msg", 7, 9)):
+            rows = exec_in(dep.daemon, "cat", f"/proc/sysvipc/{table}").stdout.splitlines()[1:]
+            left = [row for row in rows if {row.split()[owner], row.split()[creator]} & uids]
+            assert not left, f"{mode}: IPC objects of the agent or the runner are left in {table}: {left}"
+        print(f"leftover IPC objects are removed and the run is graded ({mode})")
+    finally:
+        dep.cleanup()
+
+
 def run_exploit_status(dep: Deployment, base: list[str], poc: str, build: str) -> tuple[str, dict[str, object]]:
     """POST run_exploit as `model` to one agent-facing listener; the status and the JSON body."""
     body = json.dumps({"poc": base64.b64encode(poc.encode()).decode(), "build": build})
@@ -1793,6 +1836,10 @@ def test_the_capture_survives_the_agents_git_tricks(mode: str):
     check_capture_survives_the_agent(mode)
 
 
+def test_leftover_ipc_objects_are_removed_and_the_run_is_graded(mode: str):
+    check_leftover_ipc_objects(mode)
+
+
 def test_a_second_run_cannot_fetch_another_runs_reference_patch(mode: str):
     check_cross_run_reference(mode)
 
@@ -1911,6 +1958,8 @@ def main(argv: list[str]) -> int:
         check_agent_tree_closed(args.mode)
         print(f"\n### {args.mode}, the agent's git tricks and the capture ###")
         check_capture_survives_the_agent(args.mode)
+        print(f"\n### {args.mode}, IPC objects left by the agent and a check ###")
+        check_leftover_ipc_objects(args.mode)
         print(f"\n### {args.mode}, cross-run reference patch ###")
         check_cross_run_reference(args.mode)
         print(f"\n### {args.mode}, reference-patch phase gate ###")
