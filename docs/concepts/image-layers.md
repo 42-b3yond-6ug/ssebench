@@ -43,7 +43,8 @@ The toolchain for one language, shared by every task in that language:
 `generic-go` (Go), `generic-rust` (Rust through rustup, and the C
 toolchain), `generic-node` (the C toolchain and Python for native Node.js
 addons, and `install-node`), which serves both TypeScript and JavaScript tasks,
-`generic-jvm` (Temurin JDK 8, 11, 17 and 21, and Maven) for Java tasks, and
+`generic-jvm` (Temurin JDK 8, 11, 17 and 21, Maven, `install-maven` and
+`install-gradle`) for Java tasks, and
 `generic-dotnet` (the .NET SDKs 8, 9 and 10 and the .NET 6 runtime) for C#
 tasks.
 Each also has git, curl and uv. `generic-node` has no Node.js of its own: each

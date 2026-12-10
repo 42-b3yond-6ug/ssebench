@@ -1,0 +1,68 @@
+#!/bin/sh
+# install-maven <version>
+#
+# Install an Apache Maven release in /opt/maven, in place of the one there,
+# and link mvn into /usr/local/bin. The base image installs its default Maven
+# with it; a case image runs it as root to pin another release, such as one
+# whose lib/ holds an older copy of the project under test. The version must be
+# exact, so the image builds the same way each time.
+set -eu
+
+die() {
+	echo "install-maven: $*" >&2
+	exit 2
+}
+
+[ $# -eq 1 ] || die "usage: install-maven <version>"
+version=$1
+echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' ||
+	die "the Maven version must be exact, such as 3.9.11, not '$version'"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+url=${MAVEN_DIST_URL:-https://repo.maven.apache.org/maven2}/org/apache/maven/apache-maven/$version
+file=apache-maven-$version-bin.tar.gz
+curl -fsSL --retry 3 -o "$tmp/$file" "$url/$file"
+# Central has a .sha512 only for recent releases; older ones have a .sha1.
+if curl -fsSL --retry 3 -o "$tmp/sum" "$url/$file.sha512"; then
+	check=sha512sum
+else
+	curl -fsSL --retry 3 -o "$tmp/sum" "$url/$file.sha1"
+	check=sha1sum
+fi
+echo "$(cut -d' ' -f1 "$tmp/sum")  $tmp/$file" | $check -c --quiet
+
+rm -rf /opt/maven
+mkdir -p /opt/maven
+tar -xzf "$tmp/$file" -C /opt/maven --strip-components=1 --no-same-owner
+
+# Maven reads MAVEN_ARGS only from 3.9 on, so the settings name the shared
+# repository too. Releases before 3.2.3 fetch from Central over http, which it
+# refuses; the mirror keeps the repository's id, which the local repository
+# records with every artifact. conf/toolchains.xml offers every JDK of the
+# image; Maven reads it from 3.3.1 on.
+repository=${MAVEN_CACHE_DIR:-/var/cache/maven}/repository
+mkdir -p "$repository"
+cat >/opt/maven/conf/settings.xml <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<settings>
+  <localRepository>$repository</localRepository>
+  <mirrors>
+    <mirror><id>central</id><mirrorOf>central</mirrorOf><url>https://repo.maven.apache.org/maven2</url></mirror>
+  </mirrors>
+</settings>
+EOF
+{
+	echo '<?xml version="1.0" encoding="UTF-8"?>'
+	echo '<toolchains>'
+	for jdk in /opt/java/temurin-*; do
+		[ -d "$jdk" ] || continue
+		echo "  <toolchain><type>jdk</type><provides><version>${jdk##*-}</version></provides><configuration><jdkHome>$jdk</jdkHome></configuration></toolchain>"
+	done
+	echo '</toolchains>'
+} >/opt/maven/conf/toolchains.xml
+
+# The agent starts through su, which resets PATH to the system directories.
+ln -sfn /opt/maven/bin/mvn /usr/local/bin/mvn
+
+echo "maven $version in /opt/maven"

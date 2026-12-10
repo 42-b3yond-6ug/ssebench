@@ -44,7 +44,9 @@ The toolchain for the task's language, shared by every task in that language:
 - `generic-node`: the C toolchain and `install-node`, with which a TypeScript
   or JavaScript task installs the Node.js and package-manager versions its
   project pins;
-- `generic-jvm`: JDK 8, 11, 17 and 21 and Maven, for Java tasks;
+- `generic-jvm`: JDK 8, 11, 17 and 21, Maven, and `install-maven` and
+  `install-gradle`, with which a Java task pins another Maven or installs
+  Gradle, for Java tasks;
 - `generic-dotnet`: the .NET SDKs 8, 9 and 10 and the .NET 6 runtime, for C#
   tasks;
 

@@ -1,6 +1,10 @@
 ARG SSEBENCH_REGISTRY=ghcr.io/42-b3yond-6ug/ssebench
 FROM ${SSEBENCH_REGISTRY}/base-generic-jvm:1.3.0
 
+# The project builds with its wrapper. tests/agents/test_gradle.py also runs a
+# gradle installed as a project without a wrapper would install it.
+RUN install-gradle 8.14.8
+
 WORKDIR /src/json-path
 
 RUN git clone https://github.com/json-path/JsonPath.git /src/json-path && \

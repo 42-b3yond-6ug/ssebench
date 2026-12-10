@@ -1,0 +1,37 @@
+#!/bin/sh
+# install-gradle <version>
+#
+# Install a Gradle release in /opt/gradle/gradle-<version> and link it into
+# /usr/local/bin as gradle. Run it as root in a case image's Dockerfile when
+# the project has no Gradle wrapper; a project with one gets the Gradle that
+# its wrapper names. The version must be exact, so the image builds the same
+# way each time.
+set -eu
+
+die() {
+	echo "install-gradle: $*" >&2
+	exit 2
+}
+
+[ $# -eq 1 ] || die "usage: install-gradle <version>"
+version=$1
+echo "$version" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)?$' ||
+	die "the Gradle version must be exact, such as 8.14.8, not '$version'"
+
+prefix=/opt/gradle/gradle-$version
+if [ ! -x "$prefix/bin/gradle" ]; then
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"' EXIT
+	url=${GRADLE_DIST_URL:-https://services.gradle.org/distributions}
+	file=gradle-$version-bin.zip
+	curl -fsSL --retry 3 -o "$tmp/$file" "$url/$file"
+	curl -fsSL --retry 3 -o "$tmp/sum" "$url/$file.sha256"
+	echo "$(cut -d' ' -f1 "$tmp/sum")  $tmp/$file" | sha256sum -c --quiet
+	mkdir -p /opt/gradle
+	unzip -q "$tmp/$file" -d /opt/gradle
+fi
+
+# The agent starts through su, which resets PATH to the system directories.
+ln -sfn "$prefix/bin/gradle" /usr/local/bin/gradle
+
+echo "gradle $version in $prefix"
