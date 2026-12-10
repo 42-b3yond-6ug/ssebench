@@ -516,8 +516,10 @@ Also:
 - A step that uses a file under `/ssebench`, such as a support file in
   `/ssebench/harness`, is one the agent cannot run: the prompt leaves out every
   line that names such a path, with the comment lines directly above it. Put
-  such a step on its own line, after the steps the agent can run as well, and
-  describe it in the comment above it; json-path's `build.sh` compiles the
+  such a step on its own line, as one simple command (continued with trailing
+  backslashes if need be, not a heredoc or an `if` block), after the steps the
+  agent can run as well, and describe it in the comment above it. The rest of
+  the script must work without it; json-path's `build.sh` compiles the
   project first, then stages the proof of concept's jars with the harness's
   init script.
 - Refer to the project through the working directory. The scripts run on
