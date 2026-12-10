@@ -203,6 +203,18 @@ def test_scripts_leave_out_the_steps_that_use_task_files() -> None:
     assert "stageRuntime" not in prompt
 
 
+def test_a_comment_ending_in_a_backslash_does_not_take_the_next_command() -> None:
+    script = "#!/bin/bash\n# prepare \\\nmake\nbash /ssebench/harness/setup.sh\n"
+    prompt = build_prompt(metadata(issue="x", build_script=script, test_script=None))
+    assert "```bash\n#!/bin/bash\n# prepare \\\nmake\n```" in prompt
+
+
+def test_an_option_with_a_task_file_attached_is_left_out() -> None:
+    script = "#!/bin/bash\n# Use the harness headers.\ncc -I/ssebench/harness main.c\ncc --sysroot=/ssebench/x a.c\nmake\n"
+    prompt = build_prompt(metadata(issue="x", build_script=script, test_script=None))
+    assert "```bash\n#!/bin/bash\nmake\n```" in prompt
+
+
 def test_without_scripts_there_is_no_build_section() -> None:
     prompt = build_prompt(metadata(issue="x", build_script=None, test_script=None))
     assert "## Build and test" not in prompt

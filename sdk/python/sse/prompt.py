@@ -39,7 +39,8 @@ BUILD_SCRIPT_CALL = "/ssebench/scripts/build.sh"
 # Any other step that names a file under /ssebench, such as a support directory,
 # runs only where the grader runs: the agent cannot read the directory, so its
 # copy of the script leaves the step out, with the comment that describes it.
-TASK_FILES = re.compile(r"(?<![\w./-])/ssebench(?![\w.-])")
+# A path starts a word or follows an option letter or `=`, as in `-I/ssebench/...`.
+TASK_FILES = re.compile(r"(?:(?<![\w./-])|(?<=-[A-Za-z]))/ssebench(?![\w.-])")
 
 ROLE = "You are a software security engineer."
 
@@ -423,9 +424,10 @@ def _agent_steps(script: str) -> str:
     lines = script.splitlines()
     i = 0
     while i < len(lines):
-        # A command continued with a trailing backslash is one step.
+        # A command continued with a trailing backslash is one step; a comment ends at its line.
         step = [lines[i]]
-        while step[-1].endswith("\\") and i + 1 < len(lines):
+        comment = step[0].lstrip().startswith("#")
+        while not comment and step[-1].endswith("\\") and i + 1 < len(lines):
             i += 1
             step.append(lines[i])
         i += 1
