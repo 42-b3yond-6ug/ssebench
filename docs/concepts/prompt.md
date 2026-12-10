@@ -56,7 +56,9 @@ says that the work is graded or how: no grade, score, reference answer, hidden
 test, line tolerance or decoy build, and no difficulty level. The MCP tools'
 descriptions and results follow the same rule. `bench/tests/test_agent_text.py`
 checks the prompt of every kind, hint level and detect grader on every task of
-the pilot and fixture datasets, and every tool text, for that vocabulary.
+the pilot and fixture datasets, and every tool text, for that vocabulary;
+`sdk/daemon/tests/openapi.rs` checks the daemon's refusals on the agent-facing
+listeners.
 
 ## What stays out
 

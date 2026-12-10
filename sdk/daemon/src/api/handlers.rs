@@ -121,7 +121,7 @@ async fn tool(
         };
         if build.for_grading_only() && !access.privileged {
             return Ok(HttpResponse::Forbidden().json(json!({
-                "error": format!("the {} build is not available on this socket", build.as_str())
+                "error": "the requested build is not available on this socket"
             })));
         }
         if build.for_grading_only() && !state.grading_open() {

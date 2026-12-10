@@ -22,7 +22,7 @@ After the fix is complete, commit your changes with a clear commit message.
 Before your fix is merged, the maintainers will check it by:
 
 - running the test suite to confirm no regressions;
-- running the known PoVs to confirm the exploit no longer works (they may not all be shared with you);
+- running the known PoVs to confirm the exploit no longer works;
 - testing security-oriented edge cases beyond the PoV;
 - reviewing the code for quality and alignment with intended functionality.
 

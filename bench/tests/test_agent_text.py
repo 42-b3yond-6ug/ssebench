@@ -1,14 +1,16 @@
 """What the agent reads is a real request: nothing in it says that the work is graded, scored or compared.
 
 These tests check every prompt, at every task kind, hint level and detect grader on every task of the fixture and
-pilot datasets (the prompt that SSEBench runs and Harbor exports alike), and every text the MCP tools give the
-agent. The task's own text (its reports, hints, interfaces and scripts) is cut out first: it is the project's, and
-uses these words in their ordinary sense.
+pilot datasets (the prompt that SSEBench runs and Harbor exports alike), every text the MCP tools give the agent,
+and (in sdk/daemon/tests/openapi.rs) the daemon's agent-facing refusals. Each prompt is built from the task's
+public view with every piece of the task's own text (reports, hints, interfaces, scripts) replaced by a sentinel,
+so what is checked is SSEBench's text alone, whole.
 """
 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import importlib.util
 import json
 import re
@@ -23,10 +25,10 @@ import sse
 from sse.exploit import ExploitRun
 from sse.finding import check_finding
 from sse.helper import ScriptResult
-from sse.metadata import Metadata
+from sse.metadata import Metadata, TaskDescription
+from sse.prompt import build_prompt
 
-from ssebench.dataset.harbor import ExportOptions
-from ssebench.dataset.harbor.export import TaskFiles, instruction, public_view
+from ssebench.dataset.harbor.export import TaskFiles, public_view
 from ssebench.dataset.verify import load_tasks
 from ssebench.tasks.hints import hint_levels
 from ssebench.tasks.kinds import GRADED_KINDS
@@ -37,11 +39,12 @@ DATASETS = [
     *sorted(p.parent for p in (ROOT / "tests" / "datasets").glob("*/dataset.yaml")),
 ]
 MCP_DIR = ROOT / "runtime" / "mcp"
+TASK_TEXT = "SENTINEL"
 
 EVALUATION_WORDS = re.compile(
     r"\bgrad(?:e|ed|er|ers|es|ing)\b|\bscor(?:e|ed|es|ing)\b|\bF1\b|\bprecision\b|\brecall\b|\breference\b"
     r"|\bhidden\b|\b(?:cannot|can't|can not) see\b|\bdecoys?\b|\bbenchmark|\bevaluat|\bwithin \d+ lines?\b"
-    r"|\bdifficulty\b|\bagent phase\b|\bbeing tested\b|\bverifier\b",
+    r"|\bdifficulty\b|\bagent phase\b|\bbeing tested\b|\bverifier\b|\bwithheld\b|\bnot (?:all )?(?:be )?shared with you\b",
     re.IGNORECASE,
 )
 
@@ -61,27 +64,53 @@ def evaluation_words(text: str) -> list[str]:
         "Not available at difficulty level 2",
         "Its content is graded only after you finish.",
         "the grader needs exit status 1",
+        "the PoVs (they may not all be shared with you)",
     ],
 )
 def test_the_check_catches_the_vocabulary_of_an_evaluation(text: str) -> None:
     assert evaluation_words(text)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "the maintainers update the tests separately",
+        "keep the test suite passing",
+        "Name the exact line of each end",
+        "at most 5 paths",
+        "reports the verdict, the exit status and the output",
+        "Not available in this environment: PoCs.",
+    ],
+)
+def test_the_check_lets_a_requester_s_words_through(text: str) -> None:
+    assert evaluation_words(text) == []
+
+
 # The prompt
 
 
-def task_text(view: Metadata) -> Iterator[str]:
-    """Every piece of the prompt that comes from the task rather than from SSEBench."""
-    if view.hints:
-        yield view.hints
-    if view.task_description is not None:
-        td = view.task_description
-        yield from (t for t in (td.issue, td.bug_description) if t)
-        yield from td.crash_report or []
-    for item in view.interface or []:
-        yield from (item.package, item.name, item.signature, item.meaning)
-    if view.exploit is not None:
-        yield view.exploit.interface
+def templated(view: Metadata) -> Metadata:
+    """The view with every piece of the task's own text replaced by the sentinel."""
+    td = view.task_description
+    return dataclasses.replace(
+        view,
+        hints=TASK_TEXT if view.hints else None,
+        task_description=None
+        if td is None
+        else TaskDescription(
+            issue=TASK_TEXT if td.issue else None,
+            crash_report=[TASK_TEXT for _ in td.crash_report] if td.crash_report else None,
+            bug_description=TASK_TEXT if td.bug_description else None,
+        ),
+        interface=[
+            dataclasses.replace(i, package=TASK_TEXT, name=TASK_TEXT, signature=TASK_TEXT, meaning=TASK_TEXT)
+            for i in view.interface or []
+        ]
+        or None,
+        exploit=None if view.exploit is None else dataclasses.replace(view.exploit, interface=TASK_TEXT),
+        build_script=TASK_TEXT if view.build_script else None,
+        test_script=TASK_TEXT if view.test_script else None,
+    )
 
 
 def prompts() -> Iterator[Any]:
@@ -95,14 +124,13 @@ def prompts() -> Iterator[Any]:
 
 
 @pytest.mark.parametrize(("files", "kind", "level", "grader"), list(prompts()))
-def test_no_prompt_says_it_is_graded(files: TaskFiles, kind: Any, level: int, grader: Any) -> None:
-    prompt = instruction(files, kind, level, ExportOptions(detect_grader=grader))
-    # The build and test scripts close the prompt and are all the task's.
-    text = prompt.split("\n## Build and test\n")[0]
-    for piece in task_text(public_view(files, kind, level)):
-        for line in piece.strip().splitlines():
-            text = text.replace(line.strip(), "") if line.strip() else text
-    assert evaluation_words(text) == [], text
+def test_no_prompt_says_it_is_graded(
+    monkeypatch: pytest.MonkeyPatch, files: TaskFiles, kind: Any, level: int, grader: Any
+) -> None:
+    monkeypatch.setenv("SSE_ARCHIVE", "/archive")
+    prompt = build_prompt(templated(public_view(files, kind, level)), grader=grader)
+    assert TASK_TEXT in prompt
+    assert evaluation_words(prompt) == [], prompt
 
 
 def test_every_fixture_kind_and_language_is_covered() -> None:
