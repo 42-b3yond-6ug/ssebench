@@ -371,11 +371,7 @@ reference patch, the hidden tests or the proofs of concept.
 ### `build_prompt()`
 
 ```python
-def build_prompt(
-    metadata: Metadata,
-    grader: DetectGrader | None = None,
-    line_tolerance: int | None = None,
-) -> str
+def build_prompt(metadata: Metadata, grader: DetectGrader | None = None) -> str
 ```
 
 Return the task prompt for a task's public metadata.
@@ -389,12 +385,12 @@ description, the issue and each report), the required interface of a
 scripts. A field that is empty or holds the placeholder `none` is left
 out.
 
-A `detect` prompt says how the finding is graded: by `grader`, else
-`SSE_DETECT_GRADER`, and with the `vulngym` grader the line tolerance,
-`line_tolerance`, else `SSE_LINE_TOLERANCE`.
+A `detect` prompt asks for the finding in the format that `grader`,
+else `SSE_DETECT_GRADER`, reads. Like every prompt, it reads as a request
+from the project's maintainers and never says how the work is graded.
 
 An `exploit` prompt gives the absolute path of the deliverable under
-`SSE_ARCHIVE`, the exit codes that grade it and the time limit of one
+`SSE_ARCHIVE`, the exit codes it must give and the time limit of one
 run, and shows the task's `exploit.interface`; it never shows the run
 script or the proofs of concept.
 

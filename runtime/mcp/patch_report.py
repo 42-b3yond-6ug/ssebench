@@ -89,7 +89,7 @@ class PatchResult:
             if build_failed:
                 checks.append(skipped(POCS))
             elif self.pov_total == 0:
-                checks.append(Check(POCS, "passed", "the task has none"))
+                checks.append(Check(POCS, "passed", "there are none"))
             elif self.pov_passed >= self.pov_total:
                 checks.append(Check(POCS, "passed", f"{self.pov_passed} of {self.pov_total}"))
             else:
@@ -152,13 +152,9 @@ class PatchResult:
             sections.append("\n".join(["Checks:", *(str(check) for check in checks)]))
 
         if withheld:
-            difficulty = self.config.difficulty
-            note = (
-                f"Not available at difficulty level {int(difficulty)} ({difficulty.name}): {', '.join(withheld)}. "
-                "Nothing is reported about them."
-            )
+            note = f"Not available in this environment: {', '.join(withheld)}. Nothing is reported about them."
             if reason is None and not checks:
-                note += " test_patch has nothing to run at this level, so this result says nothing about your patch."
+                note += " test_patch has nothing to run here, so this result says nothing about your patch."
             elif reason is None and POCS in withheld:
                 note += " Without the PoCs, this result does not show whether the vulnerability is fixed."
             sections.append(note)

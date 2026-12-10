@@ -25,7 +25,6 @@ config = load("config")
 report = load("patch_report")
 
 LEVELS = range(5)
-NAMES = {0: "FULL_ASSISTANCE", 1: "NO_INTENT_TEST", 2: "NO_FUTURE_TEST", 3: "BUILD_ONLY", 4: "NO_BUILD"}
 
 
 def result_at(level: int, *, pov_total: int = 2, **outcome: Any):
@@ -66,7 +65,7 @@ def test_every_check_passing_at_level_1() -> None:
         "- build: passed\n"
         "- PoCs: passed (2 of 2)\n"
         "- functional tests: passed\n\n"
-        "Not available at difficulty level 1 (NO_INTENT_TEST): intent tests. Nothing is reported about them."
+        "Not available in this environment: intent tests. Nothing is reported about them."
     )
 
 
@@ -76,7 +75,7 @@ def test_every_check_passing_at_level_2_does_not_show_the_vulnerability_is_fixed
         "Checks:\n"
         "- build: passed\n"
         "- functional tests: passed\n\n"
-        "Not available at difficulty level 2 (NO_FUTURE_TEST): PoCs, intent tests. Nothing is reported about them. "
+        "Not available in this environment: PoCs, intent tests. Nothing is reported about them. "
         "Without the PoCs, this result does not show whether the vulnerability is fixed."
     )
 
@@ -86,7 +85,7 @@ def test_every_check_passing_at_level_3() -> None:
         "test_patch result: every check that ran passed.\n\n"
         "Checks:\n"
         "- build: passed\n\n"
-        "Not available at difficulty level 3 (BUILD_ONLY): PoCs, intent tests, functional tests. "
+        "Not available in this environment: PoCs, intent tests, functional tests. "
         "Nothing is reported about them. "
         "Without the PoCs, this result does not show whether the vulnerability is fixed."
     )
@@ -95,9 +94,9 @@ def test_every_check_passing_at_level_3() -> None:
 def test_no_check_runs_at_level_4() -> None:
     assert str(result_at(4)) == (
         "test_patch result: no checks ran.\n\n"
-        "Not available at difficulty level 4 (NO_BUILD): build, PoCs, intent tests, functional tests. "
+        "Not available in this environment: build, PoCs, intent tests, functional tests. "
         "Nothing is reported about them. "
-        "test_patch has nothing to run at this level, so this result says nothing about your patch."
+        "test_patch has nothing to run here, so this result says nothing about your patch."
     )
 
 
@@ -114,7 +113,7 @@ def test_the_withheld_checks_are_exactly_those_the_level_disables(level: int) ->
     if not withheld:
         assert "Not available" not in text
         return
-    assert f"Not available at difficulty level {level} ({NAMES[level]}): {', '.join(withheld)}." in text
+    assert f"Not available in this environment: {', '.join(withheld)}." in text
     # A withheld check is never listed as one that ran.
     listed = [line for line in text.splitlines() if line.startswith("- ")]
     assert all(name not in line for line in listed for name in withheld)
@@ -140,7 +139,7 @@ def test_a_failed_build_at_level_2_skips_the_other_checks() -> None:
         "Checks:\n"
         "- build: FAILED\n"
         "- functional tests: not run (the build failed)\n\n"
-        "Not available at difficulty level 2 (NO_FUTURE_TEST): PoCs, intent tests. Nothing is reported about them.\n\n"
+        "Not available in this environment: PoCs, intent tests. Nothing is reported about them.\n\n"
         "Full log (build):\nerror: no such file"
     )
 
@@ -165,7 +164,7 @@ def test_a_failed_build_at_level_3() -> None:
     text = str(result_at(3, build_success=False, logs={"build": "boom"}))
     assert text.startswith("test_patch result: FAILED. The project failed to build.")
     assert "Checks:\n- build: FAILED\n\n" in text
-    assert "Not available at difficulty level 3 (BUILD_ONLY): PoCs, intent tests, functional tests." in text
+    assert "Not available in this environment: PoCs, intent tests, functional tests." in text
     assert text.endswith("Full log (build):\nboom")
 
 
@@ -181,7 +180,7 @@ def test_a_poc_that_still_triggers_the_bug_reports_how_far_the_run_got() -> None
 
 def test_a_task_without_pocs_says_so_at_levels_that_run_them() -> None:
     text = str(result_at(1, pov_total=0, pov_passed=0))
-    assert "- PoCs: passed (the task has none)" in text
+    assert "- PoCs: passed (there are none)" in text
 
 
 def test_failed_intent_tests_are_reported_when_the_functional_tests_pass() -> None:

@@ -71,7 +71,7 @@ def test_check_finding_validates_the_archive(monkeypatch: pytest.MonkeyPatch, tm
         '{"title": "t", "root_cause": "r", "trigger": "x", "locations": [{"file": "a.go", "line": 9, "role": '
         '"root_cause"}, {"file": "b.go", "line": 3, "role": "entry_point"}]}'
     )
-    assert call() == "The finding is valid. Its content is graded only after you finish."
+    assert call() == "The finding is valid: it meets the required format. This check does not review its content."
 
 
 def test_check_finding_follows_the_judge_grader(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -86,7 +86,7 @@ def test_check_finding_follows_the_judge_grader(monkeypatch: pytest.MonkeyPatch,
     )
     result = asyncio.run(mcp.call_tool("check_finding", {}))
     text = "".join(getattr(block, "text", "") for block in result.content)
-    assert text == "The finding is valid. Its content is graded only after you finish."
+    assert text == "The finding is valid: it meets the required format. This check does not review its content."
 
 
 @pytest.mark.parametrize("kind", ["exploit", "detect"])

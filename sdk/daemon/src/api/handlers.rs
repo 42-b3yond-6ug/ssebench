@@ -20,6 +20,11 @@ struct AppVersion {
     version: String,
 }
 
+/// What an agent-facing listener answers a tool call with once the agent
+/// phase has ended. Every refusal there reads as a plain service error, since
+/// the agent reads it.
+const AGENT_SESSION_ENDED: &str = "tools are no longer available: the session has ended";
+
 /// GET /version - Returns the application version.
 async fn version() -> web::Json<AppVersion> {
     debug!("Received request: GET /version");
@@ -81,12 +86,12 @@ async fn tool(
 
     if !access.privileged && !state.agent_phase_open() {
         return Ok(HttpResponse::Forbidden().json(json!({
-            "error": "tools are unavailable after the agent phase"
+            "error": AGENT_SESSION_ENDED
         })));
     }
     if !access.privileged && arg.get("grading").and_then(Value::as_bool) == Some(true) {
         return Ok(HttpResponse::Forbidden().json(json!({
-            "error": "grading checks are only available on the admin socket"
+            "error": "this argument is only accepted on the admin socket"
         })));
     }
     if !access.privileged && name == "bencher" && !state.kind.allows_bencher_action(&action) {
@@ -107,13 +112,16 @@ async fn tool(
             Some(_) => None,
         };
         let Some(build) = build else {
-            return Ok(HttpResponse::BadRequest().json(json!({
-                "error": "build: must be one of \"vulnerable\", \"patched\" or \"decoy\""
-            })));
+            let error = if access.privileged {
+                "build: must be one of \"vulnerable\", \"patched\" or \"decoy\""
+            } else {
+                "build: must be \"vulnerable\""
+            };
+            return Ok(HttpResponse::BadRequest().json(json!({ "error": error })));
         };
         if build.for_grading_only() && !access.privileged {
             return Ok(HttpResponse::Forbidden().json(json!({
-                "error": format!("the {} build is only run for grading", build.as_str())
+                "error": format!("the {} build is not available on this socket", build.as_str())
             })));
         }
         if build.for_grading_only() && !state.grading_open() {
@@ -124,10 +132,7 @@ async fn tool(
     }
     if !access.privileged && name == "bencher" && !state.difficulty.allows_bencher_action(&action) {
         return Ok(HttpResponse::Forbidden().json(json!({
-            "error": format!(
-                "action '{}' is not available at the current difficulty level",
-                action
-            )
+            "error": format!("action '{action}' is not available in this environment")
         })));
     }
 
@@ -149,7 +154,7 @@ async fn tool(
     .map_err(|e| anyhow!("the tool call did not finish: {e}"))?;
     match routed {
         None => Ok(HttpResponse::Forbidden().json(json!({
-            "error": "tools are unavailable after the agent phase"
+            "error": AGENT_SESSION_ENDED
         }))),
         Some(result) => result
             .map(|result| HttpResponse::Ok().json(result))

@@ -217,7 +217,7 @@ def instruction(files: TaskFiles, kind: TaskKind, level: int, options: ExportOpt
     os.environ["SSE_ARCHIVE"] = ARCHIVE
     try:
         view = public_view(files, kind, level)
-        return build_prompt(view, grader=options.detect_grader, line_tolerance=options.line_tolerance) + "\n"
+        return build_prompt(view, grader=options.detect_grader) + "\n"
     finally:
         if saved is None:
             del os.environ["SSE_ARCHIVE"]

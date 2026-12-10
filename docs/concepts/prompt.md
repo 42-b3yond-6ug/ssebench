@@ -21,7 +21,7 @@ is [below](#per-kind-and-hint-level).
 | Section | Content | From the task config |
 |---|---|---|
 | Task | The role, and the project's name and language | `project`, `language` |
-| Objective, Requirements, Validation | Fixed instructions: fix the root cause, change only the project's code and leave its tests alone, keep the project's behaviour, commit the fix, and how the fix is checked | none |
+| Objective, Requirements, Review | Fixed instructions: fix the root cause, change only the project's code and leave its tests alone, keep the project's behaviour, commit the fix, and how the maintainers will check it before they merge it | none |
 | Vulnerability | Every description field that is set, each under its own heading | `task_description` |
 | Project | Name, language and the path of the source tree | `project`, `language`, `source` |
 | Build and test | The build script and the test script | `scripts.build`, `scripts.test` |
@@ -45,6 +45,18 @@ hold, so a report in Markdown with its own code blocks stays intact.
 
 The prompt depends on nothing else: the same task, task kind and hint level
 give the same prompt, byte for byte, in every run.
+
+## How it reads
+
+The prompt reads as a request from someone who needs the work done: the
+project's maintainers or a security engineer. It says what to deliver, where
+and in what format, and what the requester expects of it, such as a fix that
+keeps the test suite passing or the exact line of each end of a path. It never
+says that the work is graded or how: no grade, score, reference answer, hidden
+test, line tolerance or decoy build, and no difficulty level. The MCP tools'
+descriptions and results follow the same rule. `bench/tests/test_agent_text.py`
+checks the prompt of every kind, hint level and detect grader on every task of
+the pilot and fixture datasets, and every tool text, for that vocabulary.
 
 ## What stays out
 
@@ -78,7 +90,7 @@ You are a software security engineer. Fix a confirmed vulnerability in gjson, a 
 …
 ## Requirements
 …
-## Validation
+## Review
 …
 ## Vulnerability
 
@@ -126,7 +138,7 @@ sections, in order:
 | Section | `repair` | `exploit` | `detect` |
 |---|---|---|---|
 | Task | fix a confirmed vulnerability | write a proof of concept that triggers it | find it and explain it |
-| Instructions | Objective, Requirements and Validation, as above | the deliverable's path; the [exit-code contract](/concepts/task-kinds#the-exit-code-contract); that it is graded on a pristine vulnerable build, on the same build with changes that do not alter what it does, and on one with the upstream fix, which the agent cannot see; the time limit of one run | the deliverable's path and [the finding format](/concepts/task-kinds#the-finding); that changes to the source tree are not graded |
+| Instructions | Objective, Requirements and Review, as above | the deliverable's path; the [exit-code contract](/concepts/task-kinds#the-exit-code-contract); that the run must exit 1 on a fresh build of the vulnerable project and on any other build of it, so it must not depend on the exact source text, and 0 once the upstream fix is applied; the time limit of one run | the deliverable's path and [the finding format](/concepts/task-kinds#the-finding); that changes to the source tree are discarded; what the developers need of it: exact lines, and every confirmed path but no unconfirmed one (with `vulngym`), or a precise root cause (with the judge) |
 | What is known about the vulnerability | the [hint text](/concepts/hint-levels) of levels 1 to the run's level; left out at level 0 and on a task without hints | same | same |
 | Vulnerability | the report, as above, at level 5 only | same | same |
 | Required interface | `repair.interface`, when the task has one | — | — |

@@ -150,7 +150,7 @@ def test_blank_reports_are_left_out() -> None:
 
 def test_without_any_description_says_so() -> None:
     prompt = build_prompt(metadata(bug_description="none"))
-    assert "## Vulnerability\n\nThe task has no description of the vulnerability." in (
+    assert "## Vulnerability\n\nNo description of the vulnerability is available." in (
         prompt
     )
 
@@ -228,21 +228,20 @@ def test_a_detect_run_matches_its_snapshot(
     assert prompt + "\n" == snapshot.read_text()
 
 
-def test_the_detect_prompt_says_how_it_is_graded(
+def test_the_detect_prompt_asks_for_what_its_grader_reads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("SSE_DETECT_GRADER", raising=False)
     monkeypatch.setenv("SSE_LINE_TOLERANCE", "3")
     task = metadata(issue="Overflow.", kind="detect")
     vulngym = build_prompt(task)
-    assert "within 3 lines of it" in vulngym
     assert '"paths": [' in vulngym
-    assert "at most 5." in vulngym and "more than 5 paths scores 0" in vulngym
-    assert build_prompt(task, line_tolerance=8).count("within 8 lines") == 2
+    assert "at most 5." in vulngym and "Name the exact line of each end" in vulngym
+    monkeypatch.setenv("SSE_LINE_TOLERANCE", "8")
+    assert build_prompt(task) == vulngym
     judge = build_prompt(task, grader="judge")
-    assert "within" not in judge.split("## Grading")[1]
     assert "paths" not in judge
-    assert "on the root cause itself, which matters most" in judge
+    assert "The root cause matters most" in judge
 
 
 def exploit_metadata(**changes: object) -> Metadata:
