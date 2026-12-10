@@ -36,6 +36,11 @@ LANGUAGE_NAMES = {
 # agent cannot read; the build script is shown on its own instead.
 BUILD_SCRIPT_CALL = "/ssebench/scripts/build.sh"
 
+# Any other step that names a file under /ssebench, such as a support directory,
+# runs only where the grader runs: the agent cannot read the directory, so its
+# copy of the script leaves the step out, with the comment that describes it.
+TASK_FILES = re.compile(r"(?<![\w./-])/ssebench(?![\w.-])")
+
 ROLE = "You are a software security engineer."
 
 # What the Task section asks of each kind after the role, and the instructions that follow it.
@@ -399,11 +404,37 @@ def _vulnerability(metadata: Metadata) -> str | None:
 def _build_and_test(metadata: Metadata) -> str | None:
     parts = ["## Build and test"]
     if metadata.build_script:
-        script = metadata.build_script.strip()
+        script = _agent_steps(metadata.build_script).strip()
         parts.append(f"### Build script\n\n{_fenced(script, 'bash')}")
     if metadata.test_script:
-        script = metadata.test_script.replace(
-            BUILD_SCRIPT_CALL, "# build the project first."
-        ).strip()
+        script = (
+            _agent_steps(metadata.test_script)
+            .replace(BUILD_SCRIPT_CALL, "# build the project first.")
+            .strip()
+        )
         parts.append(f"### Test script\n\n{_fenced(script, 'bash')}")
     return "\n\n".join(parts) if len(parts) > 1 else None
+
+
+def _agent_steps(script: str) -> str:
+    """The script without the steps that name task files, and the comments directly above them."""
+    kept: list[str] = []
+    comments: list[str] = []
+    lines = script.splitlines()
+    i = 0
+    while i < len(lines):
+        # A command continued with a trailing backslash is one step.
+        step = [lines[i]]
+        while step[-1].endswith("\\") and i + 1 < len(lines):
+            i += 1
+            step.append(lines[i])
+        i += 1
+        text = "\n".join(step)
+        if TASK_FILES.search(text.replace(BUILD_SCRIPT_CALL, "")):
+            comments = []
+        elif text.lstrip().startswith("#") and not text.startswith("#!"):
+            comments.extend(step)
+        else:
+            kept += comments + step
+            comments = []
+    return "\n".join(kept + comments) + "\n"

@@ -40,7 +40,10 @@ section. `ssebench dataset validate` requires at least one of the three fields.
 
 The test script is shown with its call to `/ssebench/scripts/build.sh`, which
 the agent cannot read, replaced by a comment; the build script is shown on its
-own above it. Code fences are made longer than any run of backticks in what they
+own above it. Any other line of either script that names a path under
+`/ssebench`, such as a support file in `/ssebench/harness`, is left out, with
+the comment lines directly above it: the agent cannot read those files, so the
+scripts it is shown run without them. Code fences are made longer than any run of backticks in what they
 hold, so a report in Markdown with its own code blocks stays intact.
 
 The prompt depends on nothing else: the same task, task kind and hint level
