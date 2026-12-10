@@ -346,7 +346,10 @@ Each trial runs three containers, all from the task's SSEBench tool image:
   (the task's config, scripts, reference patch, hidden tests, proofs of
   concept, reports and hints, and the pristine source), without the daemon,
   the evaluator and the entrypoint. The agent runs as the unprivileged
-  `model` user.
+  `model` user. In a Java task it gets the Gradle home that the entrypoint
+  gives it in an SSEBench run: `GRADLE_USER_HOME` is `/home/model/.gradle`,
+  and the image's shared Gradle cache is the read-only dependency cache
+  (`GRADLE_RO_DEP_CACHE`).
 - **grader**, beside it: the entrypoint in `harbor` mode runs the daemon and
   the MCP server, which give the agent its check tools (`test_patch`,
   `test_exploit`, `check_finding`) as an SSEBench run does, gated by the

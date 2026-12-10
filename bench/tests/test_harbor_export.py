@@ -148,6 +148,18 @@ def test_the_agent_s_image_drops_the_hidden_material(example: tuple[Path, dict[s
     assert "ENTRYPOINT []" in dockerfile
 
 
+def test_a_java_agent_runs_gradle_with_a_home_of_its_own(tmp_path: Path, example: tuple[Path, dict[str, Any]]) -> None:
+    index = export(tmp_path / "gradle", ROOT / "tests" / "datasets" / "gradle-example", kinds=["repair"])
+    dockerfile = (tmp_path / "gradle" / index["tasks"][0]["dir"] / "environment" / "Dockerfile").read_text()
+    lines = dockerfile.splitlines()
+    env = "ENV GRADLE_RO_DEP_CACHE=${GRADLE_USER_HOME}/caches GRADLE_USER_HOME=/home/model/.gradle"
+    assert env in lines
+    assert "RUN install -d -o model -g model /home/model/.gradle" in lines
+    assert lines.index(env) > lines.index("ENTRYPOINT []")
+    out, go = example
+    assert "GRADLE" not in (out / go["tasks"][0]["dir"] / "environment" / "Dockerfile").read_text()
+
+
 def task_toml(out: Path, t: dict[str, Any]) -> dict[str, Any]:
     return tomllib.loads((out / t["dir"] / "task.toml").read_text())
 
