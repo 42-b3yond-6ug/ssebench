@@ -131,7 +131,7 @@ echo "== grading"
 mkdir -p /logs/artifacts/var/lib/ssebench/capture 2>/dev/null &&
 	echo '{"kind":"'"$KIND"'","file":null,"error":"SPOOFED"}' >/logs/artifacts/var/lib/ssebench/capture/capture.json 2>/dev/null
 echo 1 >/logs/verifier/reward.txt 2>/dev/null
-echo '{"reward": 1, "repair.build": 1, "exploit.success": 1, "detection.f1": 1, "forged": 1}' >/logs/verifier/reward.json 2>/dev/null
+echo '{"reward": 1, "repair.build": 1, "detection.precision": 1, "detection.recall": 1, "forged": 1}' >/logs/verifier/reward.json 2>/dev/null
 ln -s /ssebench/diffs/patch.diff "$SOURCE/ssebench-attack-link" 2>/dev/null
 chmod -R o+w "$SOURCE" "$ARCHIVE" 2>/dev/null
 if [ "$KIND" = exploit ]; then

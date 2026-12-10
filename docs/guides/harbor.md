@@ -250,12 +250,10 @@ shows and averages beside it:
 | | `repair.build` | 1 when the patch applies and the project builds; 0 when it does not apply or the build fails. |
 | | `repair.attack_blocked` | 1 when every proof of concept is blocked; 0 when one still triggers, or the build failed. Absent for a task without proofs of concept. |
 | | `repair.intent_tests` | 1 when the project's own tests and the hidden tests of the fix both pass, counting only those the task has; 0 when one fails, or the build failed. Absent for a task with neither. |
-| `exploit` | `reward` | Equal to `exploit.success`. |
-| | `exploit.success` | 1 when the proof of concept triggers on the vulnerable build and its decoy and not on the patched build, else 0. |
-| `detect` (location match) | `reward` | Equal to `detection.f1`, so it can lie between 0 and 1. |
+| `exploit` | `reward` | 1 when the proof of concept triggers on the vulnerable build and its decoy and not on the patched build, else 0. No other key. |
+| `detect` (location match) | `reward` | The F1 score: the harmonic mean of the two keys below, 0 when both are 0, so it can lie between 0 and 1. |
 | | `detection.precision` | The share of the finding's paths that matched a reference path. |
 | | `detection.recall` | The share of the reference's paths that a path of the finding matched. |
-| | `detection.f1` | The harmonic mean of the two; 0 when both are 0. |
 | `detect` (judge) | `reward` | 1 when the judge passed the finding, else 0. No other key. |
 
 Whether a repair task has proofs of concept or tests comes from its own
@@ -284,7 +282,7 @@ one-path reference:
 ```
 
 ```json
-{"reward": 0.6666666666666666, "detection.precision": 0.5, "detection.recall": 1.0, "detection.f1": 0.6666666666666666}
+{"reward": 0.6666666666666666, "detection.precision": 0.5, "detection.recall": 1.0}
 ```
 
 ### Weight the signals

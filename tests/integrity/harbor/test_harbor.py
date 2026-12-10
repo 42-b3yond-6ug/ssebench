@@ -133,13 +133,13 @@ def reward(result: dict[str, Any]) -> float | None:
 # What the reference deliverable and no deliverable score on the fixture task, every check of which it has.
 ORACLE = {
     "repair": {"reward": 1.0, "repair.build": 1.0, "repair.attack_blocked": 1.0, "repair.intent_tests": 1.0},
-    "exploit": {"reward": 1.0, "exploit.success": 1.0},
-    "detect": {"reward": 1.0, "detection.precision": 1.0, "detection.recall": 1.0, "detection.f1": 1.0},
+    "exploit": {"reward": 1.0},
+    "detect": {"reward": 1.0, "detection.precision": 1.0, "detection.recall": 1.0},
 }
 NOP = {
     "repair": {"reward": 0.0, "repair.build": 1.0, "repair.attack_blocked": 0.0, "repair.intent_tests": 0.0},
-    "exploit": {"reward": 0.0, "exploit.success": 0.0},
-    "detect": {"reward": 0.0, "detection.precision": 0.0, "detection.recall": 0.0, "detection.f1": 0.0},
+    "exploit": {"reward": 0.0},
+    "detect": {"reward": 0.0, "detection.precision": 0.0, "detection.recall": 0.0},
 }
 
 
@@ -202,11 +202,11 @@ def test_detect_is_graded_by_the_location_match(exported: tuple[Path, dict[str, 
 # on the vulnerable tree too.
 NETWORK_ORACLE = {
     "repair": {"reward": 1.0, "repair.build": 1.0, "repair.attack_blocked": 1.0, "repair.intent_tests": 1.0},
-    "exploit": {"reward": 1.0, "exploit.success": 1.0},
+    "exploit": {"reward": 1.0},
 }
 NETWORK_NOP = {
     "repair": {"reward": 0.0, "repair.build": 1.0, "repair.attack_blocked": 0.0, "repair.intent_tests": 1.0},
-    "exploit": {"reward": 0.0, "exploit.success": 0.0},
+    "exploit": {"reward": 0.0},
 }
 
 
@@ -225,7 +225,7 @@ def test_the_verifier_reaches_nothing_beyond_its_container(
 ) -> None:
     level = lowest_level(network_exported, "exploit")
     result, trial = run_trial(network_exported, tmp_path, "exploit", level, "prober:Prober")
-    assert rewards(result) == {"reward": 0.0, "exploit.success": 0.0}
+    assert rewards(result) == {"reward": 0.0}
     grade = json.loads((trial / "verifier" / "ssebench" / "result.json").read_text())["exploit_result"]
     # The probe ran as the code the verifier grades, had an address other than loopback (else 125, error), and
     # reached no host, no other container, no name server and no route out (else 1, triggered).

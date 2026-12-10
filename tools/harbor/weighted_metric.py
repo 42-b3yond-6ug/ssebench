@@ -32,10 +32,11 @@ WEIGHTS: dict[str, float] = {
     "repair.build": 0.2,
     "repair.attack_blocked": 0.5,
     "repair.intent_tests": 0.3,
-    "exploit.success": 1.0,
-    "detection.f1": 1.0,
 }
-"""The weight of each signal in a trial's weighted score; a signal not listed is only averaged."""
+"""The weight of each signal in a trial's weighted score; a signal not listed is only averaged.
+
+A trial with none of them, an exploit or a detect trial, scores its ``reward``: the exploit's pass or fail, the
+detect finding's F1 or the judge's verdict."""
 
 
 def trial_score(rewards: dict[str, float], weights: dict[str, float] = WEIGHTS) -> float:

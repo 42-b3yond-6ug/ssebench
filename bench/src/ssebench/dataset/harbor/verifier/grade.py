@@ -172,8 +172,8 @@ def rewards_of(result: dict[str, Any], task: dict[str, Any]) -> dict[str, float]
     """Harbor's rewards from SSEBench's result.json: ``reward``, the headline, and the kind's signals.
 
     - repair: ``reward`` is the strict pass or fail, the product of the signals (:func:`repair_rewards`).
-    - exploit: ``reward`` and ``exploit.success`` are 1 when the PoC passed.
-    - detect, by the location match: ``reward`` is ``detection.f1``, with ``detection.precision`` and
+    - exploit: ``reward`` is 1 when the PoC passed, with no other signal.
+    - detect, by the location match: ``reward`` is the F1 score, with ``detection.precision`` and
       ``detection.recall``; by the judge, ``reward`` is the judge's pass or fail, with no other signal.
     """
     kind: str = task["kind"]
@@ -189,14 +189,19 @@ def rewards_of(result: dict[str, Any], task: dict[str, Any]) -> dict[str, float]
                 raise NotGraded(f"result.json's status {grade['status']} disagrees with its checks: {signals}")
             return {"reward": reward} | signals
         case "exploit":
-            return {"reward": reward, "exploit.success": reward}
+            return {"reward": reward}
         case _:
             if grade.get("grader") != "vulngym":
                 return {"reward": reward}
-            scores = {name: grade.get(name) for name in ("precision", "recall", "f1")}
-            if not all(isinstance(v, int | float) and not isinstance(v, bool) for v in scores.values()):
-                raise NotGraded("result.json has no precision, recall and F1 for a finding the location match graded")
-            return {"reward": float(scores["f1"])} | {f"detection.{k}": float(v) for k, v in scores.items()}  # pyright: ignore[reportArgumentType]
+            precision, recall, f1 = (_score(grade, name) for name in ("precision", "recall", "f1"))
+            return {"reward": f1, "detection.precision": precision, "detection.recall": recall}
+
+
+def _score(grade: dict[str, Any], name: str) -> float:
+    value: object = grade.get(name)
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        raise NotGraded("result.json has no precision, recall and F1 for a finding the location match graded")
+    return float(value)
 
 
 def write_rewards(rewards: dict[str, float]) -> None:

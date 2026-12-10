@@ -14,8 +14,8 @@ SCRIPT = Path(__file__).with_name("weighted_metric.py")
 
 REPAIR = {"reward": 0.0, "repair.build": 1.0, "repair.attack_blocked": 1.0, "repair.intent_tests": 0.0}
 NO_TESTS = {"reward": 1.0, "repair.build": 1.0, "repair.attack_blocked": 1.0}
-EXPLOIT = {"reward": 1.0, "exploit.success": 1.0}
-DETECT = {"reward": 0.5, "detection.precision": 1.0, "detection.recall": 1 / 3, "detection.f1": 0.5}
+EXPLOIT = {"reward": 1.0}
+DETECT = {"reward": 0.5, "detection.precision": 1.0, "detection.recall": 1 / 3}
 JUDGED = {"reward": 1.0}
 
 
@@ -31,14 +31,14 @@ def test_a_missing_signal_is_skipped_not_counted_as_zero() -> None:
     metrics = compute([REPAIR, NO_TESTS, DETECT])
     assert metrics["repair.intent_tests"] == 0.0  # from the one trial that has it
     assert metrics["repair.build"] == 1.0
-    assert metrics["detection.f1"] == 0.5
+    assert metrics["detection.recall"] == pytest.approx(1 / 3)
     assert metrics["weighted"] == pytest.approx((0.7 + 1.0 + 0.5) / 3)
     assert metrics["reward"] == pytest.approx(1.5 / 3)
 
 
 def test_an_ungraded_trial_counts_as_zero() -> None:
     metrics = compute([EXPLOIT, None])
-    assert (metrics["reward"], metrics["weighted"], metrics["exploit.success"]) == (0.5, 0.5, 1.0)
+    assert (metrics["reward"], metrics["weighted"]) == (0.5, 0.5)
     assert (metrics["trials"], metrics["ungraded"]) == (2, 1)
     assert compute([]) == {"reward": 0.0, "weighted": 0.0, "trials": 0, "ungraded": 0}
 
