@@ -345,17 +345,30 @@ COLLECT_COMMAND: Final = (
 )
 
 
-def environment_dockerfile(image: str) -> str:
+# The agent's Gradle home in a JVM tool image, which setup-source.sh fills from the shared one.
+AGENT_GRADLE_HOME: Final = f"/home/{AGENT_USER}/.gradle"
+
+
+def environment_dockerfile(image: str, language: str) -> str:
     hidden = " ".join(HIDDEN_PATHS)
     return f"""# {GENERATED}
 # The agent's container: the task's tool image without what the agent must not read, which the grader keeps.
 FROM {image}
 ENTRYPOINT []
 RUN rm -rf {hidden}
-# Harbor's terminus agents drive a tmux session, which Harbor installs at setup only when the network allows it; the
+{_agent_gradle_home() if language == "java" else ""}# Harbor's terminus agents drive a tmux session, which Harbor installs at setup only when the network allows it; the
 # environment has none outside the agent's phase. Best effort: an image without apt keeps its own.
 RUN command -v tmux >/dev/null || \\
     {{ apt-get update && apt-get install -y --no-install-recommends tmux && rm -rf /var/lib/apt/lists/*; }} || true
+"""
+
+
+# The entrypoint, which Harbor's agent container starts without, gives the agent this Gradle home: the image's own is
+# root's, and Gradle cannot use a home where it cannot write its locks.
+def _agent_gradle_home() -> str:
+    return f"""# Gradle runs with a home of the agent's own, reading dependencies from the image's shared cache.
+ENV GRADLE_RO_DEP_CACHE=${{GRADLE_USER_HOME}}/caches GRADLE_USER_HOME={AGENT_GRADLE_HOME}
+RUN install -d -o {AGENT_USER} -g {AGENT_USER} {AGENT_GRADLE_HOME}
 """
 
 
@@ -528,7 +541,7 @@ def write_task(root: Path, task: ExportedTask, files: TaskFiles, options: Export
     written: dict[str, str | bytes] = {
         "task.toml": task_toml(task, m, options),
         "instruction.md": instruction(files, task.kind, task.hint_level, options),
-        "environment/Dockerfile": environment_dockerfile(task.image),
+        "environment/Dockerfile": environment_dockerfile(task.image, m.language),
         "environment/docker-compose.yaml": compose_file(task, m, options),
         "tests/Dockerfile": tests_dockerfile(task.image),
         "tests/docker-compose.yaml": verifier_compose_file(task, options),
