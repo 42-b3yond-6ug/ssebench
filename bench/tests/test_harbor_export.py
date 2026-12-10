@@ -482,9 +482,9 @@ def test_a_repair_grade_that_disagrees_with_the_task_is_not_graded(checks: list[
 
 
 @pytest.mark.parametrize(("status", "reward"), [("passed", 1.0), ("failed", 0.0)])
-def test_an_exploit_reward_is_its_success(status: str, reward: float) -> None:
+def test_an_exploit_reward_is_its_success_alone(status: str, reward: float) -> None:
     rewards = grade.rewards_of(GRADED | {"exploit_result": {"status": status}}, {"kind": "exploit"})
-    assert rewards == {"reward": reward, "exploit.success": reward}
+    assert rewards == {"reward": reward}
     assert finite_floats(rewards)
 
 
@@ -503,13 +503,7 @@ def test_a_detect_reward_is_its_f1(status: str, scores: tuple[float, float, floa
         "detect_result": {"status": status, "grader": "vulngym", "precision": precision, "recall": recall, "f1": f1}
     }
     rewards = grade.rewards_of(result, {"kind": "detect"})
-    assert rewards == {
-        "reward": f1,
-        "detection.precision": precision,
-        "detection.recall": recall,
-        "detection.f1": f1,
-    }
-    assert rewards["reward"] == rewards["detection.f1"]
+    assert rewards == {"reward": f1, "detection.precision": precision, "detection.recall": recall}
     assert finite_floats(rewards)
 
 
@@ -682,12 +676,7 @@ def test_grading_replays_under_the_task_s_grader(
         == {
             ("repair", None): {"reward": 1.0, "repair.build": 1.0},
             ("detect", "judge"): {"reward": 1.0},
-            ("detect", "vulngym"): {
-                "reward": 0.75,
-                "detection.precision": 0.5,
-                "detection.recall": 1.0,
-                "detection.f1": 0.75,
-            },
+            ("detect", "vulngym"): {"reward": 0.75, "detection.precision": 0.5, "detection.recall": 1.0},
         }[(kind, grader)]
     )
     assert not (paths["LOGS"] / "reward.txt").exists()
