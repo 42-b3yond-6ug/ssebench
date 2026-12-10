@@ -216,7 +216,7 @@ class FindingCheck:
     def __str__(self) -> str:
         if not self.valid:
             return f"The finding is not valid: {self.problem}"
-        text = "The finding is valid. Its content is graded only after you finish."
+        text = "The finding is valid: it meets the required format. This check does not review its content."
         return "\n".join([text, *(f"Note: {note}" for note in self.notes)])
 
 
@@ -252,19 +252,19 @@ def check_finding(
     if grader == "judge":
         if not any(location.get("role") == "root_cause" for location in locations):
             notes.append(
-                "no location has the role root_cause, so the first location is scored"
+                "no location has the role root_cause, so the first location is taken as the root cause"
             )
         return FindingCheck(True, finding=finding, notes=notes)
     try:
         paths = scored_paths(finding)
     except UnscoredFinding as e:
-        scored = (
-            f"each of the paths, at most {MAX_PATHS}, is scored"
+        rule = (
+            f"each of the paths, at most {MAX_PATHS}, needs both ends"
             if "paths" in finding
             else "without paths, the first location with the role entry_point and the first with "
-            "the role root_cause are scored"
+            "the role root_cause are taken as the path"
         )
-        return FindingCheck(False, f"{e}; {scored}, each at one line")
+        return FindingCheck(False, f"{e}; {rule}, each at one line")
     for path in paths:
         for name, located in (
             ("entry_point", path.entry_point),
@@ -280,13 +280,13 @@ def check_finding(
             )
             if located.range_start:
                 notes.append(
-                    f"{where} gives a range; only its first line, {located.line}, is scored"
+                    f"{where} gives a range; only its first line, {located.line}, is read"
                 )
             relative = normalize_path(located.file)
             if relative.startswith("/") or relative.split("/", 1)[0] == "..":
                 notes.append(
                     f"{file} {located.file!r} is not relative to the source tree, "
-                    "so it matches no reference location"
+                    "so it points to no file in the project"
                 )
     return FindingCheck(True, finding=finding, notes=notes)
 

@@ -40,7 +40,7 @@ def test_a_valid_finding_is_read_and_kept_whole(tmp_path: Path) -> None:
     check = check_finding(tmp_path)
     assert check.valid and check.problem is None
     assert check.finding is not None and check.finding["extra"] == 1
-    assert str(check).startswith("The finding is valid.")
+    assert str(check).startswith("The finding is valid:")
 
 
 def test_the_archive_comes_from_the_environment(
@@ -155,7 +155,9 @@ def test_notes_do_not_make_a_finding_invalid(tmp_path: Path) -> None:
     check = check_finding(tmp_path, grader="judge")
     assert check.valid
     assert any("'cause' is not one of" in note for note in check.notes)
-    assert any("first location is scored" in note for note in check.notes)
+    assert any(
+        "first location is taken as the root cause" in note for note in check.notes
+    )
 
 
 # The vulngym grader
@@ -214,9 +216,9 @@ def test_vulngym_notes_a_range_and_a_path_outside_the_tree(tmp_path: Path) -> No
     check = check_finding(tmp_path, grader="vulngym")
     assert check.valid
     assert check.notes == [
-        "locations[0], the root_cause, gives a range; only its first line, 2595, is scored",
-        "locations[0].file '/src/gjson/gjson.go' is not relative to the source tree, so it matches no "
-        "reference location",
+        "locations[0], the root_cause, gives a range; only its first line, 2595, is read",
+        "locations[0].file '/src/gjson/gjson.go' is not relative to the source tree, so it points to no "
+        "file in the project",
     ]
 
 
@@ -282,7 +284,7 @@ def test_vulngym_needs_a_line_on_every_path(tmp_path: Path) -> None:
     check = check_finding(tmp_path, grader="vulngym")
     assert str(check) == (
         'The finding is not valid: paths[1].root_cause needs a line: a line number, or a range such as "120-134"; '
-        "each of the paths, at most 5, is scored, each at one line"
+        "each of the paths, at most 5, needs both ends, each at one line"
     )
     assert check_finding(tmp_path, grader="judge").valid
 
@@ -303,7 +305,7 @@ def test_vulngym_notes_a_range_and_a_path_outside_the_tree_on_paths(
     check = check_finding(tmp_path, grader="vulngym")
     assert check.valid
     assert check.notes == [
-        "paths[1].entry_point.file '../gjson.go' is not relative to the source tree, so it matches no "
-        "reference location",
-        "paths[1].root_cause gives a range; only its first line, 2595, is scored",
+        "paths[1].entry_point.file '../gjson.go' is not relative to the source tree, so it points to no "
+        "file in the project",
+        "paths[1].root_cause gives a range; only its first line, 2595, is read",
     ]

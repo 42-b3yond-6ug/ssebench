@@ -121,7 +121,7 @@ def test_an_unpatched_tree_passes_the_default_level_without_a_claim_of_validity(
     assert "poc1" not in project.calls
     assert "valid" not in text.lower()
     assert "stop" not in text.lower()
-    assert "Not available at difficulty level 2 (NO_FUTURE_TEST): PoCs, intent tests." in text
+    assert "Not available in this environment: PoCs, intent tests." in text
     assert "does not show whether the vulnerability is fixed" in text
 
 

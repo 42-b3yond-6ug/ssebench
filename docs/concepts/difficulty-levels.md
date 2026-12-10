@@ -63,7 +63,7 @@ Checks:
 - build: passed
 - functional tests: passed
 
-Not available at difficulty level 2 (NO_FUTURE_TEST): PoCs, intent tests. Nothing is reported about them. Without the PoCs, this result does not show whether the vulnerability is fixed.
+Not available in this environment: PoCs, intent tests. Nothing is reported about them. Without the PoCs, this result does not show whether the vulnerability is fixed.
 ```
 
 That tree can still contain the vulnerability. The answer never calls the patch

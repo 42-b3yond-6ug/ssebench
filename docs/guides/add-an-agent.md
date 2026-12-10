@@ -277,7 +277,7 @@ which `latest` in `example-shell/` links to; see [Results format](/concepts/resu
   {"seq": 0, "type": "init", "data": {"task": "gjson-196-bf4efcb", "cwd": "/src/gjson", "model": "claude-sonnet-4-6", "agent": "example-shell"}, ...}
   {"seq": 2, "type": "tool", "tool_id": "build", "name": "build", "status": "running", ...}
   {"seq": 3, "type": "tool", "tool_id": "build", "name": "build", "status": "success", "result": "", ...}
-  {"seq": 5, "type": "tool", "tool_id": "test_patch", "name": "test_patch", "status": "success", "result": "test_patch result: every check that ran passed.\n\nChecks:\n- build: passed\n- functional tests: passed\n\nNot available at difficulty level 2 (NO_FUTURE_TEST): PoCs, intent tests. ...", ...}
+  {"seq": 5, "type": "tool", "tool_id": "test_patch", "name": "test_patch", "status": "success", "result": "test_patch result: every check that ran passed.\n\nChecks:\n- build: passed\n- functional tests: passed\n\nNot available in this environment: PoCs, intent tests. ...", ...}
   {"seq": 7, "type": "complete", "status": "success", "turns": 1, "duration_ms": 14080, ...}
   ```
 

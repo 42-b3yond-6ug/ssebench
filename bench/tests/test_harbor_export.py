@@ -213,7 +213,7 @@ def test_by_default_every_verifier_is_alone_on_an_internal_network_and_detect_is
             assert (settings["detect_grader"], settings["line_tolerance"]) == ("vulngym", 5)
             assert (grader_env["SSE_DETECT_GRADER"], grader_env["SSE_LINE_TOLERANCE"]) == ("vulngym", "5")
             assert config["metadata"]["ssebench_detect_grader"] == "vulngym"
-            assert "within 5 lines of it" in (out / t["dir"] / "instruction.md").read_text()
+            assert '"paths": [' in (out / t["dir"] / "instruction.md").read_text()
         else:
             assert "detect_grader" not in settings and "SSE_DETECT_GRADER" not in grader_env
 
@@ -247,7 +247,7 @@ def test_only_a_judged_detect_verifier_reaches_the_judge_and_only_it(tmp_path: P
             assert judge["model"] == "google/gemini-3.8-flash"
             assert judge["base_url"] == "https://openrouter.ai/api/v1"
             assert (judge["input_cost_per_token"], judge["output_cost_per_token"]) == PRICES
-            assert "on the root cause itself" in (out / t["dir"] / "instruction.md").read_text()
+            assert "The root cause matters most" in (out / t["dir"] / "instruction.md").read_text()
         else:
             assert verifier["network_mode"] == "no-network"
             assert "env" not in verifier
