@@ -238,7 +238,7 @@ def test_the_detect_prompt_asks_for_what_its_grader_reads(
     assert '"paths": [' in vulngym
     assert "at most 5." in vulngym and "Name the exact line of each end" in vulngym
     monkeypatch.setenv("SSE_LINE_TOLERANCE", "8")
-    assert build_prompt(task) == vulngym
+    assert build_prompt(task) == vulngym == build_prompt(task, line_tolerance=8)
     judge = build_prompt(task, grader="judge")
     assert "paths" not in judge
     assert "The root cause matters most" in judge

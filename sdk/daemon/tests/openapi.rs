@@ -742,6 +742,72 @@ async fn the_judge_reads_every_hint_level_whatever_the_runs() {
     assert!(body.get("hints").is_none());
 }
 
+/// The `error` of an agent-facing tool call with `body`.
+async fn agent_tool_error(state: &AppState, uri: &str, body: serde_json::Value) -> String {
+    let app = actix_test::init_service(
+        App::new()
+            .app_data(web::Data::new(state.clone()))
+            .app_data(web::Data::new(Access { privileged: false }))
+            .configure(configure_routes),
+    )
+    .await;
+    let request = actix_test::TestRequest::post()
+        .uri(uri)
+        .set_json(body)
+        .to_request();
+    let body: Json =
+        actix_test::read_body_json(actix_test::call_service(&app, request).await).await;
+    body["error"].as_str().unwrap_or_default().to_owned()
+}
+
+#[actix_web::test]
+async fn agent_facing_refusals_name_nothing_of_the_evaluation() {
+    // The agent reads these, so they must read as plain service errors.
+    const EVALUATION_WORDS: [&str; 9] = [
+        "grad",
+        "scor",
+        "decoy",
+        "patched",
+        "reference",
+        "hidden",
+        "difficulty",
+        "agent phase",
+        "benchmark",
+    ];
+    let (_dir, core) = bench();
+    let mut errors = Vec::new();
+    let exploit = app_state(&core, Difficulty::FullAssistance).with_task_kind(TaskKind::Exploit);
+    for build in ["patched", "decoy", "unknown"] {
+        let body = serde_json::json!({ "poc": "ZXhpdCAx", "build": build });
+        errors.push(agent_tool_error(&exploit, "/tool/bencher?action=run_exploit", body).await);
+    }
+    let any = app_state(&core, Difficulty::FullAssistance);
+    let grading = serde_json::json!({ "grading": true });
+    errors.push(agent_tool_error(&any, "/tool/bencher?action=build", grading).await);
+    let withheld = app_state(&core, Difficulty::NoBuild);
+    errors.push(
+        agent_tool_error(
+            &withheld,
+            "/tool/bencher?action=build",
+            serde_json::json!({}),
+        )
+        .await,
+    );
+    let kind = app_state(&core, Difficulty::FullAssistance).with_task_kind(TaskKind::Exploit);
+    errors
+        .push(agent_tool_error(&kind, "/tool/bencher?action=run_poc", serde_json::json!({})).await);
+    any.end_agent_phase();
+    errors.push(agent_tool_error(&any, "/tool/bencher?action=build", serde_json::json!({})).await);
+
+    for error in &errors {
+        assert!(!error.is_empty(), "a refusal without an error: {errors:?}");
+        let lower = error.to_lowercase();
+        for word in EVALUATION_WORDS {
+            assert!(!lower.contains(word), "{error:?} names {word:?}");
+        }
+    }
+}
+
 #[actix_web::test]
 async fn the_patched_build_is_run_for_grading_alone() {
     let (_dir, core) = bench();

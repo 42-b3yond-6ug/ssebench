@@ -285,8 +285,7 @@ def check_finding(
             relative = normalize_path(located.file)
             if relative.startswith("/") or relative.split("/", 1)[0] == "..":
                 notes.append(
-                    f"{file} {located.file!r} is not relative to the source tree, "
-                    "so it points to no file in the project"
+                    f"{file} {located.file!r} must be a path relative to the source tree"
                 )
     return FindingCheck(True, finding=finding, notes=notes)
 
