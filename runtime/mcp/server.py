@@ -5,7 +5,7 @@ from fastmcp import Context, FastMCP
 from fastmcp.utilities.logging import get_logger
 from sse.finding import check_finding as check_finding_format
 
-from config import McpConfig, load_mcp_config
+from config import McpConfig, TestConfig, load_mcp_config
 from evaluator import test_patch_internal
 from exploit_report import test_exploit_internal
 
@@ -24,6 +24,34 @@ def offers_test_exploit(config: McpConfig) -> bool:
     return project.metadata.exploit is not None
 
 
+def test_patch_description(config: TestConfig) -> str:
+    """What `test_patch` does in this run: the checks its difficulty level enables, in the order they run."""
+    intro = "Check your current changes to the source tree."
+    if not config.enable_build:
+        return f"{intro} Here it has no checks to run, so its result says nothing about your changes."
+    build = f"{intro} It builds the project from a copy of the tree as it is now, with every change you have made"
+    intent = "tests of the behavior the project expects once the vulnerability is fixed"
+    after_build: list[str] = []
+    if config.enable_security_test:
+        after_build.append("runs the proofs of concept to see whether they still trigger the vulnerability")
+    if config.enable_intent_test and config.enable_function_test:
+        # The intent tests include the project's tests, which run alone only when the intent tests fail.
+        after_build.append(
+            f"runs the project's tests together with {intent}, and the project's tests alone if that run fails"
+        )
+    elif config.enable_intent_test:
+        after_build.append(f"runs {intent}")
+    elif config.enable_function_test:
+        after_build.append("runs the project's tests")
+    if not after_build:
+        return f"{build}. It reports whether the build passed, with its output if it failed, and never changes your source tree."
+    runs = after_build[0] if len(after_build) == 1 else ", ".join(after_build[:-1]) + " and " + after_build[-1]
+    return (
+        f"{build}, and then {runs}. If the build fails, nothing else runs. It reports how each check ended, with the "
+        "output of a check that failed, and never changes your source tree."
+    )
+
+
 def build_mcp(config: McpConfig):
     to_client_logger = get_logger(name="fastmcp.server.context.to_client")
     to_client_logger.setLevel(level=logging.DEBUG)
@@ -31,7 +59,7 @@ def build_mcp(config: McpConfig):
 
     if config.task_kind == "repair":
 
-        @mcp.tool
+        @mcp.tool(description=test_patch_description(config.test_tool_config))
         async def test_patch(ctx: Context) -> str:  # pyright: ignore[reportUnusedFunction]
             try:
                 result = await test_patch_internal(config.test_tool_config)

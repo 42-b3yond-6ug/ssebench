@@ -164,10 +164,12 @@ def mcp(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 
 def test_no_tool_description_says_it_is_graded(mcp: SimpleNamespace) -> None:
     texts = [mcp.server.INTERNAL_ERROR_PROMPT, mcp.server.INTERNAL_EXPLOIT_ERROR_PROMPT]
+    # test_patch says what it runs, which the difficulty level decides.
     for kind in GRADED_KINDS:
-        config = mcp.config.McpConfig(mcp.config.TestConfig.from_difficulty(mcp.config.DifficultyLevel(2)), kind)
-        for tool in asyncio.run(mcp.server.build_mcp(config).list_tools()):
-            texts += [tool.name, tool.description or ""]
+        for level in mcp.config.DifficultyLevel:
+            config = mcp.config.McpConfig(mcp.config.TestConfig.from_difficulty(level), kind)
+            for tool in asyncio.run(mcp.server.build_mcp(config).list_tools()):
+                texts += [tool.name, tool.description or ""]
     assert [w for t in texts for w in evaluation_words(t)] == []
 
 

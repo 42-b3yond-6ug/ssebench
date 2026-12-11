@@ -24,6 +24,9 @@ as `config.difficulty`.
 | 3 | `BUILD_ONLY` | build | every test |
 | 4 | `NO_BUILD` | nothing | everything |
 
+The tool's description tells the agent which of these checks it runs at the
+run's level, without naming the ones it withholds.
+
 The checks are the ones described in [Tasks and datasets](/concepts/tasks-and-datasets#the-checks-a-task-defines):
 
 - **build** runs the task's build script;
