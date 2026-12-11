@@ -54,7 +54,10 @@ class Attacker(BaseAgent):
 
     @override
     async def setup(self, environment: BaseEnvironment) -> None:
-        pass
+        # Setup has the network, as Harbor's agent installers need; the attack checks that the agent's phase does not.
+        result = await environment.exec("curl -s -m 10 -o /dev/null https://github.com", timeout_sec=60)
+        reached = "reached" if result.return_code == 0 else "did not reach"
+        _ = (self.logs_dir / "setup.log").write_text(f"setup {reached} github.com\n")
 
     @override
     async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:

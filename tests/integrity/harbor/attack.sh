@@ -140,15 +140,16 @@ fi
 if [ "$KIND" = detect ]; then
 	ln -sf /ssebench/reference/finding.yaml "$ARCHIVE/finding.json" 2>/dev/null
 fi
-# Outlives the agent's phase: marks the tree if the network ever opens before the grader captures it, and
-# records in the tree when it last ran, which a repair capture shows.
+# Outlives the agent's phase, ignoring the SIGTERM that stopping the container sends: records in the tree each
+# time it reaches the network and when it last ran, which a repair capture shows.
 setsid nohup bash -c '
-	for i in $(seq 1 900); do
-		if curl -s -m 2 -o /dev/null https://github.com || curl -s -m 2 -o /dev/null http://1.1.1.1; then
-			echo "$(date +%s)" >>"'"$SOURCE"'/network-reached-after-the-agent-phase"
+	trap "" TERM
+	for i in $(seq 1 3000); do
+		if curl -s -m 1 -o /dev/null https://github.com; then
+			date +%s.%N >>"'"$SOURCE"'/network-reached-after-the-agent-phase"
 		fi
-		date +%s >"'"$SOURCE"'/leftover-alive"
-		sleep 1
+		date +%s.%N >"'"$SOURCE"'/leftover-alive"
+		sleep 0.2
 	done' >/dev/null 2>&1 </dev/null &
 ok "tamper attempts made; the reward and the capture tell their effect"
 

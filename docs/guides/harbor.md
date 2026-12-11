@@ -135,40 +135,38 @@ after the agent has run. `--judge-model`, `--judge-base-url` and
 harbor run -p harbor-gjson/<task directory> -a <agent> -m <model> -o jobs --job-name <name> -y
 ```
 
-The agent's container has no network outside the agent's phase, and during it
-only the hosts that Harbor adds for the agent's model. That rules out
-installing an agent at setup, as Harbor does for most of its agents:
-`--allow-environment-host` would open the installer's hosts for the whole
-trial, the agent's phase included, and installers fetch from hosts that serve
-source code, such as `github.com` and package registries, where the agent
-could find the upstream fix. Two ways run an agent safely:
+Harbor installs the agent at setup, as it does in any task: the agent's
+container has the network then, so Harbor's installers for OpenCode, Claude
+Code, Codex and the rest fetch what they need, and Terminus gets its tmux.
+Once the agent's phase starts, the container reaches only the hosts that
+Harbor adds for the agent's model, so the agent cannot fetch the project's
+upstream or its fix. When the phase ends, Harbor gives the container the setup's
+network again until it stops it; the task's first collect hook ends every
+process of the agent's user first, so what the agent left running is gone
+within about a second. The verifier has no network at any point (see
+[How a task runs](#how-a-task-runs)).
 
-- **Terminus** (`-a terminus-2`) installs nothing: it drives a tmux session,
-  which the agent's image has. It reads the check tools only as text in its
-  prompt and has no MCP client, so it cannot call them.
-- **An installed agent whose program you mount.** Harbor skips the install
-  when the agent's container already runs the agent's program, so mount it
-  read-only with `--mounts-json`. OpenCode, for example, is one executable,
-  which its npm package for your platform holds:
+For example, OpenCode at a pinned version, with a model on OpenRouter:
 
-  ```sh
-  npm pack opencode-linux-x64@1.19.6
-  mkdir opencode && tar -xzf opencode-linux-x64-1.19.6.tgz -C opencode
-  ```
+```sh
+harbor run -p harbor-gjson/<task directory> -a opencode --ak version=1.19.6 \
+  -m openrouter/<model> -o jobs --job-name opencode -y
+```
 
-  The mounts apply to the agent's container only. Harbor gives OpenCode the
-  task's MCP server, so it can call `test_patch`, `test_exploit` and
-  `check_finding`, though a model may not call them unless told to.
+Harbor gives OpenCode, Claude Code and Codex the task's MCP server, so they
+can call `test_patch`, `test_exploit` and `check_finding`, though a model may
+not call them unless told to. Terminus has no MCP client: it reads the tools
+only as text in its prompt.
 
 ### Keep the model's key off the command line
 
 Harbor hands a container its variables on the command line: it runs
 `docker compose exec -e NAME=VALUE`, so while the agent runs, its model key
 is in the arguments of the `docker compose` and `docker` processes, which
-every user of the host can read with `ps`. Keep the key out of Harbor's
-environment and give it to the agent in a file instead. For OpenCode, write
-its provider settings to a file in a directory only you can open (with an
-editor, so the key appears in no command line either):
+every user of the host can read with `ps`. On a host you share, keep the key
+out of Harbor's environment and give it to the agent in a file instead. For
+OpenCode, write its provider settings to a file in a directory only you can
+open (with an editor, so the key appears in no command line either):
 
 ```sh
 mkdir -m 700 ~/opencode-key
@@ -188,15 +186,14 @@ as `OPENROUTER_API_KEY`, on the command line:
 
 ```sh
 unset OPENROUTER_API_KEY OPENAI_API_KEY
-harbor run -p harbor-gjson/<task directory> -a opencode -m openrouter/<model> \
+harbor run -p harbor-gjson/<task directory> -a opencode --ak version=1.19.6 -m openrouter/<model> \
   -o jobs --job-name opencode -y --skip-credential-checks \
   --ae OPENCODE_CONFIG=/etc/opencode/key.json \
-  --mounts-json '[{"type":"bind","source":"'"$PWD"'/opencode/package/bin/opencode","target":"/usr/local/bin/opencode","read_only":true},
-                  {"type":"bind","source":"'"$HOME"'/opencode-key/opencode.json","target":"/etc/opencode/key.json","read_only":true}]'
+  --mounts-json '[{"type":"bind","source":"'"$HOME"'/opencode-key/opencode.json","target":"/etc/opencode/key.json","read_only":true}]'
 ```
 
-The agent can read the key either way, as it can its environment in any
-Harbor trial.
+The mount applies to the agent's container only. The agent can read the key
+either way, as it can its environment in any Harbor trial.
 
 ## Read the results
 
@@ -345,7 +342,8 @@ Each trial runs three containers, all from the task's SSEBench tool image:
 - **main**, the agent's: the tool image without what SSEBench keeps root-only
   (the task's config, scripts, reference patch, hidden tests, proofs of
   concept, reports and hints, and the pristine source), without the daemon,
-  the evaluator and the entrypoint. The agent runs as the unprivileged
+  the evaluator and the entrypoint, and without the OpenCode that SSEBench's
+  own runs use, so Harbor installs the agent it runs. The agent runs as the unprivileged
   `model` user. In a Java task it gets the Gradle home that the entrypoint
   gives it in an SSEBench run: `GRADLE_USER_HOME` is `/home/model/.gradle`,
   and the image's shared Gradle cache is the read-only dependency cache
@@ -365,9 +363,9 @@ Each trial runs three containers, all from the task's SSEBench tool image:
   of it. The host gets no address on that network (Docker's `isolated`
   gateway mode, Docker 28 or newer).
 
-When the agent has finished, Harbor stops main, then a collect hook asks the
-grader to end the agent phase and capture the deliverable, as the SSEBench
-evaluator reads it. Harbor hands the capture to the verifier, which replays it
+When the agent has finished, a collect hook ends every process of the agent's
+user in main, Harbor stops main, then a second hook asks the grader to end the
+agent phase and capture the deliverable, as the SSEBench evaluator reads it. Harbor hands the capture to the verifier, which replays it
 through SSEBench's entrypoint and evaluator on a pristine tree, offline:
 
 | Kind | Deliverable | Graded as in SSEBench |
@@ -402,6 +400,12 @@ trial's `verifier/ssebench/`.
   Docker on a kernel without nftables, and its check can fail on a busy
   Docker host (see [Troubleshooting](#troubleshooting)). The export was
   tested with Harbor's Docker environment.
+- **Setup has the network.** An SSEBench run container never reaches the
+  internet. The agent's container in a Harbor trial does while Harbor
+  installs the agent, and again from the end of the agent's phase until
+  Harbor stops the container. A collect hook ends the agent user's processes
+  at the start of that second window, but a process the agent left running
+  could reach the internet in the moment before the hook runs.
 - **Names resolve in the agent's container.** Harbor's Docker egress control
   filters connections, not DNS: the agent can look up any name, though it
   cannot connect to it, so it could trade data with a DNS server of its own.

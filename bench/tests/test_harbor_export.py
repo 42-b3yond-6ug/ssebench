@@ -193,17 +193,45 @@ def verifier_network(out: Path, t: dict[str, Any]) -> str | None:
     return "internal"
 
 
-def test_the_agent_runs_unprivileged_and_offline(example: tuple[Path, dict[str, Any]]) -> None:
+def test_the_agent_runs_unprivileged_and_offline_and_only_its_setup_has_the_network(
+    example: tuple[Path, dict[str, Any]],
+) -> None:
     out, index = example
     for t in index["tasks"]:
         config = task_toml(out, t)
         assert config["agent"]["user"] == "model"
         assert config["agent"]["network_mode"] == "allowlist" and config["agent"]["allowed_hosts"] == []
-        assert config["environment"]["network_mode"] == "no-network"
+        # Harbor's agent installers run at setup, under the environment's policy.
+        assert config["environment"]["network_mode"] == "public"
         assert config["verifier"]["environment_mode"] == "separate"
+        assert config["verifier"]["environment"]["network_mode"] == "no-network"
         assert config["artifacts"] == [{"source": "/var/lib/ssebench/capture", "service": "grader"}]
-        [hook] = config["verifier"]["collect"]
-        assert hook["service"] == "grader" and hook["user"] == "root"
+        end_agent, capture = config["verifier"]["collect"]
+        assert (end_agent["service"], end_agent["user"]) == ("main", "model")
+        assert (capture["service"], capture["user"]) == ("grader", "root")
+
+
+def test_the_verifier_s_container_is_the_agent_s_but_offline(example: tuple[Path, dict[str, Any]]) -> None:
+    out, index = example
+    for t in index["tasks"]:
+        config = task_toml(out, t)
+        environment = dict(config["environment"])
+        del environment["mcp_servers"]
+        assert config["verifier"]["environment"] == environment | {"network_mode": "no-network"}
+
+
+def test_the_agent_s_image_installs_nothing_and_holds_no_agent(example: tuple[Path, dict[str, Any]]) -> None:
+    out, index = example
+    for t in index["tasks"]:
+        dockerfile = (out / t["dir"] / "environment" / "Dockerfile").read_text()
+        removed = next(line for line in dockerfile.splitlines() if line.startswith("RUN rm -rf ")).split()
+        # Harbor installs the agent at setup; the tool image's OpenCode would stand in for it.
+        assert "/usr/local/bin/opencode" in removed and "/home/model/.config/opencode" in removed
+        assert [line.split()[0] for line in dockerfile.splitlines() if line and not line.startswith("#")] == [
+            "FROM",
+            "ENTRYPOINT",
+            "RUN",
+        ]
 
 
 def test_by_default_every_verifier_is_alone_on_an_internal_network_and_detect_is_matched_by_location(
