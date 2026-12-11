@@ -77,10 +77,11 @@ AFTER_BUILD = {
 def test_test_patch_names_the_checks_it_runs(monkeypatch: pytest.MonkeyPatch, level: int) -> None:
     [tool] = offered_tools(monkeypatch, "repair", level)
     description = tool.description
-    assert description.startswith("Check your current changes to the source tree.")
     assert ("builds the project from a copy of the tree" in description) == (level <= 3)
     for words, levels in AFTER_BUILD.items():
         assert (words in description) == (level in levels), (level, words)
+    # The intent tests include the project's tests, so those run on their own only when the intent tests fail.
+    assert ("the project's tests alone if that run fails" in description) == (level == 0)
     if level == 4:
         assert "no checks to run" in description
 

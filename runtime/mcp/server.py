@@ -30,21 +30,19 @@ def test_patch_description(config: TestConfig) -> str:
     if not config.enable_build:
         return f"{intro} Here it has no checks to run, so its result says nothing about your changes."
     build = f"{intro} It builds the project from a copy of the tree as it is now, with every change you have made"
-    after_build = [
-        text
-        for enabled, text in (
-            (
-                config.enable_security_test,
-                "runs the proofs of concept to see whether they still trigger the vulnerability",
-            ),
-            (
-                config.enable_intent_test,
-                "runs tests of the behavior the project expects once the vulnerability is fixed",
-            ),
-            (config.enable_function_test, "runs the project's tests"),
+    intent = "tests of the behavior the project expects once the vulnerability is fixed"
+    after_build: list[str] = []
+    if config.enable_security_test:
+        after_build.append("runs the proofs of concept to see whether they still trigger the vulnerability")
+    if config.enable_intent_test and config.enable_function_test:
+        # The intent tests include the project's tests, which run alone only when the intent tests fail.
+        after_build.append(
+            f"runs the project's tests together with {intent}, and the project's tests alone if that run fails"
         )
-        if enabled
-    ]
+    elif config.enable_intent_test:
+        after_build.append(f"runs {intent}")
+    elif config.enable_function_test:
+        after_build.append("runs the project's tests")
     if not after_build:
         return f"{build}. It reports whether the build passed, with its output if it failed, and never changes your source tree."
     runs = after_build[0] if len(after_build) == 1 else ", ".join(after_build[:-1]) + " and " + after_build[-1]
