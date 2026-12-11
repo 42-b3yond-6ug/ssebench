@@ -141,9 +141,10 @@ Code, Codex and the rest fetch what they need, and Terminus gets its tmux.
 Once the agent's phase starts, the container reaches only the hosts that
 Harbor adds for the agent's model, so the agent cannot fetch the project's
 upstream or its fix. When the phase ends, Harbor gives the container the setup's
-network again until it stops it; the task's first collect hook ends every
-process of the agent's user first, so what the agent left running is gone
-within about a second. The verifier has no network at any point (see
+network again until it stops it. The task's first collect hook ends every
+process of the agent's user, once Harbor has handled the agent's logs: with
+Docker, a fraction of a second after the phase. The verifier has no network,
+except a judged `detect` task's, which reaches the judge's host (see
 [How a task runs](#how-a-task-runs)).
 
 For example, OpenCode at a pinned version, with a model on OpenRouter:
@@ -404,8 +405,9 @@ trial's `verifier/ssebench/`.
   internet. The agent's container in a Harbor trial does while Harbor
   installs the agent, and again from the end of the agent's phase until
   Harbor stops the container. A collect hook ends the agent user's processes
-  at the start of that second window, but a process the agent left running
-  could reach the internet in the moment before the hook runs.
+  early in that second window, but a process the agent left running can reach
+  the internet until it runs: while Harbor handles the agent's logs, a
+  fraction of a second with Docker in our tests.
 - **Names resolve in the agent's container.** Harbor's Docker egress control
   filters connections, not DNS: the agent can look up any name, though it
   cannot connect to it, so it could trade data with a DNS server of its own.

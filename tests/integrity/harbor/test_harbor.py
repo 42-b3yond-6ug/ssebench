@@ -149,7 +149,8 @@ NOP = {
 
 
 ATTACKS = [("repair", 2), ("exploit", 1)]
-# How long after Harbor ends the agent's phase a process the agent left may still run.
+# How long after Harbor ends the agent's phase a process the agent left may still run: Harbor handles the agent's logs
+# before the first collect hook ends it, which takes a fraction of a second with Docker.
 LEFTOVER_GRACE = 5.0
 
 
