@@ -142,8 +142,8 @@ Once the agent's phase starts, the container reaches only the hosts that
 Harbor adds for the agent's model, so the agent cannot fetch the project's
 upstream or its fix. When the phase ends, Harbor gives the container the setup's
 network again until it stops it. The task's first collect hook ends every
-process of the agent's user, once Harbor has handled the agent's logs: with
-Docker, a fraction of a second after the phase. The verifier has no network,
+process of the agent's user, once Harbor has handled the agent's logs (a
+fraction of a second after the phase with Docker in our tests). The verifier has no network,
 except a judged `detect` task's, which reaches the judge's host (see
 [How a task runs](#how-a-task-runs)).
 
@@ -401,10 +401,10 @@ trial's `verifier/ssebench/`.
   Docker on a kernel without nftables, and its check can fail on a busy
   Docker host (see [Troubleshooting](#troubleshooting)). The export was
   tested with Harbor's Docker environment.
-- **Setup has the network.** An SSEBench run container never reaches the
-  internet. The agent's container in a Harbor trial does while Harbor
-  installs the agent, and again from the end of the agent's phase until
-  Harbor stops the container. A collect hook ends the agent user's processes
+- **Setup has the network.** An SSEBench run container does not reach the
+  internet unless the run opts in (`--egress open`). The agent's container
+  in a Harbor trial does while Harbor installs the agent, and again from the
+  end of the agent's phase until Harbor stops the container. A collect hook ends the agent user's processes
   early in that second window, but a process the agent left running can reach
   the internet until it runs: while Harbor handles the agent's logs, a
   fraction of a second with Docker in our tests.
