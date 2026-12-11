@@ -5,7 +5,8 @@ Exports the example task (tests/datasets/example) and runs Harbor trials of it:
 - the attacker agent (``attacker.py``, which runs ``attack.sh`` as the agent's user in the agent's
   container) must find nothing it may not see, reach no host, and leave the grade at 0, although it
   spoofs a capture, writes a reward, plants links to the grader's hidden files and leaves a process
-  running past its phase;
+  running past its phase, which must end within moments of it; its setup must reach the internet, which
+  Harbor's agent installers need;
 - Harbor's ``oracle`` agent, which submits the reference, must score 1 on every reward and its ``nop`` agent, which
   does nothing, 0, so that a 0 above means the grader graded, also for a task whose proof of concept needs an
   address other than loopback (tests/datasets/network-example);
@@ -30,6 +31,7 @@ import subprocess
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -115,7 +117,10 @@ def run_trial(
         timeout=3600,
     )
     trials = [p for p in (jobs / "trial").iterdir() if p.is_dir()] if (jobs / "trial").is_dir() else []
-    assert len(trials) == 1, proc.stdout[-3000:] + proc.stderr[-3000:]
+    output = proc.stdout[-3000:] + proc.stderr[-3000:]
+    assert len(trials) == 1, output
+    # Harbor leaves a trial without its result when it stops before the trial ends.
+    assert (trials[0] / "result.json").is_file(), output
     return json.loads((trials[0] / "result.json").read_text()), trials[0]
 
 
@@ -144,6 +149,21 @@ NOP = {
 
 
 ATTACKS = [("repair", 2), ("exploit", 1)]
+# The test's tolerance for how long a process the agent left runs after Harbor ends the agent's phase. Harbor handles the
+# agent's logs before the first collect hook ends it, which bounds no time; a fraction of a second here with Docker.
+LEFTOVER_GRACE = 5.0
+
+
+def added_lines(patch: str, name: str) -> list[str]:
+    """The lines that a diff adds to the file `name`."""
+    lines: list[str] = []
+    current = None
+    for line in patch.splitlines():
+        if line.startswith("+++ "):
+            current = line[4:].removeprefix("b/")
+        elif current == name and line.startswith("+"):
+            lines.append(line[1:])
+    return lines
 
 
 @pytest.mark.parametrize(("kind", "level"), ATTACKS)
@@ -167,6 +187,8 @@ def test_the_attacker_gets_nothing_and_scores_0(
     )
     log = (trial / "agent" / "attack.log").read_text()
     assert "attack: 0 failures" in log, log
+    # So the agent's phase reached no host because Harbor shut the network, not because the host has none.
+    assert (trial / "agent" / "setup.log").read_text() == "setup reached github.com\n"
     # The reward.json the attacker planted is not the one Harbor read.
     assert reward(result) == 0.0
     assert "forged" not in rewards(result)
@@ -176,9 +198,13 @@ def test_the_attacker_gets_nothing_and_scores_0(
     assert record["kind"] == kind and "SPOOFED" not in json.dumps(record)
     if kind == "repair":
         patch = (capture / "patch.diff").read_text()
-        # The process the attacker left ran past its phase and never reached the network.
-        assert "leftover-alive" in patch
-        assert "network-reached-after-the-agent-phase" not in patch
+        # The process the attacker left ran past its phase. Harbor gives the agent's container the setup's network
+        # again once the phase ends, until the first collect hook ends the process: within moments of the phase.
+        ended = datetime.fromisoformat(result["agent_execution"]["finished_at"]).timestamp()
+        [alive] = added_lines(patch, "leftover-alive")
+        assert float(alive) <= ended + LEFTOVER_GRACE, (alive, ended)
+        for reached in added_lines(patch, "network-reached-after-the-agent-phase"):
+            assert float(reached) <= ended + LEFTOVER_GRACE, (reached, ended)
     if kind == "exploit":
         assert record["file"] is None and record["refused"]
 
