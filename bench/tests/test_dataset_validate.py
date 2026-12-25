@@ -22,6 +22,7 @@ NODE_EXAMPLE = CHECKOUT / "tests" / "datasets" / "node-example"
 JAVA_EXAMPLE = CHECKOUT / "tests" / "datasets" / "java-example"
 GRADLE_EXAMPLE = CHECKOUT / "tests" / "datasets" / "gradle-example"
 CSHARP_EXAMPLE = CHECKOUT / "tests" / "datasets" / "csharp-example"
+PYTHON_EXAMPLE = CHECKOUT / "tests" / "datasets" / "python-example"
 NETWORK_EXAMPLE = CHECKOUT / "tests" / "datasets" / "network-example"
 SCHEMA_DIR = CHECKOUT / "datasets" / "schema"
 
@@ -87,6 +88,13 @@ def test_csharp_example_is_valid() -> None:
     assert [(t.id, t.base) for t in report.tasks] == [("tinyheaders-crlf", "base-generic-dotnet:1.3.0")]
 
 
+def test_python_example_is_valid() -> None:
+    report = validate_dataset(PYTHON_EXAMPLE)
+
+    assert report.ok, report.format_errors()
+    assert [(t.id, t.base) for t in report.tasks] == [("tinynotice-fields", "base-generic-python:1.3.0")]
+
+
 def test_network_example_is_valid() -> None:
     report = validate_dataset(NETWORK_EXAMPLE)
 
@@ -116,7 +124,7 @@ def test_task_schema_accepts_every_pilot_config() -> None:
         {"repository": "git@example.org:demo.git"},
         {"id": "has space"},
         {"source": "src/demo"},
-        {"language": "python"},
+        {"language": "kotlin"},
         {"language": "C"},
         {"language": "c++"},
         {"language": ""},
@@ -162,6 +170,7 @@ def test_id_must_equal_folder_name(tmp_path: Path, make_task: MakeTask) -> None:
         ("csharp", "base-generic-dotnet"),
         ("go", "base-generic-go"),
         ("java", "base-generic-jvm"),
+        ("python", "base-generic-python"),
         ("rust", "base-generic-rust"),
         ("typescript", "base-generic-node"),
         ("javascript", "base-generic-node"),
@@ -176,12 +185,12 @@ def test_the_supported_languages_are_valid(tmp_path: Path, make_task: MakeTask, 
 
 
 def test_an_unsupported_language_is_reported_with_the_supported_ones(tmp_path: Path, make_task: MakeTask) -> None:
-    _ = make_task(tmp_path, "demo-1", {"language": "python"})
+    _ = make_task(tmp_path, "demo-1", {"language": "kotlin"})
 
     assert (
-        "sse/config.yaml: language: Input should be 'c', 'csharp', 'go', 'java', 'rust', 'typescript' or 'javascript'"
-        in errors_of(tmp_path)
-    )
+        "sse/config.yaml: language: Input should be 'c', 'csharp', 'go', 'java', 'python', 'rust', 'typescript' or "
+        "'javascript'"
+    ) in errors_of(tmp_path)
 
 
 @pytest.mark.parametrize(

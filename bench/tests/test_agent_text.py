@@ -136,7 +136,7 @@ def test_no_prompt_says_it_is_graded(
 def test_every_fixture_kind_and_language_is_covered() -> None:
     covered = {(p.values[1], p.values[0].metadata.language) for p in prompts()}  # pyright: ignore[reportAttributeAccessIssue, reportUnknownMemberType]
     assert {kind for kind, _ in covered} == set(GRADED_KINDS)
-    assert {"go", "csharp", "java", "typescript", "c", "rust"} <= {language for _, language in covered}
+    assert {"go", "csharp", "java", "python", "typescript", "c", "rust"} <= {language for _, language in covered}
 
 
 # The MCP tools

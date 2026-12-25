@@ -1,0 +1,29 @@
+diff --git a/tests/test_field_access.py b/tests/test_field_access.py
+new file mode 100644
+index 0000000..d785eb4
+--- /dev/null
++++ b/tests/test_field_access.py
+@@ -0,0 +1,23 @@
++import pytest
++
++from tinynotice import Account, Notice
++
++TOKEN = "token-7"
++
++
++@pytest.mark.parametrize(
++    "template",
++    ["{account.api_token}", "{account.__dict__}", "{accounts[0].api_token}", "{name:{account.api_token}}"],
++)
++def test_a_field_cannot_reach_into_a_value(template):
++    account = Account("Ada", TOKEN)
++    try:
++        text = Notice(template).render(account=account, accounts=[account], name="Ada")
++    except (ValueError, LookupError) as e:
++        text = str(e)
++    assert TOKEN not in text
++
++
++def test_plain_fields_still_work():
++    text = Notice("{account!s:>5} {total:.{digits}f}").render(account=Account("Ada", TOKEN), total=1, digits=1)
++    assert text == "  Ada 1.0"

@@ -179,12 +179,30 @@ _CSHARP = _Language(
         r"|;\s*(?!(?:(?:private|protected|internal)\s+)?(?:get|set|init)\b|\})\S"
     ),
 )
+_PYTHON = _Language(
+    poc_boilerplate=re.compile(
+        r"^(import |from [\w.]+ import |#|\"|'|@|\)|\]|\}|if __name__ ==|(?:async )?def main\()"
+    ),
+    # Git's default hunk header is the last line that starts in column 0: a class, a function or a module-level
+    # statement. With `*.py diff=python` it is the innermost class or function, indented or not.
+    functions=(
+        re.compile(r"^\s*(?:async\s+)?def\s+([^\W\d]\w*)"),
+        re.compile(r"^\s*class\s+([^\W\d]\w*)"),
+    ),
+    keywords=frozenset(),
+    # A stub's `: ...` is a signature; anything else after the colon that ends it is a body.
+    body=re.compile(
+        r"\breturn\b|\byield\b|\braise\b|;\s*\S"
+        r"|(?:\)|->[^:]*|^\s*class\s+\w+)\s*:\s*(?!\.\.\.\s*$)\S"
+    ),
+)
 _LANGUAGES = {
     "go": _GO,
     "rust": _RUST,
     "c": _C,
     "csharp": _CSHARP,
     "java": _JAVA,
+    "python": _PYTHON,
     "typescript": _NODE,
     "javascript": _NODE,
 }

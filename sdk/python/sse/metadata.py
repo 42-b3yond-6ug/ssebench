@@ -74,7 +74,8 @@ class Metadata:
     project: str
     """Name of the upstream project."""
     language: str
-    """Language of the project: ``c``, ``csharp``, ``go``, ``java``, ``rust``, ``typescript`` or ``javascript``."""
+    """Language of the project: ``c``, ``csharp``, ``go``, ``java``, ``python``, ``rust``, ``typescript`` or
+    ``javascript``."""
     source: Path
     """The project's source tree, which the agent edits."""
     task_description: TaskDescription | None

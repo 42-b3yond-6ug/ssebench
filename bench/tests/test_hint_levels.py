@@ -560,7 +560,57 @@ def test_csharp_hunk_headers_without_a_function_name_none(header: str) -> None:
     assert Reference(language="csharp", patch=f"@@ -1,2 +1,2 @@ {header}\n").hunk_functions() == set()
 
 
-@pytest.mark.parametrize("language", ["csharp", "java", "typescript", "c"])
+@pytest.mark.parametrize(
+    ("header", "name"),
+    [
+        # Git's default hunk headers: the class or function in column 0.
+        ("class Git(metaclass=_GitMeta):", "Git"),
+        ("class Parser:", "Parser"),
+        ("def cygpath(path: str) -> str:", "cygpath"),
+        ("async def fetch(url, *, timeout=30):", "fetch"),
+        ("def _merge[T](a: list[T], b: list[T]) -> list[T]:", "_merge"),
+        ("def größe(x):", "größe"),
+        # With `*.py diff=python`: the member, cut at 80 characters.
+        ("    def render(self, **values: object) -> str:", "render"),
+        ("    async def __aenter__(self):", "__aenter__"),
+        ("        def wrapper(*args: P.args, **kwargs: P.kwargs) -> Coroutine[Any, Any, tup", "wrapper"),
+    ],
+)
+def test_python_hunk_headers_name_their_function(header: str, name: str) -> None:
+    assert Reference(language="python", patch=f"@@ -1,2 +1,2 @@ {header}\n").hunk_functions() == {name}
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "import os",
+        "from string import Formatter",
+        "PARSERS: tuple[Callable[[str], str], ...] = (",
+        'if __name__ == "__main__":',
+        "@pytest.fixture",
+        "    return parse(value)",
+        "defaults = load()",
+        "classes = (A, B)",
+    ],
+)
+def test_python_hunk_headers_without_a_function_name_none(header: str) -> None:
+    assert Reference(language="python", patch=f"@@ -1,2 +1,2 @@ {header}\n").hunk_functions() == set()
+
+
+def test_generic_lines_of_a_python_poc_prove_no_leak() -> None:
+    poc = (
+        "from tinynotice import Account, Notice\n"
+        'if __name__ == "__main__":  # run by hand\n'
+        "# a comment that says something\n"
+        'text = Notice("{account.api_token}").render(account=ada)\n'
+    )
+
+    assert Reference(language="python", pocs=(poc,)).poc_lines() == {
+        'text = Notice("{account.api_token}").render(account=ada)'
+    }
+
+
+@pytest.mark.parametrize("language", ["csharp", "java", "python", "typescript", "c"])
 @pytest.mark.parametrize(
     "context",
     [
@@ -595,6 +645,11 @@ def test_a_long_hand_written_hunk_header_is_read_quickly(language: str, context:
         ("java", "public int limit() { return max; }"),
         ("csharp", "public int Limit() { return _max; }"),
         ("csharp", "public int Limit => _max;"),
+        ("python", "def limit(self) -> int: return self._max"),
+        ("python", "def reset(self): self._count = 0"),
+        ("python", "def reset(self) -> None: self._count = 0"),
+        ("python", "class Limit(Base): size = 1"),
+        ("python", "class Limit: size = 1"),
         ("csharp", "public void Reset() { _count = 0; }"),
         ("typescript", "load(): Promise<{ max: number }> { this.x = 1 }"),
     ],
@@ -616,6 +671,11 @@ def test_a_signature_with_a_body_is_refused(language: str, signature: str) -> No
         ("java", "public static <T> T parse(String text, Class<T> type) throws ParseException"),
         ("csharp", "public static T Parse<T>(string text) where T : new()"),
         ("csharp", "public int Count { get; private set; }"),
+        ("python", "def limit(self, size: int = 0, *, names: tuple[str, ...] = ()) -> dict[str, int]"),
+        ("python", "async def limit(self, check: Callable[[int], bool], extra: dict = {}) -> None:"),
+        ("python", "def limit(self) -> int: ..."),
+        ("python", "class Limit(Base):"),
+        ("python", "limit: int = 10"),
     ],
 )
 def test_a_signature_without_a_body_is_accepted(language: str, signature: str) -> None:
