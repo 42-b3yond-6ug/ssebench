@@ -90,7 +90,7 @@ def build_mcp(config: McpConfig):
             """Run your proof of concept with the project's run script on a clean build of the vulnerable project.
 
             It runs the file you wrote to $SSE_ARCHIVE/exploit/, never your edited source tree, and reports the
-            verdict, the exit status and the output. It cannot run the version with the upstream fix.
+            verdict, the exit status and the output. It cannot run a version where the vulnerability is fixed.
             """
             try:
                 result = await asyncio.to_thread(

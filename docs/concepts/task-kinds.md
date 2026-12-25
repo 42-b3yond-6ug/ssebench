@@ -161,7 +161,7 @@ verdict, the exit status and the output of `run.sh`. The
 does, and at level 4 it runs nothing.
 
 ```text
-test_exploit result: TRIGGERED. run.sh exited 1: your proof of concept triggered the vulnerability on this build. It must also exit 1 on any other build of this vulnerable version, and 0 once the upstream fix is applied; test_exploit cannot run those builds.
+test_exploit result: TRIGGERED. run.sh exited 1: your proof of concept triggered the vulnerability on this build. It must also exit 1 on any other build of this vulnerable version, and 0 once the vulnerability is fixed; test_exploit cannot run those builds.
 
 Exit status of run.sh: 1
 ```
