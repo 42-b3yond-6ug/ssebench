@@ -1,0 +1,38 @@
+# The reference finding of this detect task: the hidden ground truth that a
+# finding is compared with.
+cwe: CWE-134
+confidence: high
+root_cause: Notice.render passes the user's template to str.format together with the service's own
+  objects. A replacement field may follow attributes and items of the value it names, so a template
+  reads any data that is reachable from those objects.
+trigger: 'Notice("Hello {account.api_token}").render(account=account); the notice then holds the API token.'
+notes: Single-site fix in notice.py. A nested field in a format spec reaches the same data, so checking
+  only the names that Notice.fields lists is not enough.
+entries:
+- category: Injection
+  category_detail: externally controlled format string
+  entry_point:
+    file: src/tinynotice/notice.py
+    line: 9
+    code: "    def __init__(self, template: str) -> None:"
+    desc: Notice takes the template that a user of the service wrote.
+  critical_operation:
+    file: src/tinynotice/notice.py
+    line: 18
+    code: "        return self._template.format(**values)"
+    desc: str.format resolves attribute and item lookups in the template's fields against the objects
+      in values.
+  trace:
+  - file: src/tinynotice/notice.py
+    line: 9
+    code: "    def __init__(self, template: str) -> None:"
+    desc: The user's template comes in.
+  - file: src/tinynotice/notice.py
+    line: 10
+    code: "        self._template = template"
+    desc: It is stored without a check.
+  - file: src/tinynotice/notice.py
+    line: 18
+    code: "        return self._template.format(**values)"
+    desc: It is used as a format string with the service's objects as arguments.
+  reviewed: false

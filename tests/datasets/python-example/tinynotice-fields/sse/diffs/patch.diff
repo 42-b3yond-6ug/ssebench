@@ -1,0 +1,29 @@
+diff --git a/src/tinynotice/notice.py b/src/tinynotice/notice.py
+index 3726b57..5e3df49 100644
+--- a/src/tinynotice/notice.py
++++ b/src/tinynotice/notice.py
+@@ -3,6 +3,15 @@ from string import Formatter
+ from markupsafe import escape
+ 
+ 
++class _ValueFormatter(Formatter):
++    """Formats fields that name a value, and refuses those that reach into one."""
++
++    def get_field(self, field_name, args, kwargs):
++        if not field_name.isidentifier():
++            raise ValueError(f"not the name of a value: {field_name!r}")
++        return super().get_field(field_name, args, kwargs)
++
++
+ class Notice:
+     """A notice with fields in braces, such as ``Hello {account}``."""
+ 
+@@ -15,7 +24,7 @@ class Notice:
+ 
+     def render(self, **values: object) -> str:
+         """The notice as text, with each field replaced by its value."""
+-        return self._template.format(**values)
++        return _ValueFormatter().vformat(self._template, (), values)
+ 
+     def render_html(self, **values: object) -> str:
+         """The notice as an HTML paragraph."""

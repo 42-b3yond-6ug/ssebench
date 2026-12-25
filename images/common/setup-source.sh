@@ -3,7 +3,7 @@
 set -e
 
 SOURCE_DIR="${1:?Usage: setup-source.sh <SOURCE_DIR> [LANGUAGE]}"
-# The task's language, as the CLI validated it; the Node checks below need it.
+# The task's language, as the CLI validated it; the checks at the end need it.
 LANGUAGE="${2:-}"
 
 # The agent runs as "model" (uid/gid 1000), created fresh: a base image's
@@ -63,14 +63,27 @@ su model -c "
 # Installed packages and build output must stay out of the commit: the
 # agent's diff and the patch that grading applies are taken against it, and a
 # check copies the whole tree. A Node project's .gitignore lists node_modules,
-# and a Java or C# project's its build directories, unless the case image's
+# and a Java, C# or Python project's its build output, unless the case image's
 # Dockerfile installed or built in a tree whose .gitignore does not.
 case "${LANGUAGE}" in
-java | csharp)
+java | csharp | python)
 	tracked=$(su model -c "'$(dirname "$0")/tracked-build-output.sh' '${SOURCE_DIR}' '${LANGUAGE}'")
 	if [ -n "${tracked}" ]; then
 		echo "setup-source.sh: build output in ${SOURCE_DIR} is not git-ignored; add it to .gitignore in the case image:" >&2
 		echo "${tracked}" | head -n 3 >&2
+		exit 1
+	fi
+	;;
+esac
+
+case "${LANGUAGE}" in
+python)
+	# An editable install names SOURCE_DIR, so a check would import the project
+	# from the agent's tree rather than from its own copy.
+	installs=$("$(dirname "$0")/python-source-paths.sh" "${SOURCE_DIR}")
+	if [ -n "${installs}" ]; then
+		echo "setup-source.sh: Python imports from ${SOURCE_DIR} through an editable install; install only the project's dependencies in the case image:" >&2
+		echo "${installs}" | head -n 3 >&2
 		exit 1
 	fi
 	;;

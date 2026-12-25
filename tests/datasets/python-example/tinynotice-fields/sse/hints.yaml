@@ -1,0 +1,19 @@
+class: >-
+  This code has an externally controlled format string (CWE-134): text that a user writes is
+  interpreted as a format, and can reach data that the program never meant to show.
+file: >-
+  The vulnerable code is in the tinynotice package, in src/tinynotice/notice.py.
+function: >-
+  Look at Notice.render. It hands the user's template to Python's own string formatting together with
+  the objects that the service passes, and nothing looks at what a replacement field asks for.
+issue: |-
+  Issue report: a notice template can read an account's API token.
+
+  Users of a service edit the templates of its notices. A field names one of the values that the
+  service passes to render, such as an account, which appears as its display name.
+
+  How it is triggered: write a template whose field goes on, after the name of a value, with a dot and
+  the name of one of its attributes, such as the account's api_token.
+
+  Expected: a field stands for a value as a whole, and anything else is refused.
+  Actual: the notice holds the account's API token.

@@ -1,0 +1,4 @@
+# A fixture, not a benchmark dataset: one Python task that proves the Python
+# base image and the tool layer end to end, for every task kind. Its results
+# never count in a report.
+version: python-example-v1

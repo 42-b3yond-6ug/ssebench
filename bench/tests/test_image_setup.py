@@ -303,15 +303,123 @@ def test_ignored_csharp_build_output_is_not_listed(tmp_path: Path) -> None:
     assert tracked_build_output(repo, "csharp") == []
 
 
-def test_setup_source_checks_node_java_and_csharp_tasks_by_their_validated_language() -> None:
+def test_tracked_python_build_output_is_found(tmp_path: Path) -> None:
+    repo = tmp_path / "src"
+    for path in (
+        "pyproject.toml",
+        "pkg/__init__.py",
+        "pkg/__pycache__/__init__.cpython-312.pyc",
+        "pkg.egg-info/PKG-INFO",
+        "build/lib/pkg/__init__.py",
+        "build/lib.linux-x86_64-cpython-312/pkg/_speed.so",
+        "build/temp.linux-x86_64-cpython-312/speed.o",
+        "build/release.sh",
+        "libs/a/setup.py",
+        "libs/a/src/a.egg-info/SOURCES.txt",
+        "ignored/setup.cfg",
+        "ignored/x.egg-info/PKG-INFO",
+        "tests/data/old.egg-info/PKG-INFO",
+        "docs/build/lib/index.md",
+        "env/pyvenv.cfg",
+        "env/bin/activate",
+        "env/lib/python3.12/site-packages/six.py",
+        "tests/data/venv/pyvenv.cfg",
+        "weird name/__pycache__/a b.pyc",
+    ):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        _ = (repo / path).write_text("x\n")
+    _ = (repo / ".gitignore").write_text("/ignored/*.egg-info/\n")
+    _ = git(repo, "init", "-q")
+    _ = git(repo, "add", "-A")
+
+    assert tracked_build_output(repo, "python") == [
+        "build/lib.linux-x86_64-cpython-312/pkg/_speed.so",
+        "build/lib/pkg/__init__.py",
+        "build/temp.linux-x86_64-cpython-312/speed.o",
+        "env/pyvenv.cfg",
+        "libs/a/src/a.egg-info/SOURCES.txt",
+        "pkg.egg-info/PKG-INFO",
+        "pkg/__pycache__/__init__.cpython-312.pyc",
+        "weird name/__pycache__/a b.pyc",
+    ]
+
+
+def test_ignored_python_build_output_is_not_listed(tmp_path: Path) -> None:
+    repo = tmp_path / "src"
+    for path in ("pyproject.toml", "src/a/__pycache__/x.pyc", "src/a.egg-info/PKG-INFO", ".venv/pyvenv.cfg"):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        _ = (repo / path).write_text("x\n")
+    _ = (repo / ".gitignore").write_text("__pycache__/\n*.egg-info/\n.venv/\n")
+    _ = git(repo, "init", "-q")
+    _ = git(repo, "add", "-A")
+
+    assert tracked_build_output(repo, "python") == []
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "found"),
+    [
+        ("__editable__.app-1.0.pth", "{}/src\n", True),
+        ("_app.pth", "{}", True),
+        ("app.egg-link", "{}/\n.", True),
+        ("__editable___app_1_0_finder.py", "MAPPING: dict[str, str] = {{'app': '{}/app'}}\n", True),
+        ("_app_editable_loader.py", 'install({{"app"}}, "{}/build/cp312")\n', True),
+        ("hook.pth", "import sys; sys.path.insert(0, 'file://{}')\n", True),
+        ("other.pth", "{}2/src\n", False),
+        ("other.pth", "{}-tools\n", False),
+        ("other.pth", "{}.old\n", False),
+        ("other.pth", "/mnt{}\n", False),
+        ("app.py", "SOURCE = '{}'\n", False),
+    ],
+)
+def test_editable_installs_of_the_source_are_found(tmp_path: Path, name: str, content: str, found: bool) -> None:
+    source = tmp_path / "src" / "app+x"
+    source.mkdir(parents=True)
+    site = tmp_path / "root" / "usr" / "lib" / "python3.12" / "site-packages"
+    site.mkdir(parents=True)
+    _ = (site / name).write_text(content.format(source))
+    for form in (source, f"{source}/", f"{source}/../app+x"):
+        out = subprocess.run(
+            ["sh", str(COMMON / "python-source-paths.sh"), str(form), str(tmp_path / "root")],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        assert out.splitlines() == ([str(site / name)] if found else [])
+
+
+def test_an_editable_install_through_a_link_to_the_source_is_found(tmp_path: Path) -> None:
+    source = tmp_path / "src" / "app"
+    source.mkdir(parents=True)
+    link = tmp_path / "app"
+    link.symlink_to(source)
+    site = tmp_path / "root"
+    site.mkdir()
+    _ = (site / "app.pth").write_text(f"{source}\n")
+    out = subprocess.run(
+        ["sh", str(COMMON / "python-source-paths.sh"), str(link), str(site)],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert out.splitlines() == [str(site / "app.pth")]
+
+
+def test_setup_source_checks_tasks_by_their_validated_language() -> None:
     script = (COMMON / "setup-source.sh").read_text()
 
     assert 'LANGUAGE="${2:-}"' in script
-    assert 'case "${LANGUAGE}" in\njava | csharp)' in script
+    assert 'case "${LANGUAGE}" in\njava | csharp | python)' in script
+    assert 'case "${LANGUAGE}" in\npython)' in script
     assert "tracked-build-output.sh' '${SOURCE_DIR}' '${LANGUAGE}'" in script
     assert "\ntypescript | javascript)" in script
     assert "/ssebench/config.yaml" not in script
-    for helper in ("tracked-node-modules.sh", "node-path-shims.sh", "tracked-build-output.sh"):
+    for helper in (
+        "tracked-node-modules.sh",
+        "node-path-shims.sh",
+        "tracked-build-output.sh",
+        "python-source-paths.sh",
+    ):
         assert helper in script
         assert os.access(COMMON / helper, os.X_OK)
     for image in ("sandbox", "sidecar-case"):

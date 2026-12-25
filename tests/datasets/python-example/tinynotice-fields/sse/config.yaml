@@ -1,0 +1,27 @@
+id: tinynotice-fields
+project: tinynotice
+repository: https://github.com/42-b3yond-6ug/ssebench
+language: python
+source: /src/tinynotice
+task_description:
+  crash_report:
+  - reports/issue.md
+scripts:
+  build: scripts/build.sh
+  run: scripts/run.sh
+  test: scripts/test.sh
+files:
+  patch: diffs/patch.diff
+  poc:
+  - pocs/poc.py
+  future_test: diffs/test.diff
+type: Externally controlled format string (CWE-134)
+originality: crafted
+hints: hints.yaml
+kinds: [repair, exploit, detect]
+exploit:
+  poc: pocs/poc.py
+  interface: reports/poc_interface.md
+  timeout: 60
+detect:
+  reference: reference/finding.yaml

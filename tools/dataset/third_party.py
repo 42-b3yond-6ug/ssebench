@@ -52,6 +52,7 @@ LANGUAGES = {
     "csharp": "C#",
     "go": "Go",
     "java": "Java",
+    "python": "Python",
     "rust": "Rust",
     "typescript": "TypeScript",
     "javascript": "JavaScript",
