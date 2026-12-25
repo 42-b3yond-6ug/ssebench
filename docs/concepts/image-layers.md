@@ -44,9 +44,10 @@ The toolchain for one language, shared by every task in that language:
 toolchain), `generic-node` (the C toolchain and Python for native Node.js
 addons, and `install-node`), which serves both TypeScript and JavaScript tasks,
 `generic-jvm` (Temurin JDK 8, 11, 17 and 21, Maven, `install-maven` and
-`install-gradle`) for Java tasks, and
+`install-gradle`) for Java tasks,
 `generic-dotnet` (the .NET SDKs 8, 9 and 10 and the .NET 6 runtime) for C#
-tasks.
+tasks, and `generic-python` (Python 3.12 with pip, and the C toolchain) for
+Python tasks.
 Each also has git, curl and uv. `generic-node` has no Node.js of its own: each
 case image installs the Node.js and package-manager versions that its project
 pins, with `install-node` (see [Node tasks](/guides/add-a-task#node-tasks)). The Makefile tags each image with
@@ -115,7 +116,11 @@ on top of the case image:
    directory next to a `build.gradle` or `build.gradle.kts`, or a `.gradle/`
    directory, or if that commit of a C# task holds build output: a `bin/` or
    `obj/` directory next to a `.csproj`, `.fsproj` or `.vbproj`, or a
-   `TestResults/` directory. The CLI passes the task's language,
+   `TestResults/` directory, or if that commit of a Python task holds a
+   `__pycache__/` directory, a virtual environment, an `*.egg-info/` directory
+   next to the project file or what setuptools builds in `build/`, or if a
+   Python environment in the image imports from the source tree, as an editable
+   install makes it. The CLI passes the task's language,
    from its validated config, as the `LANGUAGE` build argument;
 4. adds the runtime:
 

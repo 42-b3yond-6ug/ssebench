@@ -2,8 +2,8 @@
 # python-source-paths.sh <SOURCE_DIR> [ROOT]: list the files below ROOT (/ by
 # default) through which a Python interpreter imports from SOURCE_DIR: the .pth
 # files, .egg-link files and import hooks that an editable install (pip install
-# -e, uv sync) writes into a site-packages directory. Only literal paths are
-# found.
+# -e, uv sync) writes into a site-packages directory. A copy elsewhere, such as
+# in uv's cache, imports nothing. Only literal paths are found.
 set -e
 
 [ -n "${1:-}" ] || {
@@ -26,5 +26,6 @@ named() {
 # setuptools names its hook __editable___<name>_finder.py, meson-python
 # _<name>_editable_loader.py, and scikit-build-core _<name>_editable.py.
 find "$root" -xdev \( -path /proc -o -path /sys -o -path /dev -o -path /ssebench-repo \) -prune -o \
-	-type f \( -name '*.pth' -o -name '*.egg-link' -o -name '__editable__*.py' -o -name '_*_editable*.py' \) \
+	-type f \( -path '*/site-packages/*' -o -path '*/dist-packages/*' \) \
+	\( -name '*.pth' -o -name '*.egg-link' -o -name '__editable__*.py' -o -name '_*_editable*.py' \) \
 	-exec grep -lE -e "$(named "$source")" -e "$(named "$physical")" -- {} + | sort

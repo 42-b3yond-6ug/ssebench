@@ -45,6 +45,7 @@ EXAMPLE_DATASET=tests/datasets/example
 JAVA_TASK=tinystore-traversal
 JAVA_DATASET=tests/datasets/java-example
 CSHARP_DATASET=tests/datasets/csharp-example
+PYTHON_DATASET=tests/datasets/python-example
 MODEL=claude-sonnet-4-6
 COMPOSE_FILE=deploy/compose/docker-compose.yaml
 
@@ -225,6 +226,10 @@ part_e2e() {
 	# agents, built and tested offline with .NET SDK 8.
 	build_base_image generic-dotnet
 	uv run ssebench dataset verify --dir "$CSHARP_DATASET" --model "$MODEL" -o "results/$(run_id csharp)"
+
+	# The Python example, every kind it declares, with the dependencies that its case image installed.
+	build_base_image generic-python
+	uv run ssebench dataset verify --dir "$PYTHON_DATASET" --model "$MODEL" -o "results/$(run_id python)"
 }
 
 part_sdk() {
@@ -336,6 +341,7 @@ part_images() {
 		base-generic-node "docker build -f images/base-images/generic-node/Dockerfile -t $r/base-generic-node:$v images/base-images" \
 		base-generic-jvm "docker build -f images/base-images/generic-jvm/Dockerfile -t $r/base-generic-jvm:$v images/base-images" \
 		base-generic-dotnet "docker build -f images/base-images/generic-dotnet/Dockerfile -t $r/base-generic-dotnet:$v images/base-images" \
+		base-generic-python "docker build -f images/base-images/generic-python/Dockerfile -t $r/base-generic-python:$v images/base-images" \
 		runtime "docker build -f images/runtime/Dockerfile --build-arg VERSION=$v -t $r/runtime:$v ." \
 		litellm "docker build -f images/litellm/Dockerfile -t $r/litellm:$v ." \
 		catalog "docker build -f catalog/Dockerfile --build-arg VERSION=$v -t $r/catalog:$v ." \

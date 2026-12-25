@@ -92,6 +92,10 @@ jobs:
               - *shared
               - VERSION
               - images/base-images/generic-dotnet/**
+            base-generic-python:
+              - *shared
+              - VERSION
+              - images/base-images/generic-python/**
             runtime:
               - *shared
               - VERSION
@@ -148,6 +152,8 @@ jobs:
                "description": "SSEBench base image for Java tasks"},
               {"name": "base-generic-dotnet", "context": "images/base-images", "file": "images/base-images/generic-dotnet/Dockerfile",
                "description": "SSEBench base image for C# tasks"},
+              {"name": "base-generic-python", "context": "images/base-images", "file": "images/base-images/generic-python/Dockerfile",
+               "description": "SSEBench base image for Python tasks"},
               {"name": "runtime", "context": ".", "file": "images/runtime/Dockerfile",
                "description": "The static ssebench-daemon and the SSEBench container entrypoint"},
               {"name": "litellm", "context": ".", "file": "images/litellm/Dockerfile",

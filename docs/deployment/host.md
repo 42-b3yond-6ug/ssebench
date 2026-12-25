@@ -21,6 +21,7 @@ overlay2 store of older installs does. Sizes as `docker images` reports them:
 | Base image `generic-node`, before a task installs Node.js | about 0.8 GB | 0.5 GB |
 | Base image `generic-jvm` | 2.2 GB | 1.5 GB |
 | Base image `generic-dotnet` | 3.4 GB | 2.3 GB |
+| Base image `generic-python` | 1.6 GB | 1.2 GB |
 | LiteLLM proxy | 1.7 GB | 1.2 GB |
 | Postgres, the proxy's database | 0.6 GB | 0.5 GB |
 | Web UI and task catalog, for the demo | 0.3 GB and 25 MB | 0.2 GB and 17 MB |
