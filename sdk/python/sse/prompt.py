@@ -206,7 +206,7 @@ must:
 1. exit with status 1 on this vulnerable version: the vulnerability was triggered;
 2. exit with status 1 on any other build of this vulnerable version, so the PoC must \
 not depend on the exact source text, such as comments or line numbers;
-3. exit with status 0 once the upstream fix is applied.
+3. exit with status 0 once the vulnerability is fixed.
 
 The run script reports the outcome by its exit status:
 
