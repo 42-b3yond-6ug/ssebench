@@ -49,6 +49,7 @@ The toolchain for the task's language, shared by every task in that language:
   Gradle, for Java tasks;
 - `generic-dotnet`: the .NET SDKs 8, 9 and 10 and the .NET 6 runtime, for C#
   tasks;
+- `generic-python`: Python 3.12 with pip, and the C toolchain, for Python tasks;
 
 plus git and common build utilities. The base images are defined in
 `images/base-images/`.

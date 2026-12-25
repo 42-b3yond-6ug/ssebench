@@ -20,8 +20,8 @@ A task needs:
   fixed or disclosed upstream; report that privately, as
   [SECURITY.md](https://github.com/42-b3yond-6ug/ssebench/blob/main/SECURITY.md)
   describes;
-- a **language** that has a base image: C, C#, Go, Rust, Java built with
-  Maven, or TypeScript and JavaScript, which share one (`images/base-images/`);
+- a **language** that has a base image: C, C#, Go, Rust, Python, Java built
+  with Maven, or TypeScript and JavaScript, which share one (`images/base-images/`);
 - a **reproducer** that triggers the bug on the vulnerable commit, from the
   report, or one you write;
 - **project tests** that pass on the vulnerable commit, without the network;
@@ -422,6 +422,84 @@ command and NuGet keep their state, and with `XDG_RUNTIME_DIR` set to its
 `TMPDIR`, where .NET keeps its named mutexes: without it, .NET 8 looks for
 them in the home that `/etc/passwd` gives `sse-runner`, which does not exist.
 
+### Python tasks
+
+A Python task sets `language: python` and builds on `base-generic-python`: the
+official Python 3.12 image on Debian 12, with pip, uv, git, a C toolchain and
+the headers that most packages with C code compile against. The example is
+`tinynotice-fields` in `tests/datasets/python-example/`, a fixture that is not
+part of `pilot`, with every task kind. Its project is written for the fixture,
+so the Dockerfile copies it from the task folder; a real task clones the
+upstream project at the vulnerable commit:
+
+```dockerfile
+ARG SSEBENCH_REGISTRY=ghcr.io/42-b3yond-6ug/ssebench
+FROM ${SSEBENCH_REGISTRY}/base-generic-python:1.3.0
+
+# ... copy the project to /src/tinynotice and commit it ...
+
+# Only the project's dependencies, its tests' included: the scripts import the
+# project itself from the tree they run in. At run time pip has no network and
+# site-packages is read-only.
+RUN pip install markupsafe==3.0.3 pytest==8.4.2
+```
+
+- **Install the dependencies, not the project.** Install them with the image's
+  own `pip`, at exact versions, into the interpreter in `/usr/local`, where the
+  scripts and the agent both find them: the agent starts through `su`, which
+  resets `PATH`, so it would not find a virtual environment's commands. To take
+  the list from the project, install a copy of it and remove the project again:
+  `cp -r . /tmp/deps && pip install '/tmp/deps[test]' && pip uninstall -y <name>
+  && rm -rf /tmp/deps`. A project left in `site-packages` is a second,
+  vulnerable copy, which a script that forgets the working directory would test.
+- **Never make an editable install** (`pip install -e`, `uv sync`) of the
+  source tree. It points the interpreter at the `source` path, but the checks
+  run on copies of the tree, so they would import the agent's own tree, which
+  grading cannot read. The tool layer stops with `Python imports from <source>
+  through an editable install` when a `.pth` file, an `.egg-link` or an import
+  hook in the image names the source tree. It finds literal paths only.
+- **Import the project from the working directory.** Each script exports
+  `PYTHONPATH="$PWD"`, or `"$PWD/src"` for a project with a `src/` layout; it
+  comes before `site-packages`. Do not set `PYTHONPATH` with `ENV`.
+- **Give `build.sh` something to fail on.** A pure Python project has no build,
+  so the example compiles every module (`python -m compileall`) and imports the
+  package: a patch with a syntax error then fails the build.
+- **Keep what Python writes git-ignored.** Add `__pycache__/`, `*.egg-info/`
+  and `.pytest_cache/` to `.gitignore` in the Dockerfile when the project does
+  not ignore them already. The image sets `PYTHONDONTWRITEBYTECODE`, so running
+  Python or pytest leaves no bytecode in a tree, but `compileall` does. The
+  tool layer stops with `build output in <source> is not git-ignored` when the
+  commit holds a `__pycache__/` directory or a virtual environment at any
+  depth, an `*.egg-info/` directory next to a `pyproject.toml`, `setup.py` or
+  `setup.cfg` or in the `src/` next to one, or the `lib`, `temp` and `bdist`
+  directories that setuptools makes in `build/`.
+- **Tell a crash from a trigger.** Python exits 1 for an uncaught exception, a
+  syntax error and `sys.exit("message")`, the same status that a proof of
+  concept reports a trigger with. The example's `run.sh` runs the file through
+  `runpy` and exits 125 for each of these; copy it. A proof of concept of a bug
+  that raises catches the exception itself.
+- **Check which packages the agent can read.** Look through `pip list` for a
+  release of the project that already has the fix, pulled in by another
+  dependency. Two more places hold packages: pip carries copies of the
+  libraries it uses, such as requests and urllib3, in `pip/_vendor`, and the
+  SSEBench runtime has environments of its own in `/evaluator` and in some
+  agent images, with the versions in `uv.lock`. A bug in one of those packages
+  makes a poor task when the copy there is fixed.
+
+A project that needs its own metadata (`importlib.metadata`), its entry points
+or a compiled extension has to be installed. Let `build.sh` install the working
+directory into a virtual environment in it, which sees the image's packages:
+
+```sh
+python -m venv --clear --without-pip --system-site-packages .venv
+python -m pip --python .venv/bin/python install --no-index --no-deps --no-build-isolation -e .
+```
+
+`run.sh` and `test.sh` then use `.venv/bin/python`. The environment is made anew
+for each copy, so it never names another tree. Install the project's build
+backend, such as setuptools, in the case image, which has none, and add `.venv/`
+to `.gitignore`.
+
 ## The config
 
 `sse/config.yaml` describes the task to the CLI, the daemon and the grader.
@@ -538,7 +616,7 @@ Also:
 
 `run.sh` decides what triggering the vulnerability means for the project, and
 reports it as the exit status: non-zero while the bug triggers, zero once it
-does not. The pilot tasks show three ways, and the Node and C# examples two more:
+does not. The pilot tasks show three ways, and the Node, C# and Python examples three more:
 
 - **C** tasks build with AddressSanitizer in `build.sh`, and `run.sh` feeds the
   input to the program and exits 1 if the output has a sanitizer report or a
@@ -552,7 +630,10 @@ does not. The pilot tasks show three ways, and the Node and C# examples two more
 - **C#** tasks make the proof of concept a console program in a project that
   references the build in the working directory, and `run.sh` builds and runs
   it and returns its exit status: `tinyheaders-crlf` exits 1 when the header
-  block it gets back holds the injected line.
+  block it gets back holds the injected line;
+- **Python** tasks make the proof of concept a program that imports the project
+  from the working directory, and `run.sh` runs it and returns its exit status:
+  `tinynotice-fields` exits 1 when the text it gets back holds a secret.
 
 A proof of concept that fails for another reason, such as a compile error, also
 exits non-zero and so counts as still triggering. A patch that makes the project

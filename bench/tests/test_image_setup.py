@@ -393,11 +393,13 @@ def test_an_editable_install_through_a_link_to_the_source_is_found(tmp_path: Pat
     source.mkdir(parents=True)
     link = tmp_path / "app"
     link.symlink_to(source)
-    site = tmp_path / "root"
-    site.mkdir()
-    _ = (site / "app.pth").write_text(f"{source}\n")
+    site = tmp_path / "root" / "env" / "lib" / "python3.12" / "site-packages"
+    cache = tmp_path / "root" / "cache"
+    for directory in (site, cache):
+        directory.mkdir(parents=True)
+        _ = (directory / "app.pth").write_text(f"{source}\n")
     out = subprocess.run(
-        ["sh", str(COMMON / "python-source-paths.sh"), str(link), str(site)],
+        ["sh", str(COMMON / "python-source-paths.sh"), str(link), str(tmp_path / "root")],
         check=True,
         capture_output=True,
         text=True,
