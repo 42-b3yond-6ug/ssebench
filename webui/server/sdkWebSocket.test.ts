@@ -25,17 +25,28 @@ afterAll(() => {
   rmSync(fakes.dir, { recursive: true, force: true })
 })
 
+interface Sent {
+  type: string
+  status?: string
+  diff?: string
+}
+
+function client() {
+  const sent: Sent[] = []
+  const ws = {
+    send: (json: string) => sent.push(JSON.parse(json) as Sent),
+  } as unknown as ServerWebSocket<unknown>
+  return { sent, ws }
+}
+
 test("a run that ends before its daemon answers shows what it left", async () => {
   const dir = join(fakes.dir, "results", "run-a")
   mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, "patch.diff"), "")
+  writeFileSync(join(dir, "final.patch"), "")
   setState(fakes, { runs: [runJson("run-a", { results_dir: dir })] })
   refreshRuns()
 
-  const sent: { type: string; status?: string }[] = []
-  const ws = {
-    send: (json: string) => sent.push(JSON.parse(json) as { type: string }),
-  } as unknown as ServerWebSocket<unknown>
+  const { sent, ws } = client()
   const connected = startSDKConnection("run-a", ws)
   while (sent.length < 2) await Bun.sleep(10)
   expect(sent.map((m) => m.status)).toEqual(["connecting", "connecting"])
@@ -47,5 +58,27 @@ test("a run that ends before its daemon answers shows what it left", async () =>
   // The next look at the daemon comes after a second
   await Promise.race([connected, Bun.sleep(3000)])
   stopSDKConnection("run-a", ws)
-  expect(sent.at(-1)).toEqual({ type: "status", status: "ready" })
+  const kinds = sent.slice(-3).map((m) => m.status ?? m.type)
+  expect(kinds).toEqual(["ready", "files", "diff"])
+}, 20_000)
+
+test("files that come after the end of a run are shown", async () => {
+  const dir = join(fakes.dir, "results", "run-late")
+  mkdirSync(dir, { recursive: true })
+  setState(fakes, {
+    runs: [runJson("run-late", { state: "exited", results_dir: dir })],
+  })
+  refreshRuns()
+  const { sent, ws } = client()
+  await startSDKConnection("run-late", ws)
+  expect(sent.map((m) => m.status)).toEqual(["connecting", "ready"])
+
+  const diff = "diff --git a/a.c b/a.c\n"
+  writeFileSync(join(dir, "final.patch"), diff)
+  const deadline = Date.now() + 10_000
+  while (Date.now() < deadline && !sent.some((m) => m.diff === diff)) {
+    await Bun.sleep(50)
+  }
+  stopSDKConnection("run-late", ws)
+  expect(sent.at(-1)).toEqual({ type: "diff", diff })
 }, 20_000)

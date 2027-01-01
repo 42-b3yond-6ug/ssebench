@@ -378,6 +378,9 @@ names the `kubectl exec` command that copies them out of the collector, and
 `ssebench runs remove <id> --backend kubernetes` removes the Job. The agent wrote the
 archive in that copy, so unpack it as you would any untrusted file.
 
+The Job is also left when the runner's host cannot store the results, above all when its
+disk is full. Free some space, then run the command from the log before the deadline.
+
 A run whose pod is gone before the results are read, for example after the deadline
 or a node failure, has no results. The runner records it as it does any run without a
 grade.
