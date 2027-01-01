@@ -7,6 +7,7 @@ nothing to collect afterwards. Layers are built with `docker buildx` and prebuil
 
 import json
 import logging
+import signal
 import subprocess
 import tempfile
 import time
@@ -268,7 +269,11 @@ class DockerBackend(Backend):
         cidfile = Path(scratch.name) / "cid"
         command = self.run_command(spec)
         try:
-            process = subprocess.Popen([*command[:2], "--cidfile", str(cidfile), *command[2:]])
+            process = subprocess.Popen(
+                [*command[:2], "--cidfile", str(cidfile), *command[2:]],
+                # `docker run` passes SIGHUP on to the container even under `nohup`, so there it must not get one.
+                start_new_session=signal.getsignal(signal.SIGHUP) == signal.SIG_IGN,
+            )
         except BaseException:
             scratch.cleanup()
             if pair is not None:

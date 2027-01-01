@@ -45,8 +45,9 @@ class RunGuard:
     SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
     # One request to stop can arrive several times: `timeout`, a service manager and a closed terminal signal
     # the whole process group, and `uv run`, which is in it, passes its own copy on to this process. It keeps
-    # its copy of a Ctrl+C to itself, so a second SIGINT is always the user's.
+    # its copy of a Ctrl+C to itself, so a second SIGINT is the user's, unless it comes faster than anyone types.
     REPEAT_SECONDS = 1.0
+    REPEAT_SECONDS_SIGINT = 0.25
 
     def __init__(self) -> None:
         self.signalled = False
@@ -81,7 +82,8 @@ class RunGuard:
 
     def _on_signal(self, signum: int, frame: FrameType | None) -> None:
         if self.signalled:
-            if signum != signal.SIGINT and time.monotonic() - self._signalled_at < self.REPEAT_SECONDS:
+            repeat = self.REPEAT_SECONDS_SIGINT if signum == signal.SIGINT else self.REPEAT_SECONDS
+            if time.monotonic() - self._signalled_at < repeat:
                 return
             self._restore()
             os.kill(os.getpid(), signum)

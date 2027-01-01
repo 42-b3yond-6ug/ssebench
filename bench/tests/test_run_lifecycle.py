@@ -6,7 +6,9 @@ import os
 import re
 import signal
 import stat
+import sys
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -246,7 +248,15 @@ def test_a_signal_stops_the_container_and_the_summary_is_still_written(
 def test_a_second_ctrl_c_ends_the_process_at_once() -> None:
     with RunGuard(), pytest.raises(KeyboardInterrupt):
         os.kill(os.getpid(), signal.SIGINT)
+        time.sleep(0.3)
         os.kill(os.getpid(), signal.SIGINT)
+
+
+def test_one_ctrl_c_that_arrives_twice_counts_once() -> None:
+    with RunGuard() as guard:
+        os.kill(os.getpid(), signal.SIGINT)
+        os.kill(os.getpid(), signal.SIGINT)
+        assert guard.signalled
 
 
 def test_another_signal_ends_the_process_after_the_first_second(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -264,14 +274,47 @@ def test_another_signal_ends_the_process_after_the_first_second(monkeypatch: pyt
         _ = signal.signal(signal.SIGTERM, before)
 
 
-def test_a_run_under_nohup_goes_on_when_the_terminal_closes() -> None:
-    before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+@pytest.mark.parametrize("nohup", [True, False])
+def test_a_closed_terminal_reaches_docker_run_except_under_nohup(
+    nohup: bool, task: LocalTask, tmp_path: Path, fake_docker: Path
+) -> None:
+    groups: list[int] = []
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN if nohup else signal.SIG_DFL)
+
+    def hang_up_then_stop() -> None:
+        signal_when_started(tmp_path, signal.SIGHUP, times=0).join()
+        pid = int((tmp_path / "docker.pid").read_text())
+        groups.append(os.getpgid(pid))
+        os.kill(os.getpid(), signal.SIGHUP)
+        if nohup:
+            os.kill(pid, signal.SIGTERM)
+
+    thread = threading.Thread(target=hang_up_then_stop)
+    thread.start()
     try:
         with RunGuard() as guard:
-            os.kill(os.getpid(), signal.SIGHUP)
-            assert not guard.signalled
+            sandbox_runner(task, "hung-up").run()
+            thread.join()
+            assert guard.signalled is not nohup
     finally:
+        thread.join()
         _ = signal.signal(signal.SIGHUP, before)
+    assert (groups != [os.getpgrp()]) is nohup
+
+
+def test_a_terminal_that_is_gone_does_not_break_the_end_of_the_run(
+    task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(stack, "up", lambda: None)
+    monkeypatch.setattr(stack, "wait_healthy", lambda: None)
+    monkeypatch.setattr(BenchmarkSandboxRunner, "build", lambda self: None)
+    monkeypatch.setattr(BenchmarkSandboxRunner, "run", finished_run)
+    terminal, stdout = os.openpty()
+    os.close(terminal)
+
+    with open(stdout, "w") as gone:
+        monkeypatch.setattr(sys, "stdout", gone)
+        assert cli.cmd_run(run_args(local=str(tmp_path / "pilot"))) == 0
 
 
 def test_the_handlers_are_restored_when_the_guard_ends(fake_docker: Path) -> None:
