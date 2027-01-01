@@ -1,0 +1,93 @@
+/** The assistant's chat on a fake server, for the tests of its behaviour */
+
+import { spyOn } from "bun:test"
+import { act, createElement, type ReactNode } from "react"
+import { ChatInterface } from "../components/ai/ChatInterface"
+import { SettingsPanelContext } from "../context/usePanels"
+import { SettingsProvider } from "../context/SettingsContext"
+import {
+  SDKDataContext,
+  type SDKDataContextValue,
+} from "../context/useSDKDataContext"
+import type { OpenCodeMessage } from "../types/opencode"
+import { FakeWebSocket } from "./dom"
+
+const SESSIONS = "/api/containers/run-a/opencode/sessions"
+
+export class FakeAssistant {
+  /** What the client asked for, other than reads, as `<path> <body>` */
+  readonly calls: string[] = []
+  /** The stored messages of each session */
+  readonly messages: Record<string, OpenCodeMessage[]> = {}
+  /** Set to make the permission replies fail */
+  refusesReplies = false
+  private readonly turns: (() => void)[] = []
+
+  constructor() {
+    const answer = async (
+      input: unknown,
+      init?: RequestInit
+    ): Promise<Response> => {
+      const path = String(input)
+      if (path.endsWith("/health")) {
+        return Response.json({ healthy: true, proxyModel: "test-model" })
+      }
+      const [session, rest] = path.slice(SESSIONS.length + 1).split("/")
+      if (init?.method !== "POST") {
+        return Response.json(this.messages[session] ?? [])
+      }
+      this.calls.push(`${path.slice(SESSIONS.length)} ${init.body}`)
+      // OpenCode answers a prompt when its turn is over
+      if (rest === "messages") {
+        await new Promise<void>((resolve) => this.turns.push(resolve))
+      } else if (this.refusesReplies) {
+        return Response.json({ error: "no" }, { status: 500 })
+      }
+      return Response.json({})
+    }
+    this.fetchSpy = spyOn(globalThis, "fetch").mockImplementation(
+      answer as typeof fetch
+    )
+  }
+
+  private readonly fetchSpy: { mockRestore: () => void }
+
+  /** Give `fetch` back */
+  stop(): void {
+    this.fetchSpy.mockRestore()
+  }
+
+  /** The server sends an event of the session the client shows */
+  async emit(type: string, properties: unknown): Promise<void> {
+    await act(async () => {
+      const ws = FakeWebSocket.live.find((s) => s.url.includes("/events-ws?"))
+      ws?.receive({ type, data: { type, properties } })
+    })
+  }
+
+  /** The oldest open prompt is answered */
+  async finishTurn(): Promise<void> {
+    await act(async () => this.turns.shift()?.())
+  }
+}
+
+export function chat(props: {
+  sessionId?: string
+  initialMessage?: string
+  onSessionCreated?: (id: string) => void
+}): ReactNode {
+  const data = { project: { source: "/src" } } as SDKDataContextValue
+  return createElement(
+    SettingsProvider,
+    null,
+    createElement(
+      SDKDataContext.Provider,
+      { value: data },
+      createElement(
+        SettingsPanelContext.Provider,
+        { value: { openSettings: () => {} } },
+        createElement(ChatInterface, { containerId: "run-a", ...props })
+      )
+    )
+  )
+}
