@@ -13,7 +13,7 @@ improvements are all welcome.
 
 You need:
 
-- Docker with buildx;
+- Docker Engine 25 or later with buildx;
 - [just](https://just.systems/);
 - Python 3.12 or newer and [uv](https://docs.astral.sh/uv/);
 - if you work on the daemon, the Go services or the web UI and docs: Rust at
@@ -179,7 +179,7 @@ uv run ssebench run --local datasets/pilot --task <task-id> --agent reference
 | `webui/` | TypeScript, Go | Web UI and its terminal proxy. |
 | `datasets/pilot/` | mixed | The pilot tasks, `dataset.yaml`, the generated `manifest.json`, `third_party.json` and the `THIRD_PARTY.md` generated from it. |
 | `datasets/schema/` | JSON | JSON Schemas of the task config, `dataset.yaml`, the manifest and the images lock, generated from the CLI's models. |
-| `tools/` | shell, Python, Typst | Task preprocessing (`bear`), the third-party license file (`dataset`), reference docs generation (`docs`), an example Harbor metric (`harbor`), version bumps (`release`), reports (`report`), the heavy checks (`verify`). |
+| `tools/` | shell, Python, Typst | Task preprocessing (`bear`), the light checks (`check`), the third-party license file (`dataset`), reference docs generation (`docs`), an example Harbor metric (`harbor`), version bumps (`release`), reports (`report`), the heavy checks (`verify`). |
 | `tests/` | Python, shell | End-to-end smoke run, integrity bypass suite, offline test of every agent. |
 | `docs/` | Markdown | Documentation site (VitePress). |
 | `deploy/` | YAML | Deployment configurations: the Docker Compose stack, the Helm chart and manifests for the Kubernetes backend. |
