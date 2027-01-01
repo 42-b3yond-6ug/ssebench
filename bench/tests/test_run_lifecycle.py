@@ -11,14 +11,16 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from sse.verdict import GradeStatus
 
 from ssebench import stack
 from ssebench.agents import Agent
 from ssebench.backends import RUN_ID_LABEL, DockerBackend, Images
 from ssebench.cli import cli
 from ssebench.models import NoModel
-from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner
+from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner, RunOutcome
 from ssebench.runner.lifecycle import RunGuard, check_run_id, execute
+from ssebench.runner.result import PatchResult, PerTaskEvaluationResult, RuntimeResult
 from ssebench.tasks import LocalTask
 
 from .conftest import FakeDocker, finished_run
@@ -149,6 +151,58 @@ def test_run_refuses_an_id_that_has_results_before_it_starts_anything(
     assert cli.cmd_run(run_args(local=str(tmp_path / "pilot"), run_id="again")) == 1
     assert "already has results" in caplog.text
     assert list(taken.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("status", "changed", "skipped"),
+    [
+        ("passed", {}, True),
+        ("failed", {}, True),
+        ("error", {}, False),
+        ("passed", {"timeout": 61}, False),
+        ("passed", {"hint_level": 0}, False),
+    ],
+)
+def test_skip_graded_runs_nothing_for_a_task_graded_with_the_same_settings(
+    status: GradeStatus,
+    changed: dict[str, int],
+    skipped: bool,
+    task: LocalTask,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(stack, "up", lambda: None)
+    monkeypatch.setattr(stack, "wait_healthy", lambda: None)
+    started: list[BenchmarkSandboxRunner] = []
+
+    def record(runner: BenchmarkSandboxRunner) -> RunOutcome:
+        started.append(runner)
+        patch = PatchResult(status=status, build_success=True, pov_passed=0, pov_total=1, func_test_success=True)
+        directory = Path("results") / TASK / "none" / "reference" / runner.run_id
+        directory.mkdir(parents=True)
+        summary = PerTaskEvaluationResult(
+            task=task.get_task_metadata(),
+            config=runner._run_config(),
+            patch_result=patch,
+            runtime_result=RuntimeResult(agent_duration=0, agent_timeout=False, evaluator_timeout=False),
+            spend=0,
+            run_id=runner.run_id,
+        )
+        _ = (directory / "summary.json").write_text(summary.model_dump_json())
+        return RunOutcome(directory, summary)
+
+    monkeypatch.setattr(BenchmarkSandboxRunner, "build", lambda self: None)
+    monkeypatch.setattr(BenchmarkSandboxRunner, "run", record)
+    local = str(tmp_path / "pilot")
+    assert cli.cmd_run(run_args(local=local, timeout=60)) == 0
+    _ = capsys.readouterr()
+
+    assert cli.cmd_run(run_args(**({"local": local, "timeout": 60, "skip_graded": True} | changed))) == 0
+
+    assert len(started) == (1 if skipped else 2)
+    assert (f"Skipped: already graded {status}" in capsys.readouterr().out) is skipped
 
 
 # A stand-in for `docker` that runs a "container" until it is stopped: `run` writes the --cidfile and

@@ -319,6 +319,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         case _:
             logger.error(f"Unknown mode: {args.mode}")
             return 1
+    if getattr(args, "skip_graded", False) and (graded := runner.graded_run()) is not None:
+        directory, status = graded
+        print(f"Skipped: already graded {status} with the same settings in {directory}")
+        return 1 if getattr(args, "require_pass", False) and status != "passed" else 0
     try:
         runner.build()
     except CatalogError as e:
@@ -516,6 +520,12 @@ def build_parser(commands: Sequence[Command] = ()) -> tuple[argparse.ArgumentPar
         action="store_true",
         help="Exit with status 1 unless the run's grade is passed, which needs every check the task has to pass; "
         "without it the command exits 0 whatever the grade. The grade is printed either way",
+    )
+    run_parser.add_argument(
+        "--skip-graded",
+        action="store_true",
+        help="Do nothing if results/ already has a run of this task with the same settings that was graded passed or "
+        "failed. `just run-all` passes it on, which continues a batch that was stopped without paying twice",
     )
     run_parser.add_argument("--timeout", type=int, default=3600, metavar="SECONDS", help="How long the agent may run")
     run_parser.add_argument(

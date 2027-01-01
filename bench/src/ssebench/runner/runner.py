@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar, final, override
 
+from pydantic import ValidationError
 from sse.metadata import DEFAULT_HINT_LEVEL, HINT_LEVEL_ENV
 from sse.verdict import (
     DEFAULT_DETECT_GRADER,
@@ -412,6 +413,20 @@ class BenchmarkRunner(ABC):
 
     @abstractmethod
     def _run_config(self) -> RunConfig: ...
+
+    def graded_run(self) -> tuple[Path, str] | None:
+        """An earlier run of this task with the same settings that was graded passed or failed, and that grade."""
+        runs = run_dir(self.task.name, self.agent.agent_name, self.model.model_name, self.run_id).parent
+        config = self._run_config().model_dump()
+        for path in sorted(runs.glob(f"*/{SUMMARY_FILE}"), reverse=True):
+            try:
+                earlier = PerTaskEvaluationResult.model_validate_json(path.read_text())
+            except (OSError, ValidationError):
+                continue
+            status = earlier.grade.status
+            if status in ("passed", "failed") and earlier.config.model_dump() == config:
+                return path.parent.resolve(), status
+        return None
 
     @abstractmethod
     def _report_exit(self, status: int, evaluator_file: Path) -> None: ...

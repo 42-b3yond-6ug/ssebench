@@ -18,13 +18,14 @@ GRADING_UV = (
     f"#!{BASH}\n"
     + """\
 case "$*" in
-    "run ssebench tasks list"*) printf 'TASK\\nfirst\\nsecond\\nthird\\n' ;;
+    "run ssebench tasks list"*) printf 'TASK\\nfirst\\nsecond\\nthird\\n%b' "${MORE:-}" ;;
     "run ssebench run"*)
         echo "$7" >> "$RUNS"
         read -ra outcomes <<<"$OUTCOMES"
         outcome=${outcomes[$(wc -l < "$RUNS") - 1]}
         case "$outcome" in
             [0-9]) exit "$outcome" ;;
+            skipped) echo "Skipped: already graded passed with the same settings in results" ;;
             *) echo "Grade: agent output"; echo "Grade: $outcome (why)" ;;
         esac
         ;;
@@ -56,14 +57,16 @@ def recipe() -> str:
     return textwrap.dedent("\n".join(lines[:end]))
 
 
-def run_all(tmp_path: Path, uv_script: str, **env: str) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+def run_all(
+    tmp_path: Path, uv_script: str, *options: str, **env: str
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     """The recipe's result with `uv_script` as `uv`, and the tasks it ran."""
     script, uv, runs = tmp_path / "run-all", tmp_path / "uv", tmp_path / "runs"
     _ = script.write_text(recipe())
     _ = uv.write_text(uv_script)
     uv.chmod(0o755)
     result = subprocess.run(
-        ["bash", str(script), "--agent", "reference"],
+        ["bash", str(script), "--agent", "reference", *options],
         cwd=CHECKOUT,
         env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "RUNS": str(runs), **env},
         capture_output=True,
@@ -100,3 +103,36 @@ def test_the_end_counts_the_grades_and_names_the_runs_without_a_valid_one(
     assert result.returncode == status
     assert result.stdout.splitlines()[-1] == count
     assert (f"No valid result: {invalid}\n" in result.stderr) is (invalid is not None)
+
+
+MORE = "fourth\\nfifth\\n"
+
+
+def test_three_runs_in_a_row_without_a_valid_result_stop_the_rest(tmp_path: Path) -> None:
+    result, ran = run_all(tmp_path, GRADING_UV, OUTCOMES="error skipped 1 error passed", MORE=MORE)
+
+    assert ran == ["first", "second", "third", "fourth"]
+    assert result.returncode == 1
+    assert "1 tasks are not run" in result.stderr and "--skip-graded" in result.stderr
+    assert result.stdout.splitlines()[-2:] == [
+        "Skipped 1 tasks that already have a grade",
+        "Ran 3 tasks: 2 error, 1 not recorded",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("options", "outcomes"),
+    [((), "error error failed error error"), (("--keep-going",), "error error error error passed")],
+)
+def test_the_batch_goes_on(tmp_path: Path, options: tuple[str, ...], outcomes: str) -> None:
+    result, ran = run_all(tmp_path, GRADING_UV, *options, OUTCOMES=outcomes, MORE=MORE)
+
+    assert len(ran) == 5
+    assert "Ran 5 tasks" in result.stdout and "not run" not in result.stderr
+
+
+def test_a_batch_whose_tasks_are_all_graded_runs_nothing(tmp_path: Path) -> None:
+    result, _ = run_all(tmp_path, GRADING_UV, "--skip-graded", OUTCOMES="skipped skipped skipped")
+
+    assert result.returncode == 0
+    assert result.stdout.splitlines()[-2:] == ["Skipped 3 tasks that already have a grade", "Ran 0 tasks"]
