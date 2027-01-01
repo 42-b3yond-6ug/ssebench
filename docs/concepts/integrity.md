@@ -83,7 +83,8 @@ groups, neither `model` nor root, in a scratch copy of the project under
   user's processes go) before it collects the output;
 - grading starts a fresh `sse-runner` session, so nothing a check left behind
   during `test_patch` — a build cache, a file in a support directory, a
-  process — takes part in grading;
+  process — takes part in grading, and each check that grades gets its copy at a
+  random path;
 - each session's `TMPDIR` is a new directory in `/tmp` with a random name,
   created so that nothing the agent put there first is used, owned by
   `sse-runner` with mode 0700, and checked before every check; the agent

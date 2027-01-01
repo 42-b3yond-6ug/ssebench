@@ -5,6 +5,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, lchown};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 
@@ -66,6 +67,13 @@ fn gradle_read_only_cache() -> Option<PathBuf> {
         .map(|home| PathBuf::from(home).join("caches"))
 }
 
+/// Writes the time $1 where Go's own `go clean -testcache` does, if the
+/// session has a Go build cache: no test result from before it counts.
+const EXPIRE_GO_TESTS: &str = r#"
+[ -d "$GOCACHE" ] || exit 0
+rm -rf "$GOCACHE/testexpire.txt" && echo "$1" > "$GOCACHE/testexpire.txt"
+"#;
+
 /// Runs the task's scripts as the unprivileged runner account.
 ///
 /// Each check gets a workspace in the scratch root: a private copy of what it
@@ -83,6 +91,8 @@ pub struct TaskRunner {
     root: PathBuf,
     task_files: Option<TaskFiles>,
     home: PathBuf,
+    /// Where [`TaskRunner::session_copy`] makes its workspaces.
+    shared: PathBuf,
     tmp_root: PathBuf,
     tmp: PathBuf,
     gradle_template: PathBuf,
@@ -93,9 +103,18 @@ pub struct TaskRunner {
 #[derive(Debug)]
 pub struct Workspace {
     path: PathBuf,
+    /// Where [`TaskRunner::put_back`] moves it: the path it was made at.
+    made_at: PathBuf,
 }
 
 impl Workspace {
+    fn at(path: PathBuf) -> Self {
+        Self {
+            made_at: path.clone(),
+            path,
+        }
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -104,6 +123,13 @@ impl Workspace {
     pub fn src(&self) -> PathBuf {
         self.path.join("src")
     }
+}
+
+/// Create the directory `path`, which must not exist, for the daemon alone.
+fn create_private_dir(path: &Path) -> Result<()> {
+    fs::create_dir(path).with_context(|| format!("failed to create {}", path.display()))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    Ok(())
 }
 
 impl Drop for Workspace {
@@ -145,6 +171,7 @@ impl TaskRunner {
             root: root.to_path_buf(),
             task_files: Some(task_files),
             home: PathBuf::new(),
+            shared: PathBuf::new(),
             tmp_root: PathBuf::from(TMP_ROOT),
             tmp: PathBuf::new(),
             gradle_template: PathBuf::from(GRADLE_HOME_TEMPLATE),
@@ -164,6 +191,7 @@ impl TaskRunner {
             root: root.to_path_buf(),
             task_files: None,
             home: PathBuf::new(),
+            shared: PathBuf::new(),
             tmp_root: root.to_path_buf(),
             tmp: PathBuf::new(),
             gradle_template: PathBuf::from(GRADLE_HOME_TEMPLATE),
@@ -219,6 +247,7 @@ impl TaskRunner {
                 .context("failed to make the runner's Gradle home")?;
         }
         self.home = home;
+        self.shared = self.root.join(random_name("work"));
         self.tmp = self.make_tmp(std::iter::repeat_with(|| {
             random_name_of("sse", TMP_NAME_BYTES)
         }))?;
@@ -307,16 +336,76 @@ impl TaskRunner {
     pub fn workspace(&mut self) -> Result<Workspace> {
         let path = self.root.join(random_name("work"));
         self.make_dir(&path)?;
-        Ok(Workspace { path })
+        Ok(Workspace::at(path))
+    }
+
+    /// A new workspace with a copy of the project at `source`, at the same
+    /// path every time in a session. The path is part of the key under which Go
+    /// caches what it compiles, so at a new path it compiles the project and
+    /// its vendored dependencies again. An earlier workspace there that was not
+    /// [set aside](TaskRunner::set_aside) is removed.
+    pub fn session_copy(&mut self, source: &Path) -> Result<Workspace> {
+        if let Err(e) = self.clear_session_path() {
+            log::warn!("This check compiles everything again: {e:#}");
+            let workspace = self.workspace()?;
+            self.copy_source(source, &workspace)?;
+            return Ok(workspace);
+        }
+        // Code of an earlier check may know the path, so the runner gets the
+        // directory only once the copy in it is complete.
+        create_private_dir(&self.shared)?;
+        let workspace = Workspace::at(self.shared.clone());
+        self.copy_source(source, &workspace)?;
+        self.give(&self.shared)?;
+        Ok(workspace)
+    }
+
+    fn clear_session_path(&mut self) -> Result<()> {
+        remove_tree(&self.shared)?;
+        // At a known path Go would also report the last result of a test
+        // whose code did not change instead of running it.
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let mut cmd = self.command("sh");
+        cmd.args(["-c", EXPIRE_GO_TESTS, "sh", &now.to_string()])
+            .current_dir(&self.home);
+        let limit = Some(Duration::from_secs(10));
+        let (output, _) = run_captured_within(cmd, self.account.as_ref(), limit)?;
+        if !output.success() {
+            bail!("failed to expire Go's test results: {}", output.stderr);
+        }
+        Ok(())
+    }
+
+    /// Move a workspace out of the way of the next one at its path. Nothing
+    /// can run in it until it is [put back](TaskRunner::put_back).
+    pub fn set_aside(&self, workspace: &mut Workspace) -> Result<()> {
+        self.move_to(workspace, self.root.join(random_name("aside")))
+    }
+
+    /// Move a workspace back to the path it was made at, which what was built
+    /// in it may contain.
+    pub fn put_back(&self, workspace: &mut Workspace) -> Result<()> {
+        if workspace.path != workspace.made_at {
+            remove_tree(&workspace.made_at)?;
+        }
+        self.move_to(workspace, workspace.made_at.clone())
+    }
+
+    fn move_to(&self, workspace: &mut Workspace, path: PathBuf) -> Result<()> {
+        if workspace.path != path {
+            fs::rename(&workspace.path, &path)
+                .with_context(|| format!("failed to move {}", workspace.path.display()))?;
+            workspace.path = path;
+        }
+        Ok(())
     }
 
     /// A new, empty directory that only root can enter, for preparing what a
     /// workspace gets; removed when dropped.
     pub fn private_dir(&mut self) -> Result<Workspace> {
         let path = self.root.join(random_name("prep"));
-        fs::create_dir(&path).with_context(|| format!("failed to create {}", path.display()))?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
-        Ok(Workspace { path })
+        create_private_dir(&path)?;
+        Ok(Workspace::at(path))
     }
 
     /// Copy the project at `source` into the workspace's `src`.
@@ -398,8 +487,11 @@ impl TaskRunner {
     }
 
     fn make_dir(&self, path: &Path) -> Result<()> {
-        fs::create_dir(path).with_context(|| format!("failed to create {}", path.display()))?;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        create_private_dir(path)?;
+        self.give(path)
+    }
+
+    fn give(&self, path: &Path) -> Result<()> {
         if let Some((uid, gid)) = self.owner() {
             lchown(path, Some(uid), Some(gid))?;
         }
@@ -478,6 +570,77 @@ mod tests {
         assert!(!first_tmp.exists(), "a new session removes the old TMPDIR");
         assert_ne!(runner.tmp(), first_tmp);
         assert!(runner.tmp().is_dir());
+    }
+
+    /// A runner and a project to copy.
+    fn runner_and_project(tmp: &Path) -> (TaskRunner, PathBuf) {
+        let project = tmp.join("project");
+        fs::create_dir(&project).unwrap();
+        fs::write(project.join("main.go"), "package main\n").unwrap();
+        let runner = TaskRunner::unprivileged(&tmp.join("scratch")).unwrap();
+        (runner, project)
+    }
+
+    #[test]
+    fn session_copies_share_a_path_that_no_other_session_has() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut runner, project) = runner_and_project(tmp.path());
+
+        let mut first = runner.session_copy(&project).unwrap();
+        let path = first.path().to_path_buf();
+        fs::write(path.join("built"), "").unwrap();
+        runner.set_aside(&mut first).unwrap();
+        let second = runner.session_copy(&project).unwrap();
+        assert_eq!(second.path(), path);
+        assert!(second.src().join("main.go").is_file());
+        assert!(!path.join("built").exists(), "each one is a new copy");
+        assert!(first.path().join("built").is_file());
+        assert_ne!(runner.workspace().unwrap().path(), path);
+
+        runner.put_back(&mut first).unwrap();
+        assert_eq!(first.path(), path);
+        assert!(path.join("built").is_file());
+        drop(first);
+        assert!(!path.exists());
+
+        runner.new_session().unwrap();
+        assert_ne!(runner.session_copy(&project).unwrap().path(), path);
+    }
+
+    #[test]
+    fn a_session_copy_expires_the_test_results_of_go() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut runner, project) = runner_and_project(tmp.path());
+        let cache = runner.home().join(".cache/go-build");
+        drop(runner.session_copy(&project).unwrap());
+        assert!(!cache.exists(), "a session without Go gets no cache");
+
+        // Whatever an earlier check left there is replaced.
+        fs::create_dir_all(cache.join("testexpire.txt")).unwrap();
+        let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        drop(runner.session_copy(&project).unwrap());
+        let written = fs::read_to_string(cache.join("testexpire.txt")).unwrap();
+        // Go ignores the file unless it is a number and a line feed.
+        let expired: u128 = written.strip_suffix('\n').unwrap().parse().unwrap();
+        assert!(expired >= before.as_nanos());
+    }
+
+    #[test]
+    fn a_session_whose_go_results_cannot_expire_gets_a_path_of_its_own() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut runner, project) = runner_and_project(tmp.path());
+        let cache = runner.home().join(".cache/go-build");
+        fs::create_dir_all(&cache).unwrap();
+        fs::set_permissions(&cache, fs::Permissions::from_mode(0o500)).unwrap();
+
+        let shared = runner.shared.clone();
+        let copy = runner.session_copy(&project).unwrap();
+        // Root writes there all the same.
+        if !cache.join("testexpire.txt").exists() {
+            assert_ne!(copy.path(), shared);
+        }
+        assert!(copy.src().join("main.go").is_file());
+        fs::set_permissions(&cache, fs::Permissions::from_mode(0o700)).unwrap();
     }
 
     #[test]
