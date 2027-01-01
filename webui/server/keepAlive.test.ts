@@ -56,12 +56,13 @@ test("the server ends a client that answers no ping for over two minutes, and no
     const { setInterval } = globalThis
     globalThis.setInterval = (run, ms) => setInterval(run, ms / 1000)
     const { websocket } = (await import(${JSON.stringify(join(import.meta.dir, "index.ts"))})).default
-    const client = (answers) => {
+    const client = (answers, buffered = () => 0) => {
       const ws = {
         pings: 0,
         isEnded: false,
         data: { type: "container-logs" },
         close() {},
+        getBufferedAmount: buffered,
         ping() {
           ws.pings++
           if (answers) websocket.pong?.(ws, Buffer.alloc(0))
@@ -75,8 +76,12 @@ test("the server ends a client that answers no ping for over two minutes, and no
       return ws
     }
     const [gone, alive] = [client(false), client(true)]
+    // Its answers wait behind what it is still getting, or is not
+    let left = 1000
+    const slow = client(false, () => left--)
+    const stuck = client(false, () => 1000)
     while (alive.pings < 10) await Bun.sleep(5)
-    await Bun.write(Bun.stdout, JSON.stringify({ gone, alive }))
+    await Bun.write(Bun.stdout, JSON.stringify({ gone, alive, slow, stuck }))
     process.exit(0)`
   const proc = Bun.spawn({
     cmd: [process.execPath, "-e", script],
@@ -84,12 +89,13 @@ test("the server ends a client that answers no ping for over two minutes, and no
     stdout: "pipe",
     stderr: "inherit",
   })
-  const { gone, alive } = (await new Response(proc.stdout).json()) as Record<
-    string,
-    { pings: number; isEnded: boolean }
-  >
+  const { gone, alive, slow, stuck } = (await new Response(
+    proc.stdout
+  ).json()) as Record<string, { pings: number; isEnded: boolean }>
   expect(alive.isEnded).toBe(false)
   expect(gone.isEnded).toBe(true)
+  expect(slow.isEnded).toBe(false)
+  expect(stuck.isEnded).toBe(true)
   // One ping every 45 seconds, and the first may come as soon as it is gone
   expect(gone.pings * 45).toBeGreaterThan(120)
   expect(gone.pings * 45).toBeLessThan(180)
