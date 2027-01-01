@@ -21,7 +21,7 @@ export KUBECONFIG=/dev/null
 # static (see the Dockerfiles), so it is tested the same way and no C compiler is needed.
 checks() {
 	case "$1" in
-	test:python) printf '%s\t%s\n' pytest 'uv run pytest' ;;
+	test:python) printf '%s\t%s\n' pytest 'uv run pytest -n auto --maxprocesses 8' ;;
 	test:rust) printf '%s\t%s\n' 'cargo test' 'cargo test --locked' ;;
 	test:go) printf '%s\t%s\n' 'go test' 'CGO_ENABLED=0 go test work' ;;
 	test:webui) printf '%s\t%s\n' 'bun test' 'cd webui && bun test' ;;
