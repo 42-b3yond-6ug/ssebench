@@ -407,6 +407,10 @@ export function useOpenCodeSession({
     // Don't set error state - fallback to polling
   }, [])
 
+  const handleReconnected = useCallback(() => {
+    if (sessionId) refreshMessagesInternal(sessionId).catch(() => {})
+  }, [sessionId, refreshMessagesInternal])
+
   // Handle tool execution updates
   const handleToolUpdate = useCallback((tool: ToolExecution) => {
     console.log(`[OpenCode] Tool update: ${tool.tool} (${tool.status})`)
@@ -493,6 +497,7 @@ export function useOpenCodeSession({
     onPermissionReplied: handlePermissionReplied,
     onReasoningUpdate: handleReasoningUpdate,
     onError: handleEventError,
+    onReconnected: handleReconnected,
   })
 
   // Check health on mount and poll while connecting

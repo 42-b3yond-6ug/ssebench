@@ -1001,6 +1001,9 @@ export default {
                 console.error("[WS] Failed to send error event:", sendError)
               }
             }
+          } finally {
+            // No event comes any more: the client has to connect again
+            if (ws.readyState === 1) ws.close(1011, "No more events")
           }
         })
 
