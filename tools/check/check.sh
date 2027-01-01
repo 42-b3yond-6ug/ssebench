@@ -162,8 +162,9 @@ fi
 # In a process group of its own, so that a signal to this script alone ends the checks too. Bash runs a trap only
 # between commands, or during `wait`.
 printf %s "$list" | tr '\n' '\0' >"$CHECK_TMP/list"
+# macOS has no nproc, and a Nix build no getconf.
 set -m
-xargs -0 -n 1 -P "${CHECK_JOBS:-$(getconf _NPROCESSORS_ONLN)}" "$BASH" "$SELF" --one <"$CHECK_TMP/list" &
+xargs -0 -n 1 -P "${CHECK_JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN)}" "$BASH" "$SELF" --one <"$CHECK_TMP/list" &
 checks=$!
 set +m
 trap 'kill -TERM -- "-$checks" 2>/dev/null; exit 130' INT
