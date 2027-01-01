@@ -1,6 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import { act } from "react"
-import { FakeWebSocket, installDom, renderHook } from "../testing/dom"
+import { act, createElement } from "react"
+import { AgentDialogContent } from "../components/layout/AgentPanel"
+import { SDKDataProvider } from "../context/SDKDataContext"
+import {
+  ContainerContext,
+  type ContainerContextValue,
+} from "../context/useContainers"
+import { FakeWebSocket, installDom, render, renderHook } from "../testing/dom"
 import { useSDKWebSocket } from "./useSDKWebSocket"
 
 installDom()
@@ -63,6 +69,39 @@ describe("the live view of a run", () => {
       expect(seqs(hook.current())).toEqual([0, 1, 2])
     }
   )
+
+  test("the dialog stays readable while the server is away", async () => {
+    await render(
+      createElement(
+        ContainerContext.Provider,
+        { value: { activeContainer: null } as ContainerContextValue },
+        createElement(
+          SDKDataProvider,
+          { containerId: "run-a", children: null },
+          createElement(AgentDialogContent)
+        )
+      )
+    )
+    const text = () => document.body.textContent
+    await act(async () => replay(FakeWebSocket.all[0], 1))
+    expect(text()).toContain("Live")
+
+    await act(async () => FakeWebSocket.all[0].finish(1000))
+    await act(() => Bun.sleep(1100))
+    // The retry is refused, which a browser reports as an error and a close
+    await act(async () => {
+      FakeWebSocket.live[0].onerror?.()
+      FakeWebSocket.live[0].finish(1006)
+    })
+    expect(text()).toContain("entry 1")
+    expect(text()).toContain("Connection lost, reconnecting...")
+    expect(text()).not.toContain("Live")
+
+    await act(() => Bun.sleep(2100))
+    await act(async () => replay(FakeWebSocket.live[0], 2))
+    expect(text()).toContain("entry 2")
+    expect(text()).toContain("Live")
+  })
 
   test("a retry left over from one run does not reconnect the next", async () => {
     const hook = await watch("run-a")

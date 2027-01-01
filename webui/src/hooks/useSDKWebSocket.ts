@@ -151,7 +151,8 @@ export function useSDKWebSocket(
                 retryAttempt: 0,
                 isInitializing: false,
                 sdkReady: true,
-                sdkVersion: msg.sdkVersion || null,
+                // A server that already follows the run leaves it out
+                sdkVersion: msg.sdkVersion || s.sdkVersion,
                 error: null,
               }))
             } else if (msg.status === "error") {
@@ -243,11 +244,9 @@ export function useSDKWebSocket(
     }
 
     ws.onerror = (error) => {
+      // The close event follows and retries. What has loaded stays readable,
+      // so this is no error of the view.
       console.error("[useSDKWebSocket] WebSocket error:", error)
-      setState((s) => ({
-        ...s,
-        error: "WebSocket connection error",
-      }))
     }
 
     ws.onclose = (event) => {
@@ -260,21 +259,20 @@ export function useSDKWebSocket(
       }))
 
       // Cleanup detaches this handler, so the server or the network ended
-      // the connection, whatever the code: a server that shuts down sends 1000
-      if (reconnectAttemptRef.current < 5) {
-        const delay = Math.min(
-          1000 * Math.pow(2, reconnectAttemptRef.current),
-          30000
-        )
-        reconnectAttemptRef.current++
-        console.log(
-          `[useSDKWebSocket] Reconnecting in ${delay}ms (attempt ${reconnectAttemptRef.current})`
-        )
-        retryTimer = setTimeout(() => {
-          setState((s) => ({ ...s, status: "connecting" }))
-          setGeneration((n) => n + 1)
-        }, delay)
-      }
+      // the connection, whatever the code: a server that shuts down sends
+      // 1000. An outage can last, so the retries do not end, only slow down.
+      const delay = Math.min(
+        1000 * Math.pow(2, reconnectAttemptRef.current),
+        30000
+      )
+      reconnectAttemptRef.current++
+      console.log(
+        `[useSDKWebSocket] Reconnecting in ${delay}ms (attempt ${reconnectAttemptRef.current})`
+      )
+      retryTimer = setTimeout(() => {
+        setState((s) => ({ ...s, status: "connecting" }))
+        setGeneration((n) => n + 1)
+      }, delay)
     }
 
     return () => {
