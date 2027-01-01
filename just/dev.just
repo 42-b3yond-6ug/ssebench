@@ -11,7 +11,7 @@ test *components:
     for component; do
         echo "==> test $component"
         case "$component" in
-            python) uv run pytest ;;
+            python) uv run pytest -n auto --maxprocesses 8 ;;
             rust) cargo test --locked ;;
             go) CGO_ENABLED=0 go test work ;;
             webui) (cd webui && bun test) ;;
