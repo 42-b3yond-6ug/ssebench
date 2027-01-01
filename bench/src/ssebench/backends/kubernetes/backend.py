@@ -81,7 +81,7 @@ class KubernetesRun(RunHandle):
     stop_again: int | None = None
     """The grace period of a `stop` that did not reach the cluster; `wait` makes it again."""
     unread: bool = False
-    """Whether the cluster was lost before all results were read, so they may still be in the pod."""
+    """Whether results that this host does not have may still be in the pod."""
     forwarder: threading.Thread | None = field(default=None, repr=False)
     finished: threading.Event = field(default_factory=threading.Event, repr=False)
     """Set when the run no longer needs its log forwarded."""
@@ -503,9 +503,12 @@ class KubernetesBackend(Backend):
     def collect_results(self, handle: RunHandle, dest: Path) -> None:
         assert isinstance(handle, KubernetesRun)
         what = "results"
+        # Whatever ends this early, a full disk here too, leaves the only copy in the pod.
+        handle.unread = True
         try:
             pod = self._retry(lambda: self._pod(handle))
             if pod is None or _state(_status(pod, manifests.COLLECTOR_CONTAINER))[0] != "running":
+                handle.unread = False
                 if handle.stopped:
                     logger.warning(f"The run {handle.run_id} was stopped before its results could be read")
                     return
@@ -517,6 +520,12 @@ class KubernetesBackend(Backend):
         except KubeError as e:
             handle.unread = e.status != 404  # without a pod, nothing is left to read
             raise BackendError(f"Could not read the {what} of {handle.name}: {e}") from e
+        except archive.UnsafeArchiveError as e:
+            handle.unread = False  # a second copy would be refused as well
+            raise BackendError(f"Cannot unpack the {what} of {handle.name}: {e}") from e
+        except OSError as e:
+            raise BackendError(f"Could not store the {what} of {handle.name} on this host: {e}") from e
+        handle.unread = False
         self._release_collector(handle)
 
     @staticmethod
@@ -546,8 +555,8 @@ class KubernetesBackend(Backend):
             _ = stream.seek(0)
             try:
                 count = archive.unpack(stream, dest)
-            except (archive.UnsafeArchiveError, OSError) as e:
-                raise BackendError(f"Cannot unpack the results of {handle.name}: {e}") from e
+            except (archive.UnsafeArchiveError, OSError):
+                raise
             except Exception as e:  # tarfile.TarError: a truncated or damaged stream
                 raise BackendError(f"The results of {handle.name} are not a valid archive: {e}") from e
         logger.info(f"Collected {count} files from {directory} of {handle.name}")
@@ -599,7 +608,7 @@ class KubernetesBackend(Backend):
         self._join_forwarder(handle)
         if handle.unread:
             logger.warning(
-                f"Left the job {handle.name} in the cluster, because not all of its results could be read. Until its "
+                f"Left the job {handle.name} in the cluster, because this host does not have all of its results. Until its "
                 "time limit passes, copy them once the run has ended with "
                 f"`kubectl {self._context_option()}exec -n {self.api.namespace} job/{handle.name} "
                 f"-c {manifests.COLLECTOR_CONTAINER} -- "
