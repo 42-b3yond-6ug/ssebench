@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { join } from "node:path"
-import { createFakes, runJson, setState } from "./testing"
+import { createFakes, invocations, runJson, setState } from "./testing"
 
 // launch.ts reads its paths at import time, and spawns the CLI with the
 // environment of the moment, so the fakes stay in place until the end.
@@ -32,6 +32,8 @@ const {
   getRunOptions,
   parseRunHelp,
   launchTask,
+  subscribeToLaunch,
+  unsubscribeFromLaunch,
   validateLaunchConfig,
 } = await import("./launch")
 const { refreshRuns } = await import("./runner")
@@ -295,6 +297,22 @@ describe("launch tracking", () => {
       status: "running",
       containerId: second.launch_id,
     })
+  })
+
+  test("pending launches share one look at the backend", async () => {
+    useLongRunningCli()
+    const page = { send: () => {} } as never
+    subscribeToLaunch(page)
+    for (let i = 0; i < 3; i++) await launchTask(request)
+    const listings = async () =>
+      (await invocations(fakes.callsLog)).filter((argv) => argv[1] === "list")
+        .length
+    const before = await listings()
+    // Each launch checks every 2 s, and a listing is shared for 1.5 s
+    await sleep(2400)
+    unsubscribeFromLaunch(page)
+
+    expect((await listings()) - before).toBe(1)
   })
 
   test("a launch does not take a run of the same task that is not its own", async () => {

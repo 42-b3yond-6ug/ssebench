@@ -20,7 +20,7 @@ import {
   readGrade as readRunGrade,
   readProject,
 } from "./pastRuns"
-import { gradeOf } from "./results"
+import { gradeOf, resultsDir } from "./results"
 import type {
   ProjectInfo,
   ChangedFile,
@@ -66,6 +66,8 @@ interface SDKConnection {
   clients: Set<ServerWebSocket<unknown>>
   status: "connecting" | "ready" | "error"
   sdkUrl: string | null
+  /** The run's results directory, which its labels name for good */
+  resultsDir: string | null
   errorMessage: string | null
 
   // Cached data (for change detection)
@@ -313,7 +315,8 @@ async function pollSDK(conn: SDKConnection): Promise<void> {
         (await fetchSDKData(
           conn.sdkUrl,
           "/result"
-        )) as EvaluationResultResponse | null
+        )) as EvaluationResultResponse | null,
+        conn.resultsDir
       )
 
       if (resultData) {
@@ -371,7 +374,11 @@ async function fetchInitialData(conn: SDKConnection): Promise<void> {
         entries?: DialogEntry[]
       } | null>,
       fetchSDKData(conn.sdkUrl, "/result").then((result) =>
-        gradeOf(conn.containerId, result as EvaluationResultResponse | null)
+        gradeOf(
+          conn.containerId,
+          result as EvaluationResultResponse | null,
+          conn.resultsDir
+        )
       ),
       fetchSDKData(conn.sdkUrl, "/version") as Promise<{
         version?: string
@@ -568,6 +575,7 @@ export async function startSDKConnection(
     clients: new Set([ws]),
     status: "connecting",
     sdkUrl: null,
+    resultsDir: null,
     errorMessage: null,
     project: null,
     files: [],
@@ -602,6 +610,7 @@ export async function startSDKConnection(
     syncFromFiles(conn, run, true)
     return
   }
+  conn.resultsDir = resultsDir(run.labels)
 
   // Wait for SDK to be ready
   const ready = await waitForSDKReady(conn)
