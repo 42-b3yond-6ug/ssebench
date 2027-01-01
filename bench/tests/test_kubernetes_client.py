@@ -155,6 +155,7 @@ def test_a_refused_exec_has_the_status_of_the_refusal(cluster: Cluster, connect:
 def silent(monkeypatch: pytest.MonkeyPatch) -> Iterator[int]:
     """The port of a server that accepts connections and never answers, with the time limits cut short."""
     monkeypatch.setattr(api_module, "ANSWER_SECONDS", 0.3)
+    monkeypatch.setattr(api_module, "FOLLOW_SECONDS", 0.3)
     monkeypatch.setattr(api_module, "SILENCE_SECONDS", 0.3)
     with socket.create_server(("127.0.0.1", 0)) as server:
         yield server.getsockname()[1]
@@ -164,6 +165,7 @@ CALLS: dict[str, Callable[[KubeClient], object]] = {
     "find": lambda client: client.find("pod"),
     "delete": lambda client: client.delete("job", "j"),
     "log": lambda client: list(client.pod_log("p", "task")),
+    "followed log": lambda client: list(client.pod_log("p", "task", follow=True)),
     "exec": lambda client: list(client.exec("p", "collector", ["sh", "-c", "tar"])),
 }
 
