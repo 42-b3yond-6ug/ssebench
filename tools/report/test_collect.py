@@ -163,10 +163,6 @@ def test_the_files_inside_a_run_are_not_searched(tmp_path: Path) -> None:
     assert find_summaries(tmp_path) == [directory / "summary.json"]
 
 
-def test_no_results_is_no_runs(tmp_path: Path) -> None:
-    assert collect(tmp_path / "missing") == []
-
-
 def test_main_writes_the_combined_json(tmp_path: Path) -> None:
     results = tmp_path / "results"
     _ = write_run(results, "old", 0, spend=1)
@@ -183,7 +179,7 @@ def test_main_writes_the_combined_json(tmp_path: Path) -> None:
 
 
 def test_main_fails_when_there_is_nothing_to_report(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    assert main(["--results", str(tmp_path), "--output", str(tmp_path / "out.json")]) == 1
+    assert main(["--results", str(tmp_path / "missing"), "--output", str(tmp_path / "out.json")]) == 1
     assert "No run summaries" in caplog.text
     assert not (tmp_path / "out.json").exists()
 

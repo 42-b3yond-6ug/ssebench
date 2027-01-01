@@ -16,6 +16,17 @@ import type {
 import type { DialogEntry } from "../types/container"
 import { apiFetch } from "./api"
 
+/** An answer to a permission request that did not get through */
+export class PermissionReplyError extends Error {
+  constructor(
+    message: string,
+    /** False when the run is gone, and the request with it */
+    readonly stillOpen: boolean
+  ) {
+    super(message)
+  }
+}
+
 /**
  * OpenCode client for a specific container
  */
@@ -206,9 +217,13 @@ export class OpenCodeClient {
       }
     )
 
-    if (!response.ok) {
+    // OpenCode no longer knows a request that was answered or whose turn ended
+    if (!response.ok && response.status !== 404) {
       const error: OpenCodeError = await response.json()
-      throw new Error(error.error || "Failed to reply to permission")
+      throw new PermissionReplyError(
+        error.error || "Failed to reply to permission",
+        response.status !== 503
+      )
     }
   }
 }

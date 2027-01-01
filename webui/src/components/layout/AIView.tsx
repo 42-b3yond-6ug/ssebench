@@ -19,6 +19,9 @@ interface AIViewProps {
   containerId: string
 }
 
+/** The conversation last open in each run, to return to with the run */
+const lastConversations = new Map<string, string | null>()
+
 export function AIView({ containerId }: AIViewProps) {
   const { project, groundTruthPatch } = useSDKDataContext()
 
@@ -36,7 +39,16 @@ export function AIView({ containerId }: AIViewProps) {
   })
 
   // Active session state
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(
+    lastConversations.get(containerId) ?? null
+  )
+  useEffect(() => {
+    lastConversations.set(containerId, activeSessionId)
+  }, [containerId, activeSessionId])
+
+  // Changes when the user moves to another conversation, which starts the chat
+  // afresh, and not when a new conversation gets its ID
+  const [chatKey, setChatKey] = useState(0)
 
   // Prompt selector state (for new conversations)
   const [showPromptSelector, setShowPromptSelector] = useState(false)
@@ -102,6 +114,7 @@ export function AIView({ containerId }: AIViewProps) {
 
   // Handle new conversation button click
   const handleNewSession = () => {
+    setChatKey((n) => n + 1)
     setActiveSessionId(null)
     setInitialMessage(undefined)
     setShowPromptSelector(false)
@@ -109,6 +122,7 @@ export function AIView({ containerId }: AIViewProps) {
 
   // Handle session selection from sidebar
   const handleSessionSelect = (sessionId: string) => {
+    if (sessionId !== activeSessionId) setChatKey((n) => n + 1)
     setActiveSessionId(sessionId)
     setShowPromptSelector(false)
     setInitialMessage(undefined)
@@ -171,6 +185,7 @@ export function AIView({ containerId }: AIViewProps) {
       <div className="min-w-0 flex-1">
         {activeSessionId || initialMessage ? (
           <ChatInterface
+            key={chatKey}
             containerId={containerId}
             sessionId={activeSessionId || undefined}
             initialMessage={initialMessage}

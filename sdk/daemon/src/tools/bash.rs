@@ -149,17 +149,15 @@ impl Shell {
     fn spawn(working_dir: &Path) -> Result<Self> {
         // Without line editing, bash -i reads its input as it comes: readline
         // would echo it to stderr and act on control characters.
-        let mut child = agent_account()
-            .command("bash")
-            .current_dir(working_dir)
+        let mut bash = agent_account().command("bash");
+        bash.current_dir(working_dir)
             .args(["--noediting", "-i"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .process_group(0)
-            .spawn()?;
+            .process_group(0);
+        let (mut child, group) = TrackedGroup::spawn(&mut bash)?;
         let pgid = i32::try_from(child.id()).context("pid out of range")?;
-        let group = TrackedGroup::new(child.id());
         let mut stdin = child.stdin.take().context("failed to capture stdin")?;
         let stdout = child.stdout.take().context("failed to capture stdout")?;
         let stderr = child.stderr.take().context("failed to capture stderr")?;
