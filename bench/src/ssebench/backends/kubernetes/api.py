@@ -90,9 +90,18 @@ class KubeClient:
 
     def __init__(self, namespace: str = "", context: str | None = None) -> None:
         try:
+            import urllib3
+            import websocket
             from kubernetes import client, config
         except ImportError as e:
             raise KubeError(INSTALL_HINT) from e
+        # The package passes on what its HTTP and websocket libraries raise, and neither derives from OSError.
+        self._lost = (
+            OSError,
+            http.client.HTTPException,
+            urllib3.exceptions.HTTPError,
+            websocket.WebSocketException,
+        )
         try:
             config.load_kube_config(context=context)
             _, active = config.list_kube_config_contexts()
@@ -137,7 +146,7 @@ class KubeClient:
             return getattr(api, f"{verb}_{suffix}")(*args, **kwargs)
         except self._client.ApiException as e:
             raise KubeError(f"{verb} {kind} failed: {_message(e)}", e.status) from e
-        except (OSError, http.client.HTTPException) as e:
+        except self._lost as e:
             raise KubeError(f"{verb} {kind} failed: {e}") from e
 
     def _dict(self, obj: Any) -> dict[str, Any]:
@@ -188,6 +197,8 @@ class KubeClient:
             response: Any = self._core.read_namespaced_pod_log(pod, self.namespace, _preload_content=False, **options)
         except self._client.ApiException as e:
             raise KubeError(f"reading the log of {pod} failed: {_message(e)}", e.status) from e
+        except self._lost as e:
+            raise KubeError(f"reading the log of {pod} failed: {e}") from e
         pending = b""
         try:
             for chunk in response.stream(8192):
@@ -197,7 +208,7 @@ class KubeClient:
                     yield line.decode(errors="replace")
             if pending:
                 yield pending.decode(errors="replace")
-        except (OSError, http.client.HTTPException) as e:
+        except self._lost as e:
             raise KubeError(f"reading the log of {pod} failed: {e}") from e
         finally:
             response.release_conn()
@@ -219,7 +230,9 @@ class KubeClient:
                 _preload_content=False,
             )
         except self._client.ApiException as e:
-            raise KubeError(f"exec in {pod} failed: {_message(e)}", e.status) from e
+            # The package gives every failure to open the channel the status 0. A refusal is in its cause.
+            status = e.status or getattr(e.__context__, "status_code", None)
+            raise KubeError(f"exec in {pod} failed: {_message(e)}", status) from e
         errors = ""
         try:
             while channel.is_open():
@@ -230,8 +243,20 @@ class KubeClient:
                     errors = (errors + channel.read_stderr())[-2000:]
             while channel.peek_stdout():
                 yield channel.read_stdout()
-            status = channel.returncode
+            status = self._exit_status(channel)
+        except self._lost as e:
+            raise KubeError(f"exec in {pod} failed: {e}") from e
         finally:
             channel.close()
+        if status is None:
+            raise KubeError(f"exec in {pod} failed: the connection ended before the command did")
         if status != 0:
             raise KubeError(f"`{' '.join(command[:3])}` in {pod} exited with status {status}: {errors.strip()}")
+
+    @staticmethod
+    def _exit_status(channel: Any) -> int | None:
+        """The exit status of a closed exec channel, or None if the API server sent none."""
+        try:
+            return channel.returncode
+        except (TypeError, KeyError, IndexError, ValueError):
+            return None

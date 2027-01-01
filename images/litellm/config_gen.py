@@ -18,6 +18,9 @@ litellm_settings:
   json_logs: True
   modify_params: True
   drop_params: True
+  # From LiteLLM 1.116 a cost that the provider returns replaces the prices in
+  # model_info, which budgets and reports rely on.
+  custom_pricing_overrides_provider_returned_cost: True
   # Claude caches a prompt only where the request marks it, and pi and Codex mark
   # nothing. The proxy then marks the system prompt and the last message, and
   # leaves the requests of a client that sets marks of its own as they are.
