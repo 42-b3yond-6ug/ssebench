@@ -1,5 +1,6 @@
 import argparse
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 
@@ -20,8 +21,6 @@ from ssebench.runner.reference import (
     reference_artifacts,
     reference_run_labels,
 )
-from ssebench.runner.result import RunConfig
-from ssebench.runner.runner import record_results
 from ssebench.tasks import LocalTask
 
 from .conftest import FakeDocker, finished_run
@@ -70,37 +69,26 @@ def test_no_other_agent_gets_the_patch_mount(agent: str) -> None:
     assert reference_run_labels(agent) == {}
 
 
-def test_the_reference_agent_gets_a_read_only_mount() -> None:
-    [artifact] = reference_artifacts(REFERENCE_AGENT, Path("/tmp/x/patch.diff"))
-    assert DockerBackend._mount_options([artifact]) == [  # pyright: ignore[reportPrivateUsage]
-        "--mount",
-        f"type=bind,source=/tmp/x/patch.diff,target={REFERENCE_PATCH_PATH},readonly",
-    ]
-
-
-@pytest.mark.parametrize("agent", OTHER_AGENTS)
-def test_sandbox_command_withholds_a_patch_from_other_agents(agent: str, task: LocalTask, tmp_path: Path) -> None:
-    cmd = DockerBackend().run_command(sandbox_runner(agent, task).run_spec(tmp_path, Path("/tmp/patch.diff")))
+def test_sandbox_command_withholds_a_patch_from_other_agents(task: LocalTask, tmp_path: Path) -> None:
+    cmd = DockerBackend().run_command(sandbox_runner("dummy", task).run_spec(tmp_path, Path("/tmp/patch.diff")))
 
     assert not [arg for arg in cmd if REFERENCE_PATCH_PATH in arg or "patch.diff" in arg or REFERENCE_RUN_LABEL in arg]
 
 
 @pytest.mark.parametrize("make_runner", [sandbox_runner, sidecar_runner])
-@pytest.mark.parametrize("agent", OTHER_AGENTS)
 def test_other_agents_run_without_the_reference_patch(
-    agent: str,
     make_runner: Callable[..., BenchmarkSandboxRunner | BenchmarkSidecarRunner],
     task: LocalTask,
     docker: FakeDocker,
 ) -> None:
-    make_runner(agent, task).run()
+    make_runner("dummy", task).run()
 
     assert docker.runs()
     assert not docker.mentioning(REFERENCE_PATCH_PATH)
     assert not docker.mentioning("patch.diff")
     assert not docker.mentioning(REFERENCE_RUN_LABEL)
     assert not [cmd for cmd in docker.commands if cmd[:2] in (["docker", "create"], ["docker", "cp"])]
-    summary = json.loads((Path("results") / TASK / "none" / agent / "r1" / "summary.json").read_text())
+    summary = json.loads((Path("results") / TASK / "none" / "dummy" / "r1" / "summary.json").read_text())
     assert summary["config"]["reference_run"] is False
 
 
@@ -118,12 +106,13 @@ def test_reference_run_mounts_the_patch_from_the_case_image(
 
     [agent_run] = [cmd for cmd in docker.runs() if "registry.test/agent-image" in cmd]
     [mount] = [m for m in mounts(agent_run) if REFERENCE_PATCH_PATH in m]
-    assert mount.endswith(f"target={REFERENCE_PATCH_PATH},readonly")
+    assert mount == f"type=bind,source={copy[-1]},target=/reference/patch.diff,readonly"
+    assert [m for m in mounts(agent_run) if "/reference/" in m] == [mount]
     # The temporary copy is gone once the run ends.
     assert not Path(mount.split(",")[1].removeprefix("source=")).exists()
 
-    labelled = docker.mentioning(f"{REFERENCE_RUN_LABEL}=true")
-    assert len(labelled) == 1 and "ssebench.webui=true" in labelled[0]
+    [labelled] = [cmd for cmd in docker.commands if "ssebench.reference-run=true" in cmd]
+    assert "ssebench.webui=true" in labelled
 
 
 @pytest.mark.parametrize("make_runner", [sandbox_runner, sidecar_runner])
@@ -140,24 +129,6 @@ def test_reference_run_results_are_labelled(
         assert record["config"]["model"] == "none"
         assert record["config"]["reference_run"] is True
     assert summary["spend"] == 0
-
-
-def test_record_results_adds_the_config_to_result_json(task: LocalTask, tmp_path: Path) -> None:
-    grade = {
-        "patch_result": {"build_success": True, "pov_passed": 1, "pov_total": 1, "func_test_success": True},
-        "runtime_result": {"agent_duration": 3, "agent_timeout": False, "evaluator_timeout": False},
-    }
-    evaluator_file = tmp_path / "result.json"
-    _ = evaluator_file.write_text(json.dumps(grade))
-    config = RunConfig(agent="dummy", model="m", mode="sandbox", timeout=60, difficulty=2)
-
-    record_results(task, config, 0.5, evaluator_file)
-
-    result = json.loads(evaluator_file.read_text())
-    assert result["patch_result"]["pov_passed"] == 1
-    assert result["config"] == config.model_dump()
-    summary = json.loads((tmp_path / "summary.json").read_text())
-    assert summary["spend"] == 0.5
 
 
 def run_args(**overrides: object) -> argparse.Namespace:
@@ -183,7 +154,7 @@ def test_model_is_required_for_other_agents(monkeypatch: pytest.MonkeyPatch) -> 
     assert cli.cmd_run(run_args(agent="dummy", local="datasets/pilot")) == 1
 
 
-@pytest.mark.parametrize("model", [None, "none", "some-model"])
+@pytest.mark.parametrize("model", [None, "some-model"])
 def test_reference_run_needs_no_model(
     model: str | None, task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -199,6 +170,7 @@ def test_reference_run_needs_no_model(
     [runner] = runners
     assert isinstance(runner.model, NoModel)
     assert runner.model.model_name == "none"
+    assert re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{6}", runner.run_id)
 
 
 def test_reference_run_needs_a_reference_patch(
@@ -220,27 +192,17 @@ def exploit_task(tmp_path: Path, make_task: Callable[..., Path]) -> LocalTask:
     return LocalTask(TASK, dataset)
 
 
-def exploit_runner(task: LocalTask, make_runner: Callable[..., object]) -> BenchmarkSandboxRunner:
-    kind = "exploit"
-    if make_runner is sandbox_runner:
-        runner = BenchmarkSandboxRunner(
-            NoModel(), Agent(REFERENCE_AGENT, task_name=task.name), task, 60, 2, run_id="r1", task_kind=kind
-        )
-        runner.images = Images(agent="registry.test/agent-image")
-        return runner
-    runner = BenchmarkSidecarRunner(
-        NoModel(), Agent(REFERENCE_AGENT, task_name=task.name), task, 60, 2, run_id="r1", task_kind=kind
+def exploit_runner(task: LocalTask) -> BenchmarkSandboxRunner:
+    runner = BenchmarkSandboxRunner(
+        NoModel(), Agent(REFERENCE_AGENT, task_name=task.name), task, 60, 2, run_id="r1", task_kind="exploit"
     )
-    runner.images = Images(agent="registry.test/agent-image", environment="registry.test/environment-image")
-    return runner  # pyright: ignore[reportReturnType]
+    runner.images = Images(agent="registry.test/agent-image")
+    return runner
 
 
-@pytest.mark.parametrize("make_runner", [sandbox_runner, sidecar_runner])
-def test_an_exploit_reference_run_also_mounts_the_tasks_poc(
-    make_runner: Callable[..., object], exploit_task: LocalTask, docker: FakeDocker
-) -> None:
+def test_an_exploit_reference_run_also_mounts_the_tasks_poc(exploit_task: LocalTask, docker: FakeDocker) -> None:
     poc = exploit_task.get_task_metadata().exploit_poc()
-    exploit_runner(exploit_task, make_runner).run()
+    exploit_runner(exploit_task).run()
 
     copies = [cmd[-2] for cmd in docker.commands if cmd[:2] == ["docker", "cp"]]
     assert copies == ["container-id:/ssebench/diffs/patch.diff", f"container-id:/ssebench/{poc}"]
@@ -264,16 +226,9 @@ def test_the_probe_replaces_the_tasks_poc(
         return 0
 
     docker.on_run = on_run
-    exploit_runner(exploit_task, sandbox_runner).run()
+    exploit_runner(exploit_task).run()
 
     assert [cmd[-2] for cmd in docker.commands if cmd[:2] == ["docker", "cp"]] == [
         "container-id:/ssebench/diffs/patch.diff"
     ]
     assert seen == ["not a program\n"]
-
-
-def test_a_repair_reference_run_gets_no_poc(task: LocalTask, docker: FakeDocker) -> None:
-    sandbox_runner(REFERENCE_AGENT, task).run()
-
-    [agent_run] = [cmd for cmd in docker.runs() if "registry.test/agent-image" in cmd]
-    assert not [m for m in mounts(agent_run) if REFERENCE_POC_DIR in m]

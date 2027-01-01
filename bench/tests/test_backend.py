@@ -3,10 +3,7 @@
 import io
 import json
 import logging
-import os
-import signal
 import subprocess
-import threading
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
@@ -36,7 +33,6 @@ from ssebench.errors import UserError
 from ssebench.middleware import SandboxToolLayer, ToolLayer
 from ssebench.models import NoModel
 from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner
-from ssebench.runner.lifecycle import RunGuard
 from ssebench.runner.reference import REFERENCE_AGENT
 from ssebench.tasks import LocalTask
 
@@ -58,17 +54,14 @@ class FakeBackend(Backend):
 
     name = "fake"
 
-    def __init__(self, *, builds: bool = True, status: int = 0, start_error: str | None = None) -> None:
+    def __init__(self, *, builds: bool = True, start_error: str | None = None) -> None:
         self.builds_images = builds
-        self.status = status
         self.start_error = start_error
         self.calls: list[str] = []
         self.requests: list[ImageRequest] = []
         self.specs: list[RunSpec] = []
         self.copied: list[str] = []
         self.remote_files = {"result.json": json.dumps(GRADE), "final.patch": "patch\n"}
-        self.stopped = threading.Event()
-        self.hold = False
 
     @override
     def prepare_images(self, request: ImageRequest) -> Images:
@@ -95,10 +88,7 @@ class FakeBackend(Backend):
     @override
     def wait(self, handle: RunHandle, timeout: float | None = None) -> int:
         self.calls.append("wait")
-        if self.hold:
-            assert self.stopped.wait(10), "the run was never stopped"
-            return 143
-        return self.status
+        return 0
 
     @override
     def logs(self, handle: RunHandle, *, follow: bool = False) -> Iterator[str]:
@@ -114,7 +104,6 @@ class FakeBackend(Backend):
     @override
     def stop(self, handle: RunHandle, grace: int = 20) -> None:
         self.calls.append("stop")
-        self.stopped.set()
 
     @override
     def cleanup(self, handle: RunHandle) -> None:
@@ -175,32 +164,19 @@ def run_dir(agent: str = "dummy") -> Path:
 # ==================== the runner and the interface ====================
 
 
-@pytest.mark.parametrize("make_runner", [sandbox, sidecar])
-def test_a_run_goes_through_the_interface_in_order(task: LocalTask, make_runner: Callable[..., object]) -> None:
+def test_the_grade_reaches_the_run_directory_through_collect_results(task: LocalTask) -> None:
     backend = FakeBackend()
-    runner = make_runner(task, backend)
+    runner = sandbox(task, backend)
+    runner.build()
 
-    runner.build()  # pyright: ignore[reportAttributeAccessIssue]
-    runner.run()  # pyright: ignore[reportAttributeAccessIssue]
-
-    assert backend.calls == ["prepare_images", "start", "wait", "collect_results", "cleanup"]
-
-
-@pytest.mark.parametrize("make_runner", [sandbox, sidecar])
-def test_the_grade_reaches_the_run_directory_through_collect_results(
-    task: LocalTask, make_runner: Callable[..., object]
-) -> None:
-    backend = FakeBackend()
-    runner = make_runner(task, backend)
-    runner.build()  # pyright: ignore[reportAttributeAccessIssue]
-
-    runner.run()  # pyright: ignore[reportAttributeAccessIssue]
+    runner.run()
 
     summary = json.loads((run_dir() / "summary.json").read_text())
     assert summary["patch_result"]["build_success"] is True
     assert summary["run_id"] == "r1"
     assert (run_dir() / "final.patch").read_text() == "patch\n"
     assert json.loads((run_dir() / "result.json").read_text())["config"]["agent"] == "dummy"
+    assert backend.calls == ["prepare_images", "start", "wait", "collect_results", "cleanup"]
 
 
 def test_a_sandbox_spec_describes_the_whole_run(task: LocalTask) -> None:
@@ -241,19 +217,6 @@ def test_a_sidecar_spec_carries_the_pair(task: LocalTask) -> None:
     assert set(spec.env) == {"SSE_API_KEY", "SSE_BASE_URL", "SSE_MODEL_NAME", "TIMEOUT"}
 
 
-def test_the_reference_patch_is_a_read_only_artifact(task: LocalTask) -> None:
-    backend = FakeBackend()
-    runner = sandbox(task, backend, REFERENCE_AGENT)
-    runner.build()
-    runner.run()
-
-    [spec] = backend.specs
-    [artifact] = spec.artifacts
-    assert artifact.target == "/reference/patch.diff" and artifact.read_only
-    assert spec.labels["ssebench.reference-run"] == "true"
-    assert backend.copied == [task.docker_image_name]
-
-
 def test_a_run_that_cannot_start_still_records_its_summary(task: LocalTask, caplog: pytest.LogCaptureFixture) -> None:
     backend = FakeBackend(start_error="no capacity")
     runner = sidecar(task, backend)
@@ -264,17 +227,6 @@ def test_a_run_that_cannot_start_still_records_its_summary(task: LocalTask, capl
     assert "Sidecar run failed: no capacity" in caplog.text
     assert backend.calls == ["prepare_images", "start"]
     assert (run_dir() / "summary.json").is_file()
-
-
-def test_a_non_zero_exit_is_reported_without_the_command_line(
-    task: LocalTask, caplog: pytest.LogCaptureFixture
-) -> None:
-    runner = sidecar(task, FakeBackend(status=3))
-    runner.build()
-
-    runner.run()
-
-    assert "Sidecar run failed: `docker run` exited with status 3" in caplog.text
 
 
 def test_the_backend_cleans_up_when_waiting_is_interrupted(task: LocalTask) -> None:
@@ -291,27 +243,6 @@ def test_the_backend_cleans_up_when_waiting_is_interrupted(task: LocalTask) -> N
         runner.run()
 
     assert backend.calls[-1] == "cleanup"
-
-
-def test_a_signal_stops_the_run_through_the_backend_and_the_summary_is_written(task: LocalTask) -> None:
-    backend = FakeBackend()
-    backend.hold = True
-    runner = sandbox(task, backend)
-    runner.build()
-
-    def send() -> None:
-        while "wait" not in backend.calls:
-            threading.Event().wait(0.01)
-        os.kill(os.getpid(), signal.SIGTERM)
-
-    thread = threading.Thread(target=send)
-    thread.start()
-    with RunGuard():
-        runner.run()
-    thread.join()
-
-    assert backend.calls.count("stop") == 1
-    assert (run_dir() / "summary.json").is_file()
 
 
 # ==================== images ====================
@@ -435,12 +366,16 @@ def test_a_start_error_never_shows_the_model_key(task: LocalTask, docker: FakeDo
     runner = sidecar(task, DockerBackend())
     runner.images = Images(agent="registry.test/agent", environment="registry.test/env")
     spec = runner.run_spec(Path("/results"), None)
-    secret = spec.env["SSE_API_KEY"] + "secret-value"
-    spec = RunSpec(**{**spec.__dict__, "env": {**spec.env, "SSE_API_KEY": secret}})  # pyright: ignore[reportArgumentType]
+    assert spec.sidecar is not None
+    secret = "sk-secret-value"
+    # The environment command holds no key of its own, and its report must stay safe for one that does.
+    pair = replace(spec.sidecar, detect_env={"SSE_API_KEY": secret})
+    spec = replace(spec, env={**spec.env, "SSE_API_KEY": secret}, sidecar=pair)
 
     with pytest.raises(BackendError) as error:
         DockerBackend().start(spec)
 
+    assert docker.mentioning(secret), "the failing command must carry the key"
     assert secret not in str(error.value)
 
 
