@@ -17,11 +17,12 @@ and what it has at hand.
 | Building and testing | The agent's own shell, or the daemon | The daemon only, through `test_patch` or the SDK |
 | Daemon | In the task container | In the task container |
 | MCP server and evaluator | In the task container | In the agent container |
-| Images | `tool/<task>`, and the agent on top, `agent-<name>/<task>` | `tool-sidecar/<task>` for the task; `runtime` and the agent on top, `agent-<name>/sidecar`, shared by every task |
+| Images | `tool/<task>`, and the agent on top, `agent-<name>/<task>` | `tool-sidecar/<task>` for the task; `tool-sidecar-agent` with the agent on top, `agent-<name>/sidecar`, shared by every task |
 | `--tool-layer` | Yes | No; sidecar mode has its own two layers |
 
-Image names are under `SSEBENCH_REGISTRY` and tagged with the SSEBench version;
-see [Image layers](/concepts/image-layers).
+Image names are under `SSEBENCH_REGISTRY`; tool images are tagged with the
+SSEBench version and agent images with the agent's, see
+[Image layers](/concepts/image-layers).
 
 ## Sandbox mode
 
@@ -51,10 +52,11 @@ Use it unless you have a reason not to: every bundled agent is built for it.
 +-------------------------------+          +----------------------------------+
      shared:  the project's source tree     (volume, owned by model)
               /run/ssebench, both sockets   (volume, root-owned)
-              /tmp/sse-archive              (results/ on the host)
+              /var/lib/ssebench/results     (the run directory, root-only)
+              /tmp/sse-archive              (its archive/, the agent's)
 ```
 
-The agent image is built once on the task-independent runtime image
+The agent image is built once on the task-independent `tool-sidecar-agent` image
 (`images/sidecar-agent`), so one agent image serves every task. The task image
 is the case image with the daemon added (`images/sidecar-case`); it has no
 agent, MCP server or evaluator.
@@ -83,6 +85,8 @@ the bug. `ssebench runs remove` removes a kept run by the ID that names its
 results directory; by hand, use
 `docker rm -f $(docker ps -aq --filter label=ssebench.run=<run id>)` and then
 `docker volume rm $(docker volume ls -q --filter label=ssebench.run=<run id>)`.
+Here `<run id>` is the random ID that the CLI logs as `(run <run id>)`, not the
+ID that names the run's results directory.
 
 Use it when the agent cannot run in the task's image, for example because its
 dependencies conflict with the project's toolchain, or when you want to build

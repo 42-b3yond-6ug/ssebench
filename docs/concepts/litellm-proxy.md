@@ -83,7 +83,8 @@ The CLI does that for you. It hashes `models/*.yaml`, `models/*.yml` and the
 files in `images/litellm/`, and stores the hash in the image's
 `ssebench.litellm-config` label. `proxy up`, `proxy build` and `ssebench run`
 compare the label with the current files and rebuild the image when they
-differ, and Compose then recreates the proxy container. The published image
+differ. `proxy up` and `ssebench run` then recreate the proxy container; `proxy
+build` leaves it alone. The published image
 carries the same label, computed from the files it was built from, so a pulled
 image that matches your `models/` is used as it is. Provider keys are not
 part of the image: after changing them in `.env`, run `just launch` so the

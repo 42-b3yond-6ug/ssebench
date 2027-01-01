@@ -46,8 +46,10 @@ the comment lines directly above it: the agent cannot read those files, so it
 is not shown steps that it cannot run. Code fences are made longer than any run of backticks in what they
 hold, so a report in Markdown with its own code blocks stays intact.
 
-The prompt depends on nothing else: the same task, task kind and hint level
-give the same prompt, byte for byte, in every run.
+Apart from the path of the archive, which is the same in every run container, the
+prompt depends on nothing else, except that a `detect` prompt also depends on the
+run's grader (`--detect-grader`): the same task, task kind, hint level
+and grader give the same prompt, byte for byte, in every run.
 
 ## How it reads
 
@@ -156,8 +158,8 @@ returns an opaque per-run ID instead of it, so an agent that reads the ID, to
 record it in `dialog.jsonl` say, gets that one; see
 [The task ID](/concepts/hint-levels#the-task-id).
 
-So at level 5, a task without hints gives the 1.1 prompt, and a task with hints
-gives it with the hint text before the report. At level 0 the agent learns only
+So at level 5, a task without hints gets the report and no hint text, and a task
+with hints gets the hint text before the report. At level 0 the agent learns only
 that the project has a confirmed vulnerability.
 
 The deliverable paths are absolute: the prompt builder resolves
@@ -167,9 +169,9 @@ stay out of every prompt; an `exploit` run learns how its file is run from
 
 There is one snapshot per kind and level that the tests cover,
 `sdk/python/tests/snapshots/<task>.<kind>.L<level>.prompt.md`, for
-`gjson-196-bf4efcb-example`, the pilot task with every kind and a hints file
-in `tests/datasets/example`. The 1.1 snapshot of the pilot task, without hints at
-level 5, keeps its name.
+`gjson-196-bf4efcb-example`, a fixture in `tests/datasets/example` made from the
+pilot task, with every kind and a hints file. The snapshot of the pilot task
+itself, without hints at level 5, is `gjson-196-bf4efcb.prompt.md`.
 
 The hint section is headed "What is known about the vulnerability" and holds
 the hint text as `GET /project` gives it. The interface section lists each
