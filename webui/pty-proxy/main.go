@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 
 	"github.com/creack/pty"
 )
@@ -99,7 +100,7 @@ func main() {
 	done := make(chan struct{})
 
 	// Stream PTY output to stdout (as JSON)
-	go streamPTYOutput(ptmx, done)
+	go streamPTYOutput(ptmx, done, sendOutput)
 
 	// Read commands from stdin (JSON)
 	go handleStdinCommands(ptmx, done)
@@ -123,24 +124,47 @@ func main() {
 	}
 }
 
-func streamPTYOutput(ptmx *os.File, done chan struct{}) {
+// completeRunes returns the length of the part of data that does not end in the
+// middle of a character. Bytes that are no UTF-8 at all count as complete.
+func completeRunes(data []byte) int {
+	for i := len(data) - 1; i >= 0 && i >= len(data)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(data[i]) {
+			if !utf8.FullRune(data[i:]) {
+				return i
+			}
+			break
+		}
+	}
+	return len(data)
+}
+
+func streamPTYOutput(ptmx io.Reader, done chan struct{}, send func(string)) {
 	buf := make([]byte, 32*1024) // 32KB buffer
+	// The start of a character whose rest comes with the next read
+	pending := 0
 
 	for {
 		select {
 		case <-done:
 			return
 		default:
-			n, err := ptmx.Read(buf)
+			n, err := ptmx.Read(buf[pending:])
 			if err != nil {
+				if pending > 0 {
+					send(string(buf[:pending]))
+				}
 				if err != io.EOF {
 					log.Printf("PTY read error: %v", err)
 				}
 				return
 			}
 
-			if n > 0 {
-				sendOutput(string(buf[:n]))
+			n += pending
+			if complete := completeRunes(buf[:n]); complete > 0 {
+				send(string(buf[:complete]))
+				pending = copy(buf, buf[complete:n])
+			} else {
+				pending = n
 			}
 		}
 	}
