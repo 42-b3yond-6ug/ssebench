@@ -202,7 +202,13 @@ describe.skipIf(process.platform !== "linux")("what runs in a shell", () => {
   async function terminal() {
     const { socket } = client()
     await createPTYSession("run-a", socket, 80, 24, ["sleep", "60"])
-    return { socket, running: Bun.spawn({ cmd: commands.at(-1)! }) }
+    const running = Bun.spawn({ cmd: commands.at(-1)! })
+    // The process is found by its environment, which it has only once `env`
+    // has started it
+    const environment = `/proc/${running.pid}/environ`
+    while (!fs.readFileSync(environment, "utf8").includes("SSEBENCH_TERMINAL_"))
+      await Bun.sleep(5)
+    return { socket, running }
   }
 
   test("ends with its terminal, and no other does", async () => {
