@@ -124,6 +124,7 @@ interface WSData {
   initialMessage?: string // Initial message to send to opencode (for debug type)
   sessionId?: string // Session ID for opencode-events
   directory?: string // Working directory for opencode-events
+  events?: AbortController // Ends the stream from OpenCode for opencode-events
 }
 
 const app = new Hono()
@@ -925,6 +926,7 @@ export default {
           console.error("[WS] Failed to send connection confirmation:", error)
         }
 
+        const events = (ws.data.events = new AbortController())
         // Start streaming events in the background
         setImmediate(async () => {
           try {
@@ -935,7 +937,8 @@ export default {
             const eventStream = await streamSessionEvents(
               containerId!,
               directory,
-              sessionId
+              sessionId,
+              events.signal
             )
 
             if (!eventStream) {
@@ -1005,6 +1008,7 @@ export default {
               }
             }
           } finally {
+            events.abort()
             // No event comes any more: the client has to connect again
             if (ws.readyState === 1) ws.close(1011, "No more events")
           }
@@ -1066,6 +1070,7 @@ export default {
     close(ws: ServerWebSocket<WSData>) {
       const { containerId, type } = ws.data
       openSockets.remove(ws)
+      ws.data.events?.abort()
 
       // Handle unified launch unsubscribe
       if (type === "launch") {

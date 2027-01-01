@@ -19,6 +19,7 @@ import { endpointOf, execCommand, runnerEnv } from "./runner"
 import { resolveRun } from "./runs"
 import { isHosted } from "./security"
 import { ssebenchPath } from "./config"
+import { readLines } from "./lines"
 import {
   buildAssistantConfig,
   proxyProviderFor,
@@ -1004,6 +1005,43 @@ async function sessionStatus(
 }
 
 /**
+ * OpenCode's event stream. The SDK has one too, but nothing ends it: its
+ * connection stays open when nobody reads it any more, and aborting it rejects
+ * a promise that nobody can handle, which ends the server.
+ */
+async function openEventStream(
+  containerId: string,
+  directory?: string,
+  signal?: AbortSignal
+): Promise<Response> {
+  const response = await fetch(
+    new URL("/event", (await getOpenCodeUrl(containerId))!),
+    {
+      headers: directory
+        ? { "x-opencode-directory": encodeURIComponent(directory) }
+        : {},
+      signal,
+    }
+  )
+  if (!response.ok) throw new Error(`No event stream: ${response.status}`)
+  return response
+}
+
+/** The events of OpenCode's stream, each in one line, until the signal */
+async function* readEvents(
+  response: Response,
+  signal?: AbortSignal
+): AsyncGenerator<Event> {
+  try {
+    for await (const line of readLines(response.body!)) {
+      if (line.startsWith("data:")) yield JSON.parse(line.slice(5)) as Event
+    }
+  } catch (error) {
+    if (!signal?.aborted) throw error
+  }
+}
+
+/**
  * Stream OpenCode session events via SSE
  *
  * Subscribes to OpenCode event stream and yields events.
@@ -1012,12 +1050,14 @@ async function sessionStatus(
  * @param containerId Container ID
  * @param directory Working directory
  * @param sessionId Optional session ID to filter events
+ * @param signal Ends the stream and closes its connection
  * @returns AsyncGenerator of events, or null if unavailable
  */
 export async function streamSessionEvents(
   containerId: string,
   directory?: string,
-  sessionId?: string
+  sessionId?: string,
+  signal?: AbortSignal
 ): Promise<AsyncGenerator<Event> | null> {
   const logPrefix = `[OpenCode:${containerId.substring(0, 12)}]`
 
@@ -1033,25 +1073,12 @@ export async function streamSessionEvents(
       `${logPrefix} Subscribing to event stream${sessionId ? ` (session: ${sessionId})` : ""}${directory ? ` (directory: ${directory})` : ""}`
     )
 
-    // Subscribe to event stream from OpenCode SDK
-    // The SDK returns ServerSentEventsResult which has a 'stream' property
-    // Note: Directory is already configured in the SDK client, no need to pass it again
-    const result = await client.event.subscribe()
-
-    console.log(`${logPrefix} Event subscription result:`, {
-      hasResult: !!result,
-      hasStream: !!(result && result.stream),
-    })
-
-    if (!result || !result.stream) {
-      console.error(`${logPrefix} No stream in event subscription response`)
-      return null
-    }
+    const response = await openEventStream(containerId, directory, signal)
 
     console.log(`${logPrefix} Event stream created successfully`)
 
     async function* withOpenRequests() {
-      for await (const event of result.stream) {
+      for await (const event of readEvents(response, signal)) {
         yield event
         // Only now does the stream deliver, so no request falls in between
         if ((event as { type: string }).type === "server.connected") {
