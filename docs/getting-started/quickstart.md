@@ -207,7 +207,8 @@ takes a few minutes for the images. Names come from these places:
 
 Without arguments, `just run` opens fzf pickers for the task, the model, the
 agent and the mode. `just run-all --agent <agent> --model <model>` runs every
-pilot task, one after the other. [CLI](/reference/cli) lists every option.
+pilot task, one after the other; <kbd>Ctrl</kbd>+<kbd>C</kbd> stops the current run
+and skips the rest. [CLI](/reference/cli) lists every option.
 Three optional settings change what a run asks of the agent:
 
 - `--task-kind` (`repair`, `exploit` or `detect`): what the agent produces; see
