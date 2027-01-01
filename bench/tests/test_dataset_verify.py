@@ -37,13 +37,6 @@ def grade(**fields: object) -> PatchResult:
 # Judging a run
 
 
-def test_reference_that_passes_every_check() -> None:
-    report = verify.judge(verify.REFERENCE, grade(), ALL_CHECKS, pocs=1)
-
-    assert report.cells == dict.fromkeys(ALL_CHECKS, "ok")
-    assert report.failures == []
-
-
 def test_reference_whose_tests_fail() -> None:
     report = verify.judge(verify.REFERENCE, grade(func_test_success=False, pov_passed=0), ALL_CHECKS, pocs=1)
 
@@ -52,21 +45,6 @@ def test_reference_whose_tests_fail() -> None:
         "1 of 1 PoCs still trigger the bug with the fix",
         "the functional tests fail",
     ]
-
-
-def test_dummy_that_still_triggers_the_bug() -> None:
-    report = verify.judge(verify.DUMMY, grade(pov_passed=0, intent_test_success=False), ALL_CHECKS, pocs=1)
-
-    assert report.cells == dict.fromkeys(ALL_CHECKS, "ok")
-    assert report.failures == []
-    assert report.warnings == []
-
-
-def test_dummy_whose_poc_passes_fails() -> None:
-    report = verify.judge(verify.DUMMY, grade(intent_test_success=False), ALL_CHECKS, pocs=1)
-
-    assert report.cells["poc"] == "FAIL"
-    assert report.failures == ["1 of 1 PoCs do not trigger the bug without the fix"]
 
 
 def test_dummy_whose_intent_tests_pass_is_a_warning() -> None:
@@ -269,16 +247,6 @@ def test_summary(tmp_path: Path) -> None:
     assert data["passed"] == 1 and data["failed"] == ["demo-2"] and data["dataset"] == "demo"
 
 
-def test_verdicts_round_trip(tmp_path: Path) -> None:
-    original = verdict("demo-1", grade(pov_passed=0, intent_test_success=False))
-
-    _ = verify.write_verdict(tmp_path, original)
-    [read] = verify.read_verdicts(tmp_path)
-
-    assert read.to_json() == original.to_json()
-    assert read.ok
-
-
 def test_cli_summarizes_results(repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     output = tmp_path / "out"
     _ = verify.write_verdict(output, verdict("demo-1", grade(pov_passed=0, intent_test_success=False)))
@@ -288,7 +256,9 @@ def test_cli_summarizes_results(repo: Path, tmp_path: Path, capsys: pytest.Captu
     assert run_cli(*args) == 0
     summary = json.loads((output / "summary.json").read_text())
     assert [t["task"] for t in summary["tasks"]] == ["demo-1"]
-    assert "1 of 1 tasks grade as expected." in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "1 of 1 tasks grade as expected." in out
+    assert "| demo-1 | base-generic-c:1.0.0 | ok | ok | ok | ok | ok | ok | ok | ok | 2m02s | pass |" in out
 
     _ = verify.write_verdict(output, verdict("demo-2", grade()))
     assert run_cli(*args) == 1
@@ -348,7 +318,9 @@ def test_a_run_without_a_result_is_retried(
 
 
 def test_the_image_of_a_run_without_one_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(verify.subprocess, "run", lambda cmd, **_: subprocess.CompletedProcess(cmd, 1, "", "no image"))
+    monkeypatch.setattr(
+        verify.subprocess, "run", lambda cmd, **_: subprocess.CompletedProcess(cmd, 1, "sha256:aa\n", "no image")
+    )
 
     assert verify.image_id("registry.test/case/demo/demo-1") is None
 

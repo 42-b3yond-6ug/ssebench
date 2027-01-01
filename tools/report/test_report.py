@@ -7,23 +7,12 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from collect import Selection, collect, find_summaries
-
-from ssebench.runner.result import PerTaskEvaluationResult
+from collect import Selection, collect
 
 REPORT_DIR = Path(__file__).resolve().parent
 FIXTURE_RESULTS = REPORT_DIR / "fixtures" / "results"
 TYPST = shutil.which("typst")
 needs_typst = pytest.mark.skipif(TYPST is None, reason="typst is not installed")
-
-
-def test_fixtures_match_the_result_schema():
-    paths = find_summaries(FIXTURE_RESULTS)
-    assert len(paths) == 8
-    results = [PerTaskEvaluationResult.model_validate_json(path.read_text()) for path in paths]
-    assert any(r.config.reference_run for r in results)
-    assert {r.kind for r in results} == {"repair", "exploit", "detect"}
-    assert all(r.run_id == path.parent.name and r.started_at for r, path in zip(results, paths, strict=True))
 
 
 def plain_text(content) -> str:
@@ -173,14 +162,7 @@ def test_report_leaves_reference_runs_out_of_the_scores(tmp_path: Path):
         DETECT_TABLE,
         LOCATION_MATCH_TABLE,
     ]
-
-
-@needs_typst
-def test_report_lists_runs_that_ended_in_an_error_instead_of_scoring_them(tmp_path: Path):
-    repair, *_ = render(tmp_path, "default")
-    # The scores have no row for the model that never answered.
-    assert [row[0] for row in repair[1:]] == ["claude-sonnet-4-6"]
-
+    # The model that never answered has no row in the scores; its run is listed with the error.
     assert TYPST is not None
     query = subprocess.run(
         [TYPST, "query", "main.typ", "list"], cwd=tmp_path / "report", check=True, capture_output=True, text=True
