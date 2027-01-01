@@ -390,6 +390,31 @@ describe("launch tracking", () => {
     ])
   })
 
+  test("a launch goes on to its end when the server stops", async () => {
+    writeFileSync(mode, "chatty")
+    rmSync(done, { force: true })
+    writeFileSync(events, "")
+    const server = Bun.spawn({
+      cmd: [
+        process.execPath,
+        "-e",
+        `const { launchTask, getLaunchOutput } = await import(${JSON.stringify(join(import.meta.dir, "launch.ts"))})
+        const { launch_id } = await launchTask(${JSON.stringify(request)})
+        while (!getLaunchOutput(launch_id).length) await Bun.sleep(20)
+        process.exit(0)`,
+      ],
+      env: process.env,
+      stdout: "ignore",
+      stderr: "inherit",
+    })
+    expect(await server.exited).toBe(0)
+    await sleep(300)
+
+    writeFileSync(done, "")
+    await sleep(300)
+    expect(eventLog()).toEqual(["finished"])
+  })
+
   test("the recorded arguments were the fake's", () => {
     expect(existsSync(fakes.callsLog)).toBe(true)
   })

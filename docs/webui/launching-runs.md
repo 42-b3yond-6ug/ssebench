@@ -248,9 +248,13 @@ Sending SIGTERM to the `ssebench run` process (`kill <pid>`) stops the container
 too, and the CLI still writes the summary, from whatever the run had produced.
 A kept container serves its API for as long as it runs.
 
-If the web UI server itself stops while a launched run is in progress, the run
-loses its output pipe and may not finish cleanly; restart the server only between
-runs.
+A launched run goes on when the web UI server stops, and still writes its
+summary. After a restart, the run is in the list as soon as its container exists;
+its launch card and the launch output are gone. Only <kbd>Ctrl</kbd>+<kbd>C</kbd>
+in the server's terminal also reaches the `ssebench run` processes: it stops their
+containers, and the runs are recorded with what they had produced. To keep them,
+stop the server with `kill <pid>` instead. A service manager or a container that
+ends every process of the server ends the runs too.
 
 ### Sidecar runs
 
