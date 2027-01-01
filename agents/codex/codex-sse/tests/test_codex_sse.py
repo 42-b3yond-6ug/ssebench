@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import importlib.util
 import json
 import os
@@ -121,3 +122,25 @@ def test_a_full_disk_does_not_stop_the_agent(tmp_path: Path, dialog_too: bool) -
     if not dialog_too:
         *_, last = (archive / "dialog.jsonl").read_text().splitlines()
         assert json.loads(last)["status"] == "success"
+
+
+def test_the_log_says_that_lines_are_missing_once_there_is_space(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    wrapper = load_wrapper(monkeypatch)
+
+    class FullDisk:
+        def write(self, text: str) -> int:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def flush(self) -> None: ...
+
+    for _ in range(3):
+        wrapper.say("lost", FullDisk())
+    wrapper.say("written")
+    wrapper.say("written too")
+
+    assert capsys.readouterr().out == (
+        "[wrapper] up to 3 lines of this log are missing: [Errno 28] No space left on device\n"
+        "written\nwritten too\n"
+    )
