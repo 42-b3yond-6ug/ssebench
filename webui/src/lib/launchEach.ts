@@ -38,6 +38,8 @@ export function describeRefused(
   for (const { task, error } of refused) {
     tasks.set(error, [...(tasks.get(error) ?? []), task])
   }
-  const reasons = [...tasks].map(([error, ids]) => `${ids.join(", ")} (${error})`)
+  const reasons = [...tasks].map(
+    ([error, ids]) => `${ids.join(", ")} (${error})`
+  )
   return `Started ${total - refused.length} of ${total} tasks. Not started: ${reasons.join("; ")}`
 }

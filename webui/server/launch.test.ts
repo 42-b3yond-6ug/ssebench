@@ -32,6 +32,8 @@ const {
   getRunOptions,
   parseRunHelp,
   launchTask,
+  subscribeToLaunch,
+  unsubscribeFromLaunch,
   validateLaunchConfig,
 } = await import("./launch")
 const { refreshRuns } = await import("./runner")
@@ -329,6 +331,24 @@ describe("launch tracking", () => {
     writeFileSync(done, "")
     await sleep(300)
     expect(eventLog()).toEqual(["finished"])
+  })
+
+  test("a page that connects first gets the launches there are, then each one's state", async () => {
+    useLongRunningCli()
+    const { launch_id } = await launchTask(request)
+    const sent: { type: string }[] = []
+    const page = {
+      send: (message: string) => sent.push(JSON.parse(message)),
+    } as unknown as Parameters<typeof subscribeToLaunch>[0]
+
+    subscribeToLaunch(page)
+    unsubscribeFromLaunch(page)
+
+    expect(sent[0]).toEqual({
+      type: "snapshot",
+      launch_ids: [launch_id],
+    } as never)
+    expect(sent[1]).toMatchObject({ type: "status", launch_id })
   })
 
   test("clearing a launch that has no container yet stops the CLI", async () => {
