@@ -22,14 +22,16 @@ your change touches, and `ci-ok` aggregates them. It is the one required check.
 | Docs | the generated reference pages are current, and the VitePress build passes |
 | Dataset | task configs, `manifest.json`, `images.lock.json`, the JSON Schemas and `THIRD_PARTY.md` |
 | Helm chart | `helm lint`, `kubeconform` on every values variant, and `helm package` |
+| Reference docs | the tests in `tools/docs`, which scan the sources of every language for environment variables; only when the Python job, which includes them, doesn't run |
+| Nix hashes | the dependency hashes in `nix/` match `go.sum` and `bun.lock` |
 
 ## Verify before review
 
 `just verify` runs the heavy checks on your machine and mirrors the CI jobs that
 pull requests skip. It needs Docker with buildx, uv, Go and jq; the parts that
 need more say so, and a part whose tools are missing is skipped with a message
-rather than failing. `kind`, `kubectl`, `helm` and `jq` come from nixpkgs when
-you have Nix and they are not on your `PATH`.
+rather than failing. `kind`, `kubectl`, `helm`, `jq` and `go` come from nixpkgs
+when you have Nix and they are not on your `PATH`.
 
 ```sh
 just verify                  # every part, four at a time
@@ -52,8 +54,10 @@ just verify --list
 
 The integrity bypass tests start every container with 4 GiB of memory and at
 most 8 CPUs, or the host's CPU count when that is lower, as Docker refuses a
-limit above it. They and the `e2e` and `agents` parts use the fixture datasets
-in [`tests/datasets/`](https://github.com/42-b3yond-6ug/ssebench/tree/main/tests/datasets),
+limit above it. They run up to four checks at once, each in containers of its
+own; `--jobs 1` runs them one after the other. They and the `e2e` and `agents`
+parts use the fixture datasets in
+[`tests/datasets/`](https://github.com/42-b3yond-6ug/ssebench/tree/main/tests/datasets),
 which are not benchmark datasets: `example/` has a task of every task kind,
 `node-example/` a TypeScript task, `java-example/` a Java task built with Maven,
 `gradle-example/` one built with Gradle, `csharp-example/` a C# task and
@@ -109,7 +113,7 @@ A reviewer may ask for a part that your change touches and you skipped.
 
 ## What runs in CI besides the gate
 
-These workflows do not run for pull requests.
+Apart from the CI gate, none of these workflows runs for pull requests.
 
 | Workflow and job | Main push | Weekly | Release tag | Manual |
 |---|---|---|---|---|

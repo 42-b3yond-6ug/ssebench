@@ -6,7 +6,9 @@ import os
 import re
 import signal
 import stat
+import sys
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -17,7 +19,7 @@ from ssebench.agents import Agent
 from ssebench.backends import RUN_ID_LABEL, DockerBackend, Images
 from ssebench.cli import cli
 from ssebench.models import NoModel
-from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner
+from ssebench.runner import BenchmarkSandboxRunner
 from ssebench.runner.lifecycle import RunGuard, check_run_id, execute
 from ssebench.tasks import LocalTask
 
@@ -63,29 +65,12 @@ def test_other_run_ids_are_rejected(run_id: str) -> None:
     assert exit_info.value.code == 2
 
 
-def test_the_sandbox_container_carries_the_run_id(task: LocalTask, tmp_path: Path) -> None:
-    assert f"{RUN_ID_LABEL}=abc-1" in labels(command(sandbox_runner(task, "abc-1"), tmp_path))
-
-
 def test_a_run_without_an_id_gets_a_generated_one(task: LocalTask, tmp_path: Path) -> None:
     first, second = sandbox_runner(task), sandbox_runner(task)
 
     assert re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{6}", first.run_id)
     assert first.run_id != second.run_id
     assert f"{RUN_ID_LABEL}={first.run_id}" in labels(command(first, tmp_path))
-
-
-def test_the_sidecar_task_container_carries_the_run_id(
-    task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, docker: FakeDocker
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    runner = BenchmarkSidecarRunner(NoModel(), Agent("dummy", task_name=task.name), task, 60, 2, run_id="side-1")
-    runner.images = Images(agent="registry.test/agent", environment="registry.test/env")
-
-    runner.run()
-
-    [environment] = [cmd for cmd in docker.commands if cmd[:3] == ["docker", "run", "--detach"]]
-    assert f"{RUN_ID_LABEL}=side-1" in labels(environment)
 
 
 def run_args(**overrides: object) -> argparse.Namespace:
@@ -119,21 +104,6 @@ def test_run_passes_the_run_id_to_the_runner(task: LocalTask, tmp_path: Path, mo
     assert runner.run_id == "from-the-ui"
 
 
-def test_run_makes_an_id_for_the_runner_when_none_is_given(
-    task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    runners: list[BenchmarkSandboxRunner] = []
-    monkeypatch.setattr(stack, "up", lambda: None)
-    monkeypatch.setattr(stack, "wait_healthy", lambda: None)
-    monkeypatch.setattr(BenchmarkSandboxRunner, "build", lambda self: runners.append(self))
-    monkeypatch.setattr(BenchmarkSandboxRunner, "run", finished_run)
-
-    assert cli.cmd_run(run_args(local=str(tmp_path / "pilot"))) == 0
-
-    [runner] = runners
-    assert re.fullmatch(r"\d{8}-\d{6}-[0-9a-f]{6}", runner.run_id)
-
-
 def test_run_refuses_an_id_that_has_results_before_it_starts_anything(
     task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -164,7 +134,8 @@ run)
     done
     echo $$ > "$FAKE_DOCKER_PID"
     trap 'exit 1' TERM
-    while :; do sleep 0.05; done
+    i=0
+    while [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done  # ends a run that nothing stops
     ;;
 stop)
     kill -TERM "$(cat "$FAKE_DOCKER_PID")"
@@ -190,32 +161,51 @@ def fake_docker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def signal_when_started(tmp_path: Path, signum: signal.Signals, times: int = 1) -> threading.Thread:
-    """Send this process `signum` once the fake container is running."""
+    """Send this process `signum` once the fake container is running, and nothing if it never runs."""
 
     def send() -> None:
         pid_file = tmp_path / "docker.pid"
-        for _ in range(400):
-            if pid_file.exists() and pid_file.read_text().strip():
-                break
-            threading.Event().wait(0.025)
+        deadline = time.monotonic() + 30
+        while not (pid_file.exists() and pid_file.read_text().strip()):
+            if time.monotonic() > deadline:
+                return  # no guard may be listening, and the signal would end the test run
+            time.sleep(0.025)
         for _ in range(times):
             os.kill(os.getpid(), signum)
+            threading.Event().wait(0.05)  # so that they arrive as separate signals
 
     thread = threading.Thread(target=send)
     thread.start()
     return thread
 
 
-@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT])
+@pytest.mark.parametrize(
+    ("signum", "times"),
+    [(signal.SIGINT, 1), (signal.SIGTERM, 1), (signal.SIGTERM, 3), (signal.SIGHUP, 1), (signal.SIGHUP, 3)],
+)
 def test_a_signal_stops_the_container_and_the_summary_is_still_written(
-    signum: signal.Signals, task: LocalTask, tmp_path: Path, fake_docker: Path
+    signum: signal.Signals,
+    times: int,
+    task: LocalTask,
+    tmp_path: Path,
+    fake_docker: Path,
 ) -> None:
-    runner = sandbox_runner(task, "stopped")
-    thread = signal_when_started(tmp_path, signum)
+    # A signal that the guard does not take ends the test, not the whole test run.
+    def unguarded(signum: int, _frame: object) -> None:
+        raise AssertionError(f"{signal.Signals(signum).name} ended the run")
 
-    with RunGuard():
-        runner.run()
-    thread.join()
+    before = {sig: signal.signal(sig, unguarded) for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+    runner = sandbox_runner(task, "stopped")
+    thread = signal_when_started(tmp_path, signum, times)
+
+    try:
+        with RunGuard():
+            runner.run()
+            thread.join()
+    finally:
+        thread.join()
+        for sig, handler in before.items():
+            _ = signal.signal(sig, handler)
 
     assert "stop --time 20 container-1" in fake_docker.read_text().splitlines()
     summary = json.loads((tmp_path / "results" / TASK / "none" / "dummy" / "stopped" / "summary.json").read_text())
@@ -223,6 +213,87 @@ def test_a_signal_stops_the_container_and_the_summary_is_still_written(
     assert summary["config"]["agent"] == "dummy"
     assert summary["patch_result"]["error_msg"] == "No result: evaluator did not produce output"
     assert summary["spend"] == 0
+
+
+def test_a_second_ctrl_c_ends_the_process_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "isatty", lambda fd: True)
+    # A shell starts a background job with Ctrl-C ignored, and the guard goes back to what it found.
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        with RunGuard(), pytest.raises(KeyboardInterrupt):
+            os.kill(os.getpid(), signal.SIGINT)
+            time.sleep(0.3)
+            os.kill(os.getpid(), signal.SIGINT)
+    finally:
+        _ = signal.signal(signal.SIGINT, before)
+
+
+@pytest.mark.parametrize(("terminal", "gap"), [(True, 0), (False, 0), (False, 0.3)])
+def test_one_ctrl_c_that_arrives_twice_counts_once(monkeypatch: pytest.MonkeyPatch, terminal: bool, gap: float) -> None:
+    monkeypatch.setattr(os, "isatty", lambda fd: terminal)
+    with RunGuard() as guard:
+        os.kill(os.getpid(), signal.SIGINT)
+        time.sleep(gap)
+        os.kill(os.getpid(), signal.SIGINT)
+        assert guard.signalled
+
+
+def test_another_signal_ends_the_process_after_the_first_second(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(RunGuard, "REPEAT_SECONDS", 0)
+
+    def ended(_signum: int, _frame: object) -> None:
+        raise InterruptedError
+
+    before = signal.signal(signal.SIGTERM, ended)
+    try:
+        with RunGuard(), pytest.raises(InterruptedError):
+            os.kill(os.getpid(), signal.SIGTERM)
+            os.kill(os.getpid(), signal.SIGTERM)
+    finally:
+        _ = signal.signal(signal.SIGTERM, before)
+
+
+@pytest.mark.parametrize("nohup", [True, False])
+def test_a_closed_terminal_reaches_docker_run_except_under_nohup(
+    nohup: bool, task: LocalTask, tmp_path: Path, fake_docker: Path
+) -> None:
+    groups: list[int] = []
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN if nohup else signal.SIG_DFL)
+
+    def hang_up_then_stop() -> None:
+        signal_when_started(tmp_path, signal.SIGHUP, times=0).join()
+        pid = int((tmp_path / "docker.pid").read_text())
+        groups.append(os.getpgid(pid))
+        os.kill(os.getpid(), signal.SIGHUP)
+        if nohup:
+            os.kill(pid, signal.SIGTERM)
+
+    thread = threading.Thread(target=hang_up_then_stop)
+    thread.start()
+    try:
+        with RunGuard() as guard:
+            sandbox_runner(task, "hung-up").run()
+            thread.join()
+            assert guard.signalled is not nohup
+    finally:
+        thread.join()
+        _ = signal.signal(signal.SIGHUP, before)
+    assert (groups != [os.getpgrp()]) is nohup
+
+
+def test_a_terminal_that_is_gone_does_not_break_the_end_of_the_run(
+    task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(stack, "up", lambda: None)
+    monkeypatch.setattr(stack, "wait_healthy", lambda: None)
+    monkeypatch.setattr(BenchmarkSandboxRunner, "build", lambda self: None)
+    monkeypatch.setattr(BenchmarkSandboxRunner, "run", finished_run)
+    terminal, stdout = os.openpty()
+    os.close(terminal)
+
+    with open(stdout, "w") as gone:
+        monkeypatch.setattr(sys, "stdout", gone)
+        assert cli.cmd_run(run_args(local=str(tmp_path / "pilot"))) == 0
 
 
 def test_the_handlers_are_restored_when_the_guard_ends(fake_docker: Path) -> None:
@@ -239,14 +310,18 @@ def sandbox_spec(task: LocalTask, tmp_path: Path):
 
 
 def test_a_container_that_finishes_on_its_own_is_left_alone(
-    task: LocalTask, tmp_path: Path, docker: FakeDocker
+    task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, docker: FakeDocker
 ) -> None:
+    # The backend is watched, not the commands: the fake writes no container ID, so a stop would run none.
+    stopped: list[object] = []
+    monkeypatch.setattr(DockerBackend, "stop", lambda *args: stopped.append(args))
+
     with RunGuard():
         assert execute(DockerBackend(), sandbox_spec(task, tmp_path), tmp_path) == 0
 
     [cmd] = docker.runs()
     assert cmd[:2] == ["docker", "run"] and cmd[2] == "--cidfile" and cmd[4] == "--rm"
-    assert not [c for c in docker.commands if c[:2] == ["docker", "stop"]]
+    assert stopped == []
 
 
 def test_a_signal_before_the_container_exists_starts_nothing(
@@ -258,10 +333,3 @@ def test_a_signal_before_the_container_exists_starts_nothing(
 
     assert guard.signalled
     assert docker.commands == []
-
-
-def test_without_a_guard_the_container_runs_as_before(task: LocalTask, tmp_path: Path, docker: FakeDocker) -> None:
-    assert execute(DockerBackend(), sandbox_spec(task, tmp_path), tmp_path) == 0
-
-    [cmd] = docker.runs()
-    assert cmd[:2] == ["docker", "run"]

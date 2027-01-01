@@ -89,18 +89,13 @@ def test_code_is_checked_against_the_tree() -> None:
 
 
 def test_the_reference_agents_finding_is_valid_and_points_at_the_defect() -> None:
+    from sse.vulngym import match_entries, scored_locations
+
     finding = finding_from_reference(ReferenceFinding.read(REFERENCE_FILE))
     assert parse_finding(json.dumps(finding).encode()) == finding
     assert finding["locations"][0] == {"file": "gjson.go", "line": "2595-2596", "role": "root_cause"}
     assert {loc["role"] for loc in finding["locations"]} == {"root_cause", "entry_point", "trace"}
-
-
-def test_the_reference_agents_finding_passes_the_location_match() -> None:
-    from sse.vulngym import match_entries, scored_locations
-
-    data = reference()
-    finding = finding_from_reference(ReferenceFinding.model_validate(data))
-    assert match_entries(*scored_locations(finding), data["entries"], 0).matched
+    assert match_entries(*scored_locations(finding), reference()["entries"], 0).matched
 
 
 def test_the_reference_agents_finding_matches_every_entry_one_to_one() -> None:
@@ -266,6 +261,9 @@ def test_judge_spend_waits_for_every_call_the_evaluator_counted(monkeypatch: pyt
     calls = []
     judge.key = type("K", (), {"get_spend": lambda self: calls.append(1) or 0.0123454})()  # pyright: ignore[reportAttributeAccessIssue]
     assert judge.spend(0.012346) == 0.012346 and len(calls) == 1
+    # A proxy that does not answer leaves the evaluator's count.
+    judge.key = type("K", (), {"get_spend": lambda self: None})()  # pyright: ignore[reportAttributeAccessIssue]
+    assert judge.spend(0.012) == 0.012
 
 
 @pytest.mark.parametrize("budget", [0, -1, float("inf"), float("nan")])

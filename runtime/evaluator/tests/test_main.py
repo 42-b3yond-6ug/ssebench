@@ -3,10 +3,11 @@
 import asyncio
 import importlib.util
 import json
+import sys
 import threading
 from collections.abc import Mapping
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 from sse.grading import PatchResult as SDKPatchResult
@@ -53,6 +54,27 @@ def test_an_exception_is_an_error() -> None:
 
 
 RUNTIME = evaluator.RuntimeResult(agent_duration=0, agent_timeout=False, evaluator_timeout=False)
+
+
+def test_the_grade_is_written_before_the_source_is_packed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Packing can fill the disk or outlast a `docker stop`, which must not cost the grade.
+    written: list[bool] = []
+
+    def backup_src() -> None:
+        written.append((tmp_path / "result.json").is_file())
+
+    def leave(status: int) -> None:
+        raise SystemExit(status)
+
+    monkeypatch.setitem(sys.modules, "archive", SimpleNamespace(backup_src=backup_src))
+    monkeypatch.setenv("SSE_RESULTS", str(tmp_path))
+    monkeypatch.setattr(evaluator, "grader_for", lambda kind: lambda: evaluator.not_graded(kind, "no daemon"))
+    monkeypatch.setattr(evaluator.os, "_exit", leave)
+
+    with pytest.raises(SystemExit):
+        asyncio.run(evaluator.main_async())
+
+    assert written == [True]
 
 
 def test_a_repair_result_has_only_the_patch_result() -> None:

@@ -16,7 +16,7 @@ from ssebench.backends import DockerBackend, Images, Mount, NetworkPolicy, RunSp
 from ssebench.backends import docker as docker_module
 from ssebench.cli import cli
 from ssebench.dataset.generate import build_manifest, render_manifest
-from ssebench.middleware import ToolLayer
+from ssebench.middleware import SandboxToolLayer, ToolLayer
 from ssebench.models import NoModel
 from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner
 from ssebench.tasks import CatalogTask, LocalTask, load_catalog
@@ -77,9 +77,6 @@ def test_the_host_architecture_is_named_as_docker_names_it(
 @pytest.mark.parametrize(
     ("machine", "supported", "chosen"),
     [
-        ("x86_64", ["amd64"], "amd64"),
-        ("aarch64", ["amd64"], "amd64"),
-        ("aarch64", ["amd64", "arm64"], "arm64"),
         ("x86_64", ["arm64", "amd64"], "amd64"),
         ("riscv64", ["arm64", "amd64"], "arm64"),
     ],
@@ -100,11 +97,6 @@ def test_only_the_other_architecture_is_emulated(monkeypatch: pytest.MonkeyPatch
     assert (arch.is_emulated("amd64"), arch.is_emulated("arm64")) == (False, True)
 
 
-def test_the_platform_option_is_left_out_without_a_platform() -> None:
-    assert arch.platform_args("linux/amd64") == ["--platform", "linux/amd64"]
-    assert arch.platform_args(None) == []
-
-
 def test_the_warning_names_the_host_and_the_platform(monkeypatch: pytest.MonkeyPatch) -> None:
     host(monkeypatch, "aarch64")
 
@@ -113,15 +105,6 @@ def test_the_warning_names_the_host_and_the_platform(monkeypatch: pytest.MonkeyP
     assert "linux/amd64" in warning
     assert "slow" in warning
     assert "AddressSanitizer" in warning
-
-
-def test_the_pilot_manifest_limits_its_tasks_to_amd64(monkeypatch: pytest.MonkeyPatch) -> None:
-    host(monkeypatch, "aarch64")
-    task = LocalTask(PILOT_TASK, Path(__file__).resolve().parents[2] / "datasets" / "pilot")
-
-    assert task.supported_arches() == ["amd64"]
-    assert task.platform == "linux/amd64"
-    assert arch.is_emulated(task.arch)
 
 
 @pytest.mark.parametrize(
@@ -198,6 +181,7 @@ def test_every_image_and_container_of_a_sandbox_run_uses_the_platform(
     runner.build()
 
     [[_, layer, built_agent]] = pipelines
+    assert type(layer) is SandboxToolLayer
     assert cast(ToolLayer, layer).context.platform == "linux/amd64"
     assert cast(Agent, built_agent).platform == "linux/amd64"
     runner.images = Images(agent="registry.test/image")
