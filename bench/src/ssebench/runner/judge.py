@@ -99,13 +99,14 @@ class Judge:
 
         `judged_cost` is the cost of every call, as the evaluator counted it from the proxy's answers. The
         proxy books spend in batches, so it is asked again until its total reaches that, and the larger of the
-        two is recorded: the last call is never left out because it was not booked yet.
+        two is recorded: the last call is never left out because it was not booked yet. `judged_cost` also stands
+        when the proxy does not say.
         """
         deadline = time.monotonic() + seconds
         spend = self.key.get_spend()
         # The evaluator rounds its total on output; a tolerance with a floor absorbs that.
         settled = judged_cost - max(1e-5, judged_cost * 1e-6)
-        while spend < settled and time.monotonic() < deadline:
+        while spend is not None and spend < settled and time.monotonic() < deadline:
             time.sleep(1)
             spend = self.key.get_spend()
-        return max(spend, judged_cost)
+        return judged_cost if spend is None else max(spend, judged_cost)

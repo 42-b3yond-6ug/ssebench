@@ -241,15 +241,16 @@ class EvaluationResult(_OneGrade):
     config: RunConfig | None = None
 
 
-def model_never_answered(result: EvaluationResult, spend: float) -> str | None:
+def model_never_answered(result: EvaluationResult, spend: float | None) -> str | None:
     """Why the run says nothing about the model, or None when it does.
 
     An agent that exits non-zero while the proxy booked no spend for the run was not answered by the
     model: the provider key may be invalid, or the provider down. Its grade is that of the unmodified
     project, which a model that tried and failed also gets, so the run is an error, not a failure.
+    An unknown spend, None, shows nothing and keeps the grade.
     """
     code = result.runtime_result.agent_exit_code
-    if code is None or code == 0 or spend > 0:
+    if code is None or code == 0 or spend is None or spend > 0:
         return None
     return (
         f"The agent exited with status {code} and the model answered no call (spend {spend}), so this run does "
@@ -258,7 +259,7 @@ def model_never_answered(result: EvaluationResult, spend: float) -> str | None:
 
 
 class FrameworkResult(BaseModel):
-    spend: float  # the spend of LLM
+    spend: float | None  # the spend of LLM; None when the proxy did not say
     judge_spend: float = 0.0  # what the detect judge's calls cost, apart from the agent's spend
 
 
@@ -274,7 +275,8 @@ class PerTaskEvaluationResult(_OneGrade):
     exploit_result: ExploitResult | None = None
     detect_result: DetectResult | None = None
     runtime_result: RuntimeResult
-    spend: float
+    # None when the proxy did not say, after the run, what it had cost.
+    spend: float | None
     # What the detect judge's calls cost, in US dollars; `spend` stays the agent's.
     judge_spend: float = 0.0
     # The name of the run's directory under results/<task>/<model>/<agent>/, and when its container

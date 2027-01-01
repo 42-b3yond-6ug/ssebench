@@ -206,11 +206,11 @@ def judged_cost(path: Path) -> float:
 def record_results(
     task: Task,
     run_config: RunConfig,
-    spend: float,
+    spend: float | None,
     evaluator_file: Path,
     run_id: str | None = None,
     started_at: datetime | None = None,
-    settled_spend: Callable[[], float] | None = None,
+    settled_spend: Callable[[], float | None] | None = None,
     judge: Judge | None = None,
 ) -> PerTaskEvaluationResult:
     """Complete the run's result.json with the run settings, write the summary beside it, and return it.
@@ -245,7 +245,8 @@ def record_results(
             }
         )
     if settled_spend is not None and container_result.runtime_result.agent_exit_code not in (None, 0):
-        spend = spend or settled_spend()
+        if spend == 0:
+            spend = settled_spend()
         if (reason := model_never_answered(container_result, spend)) is not None:
             logger.error(reason)
             grade = container_result.grade

@@ -230,7 +230,7 @@ comes from the CLI. For the dummy run (the task config shortened):
 | `config.reference_run` | `true` when the `reference` agent applied the task's known fix; see [Reference runs](#reference-runs). |
 | `config.agent_settings` | The [agent's settings](/guides/add-an-agent#settings) that `--agent-setting` gave it, such as `{"PI_MAX_CALLS": 100}`; empty when none. |
 | `patch_result`, `runtime_result` | As in `result.json`. |
-| `spend` | What the run's model calls cost, in US dollars, as the [LiteLLM proxy](/concepts/litellm-proxy#one-key-per-run) recorded it. |
+| `spend` | What the run's model calls cost, in US dollars, as the [LiteLLM proxy](/concepts/litellm-proxy#one-key-per-run) recorded it; `null` when the proxy did not answer after the run. |
 | `judge_spend` | What the judge's calls cost, in US dollars, in a `detect` run; 0 in the other kinds. `spend` stays the agent's. |
 | `run_id` | The run's ID, the name of its directory. |
 | `started_at` | When the run's container was started, in UTC. It orders the runs of one task, model and agent; [the report](#reports) takes the latest. |
@@ -250,7 +250,7 @@ never started or the provider key is invalid, and the grade is that of the
 unmodified project. `error_msg` says so. Because the proxy books spend in
 batches, the CLI waits up to 15 seconds for it before it decides. A model without prices in `models/` always
 shows a spend of 0, so give it `input_cost_per_token` and `output_cost_per_token`
-for this check to work.
+for this check to work. A run whose spend is unknown (`null`) keeps its grade.
 
 ## Results per task kind
 

@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from ssebench.models import Model
@@ -44,8 +45,8 @@ def record(
     task: LocalTask,
     tmp_path: Path,
     result: EvaluationResult,
-    spend: float,
-    settled: Callable[[], float] | None,
+    spend: float | None,
+    settled: Callable[[], float | None] | None,
     kind: TaskKind = "repair",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     evaluator_file = tmp_path / "result.json"
@@ -141,3 +142,46 @@ def test_the_wait_for_spend_ends(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert proxy.settled_spend(5) == 0.0
     assert now[0] == 5
+
+
+def proxy_model(answer: Callable[[httpx.Request], httpx.Response]) -> Model:
+    """A model whose run has ended, on a proxy that gives `answer`."""
+    model = Model.__new__(Model)
+    model.host_url, model.user_id = "http://proxy.test", "user"
+    model.client = httpx.Client(transport=httpx.MockTransport(answer))
+    return model
+
+
+def refuse(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("connection refused", request=request)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [refuse, lambda _: httpx.Response(500, text="database down"), lambda _: httpx.Response(200, text="<html>")],
+    ids=["down", "error", "not-the-proxy"],
+)
+def test_a_run_is_recorded_when_the_proxy_does_not_give_its_spend(
+    answer: Callable[[httpx.Request], httpx.Response],
+    task: LocalTask,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(model_module.time, "sleep", lambda seconds: None)
+    model = proxy_model(answer)
+
+    result, summary = record(task, tmp_path, grade(1), model.get_spend(), model.settled_spend)
+
+    assert summary["spend"] is None
+    # No spend was seen, but none was ruled out either: the grade stands.
+    assert result["patch_result"]["status"] == summary["patch_result"]["status"] == "failed"
+    assert "The spend is unknown" in caplog.text
+
+
+def test_the_spend_is_asked_for_again_when_the_proxy_restarts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(model_module.time, "sleep", lambda seconds: None)
+    answers = iter([502, 503, 200])
+    body = {"user_id": "user", "user_info": {"spend": 0.7}}
+
+    assert proxy_model(lambda _: httpx.Response(next(answers), json=body)).get_spend() == 0.7
