@@ -60,7 +60,7 @@ just launch
 ```
 
 ```text
-INFO:ssebench.stack:models/ changed since the LiteLLM image ghcr.io/42-b3yond-6ug/ssebench/litellm:1.0.0-dev was built; rebuilding it
+INFO:ssebench.stack:models/ changed since the LiteLLM image ghcr.io/42-b3yond-6ug/ssebench/litellm:<version> was built; rebuilding it
 INFO:ssebench.stack:Starting the LiteLLM proxy (project ssebench, http://localhost:4000)
 INFO:ssebench.stack:The LiteLLM proxy now serves the current models/
 ```

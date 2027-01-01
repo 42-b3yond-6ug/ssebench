@@ -63,9 +63,9 @@ the [integrity model](/concepts/integrity) explains why:
   `POST /admin/agent_exited` on the admin socket when the agent process exits —
   the agent-facing listeners answer `403` to every tool, and the daemon kills
   the agent user's processes.
-- **Admin-only endpoints.** `POST /prepare_grading`, `POST /admin/agent_exited`
-  and `GET /reference/patch` answer `403` on the agent-facing listeners at all
-  times; only the admin socket serves them. Post-run tooling on the host reads
+- **Admin-only endpoints.** The [admin endpoints](#admin-endpoints) answer `403`
+  on the agent-facing listeners at all times; only the admin socket serves them.
+  Post-run tooling on the host reads
   the reference patch from the task folder or the run's results instead.
 
 The admin socket is never gated, so grading runs every check the task has. The

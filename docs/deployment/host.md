@@ -39,8 +39,8 @@ compressed on the wire.
 
 Building an image also fills Docker's build cache. A demo built
 from a checkout, which is what happens before a release, leaves about 11 GB of it
-on top of the 4 GB of images, so plan for 15 GB free; building the three base
-images alone leaves about 5.6 GB. The cache only speeds up later builds. To get
+on top of the 4 GB of images, so plan for 15 GB free; building the C, Go and
+Rust base images alone leaves about 5.6 GB. The cache only speeds up later builds. To get
 the space back without touching images, containers or volumes:
 
 ```sh

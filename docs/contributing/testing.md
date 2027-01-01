@@ -28,8 +28,8 @@ your change touches, and `ci-ok` aggregates them. It is the one required check.
 `just verify` runs the heavy checks on your machine and mirrors the CI jobs that
 pull requests skip. It needs Docker with buildx, uv, Go and jq; the parts that
 need more say so, and a part whose tools are missing is skipped with a message
-rather than failing. `kind`, `kubectl`, `helm` and `jq` come from nixpkgs when
-you have Nix and they are not on your `PATH`.
+rather than failing. `kind`, `kubectl`, `helm`, `jq` and `go` come from nixpkgs
+when you have Nix and they are not on your `PATH`.
 
 ```sh
 just verify                  # every part, four at a time
@@ -86,7 +86,9 @@ the next run is faster; `--prune` or `just verify-clean` removes them.
 
 Logs are in `.verify/<time>/<part>.log` (`.verify/latest` points at the newest,
 and the directory is ignored by git). The run ends with a summary of each part's
-result, duration and log:
+result, duration and log. `e2e` runs five lanes side by side, `sandbox`,
+`sidecar`, `java`, `csharp` and `python`, each with its own log,
+`e2e.<lane>.log`:
 
 ```text
 PART       RESULT     TIME  LOG
@@ -97,8 +99,9 @@ verify: passed
 
 The exit status is 0 only when no part failed. Environment variables:
 `VERIFY_JOBS` (parts at a time, 4), `VERIFY_BUILD_JOBS` (image builds at a time
-within a part, 4), `VERIFY_DATASET_JOBS` (tasks at a time, 2), `VERIFY_SINCE`,
-`VERIFY_ID` and `VERIFY_PRUNE=1`.
+in `images`, 4), `VERIFY_E2E_JOBS` (lanes of `e2e` at a time, 3),
+`VERIFY_DATASET_JOBS` (tasks at a time, 2), `VERIFY_SINCE`, `VERIFY_ID` and
+`VERIFY_PRUNE=1`.
 
 State what you ran in the pull request, on the "Verified locally" line of the
 template: the parts and their result, for example `just verify e2e kind: pass`.
@@ -106,7 +109,7 @@ A reviewer may ask for a part that your change touches and you skipped.
 
 ## What runs in CI besides the gate
 
-These workflows do not run for pull requests.
+Apart from the CI gate, none of these workflows runs for pull requests.
 
 | Workflow and job | Main push | Weekly | Release tag | Manual |
 |---|---|---|---|---|

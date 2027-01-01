@@ -61,6 +61,8 @@ class DockerRun(RunHandle):
     scratch: tempfile.TemporaryDirectory[str] | None = field(default=None, repr=False)
     container: str = ""
     pair: SidecarPair | None = None
+    pair_id: str = ""
+    """For a sidecar run found by `list_runs`, the label its two containers and its volumes share."""
     removes_itself: bool = False
     """Whether Docker removes the container when it exits (`--rm`)."""
 
@@ -358,8 +360,12 @@ class DockerBackend(Backend):
     def stop(self, handle: RunHandle, grace: int = STOP_GRACE_SECONDS) -> None:
         assert isinstance(handle, DockerRun)
         container = self._container_id(handle)
+        # The agent container of a pair goes first: its entrypoint uses the daemon until it ends.
+        containers = [c for c in self._pair_objects(handle, "ps", "--all", "--no-trunc") if c != container]
         if container:
-            _ = subprocess.run(["docker", "stop", "--time", str(grace), container], capture_output=True, text=True)
+            containers.append(container)
+        for each in containers:
+            _ = subprocess.run(["docker", "stop", "--time", str(grace), each], capture_output=True, text=True)
 
     @override
     def cleanup(self, handle: RunHandle) -> None:
@@ -373,6 +379,11 @@ class DockerBackend(Backend):
             return
         if handle.pair is not None:
             self.remove_pair(handle.pair)
+        elif handle.pair_id:
+            if containers := self._pair_objects(handle, "ps", "--all", "--no-trunc"):
+                self._best_effort(["docker", "rm", "--force", *containers])
+            if volumes := self._pair_objects(handle, "volume", "ls"):
+                self._best_effort(["docker", "volume", "rm", *volumes])
         elif handle.process is None and handle.container:
             self._best_effort(["docker", "rm", "--force", handle.container])
 
@@ -448,6 +459,17 @@ class DockerBackend(Backend):
         self._best_effort(["docker", "volume", "rm", *pair.volumes])
 
     @staticmethod
+    def _pair_objects(handle: DockerRun, *listing: str) -> list[str]:
+        """What `docker <listing>` finds of the pair of a found sidecar run; nothing for any other run."""
+        if not handle.pair_id:
+            return []
+        command = ["docker", *listing, "--quiet", "--filter", f"label={PAIR_LABEL}={handle.pair_id}"]
+        listed = subprocess.run(command, capture_output=True, text=True)
+        if listed.returncode != 0:
+            raise BackendError(f"Could not list what belongs to the run {handle.run_id}: {listed.stderr.strip()}")
+        return listed.stdout.split()
+
+    @staticmethod
     def _best_effort(command: list[str]) -> None:
         result = subprocess.run(command, capture_output=True, text=True)
         if result.returncode != 0:
@@ -493,5 +515,10 @@ class DockerBackend(Backend):
             image=str(config.get("Image", "")),
             labels=labels,
             created_at=str(entry["Created"]) if entry.get("Created") else None,
-            handle=DockerRun(run_id=run_id, name=str(entry.get("Name", "")).lstrip("/"), container=container),
+            handle=DockerRun(
+                run_id=run_id,
+                name=str(entry.get("Name", "")).lstrip("/"),
+                container=container,
+                pair_id=labels.get(PAIR_LABEL, ""),
+            ),
         )
