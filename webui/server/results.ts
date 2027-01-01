@@ -37,15 +37,19 @@ export function readGrade(
  * The grade of a run: the daemon's if it has one, else the run's from the
  * host. The daemon has none for a sidecar run, and none once the container
  * has stopped. A detect grade gets the judgment and the judge's spend from
- * the run directory either way.
+ * the run directory either way. Looking the run up starts the CLI, so a caller
+ * that asks again and again passes the directory, `dir`, once it knows it.
  */
 export async function gradeOf(
   runId: string,
-  fromDaemon: EvaluationResultResponse | null
+  fromDaemon: EvaluationResultResponse | null,
+  dir: string | null = null
 ): Promise<EvaluationResultResponse | null> {
   if (fromDaemon?.available && !fromDaemon.detect_result) return fromDaemon
-  const run = await resolveRun(runId)
-  const dir = run ? resultsDir(run.labels) : null
+  if (!dir) {
+    const run = await resolveRun(runId)
+    dir = run ? resultsDir(run.labels) : null
+  }
   if (fromDaemon?.available) {
     return dir ? withJudgment(fromDaemon, dir) : fromDaemon
   }

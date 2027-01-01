@@ -6,9 +6,10 @@ import {
   expect,
   test,
 } from "bun:test"
-import { rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 import { forgetPastRuns } from "./pastRuns"
-import { refreshRuns } from "./runner"
+import { listRuns, refreshRuns } from "./runner"
 import { getContainer, listContainers, resolveRun } from "./runs"
 import {
   createFakes,
@@ -170,5 +171,107 @@ describe("resolveRun", () => {
       ["runs", "list", "--json"],
       ["runs", "results", "--json"],
     ])
+  })
+})
+
+describe("resolveRun for a finished run it knows", () => {
+  /** A run directory with a summary, which is what makes a run finished */
+  function runDir(name: string): string {
+    const dir = join(fakes.dir, name)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, "summary.json"), "{}")
+    return dir
+  }
+
+  /** Let both listings expire, as they do within seconds */
+  function expire(): void {
+    refreshRuns()
+    forgetPastRuns()
+  }
+
+  test("answers before the CLI does", async () => {
+    setState(fakes, { past: [pastJson("listed", runDir("listed"))] })
+    await listContainers()
+    expire()
+    writeFileSync(fakes.callsLog, "")
+
+    expect((await resolveRun("listed"))?.source).toBe("results")
+    expect(await invocations(fakes.callsLog)).toEqual([])
+  })
+
+  test("survives a listing that it cannot read", async () => {
+    const past = [pastJson("odd", runDir("odd"))]
+    setState(fakes, { past })
+    await resolveRun("odd")
+    setState(fakes, { runs: [runJson("odd", { results_dir: 5 })], past })
+    expire()
+
+    expect((await resolveRun("odd"))?.source).toBe("results")
+    await listRuns()
+    await Bun.sleep(0)
+  })
+
+  test("does not answer for a run directory that was deleted", async () => {
+    const dir = runDir("deleted")
+    setState(fakes, { past: [pastJson("deleted", dir)] })
+    await resolveRun("deleted")
+    rmSync(dir, { recursive: true })
+    setState(fakes, {})
+    expire()
+
+    expect(await resolveRun("deleted")).toBeNull()
+  })
+
+  test("notices that the ID was used again", async () => {
+    const past = [pastJson("again", runDir("again"))]
+    setState(fakes, { past })
+    await resolveRun("again")
+    setState(fakes, { runs: [runJson("again")], past })
+    expire()
+
+    const deadline = Date.now() + 4000
+    let source = (await resolveRun("again"))?.source
+    while (source !== "container" && Date.now() < deadline) {
+      await Bun.sleep(20)
+      source = (await resolveRun("again"))?.source
+    }
+    expect(source).toBe("container")
+  })
+
+  test("asks for a live run each time", async () => {
+    const past = [pastJson("live", runDir("live"))]
+    setState(fakes, { runs: [runJson("live")], past })
+    await listContainers()
+    expect((await resolveRun("live"))?.status).toBe("running")
+    setState(fakes, { runs: [runJson("live", { state: "exited" })], past })
+    expire()
+
+    expect(await resolveRun("live")).toMatchObject({
+      source: "container",
+      status: "exited",
+    })
+  })
+
+  test("remembers nothing while the backend does not answer", async () => {
+    setState(fakes, {
+      runs: [runJson("kept", { state: "exited" })],
+      past: [pastJson("kept", runDir("kept"))],
+    })
+    const cli = process.env.SSEBENCH_CLI
+    const script = join(fakes.dir, "no-backend.sh")
+    writeFileSync(
+      script,
+      `#!/bin/sh\n[ "$2" = results ] && exec ${cli} "$@"\nexit 1\n`,
+      { mode: 0o755 }
+    )
+    process.env.SSEBENCH_CLI = script
+    try {
+      expect((await resolveRun("kept"))?.source).toBe("results")
+    } finally {
+      process.env.SSEBENCH_CLI = cli
+    }
+    expire()
+
+    expect((await resolveRun("kept"))?.source).toBe("container")
   })
 })

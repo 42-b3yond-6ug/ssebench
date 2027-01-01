@@ -53,7 +53,8 @@ every task has. So:
 | a hints file | 0 to 5 |
 | no hints file, like every 1.1 task | 0 and 5 |
 
-The manifest lists each task's levels in `tasks[].hint_levels`.
+The manifest lists a task's levels in `tasks[].hint_levels` when they are not
+just 0 and 5.
 `ssebench run` refuses a level the task does not support before it builds or
 starts anything, and exits 1:
 
@@ -66,9 +67,10 @@ level, and `just run-all` skips the others and says how many.
 [Upgrade a dataset to 1.2](/guides/upgrade-a-dataset) adds hints to a 1.1
 dataset.
 
-At the default level, 5, a task without a hints file gets exactly the prompt
-it got in 1.1, byte for byte, so `repair` results at the default settings stay
-comparable with 1.1 results.
+At the default level, 5, a task without a hints file gets its report exactly as
+in 1.1, but the rest of the prompt has changed since 1.1: the fixed instructions
+now tell the agent to leave the project's tests alone, for example. Keep that in
+mind when you compare `repair` results with 1.1 results.
 
 ## How the level is enforced
 
@@ -186,7 +188,8 @@ And per level:
   as a whole word, so `decode` is named in `(*Decoder).decode` but not in
   `decoder.go`. A hunk header is one line, cut short, so the function is read
   from what is left of it: `func` and methods in Go, `fn` in Rust, the name
-  before `(` in C, and in TypeScript and JavaScript a `function`, a variable or
+  before `(` in C, the type or method in Java, the type, method or property in
+  C#, `def` and `class` in Python, and in TypeScript and JavaScript a `function`, a variable or
   property assigned a function or an arrow (`const f = async (`,
   `const f: T = x =>`), or a method (`async handle(`).
 

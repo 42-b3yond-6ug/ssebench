@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { join } from "node:path"
-import { createFakes, runJson, setState } from "./testing"
+import { createFakes, invocations, runJson, setState } from "./testing"
 
 // launch.ts reads its paths at import time, and spawns the CLI with the
 // environment of the moment, so the fakes stay in place until the end.
@@ -33,6 +33,8 @@ const {
   getRunOptions,
   parseRunHelp,
   launchTask,
+  subscribeToLaunch,
+  unsubscribeFromLaunch,
   validateLaunchConfig,
 } = await import("./launch")
 const { refreshRuns } = await import("./runner")
@@ -298,6 +300,22 @@ describe("launch tracking", () => {
     })
   })
 
+  test("pending launches share one look at the backend", async () => {
+    useLongRunningCli()
+    const page = { send: () => {} } as never
+    subscribeToLaunch(page)
+    for (let i = 0; i < 3; i++) await launchTask(request)
+    const listings = async () =>
+      (await invocations(fakes.callsLog)).filter((argv) => argv[1] === "list")
+        .length
+    const before = await listings()
+    // Each launch checks every 2 s, and a listing is shared for 1.5 s
+    await sleep(2400)
+    unsubscribeFromLaunch(page)
+
+    expect((await listings()) - before).toBe(1)
+  })
+
   test("a launch does not take a run of the same task that is not its own", async () => {
     useLongRunningCli()
     const launch = await launchTask(request)
@@ -327,6 +345,22 @@ describe("launch tracking", () => {
     await sleep(300)
     expect(eventLog()).toEqual([])
 
+    writeFileSync(done, "")
+    await sleep(300)
+    expect(eventLog()).toEqual(["finished"])
+  })
+
+  test("a launch that no page watches runs once its container exists, and outlives its entry", async () => {
+    useLongRunningCli()
+    const launch = await launchTask(request)
+    backendHas(launch.launch_id)
+    for (let i = 0; i < 80; i++) {
+      if (getLaunchStatus(launch.launch_id)?.status === "running") break
+      await sleep(50)
+    }
+    expect(getLaunchStatus(launch.launch_id)?.status).toBe("running")
+
+    clearLaunchEntry(launch.launch_id)
     writeFileSync(done, "")
     await sleep(300)
     expect(eventLog()).toEqual(["finished"])
@@ -365,6 +399,24 @@ describe("launch tracking", () => {
       status: "running",
       containerId: launch.launch_id,
     })
+  })
+
+  test("a page that connects first gets the launches there are, then each one's state", async () => {
+    useLongRunningCli()
+    const { launch_id } = await launchTask(request)
+    const sent: { type: string }[] = []
+    const page = {
+      send: (message: string) => sent.push(JSON.parse(message)),
+    } as unknown as Parameters<typeof subscribeToLaunch>[0]
+
+    subscribeToLaunch(page)
+    unsubscribeFromLaunch(page)
+
+    expect(sent[0]).toEqual({
+      type: "snapshot",
+      launch_ids: [launch_id],
+    } as never)
+    expect(sent[1]).toMatchObject({ type: "status", launch_id })
   })
 
   test("a failing CLI fails the launch with its exit code", async () => {

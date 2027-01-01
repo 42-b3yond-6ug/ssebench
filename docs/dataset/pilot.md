@@ -71,8 +71,8 @@ image instead, name the task without `--local`; see
 
 ## Prebuilt images
 
-Building a case image clones the project and installs its toolchain and
-dependencies, which takes minutes and needs the network. Every `pilot` task
+Building a case image clones or copies the project and installs its toolchain
+and dependencies, which takes minutes and needs the network. Every `pilot` task
 also has a prebuilt case image on GitHub Container Registry, so a machine can
 run any task without building it:
 

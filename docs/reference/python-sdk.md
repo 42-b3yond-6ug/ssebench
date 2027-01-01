@@ -20,8 +20,9 @@ if result.is_success():
     print(project.function_test().stdout)
 ```
 
-`sse.project` and `sse.prompt` ask the daemon for the task when they are
-imported, so they work only inside a task container. Errors from the daemon,
+`sse.project` asks the daemon for the task when it is imported, so it works only
+inside a task container. `sse.prompt` does not: `build_prompt` takes a task's
+metadata, and only `task_prompt()` asks the daemon. Errors from the daemon,
 such as a check that the difficulty level withholds, raise
 [`SDKError`](#sse-error); a check that runs and fails is a
 [`ScriptResult`](#class-scriptresult) with a non-zero exit code.
@@ -91,7 +92,8 @@ Agents, plugins and the evaluator run inside the task container and import this 
 `sse`. It talks to `ssebench-daemon` over the Unix socket in `SSE_DAEMON_SOCKET`; see
 `sse.daemon`. `import sse` loads `sse.ai`, `sse.exploit`, `sse.finding`, `sse.grading`,
 `sse.reference`, `sse.tools` and `sse.verdict` without contacting the daemon;
-`sse.project` and `sse.prompt` ask the daemon for the task when they are imported.
+`sse.project` asks the daemon for the task when it is imported, and `sse.prompt.task_prompt`
+when it is called.
 
 ## `sse.project`
 
@@ -1892,7 +1894,7 @@ config = build_opencode_config("claude-sonnet-4-20250514")
 async with OpenCodeAgent(directory="/path/to/project", config=config) as agent:
     session_id = await agent.create_session()
     response = await agent.send_prompt(session_id, "hello")
-    print(response)
+    print(response.final_message)
 ```
 
 #### `OpenCodeAgent.start()`
