@@ -5,7 +5,11 @@
  */
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react"
-import { OpenCodeClient, transformToDialogEntries } from "../lib/opencodeClient"
+import {
+  OpenCodeClient,
+  PermissionReplyError,
+  transformToDialogEntries,
+} from "../lib/opencodeClient"
 import type {
   OpenCodeMessage,
   MessagePart,
@@ -18,6 +22,27 @@ import type { DialogEntry } from "../types/container"
 import { useSettings } from "../context/useSettings"
 import { useOpenCodeEvents, type SessionRetryDetail } from "./useOpenCodeEvents"
 import { describeOpenCodeError, isReportable } from "../lib/opencodeErrors"
+
+/** The ID of a part, which the kinds of an older OpenCode lack */
+function partId(part: MessagePart): string | undefined {
+  return "id" in part ? part.id : undefined
+}
+
+/** Whether a stored part says more than the events did: some can be missed */
+function isAhead(stored: MessagePart, live: MessagePart): boolean {
+  if (stored.type === "text" && live.type === "text") {
+    return stored.text.length > live.text.length
+  }
+  return (
+    stored.type === "tool" &&
+    (stored.state.status === "completed" || stored.state.status === "error")
+  )
+}
+
+/** Whether OpenCode still waits for the answer that failed with this error */
+function isStillOpen(error: unknown): boolean {
+  return !(error instanceof PermissionReplyError) || error.stillOpen
+}
 
 interface UseOpenCodeSessionOptions {
   containerId: string
@@ -116,6 +141,8 @@ export function useOpenCodeSession({
     null
   )
   const [isStreaming, setIsStreaming] = useState(false)
+  // A turn is under way, whoever started it
+  const [isBusy, setIsBusy] = useState(false)
 
   // Track pending user message to avoid showing it as assistant message
   const [pendingUserMessage, setPendingUserMessage] = useState<string | null>(
@@ -162,26 +189,29 @@ export function useOpenCodeSession({
 
     // Clear pending user message after refresh
     setPendingUserMessage(null)
-
-    // Check if we should reset streaming state
-    // If there are no streaming messages left, we're done streaming
-    setStreamingMessages((prev) => {
-      if (prev.size === 0) {
-        setIsStreaming(false)
-        setStreamingMessageId(null)
-      }
-      return prev
-    })
   }, [])
 
+  // Reads can overlap and finish out of order: an older one changes nothing
+  const readsRef = useRef({ started: 0, applied: 0 })
+
   const refreshMessagesInternal = useCallback(
-    (sid: string): Promise<void> =>
-      client.getMessages(sid).then(applyMessages, (err: unknown) => {
-        const errorMessage =
-          err instanceof Error ? err.message : "Failed to refresh messages"
-        console.error("[OpenCode] Refresh messages failed:", errorMessage)
-        throw err
-      }),
+    (sid: string): Promise<void> => {
+      const reads = readsRef.current
+      const read = ++reads.started
+      return client.getMessages(sid).then(
+        (msgs) => {
+          if (read < reads.applied) return
+          reads.applied = read
+          applyMessages(msgs)
+        },
+        (err: unknown) => {
+          const errorMessage =
+            err instanceof Error ? err.message : "Failed to refresh messages"
+          console.error("[OpenCode] Refresh messages failed:", errorMessage)
+          throw err
+        }
+      )
+    },
     [client, applyMessages]
   )
 
@@ -215,62 +245,38 @@ export function useOpenCodeSession({
       // Add to messages list immediately for instant feedback
       setMessages((prev) => [...prev, optimisticUserMessage])
 
+      // The request lasts as long as the turn; the events show its progress.
+      // workingDir tells the server which directory the session belongs to.
       try {
-        // Send message asynchronously - don't wait for completion
-        // Real-time updates will come via WebSocket streaming
-        // Pass workingDir so the server knows which directory context to use
-        client
-          .sendMessage(sid, message, workingDir)
-          .then((response) => {
-            console.log("[OpenCode] Message sent, response:", response)
-
-            // The response contains the complete assistant message
-            // This means AI has finished generating - reset streaming state
-            setIsStreaming(false)
-            setStreamingMessageId(null)
-            setStreamingMessages(new Map())
-            setToolExecutions(new Map()) // Clear tool executions after completion
-            setReasoningContent(new Map()) // Clear reasoning after completion
-            setPendingUserMessage(null)
-
-            // Refresh messages to get the final state with real IDs
-            refreshMessagesInternal(sid)
-          })
-          .catch((err) => {
-            console.error("[OpenCode] Async send failed:", err)
-            // Reset streaming state on error too
-            setIsStreaming(false)
-            setStreamingMessageId(null)
-            setStreamingMessages(new Map())
-            setToolExecutions(new Map()) // Clear tool executions on error
-            setReasoningContent(new Map()) // Clear reasoning on error
-            setPendingUserMessage(null)
-
-            // Remove optimistic message on error
-            setMessages((prev) =>
-              prev.filter((m) => m.info.id !== optimisticUserMessage.info.id)
-            )
-            setError(
-              err instanceof Error ? err.message : "Failed to send message"
-            )
-          })
-
-        // Don't refresh immediately - keep the optimistic message visible
-        // The refresh will happen when the send completes
+        const response = await client.sendMessage(sid, message, workingDir)
+        console.log("[OpenCode] Message sent, response:", response)
+        // No request outlives its turn. When the prompt fails, the turn may
+        // go on, and wait for an answer.
+        setPendingPermissions([])
+        setIsBusy(false)
+        // Read the messages before the streamed ones go, so the answer stays
+        await refreshMessagesInternal(sid).catch(() => {})
       } catch (err) {
+        console.error("[OpenCode] Send message failed:", err)
         // Remove optimistic message on error
         setMessages((prev) =>
           prev.filter((m) => m.info.id !== optimisticUserMessage.info.id)
         )
-
-        const errorMessage =
-          err instanceof Error ? err.message : "Failed to send message"
-        console.error("[OpenCode] Send message failed:", errorMessage)
         throw err
+      } finally {
+        setIsStreaming(false)
+        setStreamingMessageId(null)
+        setStreamingMessages(new Map())
+        setToolExecutions(new Map())
+        setReasoningContent(new Map())
+        setPendingUserMessage(null)
       }
     },
     [client, workingDir, refreshMessagesInternal]
   )
+
+  // The session made here, which has nothing to load
+  const createdSessionRef = useRef<string | null>(null)
 
   const createSessionInternal = useCallback(async () => {
     if (!hasApiKey && !proxyModel) {
@@ -289,6 +295,7 @@ export function useOpenCodeSession({
         anthropicApiKey || undefined
       )
       console.log("[OpenCode] Session created:", session.id)
+      createdSessionRef.current = session.id
       setSessionId(session.id)
 
       // Send initial message if provided
@@ -341,32 +348,22 @@ export function useOpenCodeSession({
     (messageId: string) => {
       console.log(`[OpenCode] Message complete: ${messageId}`)
 
-      // Clear streaming state for this message
-      setStreamingMessages((prev) => {
-        const updated = new Map(prev)
-        updated.delete(messageId)
+      // A turn can have more messages: the session's status says when it ends
+      setStreamingMessageId((current) =>
+        current === messageId ? null : current
+      )
 
-        // If no more streaming messages, reset streaming state
-        if (updated.size === 0) {
-          setIsStreaming(false)
-          setStreamingMessageId(null)
-        }
-
-        return updated
-      })
-
-      // Also check streamingMessageId directly
-      setStreamingMessageId((current) => {
-        if (current === messageId) {
-          setIsStreaming(false)
-          return null
-        }
-        return current
-      })
-
-      // Refresh messages to get final state
+      // The streamed text stays until the stored message is there
       if (sessionId) {
-        refreshMessagesInternal(sessionId)
+        refreshMessagesInternal(sessionId).then(
+          () =>
+            setStreamingMessages((prev) => {
+              const updated = new Map(prev)
+              updated.delete(messageId)
+              return updated
+            }),
+          () => {}
+        )
       }
     },
     [sessionId, refreshMessagesInternal]
@@ -376,6 +373,7 @@ export function useOpenCodeSession({
   const handleSessionStatus = useCallback(
     (status: "idle" | "busy" | "retry", detail?: SessionRetryDetail) => {
       console.log(`[OpenCode] Session status: ${status}`)
+      setIsBusy(status !== "idle")
       if (status === "busy") {
         setIsStreaming(true)
         setRetryNotice(null)
@@ -404,8 +402,14 @@ export function useOpenCodeSession({
 
   const handleEventError = useCallback((err: Error) => {
     console.error("[OpenCode] Event stream error:", err)
+    // The server cannot reach OpenCode; the next connection tells its state
+    setIsBusy(false)
     // Don't set error state - fallback to polling
   }, [])
+
+  const handleReconnected = useCallback(() => {
+    if (sessionId) refreshMessagesInternal(sessionId).catch(() => {})
+  }, [sessionId, refreshMessagesInternal])
 
   // Handle tool execution updates
   const handleToolUpdate = useCallback((tool: ToolExecution) => {
@@ -436,7 +440,7 @@ export function useOpenCodeSession({
         .replyToPermission(permission.sessionID, permission.id, true)
         .catch((err: unknown) => {
           console.error("[OpenCode] Failed to reply to permission:", err)
-          addPendingPermission(permission)
+          if (isStillOpen(err)) addPendingPermission(permission)
         })
     },
     [client, addPendingPermission]
@@ -493,6 +497,7 @@ export function useOpenCodeSession({
     onPermissionReplied: handlePermissionReplied,
     onReasoningUpdate: handleReasoningUpdate,
     onError: handleEventError,
+    onReconnected: handleReconnected,
   })
 
   // Check health on mount and poll while connecting
@@ -557,6 +562,9 @@ export function useOpenCodeSession({
 
   // Load messages for existing session
   useEffect(() => {
+    // A read of a new session would come back without the first question and
+    // take it off the screen
+    if (existingSessionId === createdSessionRef.current) return
     if (existingSessionId && isHealthy) {
       console.log("[OpenCode] Loading existing session:", existingSessionId)
 
@@ -670,15 +678,23 @@ export function useOpenCodeSession({
       // Send reply to server
       try {
         await client.replyToPermission(sessionId, id, allow)
+        setError(null)
       } catch (err) {
         console.error("[OpenCode] Failed to reply to permission:", err)
+        if (answered && isStillOpen(err)) addPendingPermission(answered)
         setError(
           err instanceof Error ? err.message : "Failed to reply to permission"
         )
       }
       covered.filter((p) => p.id !== id).forEach(allowWithoutAsking)
     },
-    [sessionId, pendingPermissions, client, allowWithoutAsking]
+    [
+      sessionId,
+      pendingPermissions,
+      client,
+      allowWithoutAsking,
+      addPendingPermission,
+    ]
   )
 
   // Compute tools to display - show all tools while streaming, only active when idle
@@ -729,44 +745,26 @@ export function useOpenCodeSession({
       }))
     }
 
-    // First, update existing messages with streaming content and tools
+    const liveParts = (messageId: string): MessagePart[] => [
+      ...Array.from(streamingMessages.get(messageId) ?? [])
+        // Step markers and parts that have only begun have no text
+        .filter(([, text]) => text !== "")
+        .map(([id, text]) => ({ type: "text" as const, id, text })),
+      ...createToolParts(toolsByMessage.get(messageId) ?? []),
+    ]
+
+    // First, update existing messages with streaming content and tools. A
+    // message read in the middle of a turn holds some of its parts already.
     const updatedMessages = messages.map((msg) => {
-      const streamingParts = streamingMessages.get(msg.info.id)
-      const messageTools = toolsByMessage.get(msg.info.id)
-
-      let updatedParts = [...msg.parts]
-
-      // Add streaming text if present
-      if (streamingParts && streamingParts.size > 0) {
-        const streamingText = Array.from(streamingParts.values()).join("")
-        const hasTextPart = updatedParts.some((p) => p.type === "text")
-        if (hasTextPart) {
-          updatedParts = updatedParts.map((part) => {
-            if (part.type === "text") {
-              return { ...part, text: streamingText }
-            }
-            return part
-          })
-        } else {
-          updatedParts.push({ type: "text" as const, text: streamingText })
-        }
-      }
-
-      // Add tool parts if present (and not already in the message)
-      if (messageTools && messageTools.length > 0) {
-        const existingToolIds = new Set(
-          updatedParts.filter((p) => p.type === "tool").map((p) => p.id)
-        )
-        const newToolParts = createToolParts(
-          messageTools.filter((t) => !existingToolIds.has(t.id))
-        )
-        updatedParts = [...updatedParts, ...newToolParts]
-      }
-
-      if (updatedParts !== msg.parts) {
-        return { ...msg, parts: updatedParts }
-      }
-      return msg
+      const live = liveParts(msg.info.id)
+      if (live.length === 0) return msg
+      const byId = new Map(live.map((part) => [partId(part), part]))
+      const parts = msg.parts.map((part) => {
+        const newer = byId.get(partId(part))
+        byId.delete(partId(part))
+        return newer && !isAhead(part, newer) ? newer : part
+      })
+      return { ...msg, parts: [...parts, ...byId.values()] }
     })
 
     // Check if there are streaming messages that don't exist in our messages array
@@ -787,32 +785,20 @@ export function useOpenCodeSession({
     })
 
     syntheticMessageIds.forEach((messageId) => {
-      const streamingParts = streamingMessages.get(messageId)
-      const messageTools = toolsByMessage.get(messageId)
+      const parts = liveParts(messageId)
 
-      const parts: MessagePart[] = []
-
-      // Add text part if present
-      if (streamingParts && streamingParts.size > 0) {
-        const streamingText = Array.from(streamingParts.values()).join("")
-
-        // Skip if this looks like the user's pending message
-        if (
-          pendingUserMessage &&
-          streamingText.trim() === pendingUserMessage.trim()
-        ) {
-          console.log(
-            "[OpenCode] Skipping synthetic message - matches pending user message"
-          )
-          return
-        }
-
-        parts.push({ type: "text" as const, text: streamingText })
-      }
-
-      // Add tool parts if present
-      if (messageTools && messageTools.length > 0) {
-        parts.push(...createToolParts(messageTools))
+      // Skip if this looks like the user's pending message
+      const streamingText = parts
+        .map((part) => (part.type === "text" ? part.text : ""))
+        .join("")
+      if (
+        pendingUserMessage &&
+        streamingText.trim() === pendingUserMessage.trim()
+      ) {
+        console.log(
+          "[OpenCode] Skipping synthetic message - matches pending user message"
+        )
+        return
       }
 
       if (parts.length > 0) {
@@ -849,7 +835,7 @@ export function useOpenCodeSession({
     sessionId,
     messages: displayMessages,
     dialogEntries,
-    isLoading: isLoading || isInitializing,
+    isLoading: isLoading || isBusy || isInitializing,
     error: error ?? (wantsSession && !canCreate ? MISSING_API_KEY : null),
     isHealthy,
     isConnecting,

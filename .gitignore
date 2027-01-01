@@ -52,6 +52,10 @@ dist/
 result
 result-*
 
+# Core dumps hold the environment of the process that crashed
+core
+core.*
+
 # Editors and OS
 .idea/
 .vscode/*

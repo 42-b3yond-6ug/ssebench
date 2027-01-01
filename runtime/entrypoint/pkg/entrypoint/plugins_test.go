@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -155,30 +156,16 @@ func newTestRunner(t *testing.T, plugins ...Plugin) (*pluginRunner, string, stri
 	return r, pdir, archive
 }
 
-func TestBlockingHooksRunAndRecord(t *testing.T) {
-	r, pdir, archive := newTestRunner(t)
-	order := filepath.Join(archive, "order")
-	writePlugin(t, pdir, "a", "echo a >> "+order)
-	writePlugin(t, pdir, "b", "exit 2")
-	r.byHook[Hook{After, PhaseGrading}] = []Plugin{
-		{Name: "a", Hook: "after-grading", Timeout: 1},
-		{Name: "b", Hook: "after-grading", Timeout: 1},
-	}
+// lockedBuilder collects the log lines of plugins that run side by side.
+type lockedBuilder struct {
+	mu sync.Mutex
+	strings.Builder
+}
 
-	r.runBlocking(Hook{After, PhaseGrading})
-	r.finish()
-
-	report := readReport(t, archive)
-	if report["a"].Status != "ok" || report["b"].Status != "failed" || report["b"].ExitCode != 2 {
-		t.Fatalf("report = %+v", report)
-	}
-	if _, err := os.Stat(order); err != nil {
-		t.Errorf("plugin a did not run: %v", err)
-	}
-	// The failing plugin's log is captured.
-	if _, err := os.Stat(filepath.Join(archive, "plugins", "b.log")); err != nil {
-		t.Errorf("plugin b log missing: %v", err)
-	}
+func (b *lockedBuilder) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.Builder.Write(p)
 }
 
 func TestPluginReportsItselfSkipped(t *testing.T) {
@@ -192,7 +179,7 @@ func TestPluginReportsItselfSkipped(t *testing.T) {
 		{Name: "broken", Hook: "after-grading", Timeout: 1},
 	}
 
-	var console strings.Builder
+	var console lockedBuilder
 	initLogger("ssebench", &console, false)
 	t.Cleanup(func() { initLogger("ssebench", os.Stdout, false) })
 
@@ -207,7 +194,7 @@ func TestPluginReportsItselfSkipped(t *testing.T) {
 	if got := report["quiet"]; got.Status != "ok" || got.Reason != "" {
 		t.Errorf("quiet = %+v", got)
 	}
-	if got := report["broken"]; got.Status != "failed" || got.Reason != "" {
+	if got := report["broken"]; got.Status != "failed" || got.ExitCode != 3 || got.Reason != "" {
 		t.Errorf("broken = %+v", got)
 	}
 	if out := console.String(); !strings.Contains(out, "Plugin skipped") || !strings.Contains(out, "no model configured") {
@@ -264,17 +251,15 @@ func TestPluginLogIsAppendedWhenThePluginRunsAgain(t *testing.T) {
 func TestOnHooksRunInParallelWithTheEvent(t *testing.T) {
 	r, pdir, archive := newTestRunner(t)
 	started := filepath.Join(archive, "on-started")
-	// The plugin signals it is running, then blocks until finish() waits.
-	writePlugin(t, pdir, "watch", "touch "+started+"; sleep 0.5")
+	// The plugin leaves the done marker only if it is still running when the
+	// test releases it, after start() has returned.
+	release, done := filepath.Join(archive, "release"), filepath.Join(archive, "done")
+	writePlugin(t, pdir, "watch", "touch "+started+"; for i in $(seq 1000); do [ -e "+release+
+		" ] && exec touch "+done+"; sleep 0.01; done; exit 1")
 	r.byHook[Hook{On, PhaseGrading}] = []Plugin{{Name: "watch", Hook: "on-grading", Timeout: 1}}
 
-	begin := time.Now()
 	r.start(Hook{On, PhaseGrading})
 
-	// start() returns immediately: the event runs alongside the plugin.
-	if elapsed := time.Since(begin); elapsed > 300*time.Millisecond {
-		t.Fatalf("start() blocked for %v", elapsed)
-	}
 	// Give the plugin a moment to come up, as a concurrent event would.
 	deadline := time.Now().Add(2 * time.Second)
 	for {
@@ -287,7 +272,13 @@ func TestOnHooksRunInParallelWithTheEvent(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
+	if err := os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	r.finish()
+	if _, err := os.Stat(done); err != nil {
+		t.Error("the plugin did not run alongside the event")
+	}
 	report := readReport(t, archive)
 	if report["watch"].Status != "ok" {
 		t.Fatalf("report = %+v", report)

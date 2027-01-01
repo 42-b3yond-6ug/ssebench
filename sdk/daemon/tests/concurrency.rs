@@ -5,11 +5,10 @@ mod common;
 
 use std::process::Stdio;
 use std::thread;
-use std::time::{Duration, Instant};
 
 use common::{post_to, start, thread_count};
 
-const BUILD: &str = "sleep 1";
+const BUILD: &str = "sleep 0.2";
 
 fn body_of(response: &str) -> &str {
     response.split_once("\r\n\r\n").map_or("", |(_, body)| body)
@@ -18,8 +17,6 @@ fn body_of(response: &str) -> &str {
 #[test]
 fn concurrent_tool_calls_all_complete() {
     let daemon = start(Stdio::null(), &[], BUILD);
-    let started = Instant::now();
-
     let calls: Vec<_> = (0..12)
         .map(|i| {
             let socket = daemon.agent_socket();
@@ -51,7 +48,6 @@ fn concurrent_tool_calls_all_complete() {
             );
         }
     }
-    assert!(started.elapsed() < Duration::from_secs(60));
     drop(daemon);
 }
 

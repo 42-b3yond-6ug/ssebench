@@ -14,9 +14,20 @@ import { readLogText } from "./pastRuns"
 import { runnerCommand, runnerEnv } from "./runner"
 import { resolveRun } from "./runs"
 import { ssebenchPath } from "./config"
+import { readLines } from "./lines"
 
 // Track active log streams per WebSocket connection
 const activeStreams: Map<ServerWebSocket<unknown>, Subprocess> = new Map()
+
+/** Send each line of the stream to the client */
+async function sendLines(
+  stream: ReadableStream<Uint8Array>,
+  ws: ServerWebSocket<unknown>
+): Promise<void> {
+  for await (const data of readLines(stream)) {
+    ws.send(JSON.stringify({ type: "log", data }))
+  }
+}
 
 /**
  * Start streaming logs for a container to a WebSocket client
@@ -63,71 +74,11 @@ export async function startContainerLogStream(
 
     activeStreams.set(ws, proc)
 
-    // Stream stdout
-    const stdout = proc.stdout
-    if (stdout && typeof stdout !== "number") {
-      const reader = stdout.getReader()
-      ;(async () => {
-        try {
-          while (true) {
-            const { done, value } = await reader.read()
-            if (done) break
-
-            const text = new TextDecoder().decode(value)
-            const lines = text.split("\n")
-
-            for (const line of lines) {
-              // Skip empty lines
-              if (!line.trim()) continue
-
-              try {
-                ws.send(JSON.stringify({ type: "log", data: line }))
-              } catch {
-                // WebSocket closed, stop streaming
-                console.log(
-                  `[containerLogs] WebSocket closed for ${containerId}, stopping stream`
-                )
-                stopContainerLogStream(ws)
-                return
-              }
-            }
-          }
-        } catch (error) {
-          console.error(`[containerLogs] stdout stream error:`, error)
-        }
-      })()
-    }
-
-    // Stream stderr: the CLI's own complaints
-    const stderr = proc.stderr
-    if (stderr && typeof stderr !== "number") {
-      const reader = stderr.getReader()
-      ;(async () => {
-        try {
-          while (true) {
-            const { done, value } = await reader.read()
-            if (done) break
-
-            const text = new TextDecoder().decode(value)
-            const lines = text.split("\n")
-
-            for (const line of lines) {
-              // Skip empty lines
-              if (!line.trim()) continue
-
-              try {
-                ws.send(JSON.stringify({ type: "log", data: line }))
-              } catch {
-                // WebSocket closed, stop streaming
-                stopContainerLogStream(ws)
-                return
-              }
-            }
-          }
-        } catch (error) {
-          console.error(`[containerLogs] stderr stream error:`, error)
-        }
-      })()
+    // The container's output, and the CLI's own complaints
+    for (const stream of [proc.stdout, proc.stderr]) {
+      sendLines(stream, ws).catch((error: unknown) => {
+        console.error(`[containerLogs] stream error:`, error)
+      })
     }
 
     // Monitor process exit

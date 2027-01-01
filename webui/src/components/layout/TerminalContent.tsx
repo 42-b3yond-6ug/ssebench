@@ -160,8 +160,11 @@ export function TerminalContent({
     }
   }, [searchTerm])
 
-  // Update terminal font size when it changes
+  // Update terminal font size when it changes. The terminal is created with the
+  // size from this ref: recreating it would end the shell.
+  const fontSizeRef = useRef(fontSize)
   useEffect(() => {
+    fontSizeRef.current = fontSize
     if (terminalInstance.current && fitAddonRef.current) {
       terminalInstance.current.options.fontSize = fontSize
       // Re-fit after font size change
@@ -211,7 +214,7 @@ export function TerminalContent({
     const terminal = new Terminal({
       cursorBlink: true,
       cursorStyle: "bar",
-      fontSize: fontSize,
+      fontSize: fontSizeRef.current,
       fontFamily:
         '"JetBrainsMono Nerd Font", "JetBrains Mono", "Fira Code", "SF Mono", Menlo, Monaco, monospace',
       theme: themeRef.current,
@@ -310,6 +313,11 @@ export function TerminalContent({
       inputDisposable.dispose()
       resizeDisposable.dispose()
       resizeObserver.disconnect()
+      // Its close comes later, when the state is that of the next shell
+      ws.onopen = null
+      ws.onmessage = null
+      ws.onerror = null
+      ws.onclose = null
       ws.close()
       terminal.dispose()
       terminalInstance.current = null
@@ -317,7 +325,7 @@ export function TerminalContent({
       searchAddonRef.current = null
       wsRef.current = null
     }
-  }, [containerId, sendMessage, restartCounter, fontSize])
+  }, [containerId, sendMessage, restartCounter])
 
   return (
     <div className="flex h-full w-full flex-col">

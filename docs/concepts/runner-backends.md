@@ -100,7 +100,7 @@ by their labels.
 | `logs(handle, follow=False)` | Yield the container's output, stdout and stderr together, one line at a time; with `follow`, until it exits. |
 | `collect_results(handle, dest)` | Put the run's results in `dest`, the run directory on the runner's host, once the container has exited. See [Results](#results). |
 | `stop(handle, grace)` | Ask the containers to stop and kill them after `grace` seconds. Safe to call at any time, also before the container has started. |
-| `cleanup(handle)` | Remove what the run left: containers, volumes, other objects. Best effort. Does nothing for a run started with `keep`. |
+| `cleanup(handle)` | Remove what the run left: containers, volumes, other objects. Best effort. Does nothing for a run started with `keep`, and may leave a run whose results could not be read: the Kubernetes backend does, after it [lost the cluster](/deployment/kubernetes#results). |
 | `list_runs(labels) -> list[RunInfo]` | The runs that carry every label in `labels`, running or not. |
 | `inspect_run(run_id) -> RunInfo \| None` | The run with that `ssebench.run-id` label. It has a default implementation on top of `list_runs`. |
 | `endpoint(handle, port) -> str` | `http://host:port`, at which the machine that calls this reaches `port` of the run's container. Optional; see [Reaching a run](#reaching-a-run). |
@@ -196,9 +196,13 @@ For one run, the runner:
    is written beside it. It does this also when the container failed, was
    stopped, or produced no grade.
 
-When the CLI gets SIGTERM or SIGINT during `wait`, it calls `stop` on the run,
-waits for the container to exit, and records the run as usual. A second signal
-ends the process.
+When the CLI gets SIGTERM, SIGINT or SIGHUP (its terminal was closed) during
+`wait`, it calls `stop` on the run, waits for the container to exit, and records
+the run as usual. A second Ctrl+C ends the process at once. SIGTERM and SIGHUP
+do so too, but only a second after the first signal: `timeout` and service
+managers send one request several times. Under `nohup`, the run goes on when the
+terminal closes. `nohup` has no effect on a recipe such as `just run-all`; use
+`setsid -f` or `tmux` there.
 
 ## Results
 
@@ -289,7 +293,9 @@ with `docker run`:
 
 - the task container runs in the foreground of a `docker run` process, so its
   output reaches the terminal as it is written, and is removed on exit unless the
-  run is kept;
+  run is kept. When that process ends before the container does, for example
+  because the Docker daemon restarts with `live-restore` on, the backend waits for
+  the container itself;
 - the run directory and its `archive/` are bind-mounted, and the reference patch
   is mounted read-only;
 - the container joins the agents network of the LiteLLM stack for `restricted`

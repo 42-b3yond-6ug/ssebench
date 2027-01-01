@@ -1,4 +1,6 @@
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -98,6 +100,115 @@ def test_up_rebuilds_after_a_model_change(
     [up] = docker.compose()
     assert up[up.index("--project-name") + 1] == "mine"
     assert up[-2:] == ["up", "--detach"]
+
+
+def test_one_up_at_a_time(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _ = (home / ".env").write_text("LITELLM_MASTER_KEY=sk-test\nPOSTGRES_PASSWORD=pw\n")
+    monkeypatch.setattr(stack.tempfile, "tempdir", str(home))
+    docker = Docker(stack.config_hash())
+    running: list[int] = []
+    most: list[int] = []
+
+    def run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if cmd[:2] == ["docker", "compose"]:
+            running.append(1)
+            most.append(len(running))
+            time.sleep(0.05)
+            _ = running.pop()
+        return docker(cmd, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    launches = [threading.Thread(target=stack.up) for _ in range(3)]
+    for launch in launches:
+        launch.start()
+    for launch in launches:
+        launch.join()
+
+    assert most == [1, 1, 1]
+
+
+class RunningStack(Docker):
+    """A running proxy of the current models/, and the runs that `docker ps` lists at each poll."""
+
+    def __init__(self, polls: list[str]) -> None:
+        super().__init__(stack.config_hash())
+        self.polls = polls
+        self.config = "as-started"
+        self.image_id = "sha256:as-started"
+
+    def __call__(self, cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        out = None
+        if cmd[:2] == ["docker", "ps"]:
+            out = self.polls.pop(0) if any(arg.startswith("network=") for arg in cmd) else "id-litellm running\n"
+        elif cmd[:3] == ["docker", "container", "inspect"]:
+            out = "sha256:as-started" if "{{.Image}}" in cmd else "as-started"
+        elif cmd[:3] == ["docker", "image", "inspect"] and "{{.Id}}" in cmd:
+            out = self.image_id
+        elif "--hash" in cmd:
+            out = f"litellm {self.config}\nlitellm_db as-started\n"
+        if out is None:
+            return super().__call__(cmd, **kwargs)
+        self.commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+
+WORKING = "run-1\tdemo-1\tsome-model\t/nowhere\n"
+
+
+@pytest.fixture
+def running(home: Path, monkeypatch: pytest.MonkeyPatch) -> RunningStack:
+    _ = (home / ".env").write_text("LITELLM_MASTER_KEY=sk-test\nPOSTGRES_PASSWORD=pw\n")
+    docker = RunningStack([WORKING, WORKING, ""])
+    monkeypatch.setattr(subprocess, "run", docker)
+    monkeypatch.setattr(stack.tempfile, "tempdir", str(home))
+    monkeypatch.setattr(stack.time, "sleep", lambda _seconds: docker.commands.append(["docker", "compose", "sleep"]))
+    return docker
+
+
+@pytest.mark.parametrize("changed", ["models", "env", "image"])
+def test_up_waits_for_the_runs_that_a_restart_would_break(
+    home: Path, running: RunningStack, caplog: pytest.LogCaptureFixture, changed: str
+) -> None:
+    if changed == "models":
+        _ = (home / "models" / "a.yaml").write_text("- model_name: changed\n")
+    elif changed == "env":
+        running.config = "changed"
+    else:
+        running.image_id = "sha256:changed"
+
+    stack.up()
+
+    done = [cmd[-1] for cmd in running.compose() if "--hash" not in cmd]
+    assert done == ["sleep", "sleep", "--detach"]
+    assert len(running.builds()) == (1 if changed == "models" else 0)
+    [warning] = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+    assert "demo-1 (run run-1)" in warning
+    assert "ssebench proxy up --force" in warning
+
+
+def test_up_does_not_wait_when_the_proxy_stays(running: RunningStack) -> None:
+    stack.up()
+
+    assert [cmd[-1] for cmd in running.compose() if "--hash" not in cmd] == ["--detach"]
+
+
+def test_up_restarts_at_once_when_forced(home: Path, running: RunningStack) -> None:
+    _ = (home / "models" / "a.yaml").write_text("- model_name: changed\n")
+
+    stack.up(force=True)
+
+    assert [cmd[-1] for cmd in running.compose()] == ["--detach"]
+    assert len(running.builds()) == 1
+
+
+def test_runs_that_no_longer_need_the_proxy_are_not_waited_for(tmp_path: Path, running: RunningStack) -> None:
+    graded, working = tmp_path / "graded", tmp_path / "working"
+    for directory, grade in ((graded, "{}"), (working, "")):
+        directory.mkdir()
+        _ = (directory / "result.json").write_text(grade)
+    running.polls = [f"kept\tdemo-1\tm\t{graded}\nbusy\tdemo-2\tm\t{working}\nreference\tdemo-3\tnone\t{working}\n"]
+
+    assert stack.runs_in_progress() == ["demo-2 (run busy)"]
 
 
 def test_up_needs_the_secrets(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

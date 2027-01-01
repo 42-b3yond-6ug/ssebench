@@ -11,6 +11,8 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
+	"unicode/utf8"
 
 	"github.com/creack/pty"
 )
@@ -19,6 +21,10 @@ const usage = "Usage: pty-proxy [--] command [arg...]"
 
 // version is set at build time: -ldflags "-X main.version=<version>".
 var version = "dev"
+
+// lastOutputWait limits the wait for the end of the output once the command has
+// exited: a process that it left behind can keep the terminal open.
+const lastOutputWait = 2 * time.Second
 
 // Message types - must match frontend/backend
 type ClientMessage struct {
@@ -99,14 +105,23 @@ func main() {
 	done := make(chan struct{})
 
 	// Stream PTY output to stdout (as JSON)
-	go streamPTYOutput(ptmx, done)
+	outputDone := make(chan struct{})
+	go func() {
+		streamPTYOutput(ptmx, done, sendOutput)
+		close(outputDone)
+	}()
 
 	// Read commands from stdin (JSON)
-	go handleStdinCommands(ptmx, done)
+	go handleStdinCommands(os.Stdin, ptmx, done)
 
 	// Wait for process to exit or signal
 	go func() {
 		cmd.Wait()
+		// The command's last output may still be on its way
+		select {
+		case <-outputDone:
+		case <-time.After(lastOutputWait):
+		}
 		exitCode := getExitCode(cmd)
 		log.Printf("Process exited with code: %d", exitCode)
 		sendExit(exitCode)
@@ -123,42 +138,72 @@ func main() {
 	}
 }
 
-func streamPTYOutput(ptmx *os.File, done chan struct{}) {
+// completeRunes returns the length of the part of data that does not end in the
+// middle of a character. Bytes that are no UTF-8 at all count as complete.
+func completeRunes(data []byte) int {
+	for i := len(data) - 1; i >= 0 && i >= len(data)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(data[i]) {
+			if !utf8.FullRune(data[i:]) {
+				return i
+			}
+			break
+		}
+	}
+	return len(data)
+}
+
+func streamPTYOutput(ptmx io.Reader, done chan struct{}, send func(string)) {
 	buf := make([]byte, 32*1024) // 32KB buffer
+	// The start of a character whose rest comes with the next read
+	pending := 0
 
 	for {
 		select {
 		case <-done:
 			return
 		default:
-			n, err := ptmx.Read(buf)
+			n, err := ptmx.Read(buf[pending:])
 			if err != nil {
+				if pending > 0 {
+					send(string(buf[:pending]))
+				}
 				if err != io.EOF {
 					log.Printf("PTY read error: %v", err)
 				}
 				return
 			}
 
-			if n > 0 {
-				sendOutput(string(buf[:n]))
+			n += pending
+			if complete := completeRunes(buf[:n]); complete > 0 {
+				send(string(buf[:complete]))
+				pending = copy(buf, buf[complete:n])
+			} else {
+				pending = n
 			}
 		}
 	}
 }
 
-func handleStdinCommands(ptmx *os.File, done chan struct{}) {
-	scanner := bufio.NewScanner(os.Stdin)
-	scanner.Buffer(make([]byte, 64*1024), 1024*1024) // 64KB initial, 1MB max
+func handleStdinCommands(stdin io.Reader, ptmx *os.File, done chan struct{}) {
+	// Not a Scanner: it stops for good at a line over its limit, and a paste
+	// is one line of any length
+	lines := bufio.NewReader(stdin)
 
-	for scanner.Scan() {
+	for {
+		line, err := lines.ReadBytes('\n')
+		if err != nil {
+			if err != io.EOF {
+				log.Printf("Stdin read error: %v", err)
+			}
+			return
+		}
 		select {
 		case <-done:
 			return
 		default:
-			line := scanner.Text()
 			var msg ClientMessage
 
-			if err := json.Unmarshal([]byte(line), &msg); err != nil {
+			if err := json.Unmarshal(line, &msg); err != nil {
 				log.Printf("Failed to parse message: %v", err)
 				continue
 			}
@@ -188,10 +233,6 @@ func handleStdinCommands(ptmx *os.File, done chan struct{}) {
 				log.Printf("Unknown message type: %s", msg.Type)
 			}
 		}
-	}
-
-	if err := scanner.Err(); err != nil {
-		log.Printf("Stdin read error: %v", err)
 	}
 }
 

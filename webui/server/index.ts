@@ -173,9 +173,10 @@ function respond(c: Context, { data, status }: RunResponse) {
   return c.json(data as never, status as never)
 }
 
-// Health check
+// Health check. The page paints nothing before it has an answer, so it asks for
+// a `cached` one, which does not wait for the runner.
 app.get("/api/health", async (c) => {
-  const runner = await checkRunnerAccess()
+  const runner = await checkRunnerAccess(c.req.query("cached") !== undefined)
   const canExec = runner.ok && runner.supportsExec
   // The terminal needs the pty-proxy helper and a backend that runs commands
   // in a run, as well as the switch
@@ -846,6 +847,10 @@ export default {
       return new Response("WebSocket upgrade failed", { status: 500 })
     }
 
+    // Starting the assistant can take longer than the 10 seconds that Bun
+    // leaves a request without an answer
+    if (url.pathname.includes("/opencode/")) srv.timeout(request, 60)
+
     // Handle all other routes with Hono
     return app.fetch(request, srv)
   },
@@ -996,6 +1001,9 @@ export default {
                 console.error("[WS] Failed to send error event:", sendError)
               }
             }
+          } finally {
+            // No event comes any more: the client has to connect again
+            if (ws.readyState === 1) ws.close(1011, "No more events")
           }
         })
 
@@ -1088,6 +1096,10 @@ export default {
     error(ws: ServerWebSocket<WSData>, error: Error) {
       console.error(`[WS] Error for container ${ws.data.containerId}:`, error)
     },
+
+    // A proxy drops a connection that is silent for a while, nginx after 60
+    // seconds. Bun pings before this limit (in seconds).
+    idleTimeout: 50,
   },
 }
 
@@ -1168,7 +1180,7 @@ async function handleShutdown(signal: string): Promise<void> {
   console.log(`\n[Server] Received ${signal}, shutting down gracefully...`)
 
   // Shutdown PTY sessions
-  shutdownAllSessions()
+  const terminals = shutdownAllSessions()
 
   // Shutdown container log streams
   shutdownAllLogStreams()
@@ -1177,7 +1189,7 @@ async function handleShutdown(signal: string): Promise<void> {
   shutdownAllSDKConnections()
 
   // Shutdown OpenCode processes
-  await shutdownOpenCode()
+  await Promise.all([terminals, shutdownOpenCode()])
 
   process.exit(0)
 }
