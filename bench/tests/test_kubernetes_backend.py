@@ -3,7 +3,7 @@
 import base64
 import io
 import tarfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any
@@ -27,7 +27,7 @@ from ssebench.backends import (
 )
 from ssebench.backends.kubernetes import KubernetesBackend, KubernetesConfig, KubernetesRun, manifests
 from ssebench.backends.kubernetes import backend as backend_module
-from ssebench.backends.kubernetes.api import KubeError
+from ssebench.backends.kubernetes.api import Kind, KubeError
 from ssebench.errors import UserError
 from ssebench.tasks import LocalTask
 
@@ -358,11 +358,49 @@ def test_a_failed_start_removes_what_was_created(tmp_path: Path, backend: Kubern
     assert kube.objects == {}
 
 
-def test_a_taken_name_is_reported_as_such(tmp_path: Path, backend: KubernetesBackend) -> None:
+def test_a_start_whose_answer_was_lost_leaves_no_job(
+    tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    create = kube.create
+
+    def lose_the_answer(kind: Kind, body: Mapping[str, Any]) -> dict[str, Any]:
+        made = create(kind, body)
+        if kind == "job":
+            raise KubeError("the connection was reset")
+        return made
+
+    monkeypatch.setattr(kube, "create", lose_the_answer)
+
+    with pytest.raises(BackendError, match="the connection was reset"):
+        _ = backend.start(make_spec(tmp_path))
+
+    assert kube.objects == {}
+
+
+def test_a_taken_name_is_reported_and_the_run_that_has_it_is_left_alone(
+    tmp_path: Path, backend: KubernetesBackend, kube: FakeKube
+) -> None:
     _ = backend.start(make_spec(tmp_path))
+    before = dict(kube.objects)
 
     with pytest.raises(BackendError, match="taken by another run"):
         _ = backend.start(make_spec(tmp_path))
+
+    assert {kind for kind, _ in before} == {"job", "pod", "secret", "networkpolicy"}
+    assert kube.objects == before
+
+
+def test_a_start_that_finds_the_name_half_taken_removes_only_its_own_objects(
+    tmp_path: Path, backend: KubernetesBackend, kube: FakeKube
+) -> None:
+    _ = backend.start(make_spec(tmp_path))
+    before = {key: value for key, value in kube.objects.items() if key[0] != "networkpolicy"}
+    kube.objects = dict(before)
+
+    with pytest.raises(BackendError, match="taken by another run"):
+        _ = backend.start(make_spec(tmp_path))
+
+    assert kube.objects == before
 
 
 def test_an_unreadable_file_for_the_run_is_a_backend_error(tmp_path: Path, backend: KubernetesBackend) -> None:
