@@ -25,7 +25,8 @@ change those, then run `just docs-gen`. -->
 `.env` in the repository root holds local secrets and settings. `just setup`
 writes it from `.env.example`, with a generated LiteLLM master key and Postgres
 password. It is ignored by git; never commit it. The CLI reads it from the
-SSEBench home, and variables set in the environment take precedence over it.
+[workspace](/reference/cli#working-directory), which is the repository root in a
+checkout, and variables set in the environment take precedence over it.
 
 <!-- generated: config dotenv -->
 
@@ -179,9 +180,9 @@ Schema, which `ssebench dataset schema` exports.
 | `language` | `c` \| `csharp` \| `go` \| `java` \| `python` \| `rust` \| `typescript` \| `javascript` | yes |  | Language of the project. The case image builds on the base image of that language: base-generic-c, base-generic-dotnet for csharp, base-generic-go, base-generic-jvm for java, base-generic-python, base-generic-rust, or base-generic-node for typescript and javascript. |
 | `source` | string | yes |  | Absolute path of the project's source tree in the case image. |
 | `task_description` | object | yes |  | What the agent is told about the vulnerability. At least one field must be set. |
-| `task_description.issue` | string | yes |  |  |
-| `task_description.crash_report` | list of any | yes |  |  |
-| `task_description.bug_description` | string | yes |  |  |
+| `task_description.issue` | string |  |  | Issue text given to the agent. |
+| `task_description.crash_report` | list of string |  |  | Report files given to the agent, such as the upstream issue or a sanitizer log. |
+| `task_description.bug_description` | string |  |  | Short description of the bug given to the agent. |
 | `scripts` | object | yes |  | Scripts that the grader and the agent's `test_patch` tool run. |
 | `scripts.build` | string |  |  | Builds the project in the source directory. |
 | `scripts.run` | string |  |  | Runs the proof of concept given as its argument. |

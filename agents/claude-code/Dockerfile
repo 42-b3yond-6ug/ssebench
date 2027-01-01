@@ -33,15 +33,10 @@ FROM ssebench-agent
 RUN mkdir -p /app/agents/claude-code/claude-code-sse && chown -R model:model /app
 WORKDIR /app/agents/claude-code/claude-code-sse
 
-# Copy Claude Code installation from stage 1
+# Copy Claude Code installation from stage 1. --chown sets the owner here: a
+# recursive chown in a later step would store every file it touches again.
 COPY --from=claude-installer --chown=model:model /home/model/.local /home/model/.local
 COPY --from=claude-installer --chown=model:model /home/model/.claude /home/model/.claude
-
-# Ensure model user's home and cache directories have correct ownership
-# This prevents "Permission denied" errors when uv runs as model user
-RUN mkdir -p /home/model/.cache && \
-    rm -rf /home/model/.cache/uv && \
-    chown -R model:model /home/model
 
 # Only set CLAUDE path - HOME is set by entrypoint when running as model user
 # Setting HOME globally causes MCP server (running as root) to pollute model's cache

@@ -206,17 +206,18 @@ def judged_cost(path: Path) -> float:
 def record_results(
     task: Task,
     run_config: RunConfig,
-    spend: float,
+    spend: float | None,
     evaluator_file: Path,
     run_id: str | None = None,
     started_at: datetime | None = None,
-    settled_spend: Callable[[], float] | None = None,
+    settled_spend: Callable[[], float | None] | None = None,
     judge: Judge | None = None,
 ) -> PerTaskEvaluationResult:
     """Complete the run's result.json with the run settings, write the summary beside it, and return it.
 
     When the agent failed and the proxy has booked no spend, `settled_spend` is asked once more, after the
     proxy's delay in booking it, before the run is recorded as an error for which the model is not to blame.
+    A failed agent whose spend the proxy does not report, None, is recorded as such an error too.
     A run with no `settled_spend` uses no model. `judge` is the judge of a detect run, whose spend is recorded
     apart from the agent's.
     """
@@ -245,7 +246,8 @@ def record_results(
             }
         )
     if settled_spend is not None and container_result.runtime_result.agent_exit_code not in (None, 0):
-        spend = spend or settled_spend()
+        if spend == 0:
+            spend = settled_spend()
         if (reason := model_never_answered(container_result, spend)) is not None:
             logger.error(reason)
             grade = container_result.grade

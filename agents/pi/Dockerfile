@@ -5,8 +5,11 @@ FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde6
 WORKDIR /opt/pi/lib
 # The lockfile pins every transitive dependency; to bump pi, change
 # package.json and run `npm install --package-lock-only --ignore-scripts`.
+# Source maps and type declarations are nearly half of the packages, and Node
+# never reads them.
 COPY runtime/package.json runtime/package-lock.json ./
 RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund && \
+    find node_modules -type f \( -name '*.map' -o -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' \) -delete && \
     mkdir -p /opt/pi/bin && \
     cp /usr/local/bin/node /opt/pi/bin/node && \
     printf '#!/bin/sh\nexec /opt/pi/bin/node /opt/pi/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js "$@"\n' > /opt/pi/bin/pi && \

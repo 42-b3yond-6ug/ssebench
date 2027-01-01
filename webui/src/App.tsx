@@ -317,7 +317,8 @@ function ContainerLayout({ containerId }: { containerId: string }) {
             </Dock.Panel>
             {assistantEnabled && (
               <Dock.Panel id="ai" name="AI" icon={<AIIcon />}>
-                <AIView containerId={containerId} />
+                {/* A run has conversations of its own */}
+                <AIView key={containerId} containerId={containerId} />
               </Dock.Panel>
             )}
             {terminalEnabled && (

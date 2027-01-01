@@ -23,7 +23,7 @@ directory that `ssebench init` set up.
   ok    .env           /home/you/ssebench/.env
   warn  LiteLLM        no answer at http://localhost:4000/health/liveliness (Compose project ssebench)
                        fix: `ssebench run` starts the proxy when needed; start it now with `ssebench proxy up` (`just launch` in a checkout). If another program uses port 4000, set LITELLM_PORT in .env.
-  warn  Provider keys  missing: ANTHROPIC_API_KEY (7 models), GOOGLE_API_KEY (2 models), OPENAI_API_KEY (4 models)
+  warn  Provider keys  missing: ANTHROPIC_API_KEY (8 models), GOOGLE_API_KEY (3 models), OPENAI_API_KEY (7 models), OPENROUTER_API_KEY (2 models), XAI_API_KEY (1 model)
                        fix: Put the key of each provider you use in .env (the proxy reads keys only from there), then restart the proxy with `ssebench proxy up`. The dummy and reference agents need no key.
 
 All required checks passed (2 warning(s)).
@@ -47,9 +47,9 @@ you only need the key of the provider you use.
 
 ## Docker, buildx and Compose
 
-SSEBench needs a running Docker daemon that your user can reach, the buildx
-plugin (every image is built with `docker buildx build`) and the Compose plugin
-(the LiteLLM proxy is a Compose stack).
+SSEBench needs a running Docker daemon (Docker Engine 25 or later) that your user
+can reach, the buildx plugin (every image is built with `docker buildx build`)
+and the Compose plugin (the LiteLLM proxy is a Compose stack).
 
 ```text
   fail  Docker         failed to connect to the docker API at unix:///nonexistent; check if the path is correct and if the daemon is running: dial unix /nonexistent: connect: no such file or directory
@@ -64,6 +64,9 @@ plugin (every image is built with `docker buildx build`) and the Compose plugin
   (`sudo usermod -aG docker "$USER"`) and log in again. On NixOS, set
   `virtualisation.docker.enable = true;` and add `"docker"` to your user's
   `extraGroups`.
+- **`daemon 24.0.9, older than 25`, or `can't set healthcheck.start_interval`
+  when the proxy starts.** Update Docker Engine to version 25 or later. Docker's
+  own message names "Docker Engine 1.25", which is not the engine's version.
 - **`fail buildx` or `fail Compose`.** Install the plugins:
   `docker-buildx` and `docker-compose-plugin` in most Linux package managers,
   or a current Docker Desktop. Ubuntu's `docker.io` package has neither; use
@@ -79,7 +82,7 @@ plugin (every image is built with `docker buildx build`) and the Compose plugin
 
 ```text
   warn  CPU            This host is aarch64, so tasks that support only amd64 run under amd64 emulation: their case image, the tool layer and the agent all build and run as linux/amd64. That is slow, and AddressSanitizer may misbehave under QEMU.
-                       fix: Use an x86-64 host. To run here, Docker must be able to run amd64 images: Docker Desktop can (on Apple silicon, turn on Rosetta in its settings), and on Linux `docker run --privileged --rm tonistiigi/binfmt --install amd64` installs QEMU's handlers.
+                       fix: Use an x86-64 host. To run here, Docker must be able to run amd64 images: Docker Desktop can, and on Linux `docker run --privileged --rm tonistiigi/binfmt --install amd64` installs QEMU's handlers.
 ```
 
 All 55 pilot tasks build amd64 images, and many C tasks compile with
@@ -96,7 +99,7 @@ fails with `exec format error`, install the emulator. `ssebench run` and
 `ssebench doctor` looks at the file system that holds Docker's images, not at
 your working directory. It fails below 10 GiB free and warns below 50 GiB.
 
-The three base images take 3.5 to 5 GB, the LiteLLM proxy 1.2 to 1.7 GB, and
+The C, Go and Rust base images take 3.5 to 5 GB, the LiteLLM proxy 1.2 to 1.7 GB, and
 every task adds its case image (0.7 to 3.4 GB, half of them under 1.3 GB) plus the
 tool and agent layers on top of it; the [sizes](/deployment/host#disk-space)
 depend on the Docker version. Many tasks share layers, so `docker system df`
@@ -169,7 +172,7 @@ so `warn LiteLLM no answer` is normal before your first run. To start or stop it
 yourself, use `just launch` and `just stop`, or `ssebench proxy up` and
 `ssebench proxy down`.
 
-- **`Bind for 0.0.0.0:4000 failed: port is already allocated`.** Another
+- **`Bind for 127.0.0.1:4000 failed: port is already allocated`.** Another
   program, or another SSEBench stack, uses the port. Choose another with
   `LITELLM_PORT` in `.env`. A second stack also needs a Compose project of its
   own, `COMPOSE_PROJECT_NAME`, so that the two do not share containers and the
@@ -192,7 +195,7 @@ The proxy reads the keys of the model providers from `.env` only. A key that is
 set in your shell does not count, and `ssebench doctor` says so:
 
 ```text
-  warn  Provider keys  set: ANTHROPIC_API_KEY (7 models); missing: GOOGLE_API_KEY (2 models), OPENAI_API_KEY (4 models)
+  warn  Provider keys  set: ANTHROPIC_API_KEY (8 models); missing: GOOGLE_API_KEY (3 models), OPENAI_API_KEY (7 models), OPENROUTER_API_KEY (2 models), XAI_API_KEY (1 model)
 ```
 
 Put the key of the provider you use in `.env`, then restart the proxy so that it

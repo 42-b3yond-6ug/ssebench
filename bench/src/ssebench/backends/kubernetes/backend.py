@@ -18,7 +18,7 @@ import threading
 import time
 import uuid
 from collections import Counter, deque
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from importlib.util import find_spec
@@ -51,6 +51,8 @@ POLL_SECONDS = 1.0
 """How often `wait` reads the pod's state."""
 MAX_API_FAILURES = 10
 """How many calls in a row may fail before `wait` gives up on the cluster."""
+REFUSED = frozenset({401, 403, 404})
+"""The answers of a cluster that is there and says no; asking again does not change them."""
 IMAGE_PULL_PATIENCE = 90.0
 """How long a container may stay in an image pull error before the run fails; the kubelet keeps retrying."""
 LOG_JOIN_SECONDS = 15.0
@@ -76,6 +78,10 @@ class KubernetesRun(RunHandle):
     pod: str = ""
     stopped: bool = False
     """Whether `stop` was called. A stopped run whose pod is gone ended by our own doing."""
+    stop_again: int | None = None
+    """The grace period of a `stop` that did not reach the cluster; `wait` makes it again."""
+    unread: bool = False
+    """Whether the cluster was lost before all results were read, so they may still be in the pod."""
     forwarder: threading.Thread | None = field(default=None, repr=False)
     finished: threading.Event = field(default_factory=threading.Event, repr=False)
     """Set when the run no longer needs its log forwarded."""
@@ -313,7 +319,7 @@ class KubernetesBackend(Backend):
             for kind in owned:
                 api.patch(kind, name, {"metadata": {"ownerReferences": owner}})
         except KubeError as e:
-            self._remove(name, created)
+            self._remove(handle, created)
             reason = f"the name {name} is taken by another run" if e.status == 409 else str(e)
             raise BackendError(f"Could not start the run {spec.run_id}: {reason}") from e
         logger.info(f"Started the job {name} in namespace {api.namespace}")
@@ -322,15 +328,33 @@ class KubernetesBackend(Backend):
         handle.forwarder.start()
         return handle
 
-    def _remove(self, name: str, kinds: Collection[Kind] = RUN_KINDS) -> None:
-        """Delete the objects of a run, or only those of `kinds`, best effort."""
+    def _remove(self, handle: KubernetesRun, kinds: Collection[Kind] = RUN_KINDS) -> None:
+        """Delete the objects of a run, or only those of `kinds`; what cannot be deleted is logged."""
+        left: list[Kind] = []
         for kind in RUN_KINDS:
             if kind not in kinds:
                 continue
+
+            def delete(kind: Kind = kind) -> None:
+                self.api.delete(kind, handle.name)
+
             try:
-                self.api.delete(kind, name)
+                # After one object could not be deleted, the cluster had its time to come back.
+                delete() if left else self._retry(delete)
             except KubeError as e:
-                logger.warning(f"Could not delete the {kind} {name}: {e}")
+                logger.warning(f"Could not delete the {kind} {handle.name}: {e}")
+                left.append(kind)
+        if left:
+            objects = " ".join(f"{kind}/{handle.name}" for kind in left)
+            going = ", and the run may still be going" if "job" in left else ""
+            logger.error(
+                f"Parts of the run {handle.run_id} are still in the cluster{going}. Delete them with "
+                f"`kubectl {self._context_option()}delete -n {self.api.namespace} {objects}`"
+            )
+
+    def _context_option(self) -> str:
+        """The option that makes a `kubectl` command in a message use this backend's cluster."""
+        return f"--context {self.config.context} " if self.config.context else ""
 
     def _pod(self, handle: KubernetesRun) -> dict[str, Any] | None:
         """The run's newest pod, or None while the Job has none."""
@@ -399,11 +423,14 @@ class KubernetesBackend(Backend):
             except KubeError as e:
                 failures += 1
                 if failures >= MAX_API_FAILURES:
+                    handle.unread = not handle.stopped
                     raise BackendError(f"Lost the cluster while waiting for {handle.name}: {e}") from e
                 status = None
             if status is not None:
                 self._join_forwarder(handle)
                 return status
+            if failures == 0 and handle.stop_again is not None:
+                self.stop(handle, handle.stop_again)
             if give_up is not None and time.monotonic() >= give_up:
                 raise TimeoutError(f"The run {handle.run_id} is still running after {timeout} seconds")
             time.sleep(POLL_SECONDS)
@@ -475,19 +502,35 @@ class KubernetesBackend(Backend):
     @override
     def collect_results(self, handle: RunHandle, dest: Path) -> None:
         assert isinstance(handle, KubernetesRun)
+        what = "results"
         try:
-            pod = self._pod(handle)
+            pod = self._retry(lambda: self._pod(handle))
             if pod is None or _state(_status(pod, manifests.COLLECTOR_CONTAINER))[0] != "running":
                 if handle.stopped:
                     logger.warning(f"The run {handle.run_id} was stopped before its results could be read")
                     return
                 why = _describe_pod(pod) if pod else "the pod is gone"
                 raise BackendError(f"The results of {handle.name} are no longer in the cluster: {why}")
-            self._fetch(handle, manifests.COLLECTOR_RESULTS, dest)
-            self._fetch(handle, manifests.COLLECTOR_ARCHIVE, dest / "archive")
+            self._retry(lambda: self._fetch(handle, manifests.COLLECTOR_RESULTS, dest))
+            what = "agent's archive"
+            self._retry(lambda: self._fetch(handle, manifests.COLLECTOR_ARCHIVE, dest / "archive"))
         except KubeError as e:
-            raise BackendError(f"Could not read the results of {handle.name}: {e}") from e
+            handle.unread = e.status != 404  # without a pod, nothing is left to read
+            raise BackendError(f"Could not read the {what} of {handle.name}: {e}") from e
         self._release_collector(handle)
+
+    @staticmethod
+    def _retry[T](call: Callable[[], T]) -> T:
+        """Make a call that is safe to repeat, again while the cluster does not answer, as often as `wait` does."""
+        for _ in range(MAX_API_FAILURES - 1):
+            try:
+                return call()
+            except KubeError as e:
+                if e.status in REFUSED:
+                    raise
+                logger.debug(f"Trying again: {e}")
+                time.sleep(POLL_SECONDS)
+        return call()
 
     def _fetch(self, handle: KubernetesRun, directory: str, dest: Path) -> None:
         with tempfile.TemporaryFile() as stream:
@@ -524,6 +567,7 @@ class KubernetesBackend(Backend):
     def stop(self, handle: RunHandle, grace: int = STOP_GRACE_SECONDS) -> None:
         assert isinstance(handle, KubernetesRun)
         handle.stopped = True
+        handle.stop_again = None
         try:
             pod = self._pod(handle)
             state = _state(_status(pod, manifests.TASK_CONTAINER))[0] if pod else "waiting"
@@ -546,11 +590,23 @@ class KubernetesBackend(Backend):
             self.api.delete("job", handle.name, grace_seconds=0)
         except KubeError as e:
             logger.warning(f"Could not stop {handle.name}: {e}")
+            if e.status not in REFUSED:
+                handle.stop_again = grace
 
     @override
     def cleanup(self, handle: RunHandle) -> None:
         assert isinstance(handle, KubernetesRun)
         self._join_forwarder(handle)
+        if handle.unread:
+            logger.warning(
+                f"Left the job {handle.name} in the cluster, because not all of its results could be read. Until its "
+                "time limit passes, copy them once the run has ended with "
+                f"`kubectl {self._context_option()}exec -n {self.api.namespace} job/{handle.name} "
+                f"-c {manifests.COLLECTOR_CONTAINER} -- "
+                f"tar -cf - {manifests.COLLECTOR_RESULTS} {manifests.COLLECTOR_ARCHIVE} > {handle.run_id}.tar`, "
+                f"then remove it with `ssebench runs remove {handle.run_id} --backend kubernetes`"
+            )
+            return
         if handle.keep:
             try:
                 pod = self._pod(handle)
@@ -563,7 +619,7 @@ class KubernetesBackend(Backend):
                 f"`kubectl delete job,secret,networkpolicy -n {self.api.namespace} -l {RUN_ID_LABEL}={handle.run_id}`"
             )
             return
-        self._remove(handle.name)
+        self._remove(handle)
         if handle.pod:
             forward.stop_forwards(self.api.namespace, handle.pod)
 
