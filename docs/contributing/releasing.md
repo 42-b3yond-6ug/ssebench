@@ -132,8 +132,8 @@ these jobs:
 | Binaries | Runs the [Binaries](#binaries) workflow, which produces the artifact `ssebench-binaries-<version>`. |
 | Build the dataset manifest | Runs `ssebench dataset manifest` on `datasets/pilot`, recording the commit it was generated from. Produces the artifact `pilot-manifest`. |
 | Package the Helm chart | Lints the chart, packages it with `helm package`, and checks that its `version` and `appVersion` are `VERSION`. Produces the artifact `helm-chart`. |
-| Publish the Helm chart | Runs after the chart is packaged. Pushes it to `oci://ghcr.io/42-b3yond-6ug/ssebench/charts/ssebench`, tagged with `VERSION`, with the workflow's token, which has `packages: write` in this job only. A version that is published already is left alone. |
-| Publish to PyPI | Runs after all the jobs above have passed, so a build that fails publishes nothing. Uploads `python-dist` with PyPI trusted publishing, one job per package: `ssebench` in the `pypi` environment and `ssebench-sdk` in the `pypi-sdk` environment, because PyPI accepts a pending trusted publisher for only one project per environment. No PyPI token is stored anywhere. Files that PyPI already has are skipped. |
+| Publish the Helm chart | Runs after the Python packages, the binaries, the manifest and the chart are all built, so a build that fails publishes nothing. Pushes the chart to `oci://ghcr.io/42-b3yond-6ug/ssebench/charts/ssebench`, tagged with `VERSION`, with the workflow's token, which has `packages: write` in this job only. A version that is published already is left alone. |
+| Publish to PyPI | Waits for the same builds as the chart. Uploads `python-dist` with PyPI trusted publishing, one job per package: `ssebench` in the `pypi` environment and `ssebench-sdk` in the `pypi-sdk` environment, because PyPI accepts a pending trusted publisher for only one project per environment. No PyPI token is stored anywhere. Files that PyPI already has are skipped. |
 | Create the GitHub release | Runs after PyPI. Checks the `SHA256SUMS` file against the binaries and creates a published (not draft) release named after the tag, with notes generated from the titles of the merged pull requests since the previous release. Attaches the eight binaries, `SHA256SUMS` and `pilot-manifest.json`. |
 | Docs | Runs after the release and deploys the [docs](#docs) from the tagged commit. |
 
@@ -438,8 +438,9 @@ try a wheel by hand, do the same with `SSEBENCH_HOME` unset.
 
 The Images workflow (`.github/workflows/images.yml`) builds these images. A
 `v*` tag publishes all of them, and a push to `main` publishes the ones whose
-inputs it changed (an image's Dockerfile and sources, `models/` for `litellm`,
-and `VERSION` for all), as
+inputs changed since the last successful run for a push to `main` (an image's
+Dockerfile and sources, `models/` for `litellm`, and `VERSION` for all), so a
+run that failed or was cancelled is made up for by the next push. They go to
 `ghcr.io/42-b3yond-6ug/ssebench/<name>`, for `linux/amd64` and `linux/arm64`:
 
 | Image | Contents |

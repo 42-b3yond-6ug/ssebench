@@ -16,8 +16,8 @@ change SSEBench, add tasks or agents, or use the `just` recipes, see
 
 ## What you need
 
-- A **Linux** host with **Docker Engine** and its buildx and Compose plugins.
-  An x86-64 host is recommended, because every pilot task builds an amd64
+- A **Linux** host with **Docker Engine** 25 or later and its buildx and Compose
+  plugins. An x86-64 host is recommended, because every pilot task builds an amd64
   image. macOS with Docker Desktop is untested; see
   [macOS and Docker Desktop](/deployment/host#macos-and-docker-desktop).
 - [**uv**](https://docs.astral.sh/uv/): `curl -LsSf https://astral.sh/uv/install.sh | sh`.

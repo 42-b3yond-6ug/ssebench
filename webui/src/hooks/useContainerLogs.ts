@@ -6,14 +6,13 @@
  * this streams logs directly from the Docker container.
  */
 
-import { useState, useEffect, useRef, useCallback } from "react"
+import { useState, useEffect } from "react"
 import { openWebSocket } from "../lib/api"
 
 interface UseContainerLogsReturn {
   logs: string[]
   isConnected: boolean
   error: string | null
-  clearLogs: () => void
 }
 
 export function useContainerLogs(
@@ -22,7 +21,6 @@ export function useContainerLogs(
   const [logs, setLogs] = useState<string[]>([])
   const [isConnected, setIsConnected] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const wsRef = useRef<WebSocket | null>(null)
 
   // Clear logs when container changes
   const [logsContainerId, setLogsContainerId] = useState(containerId)
@@ -30,63 +28,90 @@ export function useContainerLogs(
     setLogsContainerId(containerId)
     setLogs([])
     setError(null)
+    setIsConnected(false)
   }
 
   useEffect(() => {
     if (!containerId) return
 
     const wsPath = `/api/containers/${containerId}/logs-ws`
-    console.log("[useContainerLogs] Connecting to:", wsPath)
+    let ws: WebSocket
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    let attempt = 0
+    let hasLoaded = false
+    // The run is over and its log complete
+    let isComplete = false
 
-    const ws = openWebSocket(wsPath)
-    wsRef.current = ws
+    const connect = () => {
+      console.log("[useContainerLogs] Connecting to:", wsPath)
+      ws = openWebSocket(wsPath)
+      // Each connection brings the log from its start. What is on screen stays
+      // until the new one has caught up, so the reader keeps their place.
+      const lines: string[] = []
 
-    ws.onopen = () => {
-      console.log("[useContainerLogs] WebSocket connected")
-      setIsConnected(true)
-      setError(null)
-    }
+      ws.onopen = () => {
+        console.log("[useContainerLogs] WebSocket connected")
+        setIsConnected(true)
+        setError(null)
+      }
 
-    ws.onmessage = (event) => {
-      try {
-        const message = JSON.parse(event.data)
+      ws.onmessage = (event) => {
+        try {
+          const message = JSON.parse(event.data)
 
-        if (message.type === "log") {
-          setLogs((prev) => [...prev, message.data])
-        } else if (message.type === "error") {
-          console.error("[useContainerLogs] Server error:", message.data?.error)
-          setError(message.data?.error)
-        } else if (message.type === "end") {
-          console.log(
-            "[useContainerLogs] Log stream ended, exit code:",
-            message.data?.exitCode
-          )
+          if (message.type === "log") {
+            attempt = 0
+            hasLoaded = true
+            lines.push(message.data)
+            setLogs((prev) => (lines.length < prev.length ? prev : [...lines]))
+          } else if (message.type === "error") {
+            console.error(
+              "[useContainerLogs] Server error:",
+              message.data?.error
+            )
+            setError(message.data?.error)
+            // A server that has just started may not know the run yet
+            if (hasLoaded) ws.close()
+          } else if (message.type === "end") {
+            console.log(
+              "[useContainerLogs] Log stream ended, exit code:",
+              message.data?.exitCode
+            )
+            // A server that stops ends the stream too, with another code
+            isComplete = message.data?.exitCode === 0
+            if (isComplete) setLogs([...lines])
+          }
+        } catch (err) {
+          console.error("[useContainerLogs] Failed to parse message:", err)
         }
-      } catch (err) {
-        console.error("[useContainerLogs] Failed to parse message:", err)
+      }
+
+      ws.onerror = (err) => {
+        console.error("[useContainerLogs] WebSocket error:", err)
+        setError("WebSocket connection error")
+      }
+
+      ws.onclose = () => {
+        console.log("[useContainerLogs] WebSocket disconnected")
+        if (isComplete) return
+        setIsConnected(false)
+        retryTimer = setTimeout(connect, Math.min(1000 * 2 ** attempt, 30000))
+        attempt++
       }
     }
-
-    ws.onerror = (err) => {
-      console.error("[useContainerLogs] WebSocket error:", err)
-      setError("WebSocket connection error")
-    }
-
-    ws.onclose = () => {
-      console.log("[useContainerLogs] WebSocket disconnected")
-      setIsConnected(false)
-    }
+    connect()
 
     return () => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.close()
-      }
+      clearTimeout(retryTimer)
+      // Also while it is still connecting: it would bring this run's logs into
+      // the next one's
+      ws.onopen = null
+      ws.onmessage = null
+      ws.onerror = null
+      ws.onclose = null
+      ws.close()
     }
   }, [containerId])
 
-  const clearLogs = useCallback(() => {
-    setLogs([])
-  }, [])
-
-  return { logs, isConnected: !!containerId && isConnected, error, clearLogs }
+  return { logs, isConnected: !!containerId && isConnected, error }
 }
