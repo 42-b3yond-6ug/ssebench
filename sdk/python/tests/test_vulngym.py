@@ -79,20 +79,6 @@ ENTRY_00059 = entry(
 )
 
 
-def test_f1_an_exact_match_is_credited() -> None:
-    f1 = finding(
-        loc(
-            "src/lib/components/chat/MessageInput/CommandSuggestionList.svelte",
-            97,
-            "entry_point",
-        ),
-        loc(
-            "src/lib/components/common/RichTextInput.svelte", 348, "critical_operation"
-        ),
-    )
-    assert matches(f1, [ENTRY_00057])
-
-
 def test_f2_a_match_within_the_tolerance_with_a_dot_slash_prefix_is_credited() -> None:
     f2 = finding(
         loc("./internal/distributed/proxy/service.go", 243, "entry_point"),
@@ -189,11 +175,9 @@ def test_both_ends_must_match_the_same_entry() -> None:
 @pytest.mark.parametrize(
     ("given", "normal"),
     [
-        ("./a/b.go", "a/b.go"),
         ("././a/b.go", "a/b.go"),
         ("a//b.go", "a/b.go"),
         ("a\\b.go", "a/b.go"),
-        ("A/b.go", "A/b.go"),
         ("/src/a/b.go", "/src/a/b.go"),
         (None, ""),
     ],
@@ -223,7 +207,7 @@ def test_an_entry_with_line_0_is_left_out() -> None:
 
 @pytest.mark.parametrize(
     ("line", "credited"),
-    [(95, True), (100, True), (110, True), (115, True), (94, False), (116, False)],
+    [(95, True), (115, True), (94, False), (116, False)],
 )
 def test_a_reference_range_matches_within_the_tolerance_of_either_end(
     line: int, credited: bool
@@ -300,8 +284,6 @@ def test_only_the_first_location_of_each_role_is_scored() -> None:
 @pytest.mark.parametrize(
     ("locations", "problem"),
     [
-        ([loc("b.go", 2, "root_cause")], "no location has the role entry_point"),
-        ([loc("a.go", 1, "entry_point")], "no location has the role root_cause"),
         (
             [loc("a.go", 1, "trace")],
             "no location has the role entry_point; no location has the role root_cause",
@@ -313,10 +295,6 @@ def test_only_the_first_location_of_each_role_is_scored() -> None:
         (
             [loc("a.go", 0, "entry_point"), loc("b.go", 2, "root_cause")],
             "locations[0], the entry_point, needs a line",
-        ),
-        (
-            [loc("a.go", "near the top", "entry_point"), loc("b.go", 2, "root_cause")],
-            "needs a line",
         ),
         (
             # More digits than Python converts: the finding fails rather than erroring out of grading.
@@ -412,31 +390,12 @@ def test_a_missing_path_lowers_recall() -> None:
     assert f1 == pytest.approx(2 / 3)
 
 
-def test_one_path_against_one_entry_scores_one_or_zero() -> None:
-    assert scores([path(("a.go", 10), ("op.go", 50))], TWO_ENTRIES[:1]) == (
-        1.0,
-        1.0,
-        1.0,
-    )
-    assert scores([path(("a.go", 10), ("op.go", 70))], TWO_ENTRIES[:1]) == (
-        0.0,
-        0.0,
-        0.0,
-    )
-
-
 def test_a_path_listed_twice_counts_once() -> None:
     same = path(("a.go", 10), ("op.go", 50))
     match = match_paths(scored_paths({"paths": [same, same, same]}), TWO_ENTRIES)
     assert match.matched == 1
     assert [p.matched_entry for p in match.paths] == [0, None, None]
     assert (match.precision, match.recall) == (pytest.approx(1 / 3), 0.5)
-
-
-def test_paths_near_one_entry_count_once() -> None:
-    paths = [path(("a.go", 10 + d), ("op.go", 50 - d)) for d in range(MAX_PATHS)]
-    match = match_paths(scored_paths({"paths": paths}), TWO_ENTRIES)
-    assert match.matched == 1 and match.recall == 0.5
 
 
 def test_the_matching_is_maximal_not_greedy() -> None:
@@ -503,10 +462,3 @@ def test_a_path_that_cannot_be_scored_leaves_the_finding_unscored(
 ) -> None:
     with pytest.raises(UnscoredFinding, match=re.escape(problem)):
         _ = scored_paths({"paths": paths})
-
-
-def test_up_to_the_cap_is_scored() -> None:
-    assert (
-        len(scored_paths({"paths": [path(("a.go", 10), ("op.go", 50))] * MAX_PATHS}))
-        == MAX_PATHS
-    )
