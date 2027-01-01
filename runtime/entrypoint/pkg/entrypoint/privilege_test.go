@@ -69,20 +69,26 @@ func TestReturnArchiveRestoresTheOwnerWithoutFollowingLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	rt := newRuntime(Config{ArchivePath: archive, ResultsPath: t.TempDir()}, []string{"true"})
-	// Without root, chown only accepts our own ids. A supplementary group differs
-	// from the one the files already have, so the change shows.
+	// Without root, chown only accepts our own ids, and in a user namespace only
+	// the groups it maps. A supplementary group differs from the one the files
+	// already have, so the change shows.
+	probe := filepath.Join(t.TempDir(), "probe")
+	if err := os.WriteFile(probe, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	groups, err := os.Getgroups()
 	if err != nil {
 		t.Fatal(err)
 	}
 	gid := -1
 	for _, g := range groups {
-		if g != os.Getgid() {
+		if g != os.Getgid() && os.Chown(probe, -1, g) == nil {
 			gid = g
+			break
 		}
 	}
 	if gid < 0 {
-		t.Skip("no supplementary group")
+		t.Skip("no supplementary group that a file can be given to")
 	}
 	rt.archiveOwner = &[2]int{os.Getuid(), gid}
 	rt.returnArchive()
