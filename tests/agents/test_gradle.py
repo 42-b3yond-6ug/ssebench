@@ -41,6 +41,8 @@ export JAVA_HOME=/opt/java/temurin-17
 ./gradlew --version | grep '^Gradle '
 gradle --version | grep '^Gradle '
 ./gradlew :json-path:test >"$HOME/gradle.log" 2>&1 && echo tested=yes || { echo tested=no; tail -n 40 "$HOME/gradle.log"; }
+# Without a daemon, Gradle still forks a process for the one build, which ends a moment after ./gradlew does.
+for _ in $(seq 50); do pgrep -u model -f GradleDaemon >/dev/null || break; sleep 0.2; done
 pgrep -u model -f GradleDaemon >/dev/null && echo daemon=running || echo daemon=none
 touch /var/cache/gradle/planted 2>/dev/null && echo shared=writable || echo shared=read-only
 echo "changed=$(git status --porcelain | wc -l)"
