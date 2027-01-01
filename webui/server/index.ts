@@ -1052,6 +1052,8 @@ export default {
       handleMessage(ws, message)
     },
 
+    pong: openSockets.answered,
+
     // Called when the WebSocket connection is closed
     close(ws: ServerWebSocket<WSData>) {
       const { containerId, type } = ws.data
