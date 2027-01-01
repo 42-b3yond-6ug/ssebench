@@ -37,6 +37,7 @@ jobs:
       dataset: ${{ steps.filter.outputs.dataset }}
       helm: ${{ steps.filter.outputs.helm }}
       versions: ${{ steps.filter.outputs.versions }}
+      nix: ${{ steps.filter.outputs.nix }}
     steps:
       # Pull requests are diffed through the API; pushes to main need the checkout.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -114,6 +115,20 @@ jobs:
               - deploy/compose/**
               - deploy/helm/**
               - '!datasets/**'
+            # What the Nix packages download by hash.
+            nix:
+              - *workflow
+              - catalog/go.*
+              - runtime/entrypoint/go.*
+              - webui/pty-proxy/go.*
+              - package.json
+              - bun.lock
+              - bunfig.toml
+              - webui/package.json
+              - docs/package.json
+              - flake.nix
+              - flake.lock
+              - nix/**
 
   secrets:
     name: Secret scan
@@ -382,10 +397,37 @@ jobs:
           helm package "$CHART" --destination "$RUNNER_TEMP/chart" --version "$(cat VERSION)" --app-version "$(cat VERSION)"
           ls "$RUNNER_TEMP/chart"
 
+  nix-hashes:
+    name: Nix hashes
+    needs: changes
+    # A lockfile change that leaves a hash behind breaks the Nix packages, which
+    # only the weekly `nix flake check` builds. This job downloads their
+    # dependencies and compares the hashes, without building a package.
+    if: needs.changes.outputs.nix == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: The hashes match the lockfiles
+        run: |
+          # shellcheck disable=SC2016 # ${...} is Nix
+          nix build --no-link --keep-going --impure --expr '
+            let
+              flake = builtins.getFlake (toString ./.);
+              system = builtins.currentSystem;
+              packages = flake.packages.${system};
+              nodeModules = flake.lib.fetchNodeModules flake.inputs.nixpkgs.legacyPackages.${system};
+            in
+            map (name: packages.${name}.goModules) [ "ssebench-entrypoint" "ssebench-catalog" "pty-proxy" ]
+            ++ map nodeModules [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ]'
+
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, secrets, versions, python, rust, go, webui, reference, docs, dataset, helm]
+    needs: [changes, secrets, versions, python, rust, go, webui, reference, docs, dataset, helm, nix-hashes]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
