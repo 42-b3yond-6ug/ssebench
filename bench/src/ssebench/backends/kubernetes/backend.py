@@ -18,7 +18,7 @@ import threading
 import time
 import uuid
 from collections import Counter, deque
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from importlib.util import find_spec
@@ -55,6 +55,9 @@ IMAGE_PULL_PATIENCE = 90.0
 """How long a container may stay in an image pull error before the run fails; the kubelet keeps retrying."""
 LOG_JOIN_SECONDS = 15.0
 """How long `wait` gives the log forwarder to write the container's last lines."""
+
+RUN_KINDS: tuple[Kind, ...] = ("job", "secret", "networkpolicy")
+"""The objects of a run, which share its name, in the order to delete them: the Job takes the pod with it."""
 
 # Reasons for which a container that is waiting will not start without someone changing the pod.
 FATAL_WAITING = frozenset({"InvalidImageName", "CreateContainerConfigError", "ErrImageNeverPull"})
@@ -279,10 +282,24 @@ class KubernetesBackend(Backend):
 
         proxy_url = config.service_url(self.config, api.namespace)
         handle = KubernetesRun(run_id=spec.run_id, name=name, keep=spec.keep)
+        created: list[Kind] = []
+
+        def create(kind: Kind, body: Mapping[str, Any]) -> dict[str, Any]:
+            try:
+                made = api.create(kind, body)
+            except KubeError as e:
+                # The answer can be lost after the object was made. A name that already holds an object
+                # of this run is this run's own, so that object is removed too.
+                if created and e.status != 409:
+                    created.append(kind)
+                raise
+            created.append(kind)
+            return made
+
         try:
-            _ = api.create("networkpolicy", manifests.network_policy(spec, self.config, name, api.namespace, proxy_url))
-            _ = api.create("secret", manifests.secret(spec, name, artifacts))
-            job = api.create("job", manifests.job(spec, self.config, name, artifacts))
+            _ = create("networkpolicy", manifests.network_policy(spec, self.config, name, api.namespace, proxy_url))
+            _ = create("secret", manifests.secret(spec, name, artifacts))
+            job = create("job", manifests.job(spec, self.config, name, artifacts))
             owned: tuple[Kind, ...] = ("secret", "networkpolicy")
             owner = [
                 {
@@ -296,7 +313,7 @@ class KubernetesBackend(Backend):
             for kind in owned:
                 api.patch(kind, name, {"metadata": {"ownerReferences": owner}})
         except KubeError as e:
-            self._remove(name)
+            self._remove(name, created)
             reason = f"the name {name} is taken by another run" if e.status == 409 else str(e)
             raise BackendError(f"Could not start the run {spec.run_id}: {reason}") from e
         logger.info(f"Started the job {name} in namespace {api.namespace}")
@@ -305,10 +322,11 @@ class KubernetesBackend(Backend):
         handle.forwarder.start()
         return handle
 
-    def _remove(self, name: str) -> None:
-        """Delete the objects of a run, best effort. The Job goes first, and takes the pod with it."""
-        kinds: tuple[Kind, ...] = ("job", "secret", "networkpolicy")
-        for kind in kinds:
+    def _remove(self, name: str, kinds: Collection[Kind] = RUN_KINDS) -> None:
+        """Delete the objects of a run, or only those of `kinds`, best effort."""
+        for kind in RUN_KINDS:
+            if kind not in kinds:
+                continue
             try:
                 self.api.delete(kind, name)
             except KubeError as e:
