@@ -289,7 +289,9 @@ with `docker run`:
 
 - the task container runs in the foreground of a `docker run` process, so its
   output reaches the terminal as it is written, and is removed on exit unless the
-  run is kept;
+  run is kept. When that process ends before the container does, for example
+  because the Docker daemon restarts with `live-restore` on, the backend waits for
+  the container itself;
 - the run directory and its `archive/` are bind-mounted, and the reference patch
   is mounted read-only;
 - the container joins the agents network of the LiteLLM stack for `restricted`

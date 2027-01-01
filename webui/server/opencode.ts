@@ -942,6 +942,38 @@ async function openPermissionRequests(
   }
 }
 
+/** Whether a session belongs to a subagent, at any depth, of another session */
+async function isSubagentOf(
+  client: OpencodeClient,
+  id: string,
+  sessionId: string
+): Promise<boolean> {
+  let parent: string | undefined = id
+  while (parent && parent !== sessionId) {
+    const session: { data?: { parentID?: string } } = await client.session.get({
+      path: { id: parent },
+    })
+    parent = session.data?.parentID
+  }
+  return parent === sessionId
+}
+
+/**
+ * The state of a session as the event that reports it, for a client that
+ * connects in the middle of a turn
+ */
+async function sessionStatus(
+  client: OpencodeClient,
+  sessionId: string
+): Promise<Event[]> {
+  const { data } = await client.session.status()
+  // OpenCode lists only the sessions that are at work
+  const status = data?.[sessionId] ?? { type: "idle" }
+  return data
+    ? [{ type: "session.status", properties: { sessionID: sessionId, status } }]
+    : []
+}
+
 /**
  * Stream OpenCode session events via SSE
  *
@@ -994,6 +1026,7 @@ export async function streamSessionEvents(
         yield event
         // Only now does the stream deliver, so no request falls in between
         if ((event as { type: string }).type === "server.connected") {
+          if (sessionId) yield* await sessionStatus(client!, sessionId)
           yield* await openPermissionRequests(containerId, directory)
         }
       }
@@ -1018,8 +1051,16 @@ export async function streamSessionEvents(
               props?.part?.sessionID ||
               props?.message?.sessionID
 
-            // Only yield events for this session
-            if (eventSessionId && eventSessionId !== sessionId) {
+            // Only yield events for this session, and its subagents' permission
+            // requests: nobody else can answer them, and the turn waits
+            if (
+              eventSessionId &&
+              eventSessionId !== sessionId &&
+              !(
+                event.type.startsWith("permission.") &&
+                (await isSubagentOf(client!, eventSessionId, sessionId))
+              )
+            ) {
               continue
             }
           }

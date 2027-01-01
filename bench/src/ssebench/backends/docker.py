@@ -45,6 +45,9 @@ logger = logging.getLogger(__name__)
 
 CONTAINER_ID_WAIT_SECONDS = 10
 """How long `stop` waits for `docker run` to create the container it is meant to stop."""
+DAEMON_RETURN_SECONDS = 120
+"""How long `wait` waits for a daemon that went away during a run, such as one that is being upgraded."""
+DAEMON_POLL_SECONDS = 2
 
 
 @dataclass(kw_only=True)
@@ -322,13 +325,61 @@ class DockerBackend(Backend):
             if waited.returncode != 0:
                 raise BackendError(f"Could not wait for {handle.container}: {waited.stderr.strip()}")
             return int(waited.stdout.strip())
+        deadline = None if timeout is None else time.monotonic() + timeout
         try:
-            return handle.process.wait(timeout)
+            return self._container_status(handle, handle.process.wait(timeout), deadline)
         except subprocess.TimeoutExpired:
             raise TimeoutError(f"The run {handle.run_id} is still running after {timeout} seconds") from None
         except BaseException:
             handle.process.kill()
             raise
+
+    @staticmethod
+    def _container_status(handle: DockerRun, status: int, deadline: float | None) -> int:
+        """The exit status of the run's container, whose `docker run` ended with `status`.
+
+        `docker run` also ends when it is killed or loses the daemon, and a container goes on without it: the
+        daemon keeps containers running while it restarts when its `live-restore` is on. So after a failure the
+        daemon is asked, and a container that still runs is waited for.
+
+        Raises:
+            subprocess.TimeoutExpired: If the container still runs at `deadline`.
+        """
+        if status == 0 or handle.cidfile is None:
+            return status
+        try:
+            container = handle.cidfile.read_text().strip()
+        except OSError:
+            container = ""
+        if not container:  # `docker run` failed before there was one
+            return status
+
+        def docker(*command: str) -> subprocess.CompletedProcess[str]:
+            left = None if deadline is None else max(0.0, deadline - time.monotonic())
+            return subprocess.run(["docker", *command, container], capture_output=True, text=True, timeout=left)
+
+        give_up = time.monotonic() + DAEMON_RETURN_SECONDS
+        while True:
+            state = docker("inspect", "--type", "container", "--format", "{{.State.Running}}")
+            if state.returncode == 0 and state.stdout.strip() != "true":
+                return status
+            if state.returncode == 0:
+                logger.warning(
+                    f"`docker run` ended with status {status}, but its container still runs; waiting for it. "
+                    f"Follow it with: docker logs --follow {container[:12]}"
+                )
+                waited = docker("wait")
+                if waited.returncode == 0:
+                    return int(waited.stdout.strip())
+                give_up = time.monotonic() + DAEMON_RETURN_SECONDS
+            elif "no such" in state.stderr.lower():
+                return status
+            elif time.monotonic() >= give_up:
+                logger.error(
+                    f"Docker does not say whether the container {container} still runs: {state.stderr.strip()}"
+                )
+                return status
+            time.sleep(DAEMON_POLL_SECONDS)
 
     @override
     def logs(self, handle: RunHandle, *, follow: bool = False) -> Iterator[str]:

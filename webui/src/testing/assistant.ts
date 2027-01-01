@@ -12,7 +12,9 @@ import {
 import type { OpenCodeMessage } from "../types/opencode"
 import { FakeWebSocket } from "./dom"
 
-const SESSIONS = "/api/containers/run-a/opencode/sessions"
+/** A run of these tests alone: the page remembers each run's conversation */
+export const CHAT_RUN = "run-chat"
+const SESSIONS = `/api/containers/${CHAT_RUN}/opencode/sessions`
 
 export class FakeAssistant {
   /** What the client asked for, other than reads, as `<path> <body>` */
@@ -111,6 +113,6 @@ export function assistantContext(node: ReactNode): ReactNode {
 
 export function chat(props: { sessionId: string }): ReactNode {
   return assistantContext(
-    createElement(ChatInterface, { containerId: "run-a", ...props })
+    createElement(ChatInterface, { containerId: CHAT_RUN, ...props })
   )
 }

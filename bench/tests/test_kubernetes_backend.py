@@ -1,14 +1,16 @@
 """The Kubernetes backend, against an in-memory cluster: the objects it creates, how it follows a run and reads its results."""
 
 import base64
+import errno
 import io
+import os
 import tarfile
 import time
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
-from typing import Any
+from typing import IO, Any
 
 import pytest
 import yaml
@@ -27,7 +29,7 @@ from ssebench.backends import (
     RunSpec,
     SidecarPair,
 )
-from ssebench.backends.kubernetes import KubernetesBackend, KubernetesConfig, KubernetesRun, manifests
+from ssebench.backends.kubernetes import KubernetesBackend, KubernetesConfig, KubernetesRun, archive, manifests
 from ssebench.backends.kubernetes import backend as backend_module
 from ssebench.backends.kubernetes.api import Kind, KubeClient, KubeError
 from ssebench.errors import UserError
@@ -867,9 +869,10 @@ def test_a_grade_that_was_read_is_kept_when_only_the_archive_could_not_be(
     assert ("job", handle.name) in kube.objects
 
 
-@pytest.mark.parametrize("status", [401, 403, 404])
+@pytest.mark.parametrize(("status", "pod_gone"), [(401, False), (403, False), (404, False), (404, True)])
 def test_a_refused_transfer_is_not_tried_again(
     status: int,
+    pod_gone: bool,
     tmp_path: Path,
     backend: KubernetesBackend,
     kube: FakeKube,
@@ -882,6 +885,8 @@ def test_a_refused_transfer_is_not_tried_again(
 
     def refuse(pod: str, container: str, command: list[str]) -> Iterator[str]:
         transfers.append(command[-1])
+        if pod_gone:
+            del kube.objects[("pod", pod)]
         raise KubeError("no", status)
 
     monkeypatch.setattr(kube, "exec", refuse)
@@ -892,7 +897,60 @@ def test_a_refused_transfer_is_not_tried_again(
 
     assert len(transfers) == 1
     # Without a pod there is nothing left to read, so nothing to leave.
-    assert (("job", handle.name) in kube.objects) is (status != 404)
+    assert (("job", handle.name) in kube.objects) is not pod_gone
+
+
+@pytest.mark.parametrize("full", ["buffer", "results", "archive"])
+def test_a_full_disk_here_leaves_the_results_in_the_cluster(
+    full: str,
+    tmp_path: Path,
+    backend: KubernetesBackend,
+    kube: FakeKube,
+    run_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    kube.task = terminated(0)
+    kube.volumes["/results"] = {"result.json": GRADE}
+    kube.volumes["/archive"] = {"dialog.jsonl": b"{}\n"}
+    handle = backend.start(make_spec(tmp_path))
+    unpack = archive.unpack
+
+    def no_space(*_: object) -> int:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    def unpack_until_full(source: IO[bytes], dest: Path) -> int:
+        return no_space() if (dest.name == "archive") is (full == "archive") else unpack(source, dest)
+
+    if full == "buffer":
+        monkeypatch.setattr(backend_module, "_decode", no_space)
+    else:
+        monkeypatch.setattr(archive, "unpack", unpack_until_full)
+
+    with pytest.raises(BackendError, match="Could not store the .* on this host: .*No space left on device"):
+        backend.collect_results(handle, run_dir)
+    backend.cleanup(handle)
+
+    assert ("job", handle.name) in kube.objects and not kube.released
+    assert f"kubectl exec -n runs job/{handle.name} -c collector" in caplog.text
+
+
+def test_an_interrupted_transfer_leaves_the_results_in_the_cluster(
+    tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, run_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kube.task = terminated(0)
+    handle = backend.start(make_spec(tmp_path))
+
+    def interrupt(*_: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(backend_module, "_decode", interrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        backend.collect_results(handle, run_dir)
+    backend.cleanup(handle)
+
+    assert ("job", handle.name) in kube.objects
 
 
 def test_cleanup_leaves_a_run_that_was_lost_from_sight(

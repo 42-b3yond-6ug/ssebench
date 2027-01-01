@@ -9,6 +9,8 @@
 import { useState, useEffect } from "react"
 import { openWebSocket } from "../lib/api"
 
+const MAX_RETRY_MS = 30_000
+
 interface UseContainerLogsReturn {
   logs: string[]
   isConnected: boolean
@@ -37,8 +39,8 @@ export function useContainerLogs(
     const wsPath = `/api/containers/${containerId}/logs-ws`
     let ws: WebSocket
     let retryTimer: ReturnType<typeof setTimeout> | undefined
+    let steadyTimer: ReturnType<typeof setTimeout> | undefined
     let attempt = 0
-    let hasLoaded = false
     // The run is over and its log complete
     let isComplete = false
 
@@ -53,6 +55,9 @@ export function useContainerLogs(
         console.log("[useContainerLogs] WebSocket connected")
         setIsConnected(true)
         setError(null)
+        // Lines alone do not show that the log works: a command that fails
+        // each time may print some first
+        steadyTimer = setTimeout(() => (attempt = 0), MAX_RETRY_MS)
       }
 
       ws.onmessage = (event) => {
@@ -60,8 +65,6 @@ export function useContainerLogs(
           const message = JSON.parse(event.data)
 
           if (message.type === "log") {
-            attempt = 0
-            hasLoaded = true
             lines.push(message.data)
             setLogs((prev) => (lines.length < prev.length ? prev : [...lines]))
           } else if (message.type === "error") {
@@ -71,7 +74,7 @@ export function useContainerLogs(
             )
             setError(message.data?.error)
             // A server that has just started may not know the run yet
-            if (hasLoaded) ws.close()
+            ws.close()
           } else if (message.type === "end") {
             console.log(
               "[useContainerLogs] Log stream ended, exit code:",
@@ -80,6 +83,7 @@ export function useContainerLogs(
             // A server that stops ends the stream too, with another code
             isComplete = message.data?.exitCode === 0
             if (isComplete) setLogs([...lines])
+            else ws.close()
           }
         } catch (err) {
           console.error("[useContainerLogs] Failed to parse message:", err)
@@ -93,9 +97,13 @@ export function useContainerLogs(
 
       ws.onclose = () => {
         console.log("[useContainerLogs] WebSocket disconnected")
+        clearTimeout(steadyTimer)
         if (isComplete) return
         setIsConnected(false)
-        retryTimer = setTimeout(connect, Math.min(1000 * 2 ** attempt, 30000))
+        retryTimer = setTimeout(
+          connect,
+          Math.min(1000 * 2 ** attempt, MAX_RETRY_MS)
+        )
         attempt++
       }
     }
@@ -103,6 +111,7 @@ export function useContainerLogs(
 
     return () => {
       clearTimeout(retryTimer)
+      clearTimeout(steadyTimer)
       // Also while it is still connecting: it would bring this run's logs into
       // the next one's
       ws.onopen = null

@@ -28,19 +28,44 @@ beforeAll(() => {
     async fetch(req) {
       const url = new URL(req.url)
       if (url.pathname === "/session") return Response.json([])
+      if (url.pathname === "/session/status") {
+        return Response.json({ ses_busy: { type: "busy" } })
+      }
       if (url.pathname === "/permission") {
         // OpenCode keeps the requests of each directory apart
         return Response.json(
           url.searchParams.get("directory") === "/src"
-            ? [request("per_other", "ses_b"), request("per_1", "ses_a")]
+            ? [
+                request("per_other", "ses_b"),
+                request("per_1", "ses_a"),
+                request("per_sub", "ses_sub_sub"),
+              ]
             : []
         )
       }
       if (url.pathname === "/event") {
-        const event = { type: "server.connected", properties: {} }
-        return new Response(`data: ${JSON.stringify(event)}\n\n`, {
+        const events = [
+          { type: "server.connected", properties: {} },
+          { type: "message.updated", properties: { sessionID: "ses_sub" } },
+          { type: "permission.replied", properties: { sessionID: "ses_sub" } },
+          { type: "session.idle", properties: { sessionID: "ses_a" } },
+        ]
+        const body = events
+          .map((e) => `data: ${JSON.stringify(e)}\n\n`)
+          .join("")
+        return new Response(body, {
           headers: { "content-type": "text/event-stream" },
         })
+      }
+      // A subagent of a subagent of ses_a; the other sessions have no parent
+      if (url.pathname === "/session/ses_sub_sub") {
+        return Response.json({ id: "ses_sub_sub", parentID: "ses_sub" })
+      }
+      if (url.pathname === "/session/ses_sub") {
+        return Response.json({ id: "ses_sub", parentID: "ses_a" })
+      }
+      if (url.pathname === "/session/ses_b") {
+        return Response.json({ id: "ses_b" })
       }
       if (url.pathname === "/session/ses_a/message") {
         prompt = (await req.json()) as typeof prompt
@@ -69,16 +94,43 @@ afterAll(() => {
   rmSync(fakes.dir, { recursive: true, force: true })
 })
 
-test("a client that connects late gets its session's open requests", async () => {
+async function eventsOf(sessionId: string) {
   const events: unknown[] = []
-  const stream = await streamSessionEvents("run-requests", "/src", "ses_a")
+  const stream = await streamSessionEvents("run-requests", "/src", sessionId)
   for await (const event of stream!) {
     events.push(event)
-    if (events.length === 2) break
+    if ((event as { type: string }).type === "session.idle") break
   }
-  expect(events).toEqual([
+  return events
+}
+
+test("a client that connects in the middle of a turn hears of it", async () => {
+  const stream = await streamSessionEvents("run-requests", "/src", "ses_busy")
+  await stream!.next()
+  expect((await stream!.next()).value).toEqual({
+    type: "session.status",
+    properties: { sessionID: "ses_busy", status: { type: "busy" } },
+  })
+})
+
+test("a client that connects late gets its session's open requests", async () => {
+  expect(await eventsOf("ses_a")).toContainEqual({
+    type: "permission.asked",
+    properties: request("per_1", "ses_a"),
+  })
+})
+
+test("a client gets the requests of its session's subagents, and no more", async () => {
+  expect(await eventsOf("ses_a")).toEqual([
     { type: "server.connected", properties: {} },
+    {
+      type: "session.status",
+      properties: { sessionID: "ses_a", status: { type: "idle" } },
+    },
     { type: "permission.asked", properties: request("per_1", "ses_a") },
+    { type: "permission.asked", properties: request("per_sub", "ses_sub_sub") },
+    { type: "permission.replied", properties: { sessionID: "ses_sub" } },
+    { type: "session.idle", properties: { sessionID: "ses_a" } },
   ])
 })
 

@@ -87,4 +87,50 @@ describe("a connection that drops", () => {
     expect(hook.current().logs).toEqual(["one"])
     expect(hook.current().isConnected).toBe(true)
   })
+
+  test("is made again when the log command fails", async () => {
+    const hook = await renderHook(useContainerLogs, "run-a")
+    const [first] = FakeWebSocket.all
+    await act(async () => first.accept())
+    await log(first, "one")
+    // The server is well and keeps the connection open
+    await act(async () => first.receive({ type: "end", data: { exitCode: 1 } }))
+    const second = await reconnected()
+    expect(second).not.toBe(first)
+    await log(second, "one", "two")
+    expect(hook.current().logs).toEqual(["one", "two"])
+  })
+
+  test("is made again when the run had no line yet", async () => {
+    const hook = await renderHook(useContainerLogs, "run-a")
+    const [first] = FakeWebSocket.all
+    await act(async () => first.accept())
+    await act(async () =>
+      first.receive({ type: "error", data: { error: "Run not found" } })
+    )
+    expect(hook.current().error).toBe("Run not found")
+    const second = await reconnected()
+    expect(second).not.toBe(first)
+    await log(second, "one")
+    expect(hook.current().logs).toEqual(["one"])
+    expect(hook.current().error).toBeNull()
+  })
+
+  test("is not made every second when the command fails each time", async () => {
+    await renderHook(useContainerLogs, "run-a")
+    for (let seconds = 0; seconds < 120; seconds++) {
+      const [ws] = FakeWebSocket.live
+      if (ws) {
+        await act(async () => ws.accept())
+        // Its complaint arrives as a line
+        await log(ws, "Could not read the logs")
+        await act(async () =>
+          ws.receive({ type: "end", data: { exitCode: 1 } })
+        )
+      }
+      await act(async () => void jest.advanceTimersByTime(1000))
+    }
+    expect(FakeWebSocket.all.length).toBeGreaterThan(3)
+    expect(FakeWebSocket.all.length).toBeLessThan(12)
+  })
 })
