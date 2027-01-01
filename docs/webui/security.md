@@ -162,9 +162,9 @@ too.
 The **AI** tab runs OpenCode in the container, and OpenCode can run shell commands
 there. The web UI passes OpenCode's permission requests on as a prompt with
 **Allow**, **Deny** and **Always allow**, but it sets no permission rules of its
-own. **Always allow** lasts until you open another conversation, leave the tab or
-reload the page. OpenCode decides what it asks about, so treat the assistant as
-able to run commands without asking. This does not depend on
+own. **Always allow** lasts until you open another conversation or run, or reload
+the page. OpenCode decides what it asks about, so treat the assistant as able to
+run commands without asking. This does not depend on
 `SSEBENCH_WEBUI_TERMINAL`; only [hosted mode](#hosted-mode) turns the assistant
 off.
 Anyone who can use the API can start a session, with the key from Settings or
