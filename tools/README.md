@@ -6,6 +6,7 @@ the repository root.
 | Directory | What it does | How to run it |
 |---|---|---|
 | [`bear/`](bear/) | Generates `compile_commands.json` for C tasks. | See its README. |
+| [`check/`](check/) | `check.sh` runs the light checks of a pull request side by side. | `just check`, `just test` or `just lint` |
 | [`dataset/`](dataset/) | `third_party.py` generates `datasets/pilot/THIRD_PARTY.md` from the task configs and `datasets/pilot/third_party.json`. | `python3 tools/dataset/third_party.py`, or `--check` |
 | [`docs/`](docs/) | `reference.py` regenerates the generated parts of `docs/reference/` from the code. | `just docs-gen`, or `just docs-check` |
 | [`release/`](release/) | `bump.py` sets the version of every component. | `just release <version>`, or `uv run tools/release/bump.py --check` |
