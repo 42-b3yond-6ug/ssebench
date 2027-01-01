@@ -34,6 +34,8 @@ func runStdio(t *testing.T, input, results string) (stdout, stderr string) {
 		helperEnv+"=1",
 		"SSE_ARCHIVE="+t.TempDir(),
 		"SSE_RESULTS="+results,
+		// Under a CPU limit the entrypoint chooses this itself, and logs that to stderr before the mode is set up.
+		"GOMAXPROCS=1",
 	)
 	cmd.Stdin = strings.NewReader(input)
 	var out, errOut bytes.Buffer
