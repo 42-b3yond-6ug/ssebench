@@ -164,6 +164,12 @@ Launching several tasks starts all their `ssebench run` processes at once, with
 no limit. Each builds images and starts a container, so a large selection can
 exhaust the host's CPU, memory or disk.
 
+When a launch is refused, for example because its task no longer exists, the
+wizard stays open, names the task and the reason, and keeps only the refused
+tasks selected. The others have started. A task whose launch got no answer, for
+example because the connection dropped, may have started too: the wizard says so
+and deselects it. Check the sidebar before you launch it again.
+
 Each launch has an ID, which the web UI passes to `ssebench run --run-id`, and
 the run writes `results/<task>/<model>/<agent>/<id>/`. Launching a task twice
 with one agent and model therefore keeps both results, as two trials.

@@ -4,7 +4,7 @@
  * Manages OpenCode chat session state and operations with real-time streaming
  */
 
-import { useState, useEffect, useCallback, useMemo } from "react"
+import { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import { OpenCodeClient, transformToDialogEntries } from "../lib/opencodeClient"
 import type {
   OpenCodeMessage,
@@ -50,7 +50,6 @@ interface UseOpenCodeSessionResult {
 
   // Permission state
   pendingPermissions: PendingPermission[]
-  allowedPermissions: Set<string> // Cached "Always Allow" permissions for this session
 
   // Reasoning state
   reasoningContent: Map<string, ReasoningContent>
@@ -73,6 +72,11 @@ interface UseOpenCodeSessionResult {
   proxyModel: string | null
   /** Why the provider is not answering yet, while OpenCode retries */
   retryNotice: string | null
+}
+
+/** What "Always Allow" covers: one type of request in one conversation */
+function allowedKey(permission: PendingPermission): string {
+  return `${permission.sessionID} ${permission.permission}`
 }
 
 /**
@@ -129,9 +133,9 @@ export function useOpenCodeSession({
   const [pendingPermissions, setPendingPermissions] = useState<
     PendingPermission[]
   >([])
-  const [allowedPermissions, setAllowedPermissions] = useState<Set<string>>(
-    new Set()
-  )
+  // What was answered with "Always Allow", per conversation. OpenCode is told
+  // "once" each time, so it goes on asking and the client answers.
+  const allowedTypesRef = useRef(new Set<string>())
 
   // Reasoning state
   const [reasoningContent, setReasoningContent] = useState<
@@ -414,15 +418,7 @@ export function useOpenCodeSession({
     })
   }, [])
 
-  // Handle permission request
-  const handlePermissionAsked = useCallback((permission: PendingPermission) => {
-    console.log(
-      `[OpenCode] Permission asked: ${permission.permission}`,
-      permission.patterns
-    )
-
-    // Check if this permission type is in our "Always Allow" list
-    // Note: We don't auto-allow here - the permission dialog will check and auto-reply
+  const addPendingPermission = useCallback((permission: PendingPermission) => {
     setPendingPermissions((prev) => {
       // Don't add duplicates
       if (prev.some((p) => p.id === permission.id)) {
@@ -431,6 +427,36 @@ export function useOpenCodeSession({
       return [...prev, permission]
     })
   }, [])
+
+  // Allow a request of a type the user always allows; ask when that fails,
+  // since OpenCode waits for an answer for good
+  const allowWithoutAsking = useCallback(
+    (permission: PendingPermission) => {
+      client
+        .replyToPermission(permission.sessionID, permission.id, true)
+        .catch((err: unknown) => {
+          console.error("[OpenCode] Failed to reply to permission:", err)
+          addPendingPermission(permission)
+        })
+    },
+    [client, addPendingPermission]
+  )
+
+  // Handle permission request
+  const handlePermissionAsked = useCallback(
+    (permission: PendingPermission) => {
+      console.log(
+        `[OpenCode] Permission asked: ${permission.permission}`,
+        permission.patterns
+      )
+      if (allowedTypesRef.current.has(allowedKey(permission))) {
+        allowWithoutAsking(permission)
+      } else {
+        addPendingPermission(permission)
+      }
+    },
+    [allowWithoutAsking, addPendingPermission]
+  )
 
   // Handle permission reply (from server acknowledgement)
   const handlePermissionReplied = useCallback((id: string, _allow: boolean) => {
@@ -615,7 +641,7 @@ export function useOpenCodeSession({
     setToolExecutions(new Map())
     setPendingPermissions([])
     setReasoningContent(new Map())
-    // Note: Don't reset allowedPermissions - those persist for the session
+    // Note: Don't reset allowedTypesRef - those persist for the session
   }, [])
 
   // Reply to a permission request
@@ -627,20 +653,19 @@ export function useOpenCodeSession({
         `[OpenCode] Replying to permission ${id}: allow=${allow}, alwaysAllow=${alwaysAllow}`
       )
 
-      // If "Always Allow" was selected, add to cached permissions
-      if (allow && alwaysAllow) {
-        const permission = pendingPermissions.find((p) => p.id === id)
-        if (permission) {
-          setAllowedPermissions((prev) => {
-            const updated = new Set(prev)
-            updated.add(permission.permission)
-            return updated
-          })
-        }
+      // "Always Allow" also answers the requests of that type in the queue
+      const answered = pendingPermissions.find((p) => p.id === id)
+      let covered: PendingPermission[] = []
+      if (allow && alwaysAllow && answered) {
+        const key = allowedKey(answered)
+        allowedTypesRef.current.add(key)
+        covered = pendingPermissions.filter((p) => allowedKey(p) === key)
       }
 
       // Optimistically remove from pending list
-      setPendingPermissions((prev) => prev.filter((p) => p.id !== id))
+      setPendingPermissions((prev) =>
+        prev.filter((p) => p.id !== id && !covered.includes(p))
+      )
 
       // Send reply to server
       try {
@@ -651,8 +676,9 @@ export function useOpenCodeSession({
           err instanceof Error ? err.message : "Failed to reply to permission"
         )
       }
+      covered.filter((p) => p.id !== id).forEach(allowWithoutAsking)
     },
-    [sessionId, pendingPermissions, client]
+    [sessionId, pendingPermissions, client, allowWithoutAsking]
   )
 
   // Compute tools to display - show all tools while streaming, only active when idle
@@ -833,7 +859,6 @@ export function useOpenCodeSession({
     toolExecutions,
     activeTools,
     pendingPermissions,
-    allowedPermissions,
     reasoningContent,
     sendMessage,
     createSession,

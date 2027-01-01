@@ -72,9 +72,8 @@ supports `repair` only.
 A task may also have two optional files. Both are root-only in the container,
 and the agent never reads them:
 
-- the hints file (`hints`), which the hint level uses to show part of the
-  description, from nothing at level 0 to the full report at the default
-  level 5;
+- the hints file (`hints`), which holds the texts that hint levels 1 to 4 add to
+  the prompt one after another, and that level 5 keeps;
 - the reference finding (`detect.reference`), which a `detect` run's
   finding is graded against.
 

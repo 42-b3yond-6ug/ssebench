@@ -1,15 +1,20 @@
-# Codex installs from npm and runs on Node. It gets a Node of its own under
-# /opt/codex, off PATH, so it neither replaces nor is shadowed by the Node that a
-# task's case image installs (base-generic-node), and adds no Node to the tasks
-# of other languages.
+# Codex installs from npm, but only the installer needs Node: the package's
+# codex.js picks the native binary of the platform, sets the two variables below
+# and replaces itself with it, so /opt/codex/codex does the same in sh. Node also
+# raises the soft limit on open files to the hard one at startup, which Codex and
+# the commands it runs inherit, so the launcher raises it too. The voice files
+# serve the interactive UI, which `codex exec` never starts.
 FROM node:22.23.5-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb AS codex-installer
 ARG CODEX_VERSION=0.174.0
 RUN npm install --global --prefix /opt/codex --no-audit --no-fund "@openai/codex@${CODEX_VERSION}" && \
-    cp /usr/local/bin/node /opt/codex/bin/node && \
-    rm /opt/codex/bin/codex && \
-    printf '#!/bin/sh\nexec /opt/codex/bin/node /opt/codex/lib/node_modules/@openai/codex/bin/codex.js "$@"\n' \
-        > /opt/codex/codex && \
-    chmod 755 /opt/codex/codex
+    root=/opt/codex/lib/node_modules/@openai/codex && \
+    native="$(ls "${root}"/node_modules/@openai/codex-linux-*/vendor/*/bin/codex)" && \
+    test -x "${native}" && \
+    rm -r "$(dirname "${native}")/../codex-resources/voice" /opt/codex/bin && \
+    printf '#!/bin/sh\nulimit -Sn "$(ulimit -Hn)"\nexport CODEX_MANAGED_BY_NPM=1 CODEX_MANAGED_PACKAGE_ROOT=%s\nexec %s "$@"\n' \
+        "${root}" "${native}" > /opt/codex/codex && \
+    chmod 755 /opt/codex/codex && \
+    /opt/codex/codex --version
 
 FROM ssebench-agent
 

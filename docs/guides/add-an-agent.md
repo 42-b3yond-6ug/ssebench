@@ -50,8 +50,8 @@ See [What happens during a run](/concepts/architecture#what-happens-during-a-run
 
 `example-shell` builds the project through the daemon, calls the `test_patch`
 tool, applies no fix, and writes a session for the web UI. It makes no model
-call, so it needs no provider key, like the `dummy` agent, but it uses every
-interface a real agent uses. Create these files in a clone of SSEBench.
+call, but it uses every interface a real agent uses. Create these files in a
+clone of SSEBench.
 
 ### 1. `agent.yaml`
 
@@ -66,7 +66,7 @@ name: example-shell
 ```toml
 [project]
 name = "example-shell-sse"
-version = "1.0.0.dev0"
+version = "1.3.0.dev0"
 description = "Builds the project through the daemon and applies no fix"
 requires-python = ">=3.12"
 dependencies = [
@@ -80,10 +80,10 @@ ssebench-sdk = { workspace = true }
 
 Every `agents/*/*-sse` folder is a member of the repository's
 [uv workspace](/contributing/project-structure#python-workspace), so the
-wrapper installs the SDK from the workspace and its version is the one in
-`VERSION`, in Python's spelling (`1.0.0-dev` is `1.0.0.dev0`). Then `uv run
-tools/release/bump.py --check` passes, and `just release <version>` keeps the
-version in step later.
+wrapper installs the SDK from the workspace, and its `version` must be the one in
+the `VERSION` file, in Python's spelling (`1.3.0-dev` is `1.3.0.dev0`). After `uv
+lock`, `uv run tools/release/bump.py --check` passes, and `just release <version>`
+keeps the version in step later.
 
 `agents/example-shell/example-shell-sse/main.py`:
 
@@ -250,8 +250,9 @@ uv run ssebench run --local datasets/pilot --task gjson-196-bf4efcb \
   --agent example-shell --model claude-sonnet-4-6
 ```
 
-`--model` is required for every agent but `reference`. It only has to name a
-model in `models/`; this agent never calls it. The first run builds the case,
+`--model` is required for every agent but `reference`. It must name a model in
+`models/` whose provider key is set in `.env`, although this agent never calls
+the model: only `dummy` and `reference` run without a key. The first run builds the case,
 tool and agent images, and Docker's cache makes later runs quick; see
 [Quickstart](/getting-started/quickstart#run-an-agent-from-the-command-line) and
 [Image layers](/concepts/image-layers).
@@ -386,9 +387,10 @@ from a package manager needs no change.
 The tool image is the case image plus the SSEBench runtime. So, in sandbox
 mode, an agent starts from:
 
-- Ubuntu 24.04 with `git`, `curl`, `wget`, `patch` and `uv`, and the task's
-  language toolchain (Go, or Clang and the C tooling, or Rust, or for a
-  TypeScript or JavaScript task the Node.js and package manager the task
+- the base image's system (Ubuntu 24.04, or Debian 12 for a Python task) with
+  `git`, `curl`, `wget`, `patch` and `uv`, and the task's language toolchain (Go,
+  Clang and the C tooling, Rust, Python 3.12, the JDKs and Maven, the .NET SDKs,
+  or for a TypeScript or JavaScript task the Node.js and package manager the task
   installed, in `/opt/node/current` and linked into `/usr/local/bin`);
 - the project's source tree at the `source` path of the task, owned by `model`,
   with its history replaced by a single commit;
@@ -413,7 +415,7 @@ arguments, and it runs them as `model`. What the agent gets:
 | Command | The `CMD` words joined by spaces and run with `su -p -s /bin/bash model -c`. Words that need quoting lose it: `["bash", "-c", "echo 'a b'"]` prints an empty line. Use a script, or a program with simple arguments: `["./run.sh"]`, `["/app/.venv/bin/python", "main.py"]`. |
 | User | `model`, uid 1000, with no root and no `sudo`. It can write to its home, `/tmp`, the source tree and `$SSE_ARCHIVE`. `/app`, `/opt` and `/usr/local` belong to root: `chown` what the agent must write when you build the image. |
 | Working directory | The last `WORKDIR` of the image, which is the case image's (the project's directory, `/src/gjson` for `gjson-196-bf4efcb`) unless your Dockerfile sets one. Set your own, and find the source through `sse.project.source`. |
-| Environment | `HOME=/home/model`, `USER=model` and `LOGNAME=model`, set by the entrypoint over root's environment, which `su -p` would otherwise keep: `/root` is unreadable to `model`. The rest of the entrypoint's environment is kept. `/home/model` holds the git identity, `SSEBench Agent <agent@ssebench.invalid>`, so `git commit` works without setup; the identity is neutral, and a wrapper may set another with `git config`. |
+| Environment | `HOME=/home/model`, `USER=model` and `LOGNAME=model`, set by the entrypoint over root's environment, which `su -p` would otherwise keep: `/root` is unreadable to `model`. The rest of the entrypoint's environment is kept, except that `GRADLE_USER_HOME` is `/home/model/.gradle`, and the `caches` directory of an image's own `GRADLE_USER_HOME` is given as `GRADLE_RO_DEP_CACHE`. `/home/model` holds the git identity, `SSEBench Agent <agent@ssebench.invalid>`, so `git commit` works without setup; the identity is neutral, and a wrapper may set another with `git config`. |
 | Input and output | Standard input is `/dev/null`. Standard output and error go to `agent.log` in the results directory. |
 | Session | Its own session and process group. |
 | Ready | The daemon's socket and the MCP server answer before the agent starts. In sandbox mode the entrypoint also starts the OpenCode server, on port 4096, without waiting for it. |
@@ -433,8 +435,8 @@ for the complete list:
 | `SSE_TASK_KIND` | The [task kind](/concepts/task-kinds), `repair` by default; `GET /project` reports it as `kind`, and `task_prompt()` builds the prompt for it |
 | `SSE_HINT_LEVEL` | The [hint level](/concepts/hint-levels), 0 to 5, 5 by default; the daemon applies it, so `task_prompt()` already shows only what the level allows |
 | `TIMEOUT` | The agent's time limit in seconds (`--timeout`, 3600 by default) |
-| `SSE_ARCHIVE` | The results directory, `/tmp/sse-archive` |
-| `SSE_DAEMON_SOCKET` | The daemon's socket, `/tmp/sse.sock`; the SDK reads it |
+| `SSE_ARCHIVE` | The agent's archive directory, `/tmp/sse-archive`, which it can write to |
+| `SSE_DAEMON_SOCKET` | The daemon's agent-facing socket, `/tmp/sse.sock`, or `/run/ssebench/sse.sock` in sidecar mode; the SDK reads it |
 
 In a reference run `SSE_MODEL_NAME` is `none`, and `SSE_API_KEY` and
 `SSE_BASE_URL` are empty.
@@ -489,10 +491,9 @@ The `Dockerfile` above shows the pattern for Python:
   with `uv run --offline --no-sync main.py`.
 
 An agent that runs on Node.js brings its own and keeps it off `PATH`, as the
-`codex` agent does: a stage `FROM node:<version>` installs the CLI with
-`npm install --global --prefix /opt/<agent>`, the final image copies that
-prefix with the `node` binary, and a script in `/usr/local/bin` starts the CLI
-with that `node`. Installing Node.js with apt or into `/usr/local` would
+`pi` agent does: a stage `FROM node:<version>` installs the CLI from a lockfile
+with `npm ci` in `/opt/<agent>`, the final image copies that directory with the
+`node` binary, and a script in it starts the CLI with that `node`. Installing Node.js with apt or into `/usr/local` would
 replace the Node.js of a Node task, which the agent's shell commands and the
 task's scripts must use, or be replaced by it.
 
@@ -561,9 +562,12 @@ it at the proxy the way the bundled agents do; the table in
 
 ### The `test_patch` tool
 
-The MCP server gives the agent one tool, `test_patch`, that runs the checks the
+The MCP server gives the agent a tool for the run's
+[task kind](/concepts/task-kinds): `test_patch` in a `repair` run, `test_exploit`
+in an `exploit` run and `check_finding` in a `detect` run, which also gets
+`test_exploit` when its task declares `exploit`. `test_patch` runs the checks the
 difficulty level allows on the current source tree, uncommitted changes
-included. It is a Streamable HTTP server at `http://localhost:3000/mcp`. Any MCP
+included. The server is a Streamable HTTP server at `http://localhost:3000/mcp`. Any MCP
 client can call it; `example-shell` uses FastMCP's:
 
 ```python
@@ -593,8 +597,8 @@ MCP tool it gives each check separately and structured:
 | `sse.prompt.task_prompt()` | The prompt the bundled agents give their model: the same text for every agent; see [Task prompt](/concepts/prompt). |
 
 A check that the difficulty level withholds raises `SDKError`. `sse.project`
-and `sse.prompt` ask the daemon for the task when they are imported, so they
-work only inside a task container. See the [Python SDK](/reference/python-sdk)
+asks the daemon for the task when it is imported, and `task_prompt()` when it is
+called, so they work only inside a task container. See the [Python SDK](/reference/python-sdk)
 reference.
 
 In sidecar mode the agent's container has no project toolchain, so builds and
@@ -641,9 +645,7 @@ curl "http://$ip:4263/agent/dialog?since=5"
 docker stop "$id"
 ```
 
-Stopping a kept container makes `ssebench run` log a non-zero exit; the results
-are written all the same. Or open the [web UI](/webui/), which lists kept
-containers.
+The [web UI](/webui/), which lists kept containers, shows the session too.
 
 ## Test and debug
 
@@ -685,7 +687,7 @@ containers.
 ## Next steps
 
 - [Dialog protocol](/reference/dialog-protocol): every entry type
-- [MCP server](/reference/mcp-server): `test_patch`
+- [MCP server](/reference/mcp-server): `test_patch`, `test_exploit` and `check_finding`
 - [Python SDK](/reference/python-sdk): the `sse` package
 - [Add a model](/guides/add-a-model): give the agent another model to run with
 - [Write a plugin](/guides/write-a-plugin): run a program around your agent

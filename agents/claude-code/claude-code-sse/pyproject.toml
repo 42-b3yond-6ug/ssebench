@@ -5,7 +5,6 @@ description = "Claude"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-  "fastmcp",
   "ssebench-sdk",
 ]
 
