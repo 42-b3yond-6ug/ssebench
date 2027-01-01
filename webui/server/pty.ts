@@ -496,6 +496,8 @@ function handleResize(session: PTYSession, cols: number, rows: number): void {
   }
 }
 
+const HANG_UP_TIMEOUT_MS = 5000
+
 /** Marks the processes of a terminal, which inherit it from the shell */
 function marker(sessionId: string): string {
   return `SSEBENCH_TERMINAL_ID=${sessionId}`
@@ -509,15 +511,18 @@ function marker(sessionId: string): string {
  */
 async function hangUp(session: PTYSession): Promise<void> {
   const script = `grep -lzxF -- "$1" /proc/[0-9]*/environ 2>/dev/null |
-    while IFS=/ read -r _ _ pid _; do kill -HUP "$pid"; done`
+    while IFS=/ read -r _ _ pid _; do kill -HUP "$pid"; done
+    exit 0`
   try {
-    await runCli(
+    // The script always succeeds, so a failure is the CLI's
+    const { code, stderr } = await runCli(
       [
         ...["runs", "exec", session.containerId, "--"],
         ...["sh", "-c", script, "sh", marker(session.id)],
       ],
-      { timeoutMs: 5000 }
+      { timeoutMs: HANG_UP_TIMEOUT_MS }
     )
+    if (code !== 0) throw new Error(stderr.trim() || `exit status ${code}`)
   } catch (error) {
     console.error(`[PTY] Failed to hang up session ${session.id}:`, error)
   }
@@ -710,7 +715,11 @@ export async function shutdownAllSessions(): Promise<void> {
   sessionToWs.clear()
   trackedProcesses.clear()
 
-  await Promise.all(hangUps)
+  // The CLI's own time limit does not end a child that holds its output open
+  const limit = new Promise((resolve) =>
+    setTimeout(resolve, HANG_UP_TIMEOUT_MS)
+  )
+  await Promise.race([Promise.all(hangUps), limit])
 
   console.log("[PTY] All sessions cleaned up")
 }
