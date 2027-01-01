@@ -78,9 +78,13 @@ export function useContainerLogs(
     }
 
     return () => {
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.close()
-      }
+      // Also while it is still connecting: it would bring this run's logs into
+      // the next one's
+      ws.onopen = null
+      ws.onmessage = null
+      ws.onerror = null
+      ws.onclose = null
+      ws.close()
     }
   }, [containerId])
 

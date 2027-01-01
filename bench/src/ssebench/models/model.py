@@ -3,22 +3,29 @@
 # then use the /key/generate API to generate a new key with strict limit.
 
 import difflib
+import logging
 import time
 from typing import final
 
 import httpx
 import yaml
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from ssebench import paths, settings, stack
 from ssebench.backends import ProxyEndpoint
 from ssebench.errors import UserError
+
+logger = logging.getLogger(__name__)
 
 MAX_BUDGET = 10
 
 # The proxy books a call's spend in batches (every 10 seconds unless configured otherwise), so the
 # spend of a run that just ended can still read 0.
 SPEND_SETTLE_SECONDS = 15
+
+# How often the proxy is asked for a run's spend before it is recorded as unknown, and the seconds between.
+SPEND_ATTEMPTS = 5
+SPEND_RETRY_SECONDS = 2
 
 # The model name of a run that makes no model calls.
 NO_MODEL = "none"
@@ -147,18 +154,24 @@ class Model:
         self.user_id = user_result.user_id
         self.api_key = user_result.key
 
-    def get_spend(self) -> float:
+    def get_spend(self) -> float | None:
         """
-        Get total spend of the user.
+        Get total spend of the user, or None if the proxy does not say: the run is over and must be recorded all the same.
         Since we use differernt users for different task, the usage of user is essentially the usage of task.
         """
         url = f"{self.host_url}/user/info"
-        response = self.client.get(url, params={"user_id": self.user_id})
-        user_result = UserInfoResult.model_validate_json(response.text)
-        spend = user_result.user_info.spend
-        return spend
+        for attempt in range(1, SPEND_ATTEMPTS + 1):
+            try:
+                response = self.client.get(url, params={"user_id": self.user_id}).raise_for_status()
+                return UserInfoResult.model_validate_json(response.text).user_info.spend
+            except (httpx.HTTPError, ValidationError) as e:
+                if attempt == SPEND_ATTEMPTS:
+                    logger.error(f"The spend is unknown: the LiteLLM proxy at {self.host_url} did not report it: {e}")
+                else:
+                    time.sleep(SPEND_RETRY_SECONDS)
+        return None
 
-    def settled_spend(self, seconds: float = SPEND_SETTLE_SECONDS) -> float:
+    def settled_spend(self, seconds: float = SPEND_SETTLE_SECONDS) -> float | None:
         """The spend, after waiting up to `seconds` for the proxy to book a call that has just ended."""
         deadline = time.monotonic() + seconds
         spend = self.get_spend()

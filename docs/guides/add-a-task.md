@@ -9,7 +9,7 @@ packaged so that an agent can try to fix it and the grader can check the fix.
 This guide adds one to a dataset, using `pilot` in `datasets/pilot/`. Read
 [Tasks and datasets](/concepts/tasks-and-datasets) for the concepts, and keep
 [Dataset manifest](/dataset/manifest) at hand: it is the reference for the
-layout and every key of the config, which this guide does not repeat.
+layout and every key of the config.
 
 ## Before you start
 
@@ -21,7 +21,8 @@ A task needs:
   [SECURITY.md](https://github.com/42-b3yond-6ug/ssebench/blob/main/SECURITY.md)
   describes;
 - a **language** that has a base image: C, C#, Go, Rust, Python, Java built
-  with Maven, or TypeScript and JavaScript, which share one (`images/base-images/`);
+  with Maven or Gradle, or TypeScript and JavaScript, which share one
+  (`images/base-images/`);
 - a **reproducer** that triggers the bug on the vulnerable commit, from the
   report, or one you write;
 - **project tests** that pass on the vulnerable commit, without the network;
@@ -39,8 +40,9 @@ A task is a folder named after its **task ID**. IDs are letters and digits
 separated by `.`, `_` or `-`. The ID is a command-line argument, an image name
 (`case/<dataset>/<id>` in lowercase) and a results path, so keep it short and
 make it identify the bug. The pilot tasks use the project, the number of the
-issue and the short hash of the fix (`gjson-196-bf4efcb`), or an advisory ID
-(`RUSTSEC-2019-0009`).
+issue and the short hash of the fix (`gjson-196-bf4efcb`), the project and the
+hash (`gin-5929d52`), `generic-c-<project>-<upstream reference>` for the C tasks
+(`generic-c-libxml2-xml_gh_931`), or an advisory ID (`RUSTSEC-2019-0009`).
 
 ```
 datasets/pilot/<task-id>/
@@ -65,7 +67,8 @@ cp -r datasets/pilot/gjson-196-bf4efcb datasets/pilot/<task-id>
 
 Set `id` in `sse/config.yaml` to the new folder name, then work through the
 sections below. A task folder may hold more build inputs beside `sse/`: the
-Rust tasks keep a vendored crate, a harness and a `Cargo.lock` there.
+Rust tasks keep a harness there, most of them a `Cargo.lock`, and the `RUSTSEC`
+tasks a vendored crate.
 
 ## The Dockerfile
 
@@ -133,8 +136,9 @@ RUN chmod +x /ssebench/scripts/*.sh
   and test data in the image. Go tasks run `go mod vendor` and set
   `GOFLAGS=-mod=vendor`; Rust tasks run `cargo fetch`.
 - **Copy `sse/` to `/ssebench`**, with `sse/config.yaml` at
-  `/ssebench/config.yaml`. Every path in the config is relative to `/ssebench`
-  and must be a file that the Dockerfile copies from the task folder.
+  `/ssebench/config.yaml`. Every path in the config except `source` is relative to
+  `/ssebench` and must be a file that the Dockerfile copies from the task folder
+  (`exploit.workspace` is a directory).
 - **Make the scripts executable** with `chmod +x`. The daemon runs them
   directly.
 
@@ -912,8 +916,9 @@ The first must pass, so the project builds and its tests pass on the
 vulnerable commit. The second must pass too: with the fix and the hidden tests
 applied, the tests pass and the proof of concept no longer triggers. Run
 `run.sh` on the unfixed tree as well: it must fail. `<source>` is the `source`
-path of the config. `ssebench build-case` skips an image that exists unless you
-pass `--force`.
+path of the config. `ssebench build-case` skips an existing image unless the task's
+files have changed since it was built. It also skips, with a warning, an image
+that does not record its files; `--force` rebuilds it anyway.
 
 ### 3. Run it with the `reference` and `dummy` agents
 
@@ -941,8 +946,8 @@ For a sound task, such as a copy of `gjson-196-bf4efcb`, the two grades are:
 | `dummy` | `failed` | pass | fail | pass | fail |
 
 A `reference` run that fails a check means the task is unsound: the fix, the
-scripts or the image are wrong. A `dummy` run that passes a check means that
-check does not test the bug: the proof of concept does not trigger it, or the
+scripts or the image are wrong. A `dummy` run that passes the proofs of concept
+or the intent tests means that check does not test the bug: the proof of concept does not trigger it, or the
 hidden tests do not fail without the fix. The `reference` run is labelled as
 such and never counts as a model's score; see
 [Reference runs](/reference/cli#reference-runs).

@@ -1,4 +1,6 @@
 import subprocess
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -98,6 +100,31 @@ def test_up_rebuilds_after_a_model_change(
     [up] = docker.compose()
     assert up[up.index("--project-name") + 1] == "mine"
     assert up[-2:] == ["up", "--detach"]
+
+
+def test_one_up_at_a_time(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _ = (home / ".env").write_text("LITELLM_MASTER_KEY=sk-test\nPOSTGRES_PASSWORD=pw\n")
+    monkeypatch.setattr(stack.tempfile, "tempdir", str(home))
+    docker = Docker(stack.config_hash())
+    running: list[int] = []
+    most: list[int] = []
+
+    def run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if cmd[:2] == ["docker", "compose"]:
+            running.append(1)
+            most.append(len(running))
+            time.sleep(0.05)
+            _ = running.pop()
+        return docker(cmd, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    launches = [threading.Thread(target=stack.up) for _ in range(3)]
+    for launch in launches:
+        launch.start()
+    for launch in launches:
+        launch.join()
+
+    assert most == [1, 1, 1]
 
 
 def test_up_needs_the_secrets(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -27,6 +27,7 @@ import type { AgentSetting, RunOptions } from "../src/types/launch"
 import { settingAccepts } from "../src/lib/agentSettings"
 import { loadCatalogTasks, resolveCatalog, type CatalogTask } from "./catalog"
 import { ssebenchPath } from "./config"
+import { readLines } from "./lines"
 import {
   listRuns,
   refreshRuns,
@@ -210,7 +211,7 @@ function startContainerCheck(launchId: string): void {
       return
     }
 
-    await findRunContainer(launchId)
+    await findRunContainer(launchId, false)
   }, 2000)
 }
 
@@ -218,14 +219,19 @@ function startContainerCheck(launchId: string): void {
  * Look for the container of a launch by the run ID it passed to the CLI and
  * mark the launch running when it exists. Task IDs do not identify a run:
  * other launches, other users and other Compose projects share them.
+ *
+ * The list is shared for a moment, and a run that has just started may not be
+ * in it yet. `fresh` asks the backend again; a check that repeats does not need
+ * it, and without it all pending launches share one CLI command.
  */
-export async function findRunContainer(launchId: string): Promise<boolean> {
+export async function findRunContainer(
+  launchId: string,
+  fresh = true
+): Promise<boolean> {
   const entry = launches.get(launchId)
   if (!entry || entry.status.status !== "launching") return false
   try {
-    // The list is shared for a moment, and a run that has just started may
-    // not be in it yet
-    refreshRuns()
+    if (fresh) refreshRuns()
     const { runs } = await listRuns()
     const match = runs.find((run) => run.run_id === launchId)
     if (!match) return false
@@ -867,9 +873,17 @@ export function clearAllLaunches(): void {
 // WebSocket Subscription
 // =============================================================================
 
-/** Subscribe a WebSocket client to launch updates */
+/**
+ * Subscribe a WebSocket client to launch updates. It first gets the launches
+ * there are, so that a client that reconnects can drop what it had, then the
+ * status and the logs of each.
+ * Message format: { type: "snapshot", launch_ids: string[] }
+ */
 export function subscribeToLaunch(ws: ServerWebSocket<unknown>): void {
   launchSubscribers.add(ws)
+  ws.send(
+    JSON.stringify({ type: "snapshot", launch_ids: [...launches.keys()] })
+  )
 
   // Send current state for all active launches
   for (const [launchId, entry] of launches) {
@@ -895,13 +909,6 @@ export function subscribeToLaunch(ws: ServerWebSocket<unknown>): void {
       }
     } catch (error) {
       console.error("Failed to send initial state to subscriber:", error)
-    }
-  }
-
-  // Start container check for any active launches
-  for (const [launchId, entry] of launches) {
-    if (entry.status.status === "launching") {
-      startContainerCheck(launchId)
     }
   }
 }
@@ -945,10 +952,9 @@ export async function launchTask(config: LaunchConfig): Promise<LaunchStatus> {
   launches.set(launch_id, entry)
   broadcastStatus(launch_id)
 
-  // Start container check if there are subscribers
-  if (launchSubscribers.size > 0) {
-    startContainerCheck(launch_id)
-  }
+  // Also when no page watches: clearing a launch stops its CLI unless the
+  // launch is known to have its container
+  startContainerCheck(launch_id)
 
   console.log(`[launch:${launch_id}] Starting: ${command}`)
   console.log(`[launch:${launch_id}] Working directory: ${SSEBENCH_PATH}`)
@@ -976,48 +982,19 @@ export async function launchTask(config: LaunchConfig): Promise<LaunchStatus> {
       broadcastLog(launch_id, line)
     }
 
-    // Stream stdout
-    const stdout = proc.stdout
-    if (stdout && typeof stdout !== "number") {
-      const reader = stdout.getReader()
-      ;(async () => {
-        try {
-          while (true) {
-            const { done, value } = await reader.read()
-            if (done) break
-            const text = new TextDecoder().decode(value)
-            const lines = text.split("\n").filter((l) => l.trim())
-            for (const line of lines) {
-              console.log(`[launch:${launch_id}:stdout] ${line}`)
-              addLog(line)
-            }
-          }
-        } catch {
-          // Stream closed
-        }
-      })()
+    const follow = async (
+      name: string,
+      stream: ReadableStream<Uint8Array>
+    ): Promise<void> => {
+      for await (const line of readLines(stream)) {
+        console.log(`[launch:${launch_id}:${name}] ${line}`)
+        addLog(line)
+      }
     }
-
-    // Stream stderr
-    const stderr = proc.stderr
-    if (stderr && typeof stderr !== "number") {
-      const reader = stderr.getReader()
-      ;(async () => {
-        try {
-          while (true) {
-            const { done, value } = await reader.read()
-            if (done) break
-            const text = new TextDecoder().decode(value)
-            const lines = text.split("\n").filter((l) => l.trim())
-            for (const line of lines) {
-              console.log(`[launch:${launch_id}:stderr] ${line}`)
-              addLog(line)
-            }
-          }
-        } catch {
-          // Stream closed
-        }
-      })()
+    for (const name of ["stdout", "stderr"] as const) {
+      follow(name, proc[name]).catch((error: unknown) => {
+        console.error(`[launch:${launch_id}] ${name} stream error:`, error)
+      })
     }
 
     // Monitor process exit

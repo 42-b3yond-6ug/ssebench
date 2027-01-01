@@ -13,7 +13,7 @@ ssebench/
 ├── bench/               # The ssebench CLI (Python package `ssebench`)
 ├── runtime/
 │   ├── entrypoint/      # Container entrypoint (Go)
-│   ├── evaluator/       # Final grading, including the judge of detect runs (Python)
+│   ├── evaluator/       # Final grading, including the optional LLM judge of detect runs (Python)
 │   ├── mcp/             # MCP server exposing test_patch, test_exploit and check_finding (Python)
 │   └── plugins/         # Plugins that hook into the agent and grading phases
 ├── sdk/
@@ -29,15 +29,19 @@ ssebench/
 │   └── schema/          # JSON Schemas of the task config, dataset.yaml, the manifest and the images lock
 ├── tools/
 │   ├── bear/            # compile_commands.json generation for C tasks
+│   ├── check/           # The light checks side by side, for `just check`, `just test` and `just lint`
 │   ├── dataset/         # Generates and checks datasets/pilot/THIRD_PARTY.md
 │   ├── docs/            # Generators of the reference pages, and their drift check
+│   ├── harbor/          # An example Harbor metric for a dataset export
 │   ├── release/         # Version bump and drift check (bump.py)
 │   ├── report/          # Typst report built from results/
 │   └── verify/          # `just verify`: the heavy checks that pull requests skip, on this machine
 ├── tests/               # End-to-end smoke run, integrity bypass suite, offline test of every agent, fixture datasets
 ├── docs/                # Documentation (this site)
 ├── deploy/
-│   └── compose/         # Docker Compose stack: LiteLLM proxy and Postgres, plus the demo's catalog and web UI
+│   ├── compose/         # Docker Compose stack: LiteLLM proxy and Postgres, plus the demo's catalog and web UI
+│   ├── helm/            # Helm chart: LiteLLM proxy, catalog and web UI
+│   └── k8s/             # RBAC, a test proxy and a kind config for the Kubernetes backend
 ├── .github/             # CI and release workflows, issue and pull request templates
 ├── just/                # Just recipes, imported by the Justfile
 ├── nix/                 # Nix flake outputs: devshell, packages, checks (optional)
@@ -56,7 +60,7 @@ Run results are written to `results/`, which is not committed.
 
 The `ssebench` CLI. It loads the task, the agent and the model, builds the image layers for the task, runs the container and collects the results. See the [CLI reference](/reference/cli).
 
-The code is the `ssebench` package in `bench/src/ssebench/`, with one subpackage per concern: `ssebench.cli`, `ssebench.tasks`, `ssebench.agents`, `ssebench.models`, `ssebench.pipe` (the image build pipeline), `ssebench.middleware` (the tool layers), `ssebench.runner` (what a run is), `ssebench.backends` (where it executes; see [Runner backends](/concepts/runner-backends)) and `ssebench.extensions` (the [extension points](/guides/extension-points) for other packages). `ssebench.paths` locates the SSEBench home that holds `agents/`, `images/`, `datasets/` and the other assets. Tests are in `bench/tests/`.
+The code is the `ssebench` package in `bench/src/ssebench/`, with one subpackage per concern: `ssebench.cli`, `ssebench.tasks`, `ssebench.dataset` (validation, the manifest and schemas, verification and the Harbor export), `ssebench.agents`, `ssebench.models`, `ssebench.pipe` (the image build pipeline), `ssebench.middleware` (the tool layers), `ssebench.runner` (what a run is), `ssebench.backends` (where it executes; see [Runner backends](/concepts/runner-backends)) and `ssebench.extensions` (the [extension points](/guides/extension-points) for other packages). `ssebench.paths` locates the SSEBench home that holds `agents/`, `images/`, `datasets/` and the other assets. Tests are in `bench/tests/`.
 
 ## Python workspace
 
@@ -66,7 +70,7 @@ The Python projects form one [uv workspace](https://docs.astral.sh/uv/concepts/p
 
 Everything that runs inside the task container besides the agent. The entrypoint starts the SDK daemon, then the [MCP server](/reference/mcp-server), then the agent as the unprivileged user `model`, and finally the evaluator, which writes `result.json`.
 
-The evaluator's `judge/` directory is the judge that grades the finding of a `detect` run: its prompts, rubric and read-only tools on the pristine tree. `calibration/` holds the cases and expected scores that the judge is calibrated against; see [Grading a finding](/concepts/grading#grading-a-finding).
+The evaluator's `judge/` directory is the LLM judge that grades the finding of a `detect` run with `--detect-grader judge` (the default grader, `vulngym`, compares locations instead): its prompts, rubric and read-only tools on the pristine tree. `calibration/` holds the cases and expected scores that the judge is calibrated against; see [Grading a finding](/concepts/grading#grading-a-finding).
 
 ## images/
 

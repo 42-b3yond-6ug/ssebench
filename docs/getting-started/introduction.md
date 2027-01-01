@@ -8,9 +8,9 @@ SSEBench is a framework of reinforcement-learning environments for AI coding
 agents on real security vulnerabilities, with verifiable rewards. The same
 environments make a benchmark.
 
-Every task is a publicly disclosed bug in an open-source project written in C,
-Go, Rust, TypeScript or JavaScript, paired with its upstream fix, and packaged
-as a self-contained Docker environment. SSEBench drops an agent into the
+Every task is a publicly disclosed bug in an open-source project, paired with its
+upstream fix, and packaged as a self-contained Docker environment. Tasks can be
+written in C, C#, Go, Java, JavaScript, Python, Rust or TypeScript. SSEBench drops an agent into the
 container with the vulnerable source tree and a tool for building and testing
 it, lets it work until it stops or times out, and then grades the patch it
 leaves behind: does the project still build, does the proof of concept stop
