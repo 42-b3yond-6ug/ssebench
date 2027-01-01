@@ -45,7 +45,7 @@ beforeAll(() => {
     },
   })
   setState(fakes, {
-    runs: [runJson("run-a")],
+    runs: [runJson("run-requests")],
     endpoints: { "4096": `http://127.0.0.1:${opencode.port}` },
   })
   refreshRuns()
@@ -62,7 +62,7 @@ afterAll(() => {
 
 test("a client that connects late gets its session's open requests", async () => {
   const events: unknown[] = []
-  const stream = await streamSessionEvents("run-a", "/src", "ses_a")
+  const stream = await streamSessionEvents("run-requests", "/src", "ses_a")
   for await (const event of stream!) {
     events.push(event)
     if (events.length === 2) break
