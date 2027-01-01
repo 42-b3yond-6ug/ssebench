@@ -55,7 +55,6 @@ jobs:
             # the scan of these for environment variables.
             python:
               - '**'
-              - '!*.md'
               - '!catalog/**'
               - '!docs/!(dataset|deployment|reference)/**'
               - '!docs/*'
