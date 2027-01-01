@@ -270,10 +270,11 @@ export function useSDKWebSocket(
 
     return () => {
       console.log("[useSDKWebSocket] Cleaning up WebSocket")
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.close(1000, "Component unmounted")
-      }
-      wsRef.current = null
+      ws.onopen = null
+      ws.onmessage = null
+      ws.onerror = null
+      ws.onclose = null
+      ws.close(1000, "Component unmounted")
     }
   }, [containerId])
 
