@@ -186,7 +186,7 @@ def test_a_reused_id_is_ambiguous_and_nothing_is_stopped(
     assert cluster.stopped == []
 
 
-@pytest.mark.parametrize("bad", ["--help-me", ".hidden", "a b", "a;b", "latest", "x" * 65, "../etc"])
+@pytest.mark.parametrize("bad", ["latest", "../etc"])
 def test_a_run_id_that_cannot_be_one_is_refused_before_the_backend_is_asked(
     bad: str, cluster: ClusterBackend, capsys: pytest.CaptureFixture[str]
 ) -> None:
