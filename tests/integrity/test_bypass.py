@@ -1975,7 +1975,8 @@ def run_check(check: Callable[..., None], args: tuple[Any, ...]) -> tuple[str, s
             check(*args)
         except AssertionError as e:
             return out.getvalue(), str(e)
-        except Exception:
+        # An exit would end the whole suite with the status of this one check.
+        except (Exception, SystemExit):
             return out.getvalue(), traceback.format_exc()
     return out.getvalue(), None
 
