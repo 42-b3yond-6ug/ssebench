@@ -203,6 +203,28 @@ describe("the input", () => {
   })
 })
 
+describe("a conversation opened while its turn goes on", () => {
+  const status = (type: string) =>
+    assistant.emit("session.status", { sessionID: "ses_a", status: { type } })
+
+  test("says so and takes no message until the turn is over", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await status("busy")
+    expect(input().disabled).toBe(true)
+    expect(text()).toContain("AI is thinking")
+    await status("idle")
+    expect(input().disabled).toBe(false)
+    expect(text()).not.toContain("AI is thinking")
+  })
+
+  test("takes messages again when OpenCode is gone", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await status("busy")
+    await assistant.emit("error", {})
+    expect(input().disabled).toBe(false)
+  })
+})
+
 describe("a permission request", () => {
   const ask = (id = "per_1", command = "ls") =>
     assistant.emit("permission.asked", {

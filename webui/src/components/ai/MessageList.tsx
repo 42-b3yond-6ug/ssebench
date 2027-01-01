@@ -98,7 +98,7 @@ export function MessageList({
         )}
 
         {/* Loading indicator - shows when waiting for session/connection */}
-        {isLoading && !isStreaming && (
+        {isLoading && !(isStreaming && streamingMessageId) && (
           <div className="border-gruvbox-aqua/20 bg-gruvbox-aqua/5 rounded-lg border p-4">
             <div className="text-fg-3 flex items-center gap-3 text-sm">
               <div className="border-gruvbox-aqua relative h-5 w-5">

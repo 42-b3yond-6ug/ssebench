@@ -955,6 +955,22 @@ async function isSubagentOf(
 }
 
 /**
+ * The state of a session as the event that reports it, for a client that
+ * connects in the middle of a turn
+ */
+async function sessionStatus(
+  client: OpencodeClient,
+  sessionId: string
+): Promise<Event[]> {
+  const { data } = await client.session.status()
+  // OpenCode lists only the sessions that are at work
+  const status = data?.[sessionId] ?? { type: "idle" }
+  return data
+    ? [{ type: "session.status", properties: { sessionID: sessionId, status } }]
+    : []
+}
+
+/**
  * Stream OpenCode session events via SSE
  *
  * Subscribes to OpenCode event stream and yields events.
@@ -1006,6 +1022,7 @@ export async function streamSessionEvents(
         yield event
         // Only now does the stream deliver, so no request falls in between
         if ((event as { type: string }).type === "server.connected") {
+          if (sessionId) yield* await sessionStatus(client!, sessionId)
           yield* await openPermissionRequests(containerId, directory)
         }
       }
