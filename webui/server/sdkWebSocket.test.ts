@@ -62,6 +62,32 @@ test("a run that has not started yet is waited for", async () => {
   expect(sent).toContainEqual({ type: "status", status: "ready" })
 }, 20_000)
 
+test("a run whose container cannot start shows its grade", async () => {
+  const dir = join(fakes.dir, "results", "run-stuck")
+  mkdirSync(dir, { recursive: true })
+  // Docker leaves such a container `created` for good
+  const run = { state: "created", results_dir: dir }
+  setState(fakes, { runs: [runJson("run-stuck", run)] })
+  refreshRuns()
+  const { sent, ws } = client()
+  const connected = startSDKConnection("run-stuck", ws)
+  while (sent.length < 2) await Bun.sleep(10)
+
+  // The CLI writes the error grade, and the summary last
+  writeFileSync(
+    join(dir, "result.json"),
+    JSON.stringify({ patch_result: { status: "error" }, runtime_result: {} })
+  )
+  writeFileSync(join(dir, "summary.json"), "{}")
+  // The next look at the run comes after a second
+  await Promise.race([connected, Bun.sleep(5000)])
+  stopSDKConnection("run-stuck", ws)
+  expect(sent).toContainEqual({ type: "status", status: "ready" })
+  expect(JSON.stringify(sent.find((m) => m.type === "result"))).toContain(
+    '"error"'
+  )
+}, 20_000)
+
 test("a run that ends before its daemon answers shows what it left", async () => {
   const dir = join(fakes.dir, "results", "run-a")
   mkdirSync(dir, { recursive: true })

@@ -7,6 +7,8 @@
  * finished run does not depend on a container being there.
  */
 
+import { existsSync } from "node:fs"
+import { join } from "node:path"
 import { forgetEndpoint, getSDKUrl } from "./runner"
 import { resolveRun, type ResolvedRun } from "./runs"
 import {
@@ -22,9 +24,19 @@ export interface RunResponse {
   status: number
 }
 
-/** Whether the run's daemon is the place to ask, now or once it has started: the run has a container that is not known to be over */
+/**
+ * Whether the run's daemon is the place to ask, now or once it has started:
+ * the run has a container that is not known to be over
+ */
 export function usesDaemon(run: ResolvedRun): boolean {
-  return run.source === "container" && run.status !== "exited"
+  if (run.source !== "container" || run.status === "exited") return false
+  // Docker leaves a container that could not start `created` for good, but the
+  // CLI writes the summary of every run that is over
+  const isOver =
+    run.status === "created" &&
+    run.resultsDir !== null &&
+    existsSync(join(run.resultsDir, "summary.json"))
+  return !isOver
 }
 
 /** Answer a daemon endpoint (`/project`, `/diff`, `/files`, `/agent/dialog?since=N`, `/result`) from the run directory, or null when it has none */
