@@ -335,6 +335,16 @@ describe("reaching a run", () => {
     await stopRun(RUN_ID)
     expect(await getSDKUrl(RUN_ID)).toBeNull()
   })
+
+  test("callers at the same time share one look, and a failed one is forgotten", async () => {
+    setState(fakes, { runs: [runJson(RUN_ID)] })
+    const both = () => Promise.all([getSDKUrl(RUN_ID), getSDKUrl(RUN_ID)])
+    expect(await both()).toEqual([null, null])
+    const url = "http://10.1.2.3:4263"
+    setState(fakes, { runs: [runJson(RUN_ID)], endpoints: { "4263": url } })
+    expect(await both()).toEqual([url, url])
+    expect(await invocations(fakes.callsLog)).toHaveLength(2)
+  })
 })
 
 describe("commands in a run", () => {

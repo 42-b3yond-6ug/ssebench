@@ -11,7 +11,7 @@
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import type { ServerWebSocket } from "bun"
-import { getSDKUrl, checkSDKHealth } from "./runner"
+import { getSDKUrl, checkSDKHealth, wasRunning } from "./runner"
 import { resolveRun, type ResolvedRun } from "./runs"
 import { usesDaemon } from "./runData"
 import {
@@ -610,6 +610,10 @@ export async function startSDKConnection(
 
   // Send initial connecting status
   broadcastToClients(conn, { type: "status", status: "connecting" })
+
+  // Each of the two commands takes a moment to start. For a run that most
+  // likely still has a daemon, the second need not wait for the first.
+  if (wasRunning(containerId)) void getSDKUrl(containerId)
 
   // A run that is over has no daemon; its directory has what the daemon had.
   const run = await resolveRun(containerId)
