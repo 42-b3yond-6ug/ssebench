@@ -205,7 +205,10 @@ The task runner (sse-runner) only:
 
 The agent gets the task through its prompt, and `test_patch` runs the checks
 on its behalf; the daemon runs each check's scripts as `sse-runner` in a
-scratch copy.
+scratch copy. During the agent phase every copy is made at the same path, which
+changes with each session: Go keys its build cache by path, so a `test_patch`
+after a small change compiles only what changed. The tests themselves always run
+again. In grading each copy has a path of its own.
 
 When the agent phase ends, the daemon kills the agent's processes and closes
 the agent's source tree, archive and home to everyone but their owner.

@@ -115,6 +115,43 @@ mod bencher {
     }
 
     #[test]
+    fn only_checks_of_the_agent_phase_share_a_path() {
+        let (dir, _) = bencher();
+        let root = dir.path().join("task");
+        for script in ["build.sh", "run.sh"] {
+            // The build leaves the path it ran at in its output.
+            fs::write(
+                root.join("scripts").join(script),
+                "#!/bin/sh\npwd | tee -a out\n",
+            )
+            .unwrap();
+        }
+        let config = fs::read_to_string(root.join("config.yaml")).unwrap();
+        let config = config.replace("scripts:\n", "scripts:\n  test: scripts/build.sh\n");
+        fs::write(root.join("config.yaml"), config).unwrap();
+        let bench = Arc::new(BenchCore::new(&root).unwrap());
+        let runner = TaskRunner::unprivileged(&dir.path().join("scratch")).unwrap();
+        let mut bencher = Bencher::new(bench, runner).with_pristine_source(dir.path().join("src"));
+
+        let mut agent = vec![];
+        for _ in 0..2 {
+            agent.push(bencher.build(false).unwrap().stdout);
+            agent.push(bencher.run_tests(false).unwrap().stdout);
+            // The PoC runs in the build, at the path it was built at.
+            agent.push(bencher.run_poc("pocs/data/poc.bin").unwrap().stdout);
+        }
+        assert!(agent.iter().all(|path| *path == agent[0]), "{agent:?}");
+
+        bencher.start_grading().unwrap();
+        let build = bencher.build(true).unwrap().stdout;
+        let tests = bencher.run_tests(true).unwrap().stdout;
+        let poc = bencher.run_poc("pocs/data/poc.bin").unwrap().stdout;
+        assert_eq!(poc, build);
+        assert_ne!(tests, build);
+        assert!(build != agent[0] && tests != agent[0]);
+    }
+
+    #[test]
     fn grading_discards_the_agent_phase_build() {
         let (_dir, mut bencher) = bencher();
         assert!(bencher.build(false).unwrap().success());

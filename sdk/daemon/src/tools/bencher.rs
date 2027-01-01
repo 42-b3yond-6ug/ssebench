@@ -167,9 +167,18 @@ impl Bencher {
         }
     }
 
-    /// A workspace with a copy of the project.
+    /// A workspace with a copy of the project. During the agent phase it is
+    /// at the path of the session's other ones, so that a `test_patch` after a
+    /// small change compiles only what changed. Each check that grades gets a
+    /// path of its own, which code run by an earlier one cannot know.
     fn project_workspace(&mut self, grading: bool) -> Result<Workspace> {
         let source = self.effective_source(grading);
+        if !grading {
+            if let Some(build) = &mut self.latest_build {
+                self.runner.set_aside(build)?;
+            }
+            return self.runner.session_copy(&source);
+        }
         let workspace = self.runner.workspace()?;
         self.runner.copy_source(&source, &workspace)?;
         Ok(workspace)
@@ -215,6 +224,9 @@ impl Bencher {
             .find_poc(poc)
             .ok_or_else(|| anyhow!("not a PoC of this task: {poc}"))?
             .to_path_buf();
+        if let Some(build) = &mut self.latest_build {
+            self.runner.put_back(build)?;
+        }
         let Some(build) = &self.latest_build else {
             return Ok(BencherResult::new(
                 -1,
