@@ -36,9 +36,7 @@ def test_without_a_model_it_writes_the_reason_to_the_skip_file(
     assert main.main() == 0
 
     assert skip.read_text().strip() == "No LLM configured (SSE_API_KEY, SSE_BASE_URL unset)"
-
-
-def test_without_a_model_it_skips_even_when_no_skip_file_is_given(main: ModuleType) -> None:
+    monkeypatch.delenv("SSE_PLUGIN_SKIP_FILE")
     assert main.main() == 0
 
 

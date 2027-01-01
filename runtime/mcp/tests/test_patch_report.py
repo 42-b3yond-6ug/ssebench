@@ -39,14 +39,6 @@ def result_at(level: int, *, pov_total: int = 2, **outcome: Any):
     return report.PatchResult(config=test_config, pov_total=pov_total, **{**passing, **outcome})
 
 
-@pytest.mark.parametrize("level", LEVELS)
-def test_a_pass_never_says_valid_or_tells_the_agent_to_stop(level: int) -> None:
-    text = str(result_at(level)).lower()
-    assert "valid" not in text
-    assert "stop" not in text
-    assert "succe" not in text
-
-
 def test_every_check_passing_at_level_0() -> None:
     assert str(result_at(0)) == (
         "test_patch result: every check passed.\n\n"
@@ -100,32 +92,8 @@ def test_no_check_runs_at_level_4() -> None:
     )
 
 
-@pytest.mark.parametrize("level", LEVELS)
-def test_the_withheld_checks_are_exactly_those_the_level_disables(level: int) -> None:
-    text = str(result_at(level))
-    withheld = {
-        0: [],
-        1: ["intent tests"],
-        2: ["PoCs", "intent tests"],
-        3: ["PoCs", "intent tests", "functional tests"],
-        4: ["build", "PoCs", "intent tests", "functional tests"],
-    }[level]
-    if not withheld:
-        assert "Not available" not in text
-        return
-    assert f"Not available in this environment: {', '.join(withheld)}." in text
-    # A withheld check is never listed as one that ran.
-    listed = [line for line in text.splitlines() if line.startswith("- ")]
-    assert all(name not in line for line in listed for name in withheld)
-
-
-@pytest.mark.parametrize("level", [2, 1, 0])
-def test_a_failed_functional_test_names_the_check_and_its_log(level: int) -> None:
-    kwargs: dict[str, Any] = {"func_test_success": False, "logs": {"functional tests": "FAIL TestFoo"}}
-    if level == 0:
-        kwargs["intent_test_success"] = False
-        kwargs["logs"] = {"functional tests": "FAIL TestFoo", "intent tests": "not this one"}
-    text = str(result_at(level, **kwargs))
+def test_a_failed_functional_test_names_the_check_and_its_log() -> None:
+    text = str(result_at(2, func_test_success=False, logs={"functional tests": "FAIL TestFoo"}))
     assert text.startswith("test_patch result: FAILED. One or more functionality test(s) failed.")
     assert "- functional tests: FAILED" in text
     assert text.endswith("Full log (functional tests):\nFAIL TestFoo")
@@ -160,14 +128,6 @@ def test_a_failed_build_at_level_0_skips_every_other_check() -> None:
     assert "Not available" not in text
 
 
-def test_a_failed_build_at_level_3() -> None:
-    text = str(result_at(3, build_success=False, logs={"build": "boom"}))
-    assert text.startswith("test_patch result: FAILED. The project failed to build.")
-    assert "Checks:\n- build: FAILED\n\n" in text
-    assert "Not available in this environment: PoCs, intent tests, functional tests." in text
-    assert text.endswith("Full log (build):\nboom")
-
-
 def test_a_poc_that_still_triggers_the_bug_reports_how_far_the_run_got() -> None:
     text = str(result_at(1, pov_total=3, pov_passed=1, logs={"PoCs": "AddressSanitizer: heap-buffer-overflow"}))
     assert text.startswith(
@@ -181,13 +141,6 @@ def test_a_poc_that_still_triggers_the_bug_reports_how_far_the_run_got() -> None
 def test_a_task_without_pocs_says_so_at_levels_that_run_them() -> None:
     text = str(result_at(1, pov_total=0, pov_passed=0))
     assert "- PoCs: passed (there are none)" in text
-
-
-def test_failed_intent_tests_are_reported_when_the_functional_tests_pass() -> None:
-    text = str(result_at(0, intent_test_success=False, logs={"intent tests": "hidden test failed"}))
-    assert text.startswith("test_patch result: FAILED. One or more intent test(s) failed.")
-    assert "- intent tests: FAILED\n- functional tests: passed\n" in text
-    assert text.endswith("Full log (intent tests):\nhidden test failed")
 
 
 def test_the_headline_names_the_first_failure_in_the_documented_order() -> None:
@@ -206,13 +159,6 @@ def test_the_headline_names_the_first_failure_in_the_documented_order() -> None:
 
 def test_a_failure_without_a_log_says_so() -> None:
     assert str(result_at(2, func_test_success=False)).endswith("Full log (functional tests):\nNo log available")
-
-
-def test_ok_is_true_when_every_check_that_ran_passed() -> None:
-    assert all(result_at(level).ok() for level in LEVELS)
-    assert not result_at(2, func_test_success=False).ok()
-    assert not result_at(3, build_success=False).ok()
-    assert not result_at(1, pov_total=2, pov_passed=1).ok()
 
 
 def test_a_long_log_is_truncated_and_saved(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

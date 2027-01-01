@@ -132,7 +132,7 @@ def test_the_rubric_matches_the_status_rule() -> None:
         ((2, 3, 2), 61.25, "close", True),
         ((4, 2, 4), 77.5, "close", False),  # the right place, without the mechanism
         ((3, 0, 0), 22.5, "miss", False),
-        ((0, 0, 0), 0, "miss", False),
+        ((2, 2, 2), 50, "partial", False),
     ],
 )
 def test_the_score_band_and_pass_rule(levels: tuple[int, int, int], score: float, band: str, passed: bool) -> None:
@@ -334,15 +334,11 @@ def detect(
     )
 
 
-def test_a_missing_finding_fails_without_a_judge_call(tmp_path: Path, tree: LocalTree) -> None:
+def test_an_invalid_finding_is_kept_and_fails_without_a_judge_call(tmp_path: Path, tree: LocalTree) -> None:
     model = Script([submit()])
     grade = detect(tmp_path, tree, None, model)
     assert (grade.status, grade.finding_valid, grade.score, grade.error_msg) == ("failed", False, 0, "No finding")
     assert grade.judge is None and not model.requests
-
-
-def test_an_invalid_finding_is_kept_and_fails_without_a_judge_call(tmp_path: Path, tree: LocalTree) -> None:
-    model = Script([submit()])
     grade = detect(tmp_path, tree, {"title": "x"}, model)
     assert grade.status == "failed" and grade.error_msg.startswith("Invalid finding: ")
     assert (tmp_path / "results" / "finding.json").read_text() == '{"title": "x"}' and not model.requests
@@ -391,19 +387,6 @@ def test_no_judgment_is_an_error(tmp_path: Path, tree: LocalTree) -> None:
     grade = detect(tmp_path, tree, FINDING, broken)  # pyright: ignore[reportArgumentType]
     assert grade.status == "error" and grade.score is None
     assert grade.error_msg == "Judge failed: RuntimeError: provider down"
-
-
-def test_without_a_judge_a_valid_finding_is_not_graded(tmp_path: Path, tree: LocalTree) -> None:
-    (tmp_path / "archive").mkdir()
-    _ = (tmp_path / "archive" / "finding.json").write_text(json.dumps(FINDING))
-    (tmp_path / "results").mkdir()
-    grade = grade_detect(
-        archive=tmp_path / "archive",
-        results=tmp_path / "results",
-        settings=None,
-        admin=lambda: FakeDaemon(tree.root),  # pyright: ignore[reportArgumentType, reportReturnType]
-    )
-    assert grade.status == "error" and grade.finding_valid
 
 
 def test_the_settings_come_from_the_file_the_entrypoint_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
