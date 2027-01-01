@@ -57,6 +57,10 @@ join by default. See [Integrity and egress](/deployment/integrity-and-egress).
 You rarely need these: `ssebench run` runs the equivalent of `proxy up` before
 every run. `ssebench doctor` checks whether the proxy answers.
 
+Docker restarts a proxy that crashes, so an agent that keeps trying goes on after
+a pause. It gives up after five restarts; the next `ssebench run` starts the
+proxy again.
+
 ## The model list
 
 The models the proxy offers are defined in `models/*.yaml`, one file per

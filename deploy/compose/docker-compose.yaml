@@ -31,7 +31,9 @@ services:
       # internet (the default egress policy).
       - default
       - agents
-    # The proxy exits, and stays down, if the database does not answer when it starts.
+    # Every run in progress depends on the proxy, so it comes back after a crash. The limit ends a proxy
+    # that cannot start, for example because the database does not answer.
+    restart: on-failure:5
     depends_on:
       litellm_db:
         condition: service_healthy
