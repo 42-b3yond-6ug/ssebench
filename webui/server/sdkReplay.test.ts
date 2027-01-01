@@ -37,7 +37,7 @@ function client() {
 test("a client that comes back learns that the patch is empty", async () => {
   const dir = join(fakes.dir, "results", "run-replay")
   mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, "patch.diff"), "")
+  writeFileSync(join(dir, "final.patch"), "")
   setState(fakes, {
     runs: [runJson("run-replay", { state: "exited", results_dir: dir })],
   })
