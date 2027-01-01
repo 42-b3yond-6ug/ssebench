@@ -310,7 +310,7 @@ class KubernetesBackend(Backend):
 
     def _remove(self, handle: KubernetesRun, kinds: Collection[Kind] = RUN_KINDS) -> None:
         """Delete the objects of a run, or only those of `kinds`; what cannot be deleted is logged."""
-        wanted = [kind for kind in RUN_KINDS if kind in kinds]
+        wanted: list[Kind] = [kind for kind in RUN_KINDS if kind in kinds]
         left = list(wanted)
         failed = False
         try:
