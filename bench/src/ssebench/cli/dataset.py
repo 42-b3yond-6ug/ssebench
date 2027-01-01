@@ -11,7 +11,7 @@ from pathlib import Path
 from sse.verdict import DEFAULT_DETECT_GRADER, DETECT_GRADERS
 from sse.vulngym import DEFAULT_LINE_TOLERANCE
 
-from ssebench import paths, pipe, stack
+from ssebench import paths, pipe, settings, stack
 from ssebench.dataset import publish, schema, verify
 from ssebench.dataset.generate import MANIFEST, InvalidDatasetError, build_manifest, recorded_commit, render_manifest
 from ssebench.dataset.harbor import DEFAULT_DIFFICULTY, ExportOptions, export_dataset
@@ -120,6 +120,12 @@ def add_parser(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]"
         type=int,
         default=0,
         help="Times to repeat a run that ends without a result, as when a build loses the network (default: 0)",
+    )
+    _ = check.add_argument(
+        "--prune",
+        action="store_true",
+        help="Remove the images that verifying a task built as soon as it passes, and keep those of a task that "
+        "fails. They are built under names of this call's own, so `dataset publish` does not find them",
     )
     _ = check.add_argument(
         "--summarize",
@@ -366,6 +372,12 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if args.tasks and args.changed_since:
         print("Name tasks or give --changed-since, not both", file=sys.stderr)
         return 2
+    if args.prune and settings.flag(settings.PREBUILT_ENV):
+        print(
+            f"--prune removes the images its runs build, and {settings.PREBUILT_ENV} has runs build none",
+            file=sys.stderr,
+        )
+        return 2
     try:
         report = verify.load_tasks(dataset)
         if args.changed_since:
@@ -389,6 +401,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         retries=args.retries,
         detect_grader=args.detect_grader,
         judge_model=args.judge_model,
+        prune=args.prune,
     )
     if not args.summarize:
         if not tasks:

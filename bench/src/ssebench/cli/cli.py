@@ -63,7 +63,6 @@ logger = logging.getLogger(__name__)
 # These agents make no model calls, so a run with them needs no provider key.
 KEYLESS_AGENTS = ("dummy", REFERENCE_AGENT)
 
-PREBUILT_ENV = "SSEBENCH_PREBUILT"
 EGRESS_ENV = "SSEBENCH_EGRESS"
 EGRESS_POLICIES: tuple[Egress, ...] = ("restricted", "open")
 
@@ -163,7 +162,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     except UserError as e:
         logger.error(e)
         return 1
-    prebuilt = bool(getattr(args, "prebuilt", False)) or settings.flag(PREBUILT_ENV)
+    prebuilt = bool(getattr(args, "prebuilt", False)) or settings.flag(settings.PREBUILT_ENV)
     if prebuilt and (args.tool_layer is not None or getattr(args, "plugin", None) or getattr(args, "build", False)):
         logger.error("--prebuilt uses images that are already built, so it excludes --tool-layer, --plugin and --build")
         return 1
