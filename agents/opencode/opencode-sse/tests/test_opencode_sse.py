@@ -140,3 +140,18 @@ def test_the_exit_status_follows_how_the_dialog_ended(
         dialog.complete(status)
     dialog.close()
     assert dialog.exit_status() == code
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+def test_a_dialog_on_a_full_disk_does_not_end_the_session(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "dialog.jsonl").symlink_to("/dev/full")
+    monkeypatch.setenv("SSE_ARCHIVE", str(tmp_path))
+    dialog = load_wrapper(monkeypatch).DialogWriter()
+
+    dialog.prompt("Fix the bug.")
+    dialog.complete("success")
+    dialog.close()
+
+    assert dialog.exit_status() == 0
