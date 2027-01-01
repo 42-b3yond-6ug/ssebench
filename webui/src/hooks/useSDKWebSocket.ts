@@ -276,8 +276,8 @@ export function useSDKWebSocket(
     }
 
     return () => {
-      console.log("[useSDKWebSocket] Cleaning up WebSocket")
       clearTimeout(retryTimer)
+      console.log("[useSDKWebSocket] Cleaning up WebSocket")
       ws.onopen = null
       ws.onmessage = null
       ws.onerror = null
