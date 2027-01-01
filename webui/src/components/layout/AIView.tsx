@@ -19,6 +19,9 @@ interface AIViewProps {
   containerId: string
 }
 
+/** The conversation last open in each run, to return to with the run */
+const lastConversations = new Map<string, string | null>()
+
 export function AIView({ containerId }: AIViewProps) {
   const { project, groundTruthPatch } = useSDKDataContext()
 
@@ -36,7 +39,12 @@ export function AIView({ containerId }: AIViewProps) {
   })
 
   // Active session state
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(
+    lastConversations.get(containerId) ?? null
+  )
+  useEffect(() => {
+    lastConversations.set(containerId, activeSessionId)
+  }, [containerId, activeSessionId])
 
   // Changes when the user moves to another conversation, which starts the chat
   // afresh, and not when a new conversation gets its ID

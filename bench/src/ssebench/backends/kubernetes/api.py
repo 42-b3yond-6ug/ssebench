@@ -93,6 +93,7 @@ class KubeClient:
             import urllib3
             import websocket
             from kubernetes import client, config
+            from kubernetes.config import kube_config
         except ImportError as e:
             raise KubeError(INSTALL_HINT) from e
         # The package passes on what its HTTP and websocket libraries raise, and neither derives from OSError.
@@ -104,12 +105,13 @@ class KubeClient:
         )
         try:
             config.load_kube_config(context=context)
-            listed: Any = config.list_kube_config_contexts()
-            contexts, used = listed
+            # Not `list_kube_config_contexts`, which needs a valid current context even when another one is named.
+            files: Any = kube_config.KubeConfigMerger(kube_config.KUBE_CONFIG_DEFAULT_LOCATION).config
+            used: Any = kube_config.KubeConfigLoader(files, active_context=context).current_context
+            configured = (used.get("context") or {}).get("namespace", "")
+        except config.ConfigException as e:
             if context is not None:
-                used = next((entry for entry in contexts if entry["name"] == context), None)
-            configured = ((used or {}).get("context") or {}).get("namespace", "")
-        except config.ConfigException:
+                raise KubeError(f"Cannot use the Kubernetes context {context}: {e}") from e
             try:
                 config.load_incluster_config()
             except config.ConfigException as e:
