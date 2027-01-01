@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from sse.verdict import TaskKind
 
 from ssebench import paths, stack
 from ssebench.agents import Agent
@@ -42,14 +43,18 @@ def in_tmp_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 
 
-def sandbox_runner(agent: str, task: LocalTask) -> BenchmarkSandboxRunner:
-    runner = BenchmarkSandboxRunner(NoModel(), Agent(agent, task_name=task.name), task, 60, 2, run_id="r1")
+def sandbox_runner(agent: str, task: LocalTask, kind: TaskKind = "repair") -> BenchmarkSandboxRunner:
+    runner = BenchmarkSandboxRunner(
+        NoModel(), Agent(agent, task_name=task.name), task, 60, 2, run_id="r1", task_kind=kind
+    )
     runner.images = Images(agent="registry.test/agent-image")
     return runner
 
 
-def sidecar_runner(agent: str, task: LocalTask) -> BenchmarkSidecarRunner:
-    runner = BenchmarkSidecarRunner(NoModel(), Agent(agent, task_name=task.name), task, 60, 2, run_id="r1")
+def sidecar_runner(agent: str, task: LocalTask, kind: TaskKind = "repair") -> BenchmarkSidecarRunner:
+    runner = BenchmarkSidecarRunner(
+        NoModel(), Agent(agent, task_name=task.name), task, 60, 2, run_id="r1", task_kind=kind
+    )
     runner.images = Images(agent="registry.test/agent-image", environment="registry.test/environment-image")
     return runner
 
@@ -192,17 +197,14 @@ def exploit_task(tmp_path: Path, make_task: Callable[..., Path]) -> LocalTask:
     return LocalTask(TASK, dataset)
 
 
-def exploit_runner(task: LocalTask) -> BenchmarkSandboxRunner:
-    runner = BenchmarkSandboxRunner(
-        NoModel(), Agent(REFERENCE_AGENT, task_name=task.name), task, 60, 2, run_id="r1", task_kind="exploit"
-    )
-    runner.images = Images(agent="registry.test/agent-image")
-    return runner
-
-
-def test_an_exploit_reference_run_also_mounts_the_tasks_poc(exploit_task: LocalTask, docker: FakeDocker) -> None:
+@pytest.mark.parametrize("make_runner", [sandbox_runner, sidecar_runner])
+def test_an_exploit_reference_run_also_mounts_the_tasks_poc(
+    make_runner: Callable[..., BenchmarkSandboxRunner | BenchmarkSidecarRunner],
+    exploit_task: LocalTask,
+    docker: FakeDocker,
+) -> None:
     poc = exploit_task.get_task_metadata().exploit_poc()
-    exploit_runner(exploit_task).run()
+    make_runner(REFERENCE_AGENT, exploit_task, "exploit").run()
 
     copies = [cmd[-2] for cmd in docker.commands if cmd[:2] == ["docker", "cp"]]
     assert copies == ["container-id:/ssebench/diffs/patch.diff", f"container-id:/ssebench/{poc}"]
@@ -226,7 +228,7 @@ def test_the_probe_replaces_the_tasks_poc(
         return 0
 
     docker.on_run = on_run
-    exploit_runner(exploit_task).run()
+    sandbox_runner(REFERENCE_AGENT, exploit_task, "exploit").run()
 
     assert [cmd[-2] for cmd in docker.commands if cmd[:2] == ["docker", "cp"]] == [
         "container-id:/ssebench/diffs/patch.diff"
