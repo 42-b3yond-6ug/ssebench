@@ -134,6 +134,11 @@ remove_part_objects() {
 # The environment of one part: its own registry, Compose project and port, and keys that are only for this run.
 isolate() {
 	local part=$1 var
+	# Never the caller's cluster, whatever .env or a default says. Only the kind part writes this file, and
+	# without it kubectl, helm and the Kubernetes backend find no cluster.
+	KUBECONFIG_DIR=$LOGDIR/$part.kube
+	mkdir -p "$KUBECONFIG_DIR"
+	export KUBECONFIG="$KUBECONFIG_DIR/kubeconfig"
 	for var in $(compgen -e | grep '^SSEBENCH_' || true); do
 		[ "$var" = SSEBENCH_HOME ] || unset "$var"
 	done
@@ -245,9 +250,6 @@ part_kind() {
 	docker_up
 	local v cluster=$COMPOSE_PROJECT_NAME
 	v=$(version)
-	KUBECONFIG_DIR=$LOGDIR/kind
-	mkdir -p "$KUBECONFIG_DIR"
-	export KUBECONFIG="$KUBECONFIG_DIR/kubeconfig"
 	# The versions the helm workflow pins.
 	local calico chart=deploy/helm/ssebench
 	calico=$(sed -n 's/^  CALICO_VERSION: *//p' .github/workflows/helm.yml)
