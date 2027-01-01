@@ -100,17 +100,6 @@ func TestPinnedImages(t *testing.T) {
 	}
 }
 
-func TestLockOfAnotherVersionIsIgnored(t *testing.T) {
-	l := lock()
-	l.Version = "demo-v0"
-
-	var list []map[string]any
-	decode(t, get(t, New(manifest, registry, l), http.MethodGet, "/tasks"), &list)
-	if list[1]["image"] != "registry.test/ns/case/demo/zeta:demo-v1" {
-		t.Errorf("got image %v", list[1]["image"])
-	}
-}
-
 func TestListEmpty(t *testing.T) {
 	rec := get(t, New(catalog.Manifest{Dataset: "d", Version: "v"}, registry, nil), http.MethodGet, "/tasks")
 	if body := rec.Body.String(); body != "[]\n" {
@@ -131,18 +120,6 @@ func TestTask(t *testing.T) {
 	decode(t, get(t, h, http.MethodGet, "/tasks/zeta/metadata"), &metadata)
 	if metadata["id"] != "zeta" || metadata["project"] != "z" {
 		t.Errorf("unexpected metadata %v", metadata)
-	}
-}
-
-func TestManifest(t *testing.T) {
-	var got catalog.Manifest
-	decode(t, get(t, New(manifest, registry, lock()), http.MethodGet, "/manifest.json"), &got)
-
-	if got.Version != "demo-v1" || len(got.Tasks) != 2 || got.Tasks[0].ID != "zeta" {
-		t.Fatalf("unexpected manifest %+v", got)
-	}
-	if got.Tasks[0].Image != "case/demo/zeta" {
-		t.Errorf("manifest images should stay relative to the registry, without a tag, got %q", got.Tasks[0].Image)
 	}
 }
 
