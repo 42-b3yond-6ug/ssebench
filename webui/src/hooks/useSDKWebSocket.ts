@@ -96,31 +96,35 @@ export function useSDKWebSocket(
     setStateContainerId(containerId)
     setState(stateFor(containerId))
   }
-  const wsRef = useRef<WebSocket | null>(null)
+  // Bumped to replace the socket with a new one
+  const [generation, setGeneration] = useState(0)
   const reconnectAttemptRef = useRef(0)
 
-  // Reconnect function
   const reconnect = useCallback(() => {
-    if (wsRef.current) {
-      wsRef.current.close()
-      wsRef.current = null
-    }
     reconnectAttemptRef.current = 0
     setState((s) => ({ ...s, status: "connecting", error: null }))
+    setGeneration((n) => n + 1)
   }, [])
+
+  // Retries count per run
+  useEffect(() => {
+    reconnectAttemptRef.current = 0
+  }, [containerId])
 
   useEffect(() => {
     if (!containerId) return
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    // The server sends every new client the whole dialog before its updates,
+    // so the first dialog message replaces what an earlier socket delivered.
+    let replayed = false
 
     const wsPath = `/api/containers/${containerId}/sdk-ws`
     console.log(`[useSDKWebSocket] Connecting to: ${wsPath}`)
 
     const ws = openWebSocket(wsPath)
-    wsRef.current = ws
 
     ws.onopen = () => {
       console.log("[useSDKWebSocket] WebSocket connected")
-      reconnectAttemptRef.current = 0
     }
 
     ws.onmessage = (event) => {
@@ -138,6 +142,9 @@ export function useSDKWebSocket(
                 sdkReady: false,
               }))
             } else if (msg.status === "ready") {
+              // Not on open: a server that accepts and then fails would be
+              // retried every second for good
+              reconnectAttemptRef.current = 0
               setState((s) => ({
                 ...s,
                 status: "ready",
@@ -190,10 +197,14 @@ export function useSDKWebSocket(
             }))
             break
 
-          case "dialog":
+          case "dialog": {
+            const isReplay = !replayed
+            replayed = true
             setState((s) => {
               const newEntries = msg.entries || []
-              const allEntries = [...s.dialogEntries, ...newEntries]
+              const allEntries: DialogEntry[] = isReplay
+                ? newEntries
+                : [...s.dialogEntries, ...newEntries]
 
               // Check if session is complete
               const isComplete = allEntries.some((e) => e.type === "complete")
@@ -206,6 +217,7 @@ export function useSDKWebSocket(
               }
             })
             break
+          }
 
           case "result":
             setState((s) => ({
@@ -242,15 +254,14 @@ export function useSDKWebSocket(
       console.log(
         `[useSDKWebSocket] WebSocket closed: code=${event.code}, reason=${event.reason}`
       )
-      wsRef.current = null
-
       setState((s) => ({
         ...s,
         status: "disconnected",
       }))
 
-      // Auto-reconnect with backoff (only if not intentionally closed)
-      if (event.code !== 1000 && reconnectAttemptRef.current < 5) {
+      // Cleanup detaches this handler, so the server or the network ended
+      // the connection, whatever the code: a server that shuts down sends 1000
+      if (reconnectAttemptRef.current < 5) {
         const delay = Math.min(
           1000 * Math.pow(2, reconnectAttemptRef.current),
           30000
@@ -259,23 +270,23 @@ export function useSDKWebSocket(
         console.log(
           `[useSDKWebSocket] Reconnecting in ${delay}ms (attempt ${reconnectAttemptRef.current})`
         )
-        setTimeout(() => {
-          if (containerId) {
-            // Trigger re-render to reconnect
-            setState((s) => ({ ...s, status: "connecting" }))
-          }
+        retryTimer = setTimeout(() => {
+          setState((s) => ({ ...s, status: "connecting" }))
+          setGeneration((n) => n + 1)
         }, delay)
       }
     }
 
     return () => {
       console.log("[useSDKWebSocket] Cleaning up WebSocket")
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.close(1000, "Component unmounted")
-      }
-      wsRef.current = null
+      clearTimeout(retryTimer)
+      ws.onopen = null
+      ws.onmessage = null
+      ws.onerror = null
+      ws.onclose = null
+      ws.close(1000, "Component unmounted")
     }
-  }, [containerId])
+  }, [containerId, generation])
 
   return {
     ...state,
