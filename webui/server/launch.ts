@@ -872,9 +872,17 @@ export function clearAllLaunches(): void {
 // WebSocket Subscription
 // =============================================================================
 
-/** Subscribe a WebSocket client to launch updates */
+/**
+ * Subscribe a WebSocket client to launch updates. It first gets the launches
+ * there are, so that a client that reconnects can drop what it had, then the
+ * status and the logs of each.
+ * Message format: { type: "snapshot", launch_ids: string[] }
+ */
 export function subscribeToLaunch(ws: ServerWebSocket<unknown>): void {
   launchSubscribers.add(ws)
+  ws.send(
+    JSON.stringify({ type: "snapshot", launch_ids: [...launches.keys()] })
+  )
 
   // Send current state for all active launches
   for (const [launchId, entry] of launches) {
