@@ -851,3 +851,39 @@ describe("the built client", () => {
     }
   })
 })
+
+test("an assistant's event stream that ends, or never starts, closes the client", async () => {
+  const opencode = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (req) =>
+      new URL(req.url).pathname === "/event"
+        ? new Response(
+            'data: {"type":"server.connected","properties":{}}\n\n',
+            {
+              headers: { "content-type": "text/event-stream" },
+            }
+          )
+        : Response.json([]),
+  })
+  setState(fakes, {
+    runs: [runJson("run-assistant")],
+    endpoints: { "4096": `http://127.0.0.1:${opencode.port}` },
+  })
+  const server = await startServer()
+  const closed = (id: string) =>
+    new Promise((resolve) => {
+      const ws = new WebSocket(
+        `${server.wsBase}/api/containers/${id}/opencode/events-ws?sessionId=ses_a`
+      )
+      ws.onclose = (event) => resolve(event.code)
+    })
+  try {
+    expect(
+      await Promise.all([closed("run-assistant"), closed("run-gone")])
+    ).toEqual([1011, 1011])
+  } finally {
+    await server.stop()
+    opencode.stop(true)
+  }
+})

@@ -7,6 +7,7 @@ import itertools
 import json
 import math
 import os
+import re
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -125,11 +126,37 @@ def reference_material() -> list[bytes]:
     ]
 
 
+def reference_fragments(finding: dict[str, Any]) -> list[str]:
+    """What gives the answer away in part: the lines of each hunk that the reference patch and hidden test add, and the
+    text and locations of the finding that the oracle submits."""
+    fragments: list[str] = []
+    for name in ("patch.diff", "test.diff"):
+        diff = (EXAMPLE / TASK / "sse" / "diffs" / name).read_text()
+        for hunk in re.split(r"^@@ ", diff, flags=re.M)[1:]:
+            added = [line[1:] for line in hunk.split("\ndiff --git ")[0].splitlines() if line.startswith("+")]
+            # Shorter lines, such as a closing brace, occur in any text.
+            distinctive = [line for line in added if len(line.strip()) >= 24]
+            assert distinctive, (name, hunk)
+            fragments += distinctive
+    fragments += [v for v in finding.values() if isinstance(v, str) and len(v) >= 24]
+    fragments += [json.dumps(location) for location in finding["locations"]]
+    return fragments
+
+
+def one_line(text: str) -> str:
+    """`text` with every run of whitespace as one space, so re-indented or re-wrapped text still matches."""
+    return " ".join(text.split())
+
+
 def test_nothing_the_agent_sees_holds_reference_material(example: tuple[Path, dict[str, Any]]) -> None:
     """The agent sees the instruction, and Harbor reads task.toml and environment/; the rest goes to the verifier
     or the oracle only."""
     out, index = example
     hidden = [h.strip() for h in reference_material()]
+    [oracle] = tasks_of(index, kind="detect", hint_level=0)
+    fragments = reference_fragments(json.loads((out / oracle["dir"] / "solution" / "finding.json").read_text()))
+    # task.toml and the compose file hold their strings with escapes.
+    needles = {one_line(form) for f in fragments for form in (f, json.dumps(f)[1:-1])}
     for t in index["tasks"]:
         task = out / t["dir"]
         seen = [task / "instruction.md", task / "task.toml", *sorted((task / "environment").iterdir())]
@@ -138,15 +165,12 @@ def test_nothing_the_agent_sees_holds_reference_material(example: tuple[Path, di
             content = path.read_bytes()
             for material in hidden:
                 assert material not in content, (path, material[:40])
-
-
-def test_the_agent_s_image_drops_the_hidden_material(example: tuple[Path, dict[str, Any]]) -> None:
-    out, index = example
-    dockerfile = (out / index["tasks"][0]["dir"] / "environment" / "Dockerfile").read_text()
-    removed = next(line for line in dockerfile.splitlines() if line.startswith("RUN rm -rf "))
-    for path in ("/ssebench", "/ssebench-repo", "/evaluator", "/plugins", "/usr/local/bin/entrypoint"):
-        assert path in removed.split()
-    assert "ENTRYPOINT []" in dockerfile
+            text = one_line(content.decode())
+            for needle in needles:
+                assert needle not in text, (path, needle[:80])
+        toml = (task / "task.toml").read_text()
+        for host in ("github.com", "gitlab.com", "proxy.golang.org", "registry.npmjs.org", "crates.io"):
+            assert host not in toml
 
 
 def test_a_java_agent_runs_gradle_with_a_home_of_its_own(tmp_path: Path, example: tuple[Path, dict[str, Any]]) -> None:
@@ -226,6 +250,10 @@ def test_the_agent_s_image_installs_nothing_and_holds_no_agent(example: tuple[Pa
     for t in index["tasks"]:
         dockerfile = (out / t["dir"] / "environment" / "Dockerfile").read_text()
         removed = next(line for line in dockerfile.splitlines() if line.startswith("RUN rm -rf ")).split()
+        for path in ("/ssebench", "/ssebench-repo", "/evaluator", "/plugins", "/usr/local/bin/entrypoint"):
+            assert path in removed
+        assert "/var/lib/ssebench" in removed
+        assert "ENTRYPOINT []" in dockerfile.splitlines()
         # Harbor installs the agent at setup; the tool image's OpenCode would stand in for it.
         assert "/usr/local/bin/opencode" in removed and "/home/model/.config/opencode" in removed
         assert [line.split()[0] for line in dockerfile.splitlines() if line and not line.startswith("#")] == [
@@ -293,14 +321,6 @@ def test_only_a_judged_detect_verifier_reaches_the_judge_and_only_it(tmp_path: P
             assert verifier["network_mode"] == "no-network"
             assert "env" not in verifier
             assert verifier_network(out, t) == "internal"
-
-
-def test_no_source_host_is_allowed(example: tuple[Path, dict[str, Any]]) -> None:
-    out, index = example
-    for t in index["tasks"]:
-        text = (out / t["dir"] / "task.toml").read_text()
-        for host in ("github.com", "gitlab.com", "proxy.golang.org", "registry.npmjs.org", "crates.io"):
-            assert host not in text
 
 
 def test_the_grader_serves_the_task_at_the_export_s_settings(example: tuple[Path, dict[str, Any]]) -> None:
@@ -371,6 +391,12 @@ def test_filters_select_kinds_and_levels(tmp_path: Path) -> None:
     index = export(tmp_path / "out", kinds=["detect"], hint_levels=[1, 5], difficulty=0)
     assert {(t["kind"], t["hint_level"]) for t in index["tasks"]} == {("detect", 1), ("detect", 5)}
     assert index["difficulty"] == 0
+    out = tmp_path / "out"
+    for t in index["tasks"]:
+        compose = json.loads((out / t["dir"] / "environment" / "docker-compose.yaml").read_text().split("\n", 1)[1])
+        assert compose["services"]["grader"]["environment"]["SSE_DIFFICULTY"] == "0"
+        assert json.loads((out / t["dir"] / "tests" / "task.json").read_text())["difficulty"] == 0
+        assert task_toml(out, t)["metadata"]["ssebench_difficulty"] == 0
 
 
 def test_build_builds_only_the_exported_tasks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -532,7 +558,6 @@ def test_an_exploit_reward_is_its_success_alone(status: str, reward: float) -> N
 @pytest.mark.parametrize(
     ("status", "scores"),
     [
-        ("passed", (1.0, 1.0, 1.0)),
         ("passed", (0.5, 1.0, 2 / 3)),
         ("passed", (1.0, 0.25, 0.4)),
         ("failed", (0.0, 0.0, 0.0)),

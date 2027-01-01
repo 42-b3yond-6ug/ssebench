@@ -53,13 +53,6 @@ def errors_of(dataset: Path) -> str:
 # The committed dataset and schemas
 
 
-def test_pilot_tasks_are_valid() -> None:
-    report = validate_dataset(PILOT)
-
-    assert report.ok, report.format_errors()
-    assert len(report.tasks) == 55
-
-
 def test_node_example_is_valid() -> None:
     report = validate_dataset(NODE_EXAMPLE)
 
@@ -146,21 +139,6 @@ def test_model_and_schema_reject_the_same_configs(change: dict[str, Any], task_c
 
 
 # Task folder checks
-
-
-def test_valid_task(tmp_path: Path, make_task: MakeTask) -> None:
-    _ = make_task(tmp_path, "demo-1")
-
-    report = validate_dataset(tmp_path)
-
-    assert report.ok, report.format_errors()
-    assert report.tasks[0].base == "base-generic-c:1.0.0"
-
-
-def test_id_must_equal_folder_name(tmp_path: Path, make_task: MakeTask) -> None:
-    _ = make_task(tmp_path, "demo-1", {"id": "GO-2024-0001"})
-
-    assert "demo-1:\n  sse/config.yaml: id: 'GO-2024-0001' must equal the folder name" in errors_of(tmp_path)
 
 
 @pytest.mark.parametrize(

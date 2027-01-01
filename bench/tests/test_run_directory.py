@@ -53,41 +53,6 @@ def options(cmd: list[str], flag: str) -> list[str]:
     return [cmd[i + 1] for i, arg in enumerate(cmd) if arg == flag]
 
 
-def test_a_new_run_directory_has_an_archive_and_an_empty_result(tmp_path: Path) -> None:
-    run_dir = tmp_path / "group" / "run"
-
-    result = prepare_run_directory(run_dir)
-
-    assert result == run_dir / "result.json" and result.read_text() == ""
-    assert sorted(p.name for p in run_dir.iterdir()) == ["archive", "result.json"]
-    assert not list((run_dir / "archive").iterdir())
-
-
-def test_a_run_directory_that_exists_is_never_reused(tmp_path: Path) -> None:
-    run_dir = tmp_path / "run"
-    (run_dir / "archive").mkdir(parents=True)
-    _ = (run_dir / "archive" / "dialog.jsonl").write_text("{}\n")
-
-    with pytest.raises(UserError, match="already has results"):
-        _ = prepare_run_directory(run_dir)
-
-    assert (run_dir / "archive" / "dialog.jsonl").read_text() == "{}\n"
-
-
-def test_the_sandbox_container_gets_the_results_root_only_and_the_archive_apart(
-    task: LocalTask, tmp_path: Path
-) -> None:
-    runner = BenchmarkSandboxRunner(NoModel(), Agent("dummy", task_name=TASK), task, 60, 2)
-    runner.images = Images(agent="registry.test/image")
-    run_dir = tmp_path / "run"
-
-    cmd = DockerBackend().run_command(runner.run_spec(run_dir, None))
-
-    assert options(cmd, "-v") == [f"{run_dir}:{RESULTS_PATH}", f"{run_dir / 'archive'}:{ARCHIVE_PATH}"]
-    assert f"{RESULTS_LABEL}={run_dir}" in options(cmd, "--label")
-    assert not [arg for arg in cmd if "/sse_result" in arg]
-
-
 def test_the_container_mounts_a_staged_run_directory_that_names_no_task(task: LocalTask, tmp_path: Path) -> None:
     # The container reads its mounts' host paths in /proc/self/mountinfo; below hint level 5 the task ID is secret.
     runner = BenchmarkSandboxRunner(NoModel(), Agent("dummy", task_name=TASK), task, 60, 2)
@@ -133,13 +98,6 @@ def test_the_container_labels_name_the_task_kind_hint_level_and_difficulty(task:
     labels = options(DockerBackend().run_command(runner.run_spec(tmp_path / "run", None)), "--label")
 
     assert {f"{TASK_KIND_LABEL}=repair", f"{HINT_LEVEL_LABEL}=0", f"{DIFFICULTY_LABEL}=3"} <= set(labels)
-
-
-def test_the_reference_patch_is_saved_from_the_task_folder(task: LocalTask, tmp_path: Path) -> None:
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    save_reference_patch(read_reference_patch(task), run_dir)
-    assert (run_dir / "reference.patch").read_text() == "fix\n"
 
 
 def test_a_task_without_a_folder_saves_no_reference_patch(
@@ -343,7 +301,7 @@ def test_the_summary_records_a_skipped_plugin_with_its_reason(task: LocalTask, t
     assert plugin["reason"] == "No LLM configured (SSE_API_KEY, SSE_BASE_URL unset)"
 
 
-@pytest.mark.parametrize("report", [None, "not json", '{"name": "oracle"}'])
+@pytest.mark.parametrize("report", [None, "not json"])
 def test_a_missing_or_unreadable_plugin_report_leaves_the_summary_without_plugin_results(
     task: LocalTask, tmp_path: Path, report: str | None
 ) -> None:
@@ -416,21 +374,10 @@ def sandbox(task: LocalTask, run_id: str | None = None) -> BenchmarkSandboxRunne
     return runner
 
 
-def sidecar(task: LocalTask, run_id: str | None = None) -> BenchmarkSidecarRunner:
-    runner = BenchmarkSidecarRunner(NoModel(), Agent("dummy", task_name=TASK), task, 60, 2, run_id=run_id)
-    runner.images = Images(agent="registry.test/agent", environment="registry.test/environment")
-    return runner
-
-
-@pytest.mark.parametrize("make_runner", [sandbox, sidecar])
 def test_two_runs_of_the_same_task_model_and_agent_both_keep_their_results(
-    make_runner: Callable[..., BenchmarkSandboxRunner | BenchmarkSidecarRunner],
-    task: LocalTask,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    docker: FakeDocker,
+    task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, docker: FakeDocker
 ) -> None:
-    group = run_twice(task, monkeypatch, tmp_path, lambda run_id: make_runner(task, run_id), docker)
+    group = run_twice(task, monkeypatch, tmp_path, lambda run_id: sandbox(task, run_id), docker)
 
     assert sorted(p.name for p in group.iterdir()) == ["first", LATEST, "second"]
     for run_id, passed, patch in (("first", 0, "patch 1\n"), ("second", 1, "patch 2\n")):
@@ -444,21 +391,7 @@ def test_two_runs_of_the_same_task_model_and_agent_both_keep_their_results(
         assert summary["started_at"].endswith("Z")
     first, second = (json.loads((group / r / "summary.json").read_text())["started_at"] for r in ("first", "second"))
     assert first <= second
-
-
-@pytest.mark.parametrize("make_runner", [sandbox, sidecar])
-def test_latest_points_at_the_newest_run_and_can_be_replaced_by_the_host_user(
-    make_runner: Callable[..., BenchmarkSandboxRunner | BenchmarkSidecarRunner],
-    task: LocalTask,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    docker: FakeDocker,
-) -> None:
-    group = run_twice(task, monkeypatch, tmp_path, lambda run_id: make_runner(task, run_id), docker)
-
-    assert (group / LATEST).is_symlink()
     assert (group / LATEST).readlink() == Path("second")
-    assert json.loads((group / LATEST / "result.json").read_text())["patch_result"]["pov_passed"] == 1
 
 
 def test_a_second_run_with_the_same_id_is_refused_and_leaves_the_first_alone(

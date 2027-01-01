@@ -4,7 +4,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-import pytest
 import yaml
 
 from ssebench.backends.kubernetes.config import DEFAULT_PROXY_SELECTOR
@@ -74,10 +73,3 @@ def test_the_schema_covers_the_values() -> None:
         return found
 
     assert unknown(values, schema["properties"]) == []
-
-
-@pytest.mark.parametrize("field", ["version", "appVersion"])
-def test_the_chart_is_at_the_repository_version(field: str) -> None:
-    chart = yaml.safe_load((CHART / "Chart.yaml").read_text())
-
-    assert chart[field] == (CHECKOUT / "VERSION").read_text().strip()

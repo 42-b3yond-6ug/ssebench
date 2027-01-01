@@ -1,4 +1,4 @@
-# go vet for every module, against the vendored dependencies of its package.
+# go vet for every module, against the downloaded dependencies of its package.
 { pkgs, perSystem, ... }:
 let
   modules = with perSystem.self; [
@@ -12,7 +12,7 @@ pkgs.runCommand "go-vet"
     nativeBuildInputs = [ pkgs.go_1_26 ];
     env = {
       CGO_ENABLED = "0";
-      GOFLAGS = "-mod=vendor";
+      GOSUMDB = "off";
       GOTOOLCHAIN = "local";
       GOWORK = "off";
     };
@@ -24,8 +24,7 @@ pkgs.runCommand "go-vet"
       cp -R ${pkg.src} $TMPDIR/${pkg.pname}
       chmod -R u+w $TMPDIR/${pkg.pname}
       cd $TMPDIR/${pkg.pname}/${pkg.modRoot}
-      ln -s ${pkg.goModules} vendor
-      go vet ./...
+      GOPROXY=file://${pkg.goModules} go vet ./...
     '') modules}
     touch $out
   ''
