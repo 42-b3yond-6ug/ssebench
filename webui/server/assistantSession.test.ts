@@ -8,6 +8,11 @@ let fakes: Fakes
 let opencode: ReturnType<typeof Bun.serve>
 const savedEnv: Record<string, string | undefined> = {}
 let prompt: { tools?: Record<string, boolean> } = {}
+/** Set to make OpenCode answer nothing, as a busy one does */
+let isBusy = false
+type Rule = { permission: string; pattern: string; action: string }
+/** The rules of ses_a. OpenCode adds those of an update to them. */
+let rules: Rule[] = []
 
 const request = (id: string, sessionID: string) => ({
   id,
@@ -27,6 +32,14 @@ beforeAll(() => {
     port: 0,
     async fetch(req) {
       const url = new URL(req.url)
+      if (isBusy) return new Response(null, { status: 500 })
+      if (url.pathname === "/session/ses_a") {
+        if (req.method === "PATCH") {
+          const update = (await req.json()) as { permission: Rule[] }
+          rules = [...rules, ...update.permission]
+        }
+        return Response.json({ id: "ses_a", permission: rules })
+      }
       if (url.pathname === "/session") return Response.json([])
       if (url.pathname === "/session/status") {
         return Response.json({ ses_busy: { type: "busy" } })
@@ -79,7 +92,10 @@ beforeAll(() => {
     },
   })
   setState(fakes, {
-    runs: [runJson("run-requests")],
+    runs: [
+      runJson("run-requests"),
+      runJson("run-over", { state: "exited", exit_code: 0 }),
+    ],
     endpoints: { "4096": `http://127.0.0.1:${opencode.port}` },
   })
   refreshRuns()
@@ -140,6 +156,26 @@ test("an answer to a request that is gone says so", async () => {
 })
 
 test("a prompt offers no tool that waits for an answer in a terminal", async () => {
+  const own = { permission: "bash", pattern: "*", action: "deny" }
+  rules = [own]
   await sendMessage("run-requests", "ses_a", "Hello", "/src")
-  expect(prompt.tools).toEqual({ question: false })
+  await sendMessage("run-requests", "ses_a", "Hello again", "/src")
+  // A `tools` map would replace the session's own rules for good
+  expect(prompt.tools).toBeUndefined()
+  expect(rules).toEqual([
+    own,
+    { permission: "question", pattern: "*", action: "deny" },
+  ])
+})
+
+test("an answer that OpenCode cannot take says whether the run is gone", async () => {
+  const reply = async (run: string) =>
+    (await replyToPermission(run, "ses_a", "per_1", true)).status
+  isBusy = true
+  try {
+    expect(await reply("run-requests")).toBe(500)
+    expect(await reply("run-over")).toBe(503)
+  } finally {
+    isBusy = false
+  }
 })
