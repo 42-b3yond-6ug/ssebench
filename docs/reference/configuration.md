@@ -82,6 +82,8 @@ them. The models defined now:
 | `--model` | LiteLLM model | Key | File |
 |---|---|---|---|
 | `claude-fable-5-1` | `anthropic/claude-fable-5-1` | `ANTHROPIC_API_KEY` | `models/anthropic-claude.yaml` |
+| `claude-opus-5-6` | `anthropic/claude-opus-5-6` | `ANTHROPIC_API_KEY` | `models/anthropic-claude.yaml` |
+| `claude-sonnet-5-6` | `anthropic/claude-sonnet-5-6` | `ANTHROPIC_API_KEY` | `models/anthropic-claude.yaml` |
 | `claude-opus-5-5` | `anthropic/claude-opus-5-5` | `ANTHROPIC_API_KEY` | `models/anthropic-claude.yaml` |
 | `claude-sonnet-5-5` | `anthropic/claude-sonnet-5-5` | `ANTHROPIC_API_KEY` | `models/anthropic-claude.yaml` |
 | `claude-haiku-4-5` | `anthropic/claude-haiku-4-5` | `ANTHROPIC_API_KEY` | `models/anthropic-claude.yaml` |
