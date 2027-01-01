@@ -146,10 +146,13 @@ done
 CHECK_TMP=$(mktemp -d)
 export CHECK_TMP
 trap 'rm -rf "$CHECK_TMP"' EXIT
+# Bun can take a signal and still exit by itself; the script has to end all the same.
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 
 # A new worktree has no node_modules, and a pulled change can need new ones. uv and cargo do this by themselves.
 skipped=''
-if [ -n "$uses_bun" ] && ! "$SELF" --one $'bun install\tbun install --frozen-lockfile' >"$CHECK_TMP/install"; then
+if [ -n "$uses_bun" ] && ! "$BASH" "$SELF" --one $'bun install\tbun install --frozen-lockfile' >"$CHECK_TMP/install"; then
 	cat "$CHECK_TMP/install"
 	skipped=$(printf %s "$list" | grep $'[\t ]bun ' | cut -f1)
 	list=$(printf %s "$list" | grep -v $'[\t ]bun ')
@@ -160,7 +163,7 @@ fi
 # between commands, or during `wait`.
 printf %s "$list" | tr '\n' '\0' >"$CHECK_TMP/list"
 set -m
-xargs -0 -n 1 -P "${CHECK_JOBS:-$(getconf _NPROCESSORS_ONLN)}" "$SELF" --one <"$CHECK_TMP/list" &
+xargs -0 -n 1 -P "${CHECK_JOBS:-$(getconf _NPROCESSORS_ONLN)}" "$BASH" "$SELF" --one <"$CHECK_TMP/list" &
 checks=$!
 set +m
 trap 'kill -TERM -- "-$checks" 2>/dev/null; exit 130' INT
@@ -179,6 +182,7 @@ if [ -s "$CHECK_TMP/failed" ]; then
 fi
 if [ -n "$skipped" ]; then
 	echo "Not run without bun's packages: $(paste -sd, - <<<"$skipped" | sed 's/,/, /g')" >&2
+	status=1
 fi
 # A check that was killed, or never started, reported nothing.
 touch "$CHECK_TMP/finished"
