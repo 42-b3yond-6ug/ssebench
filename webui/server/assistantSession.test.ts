@@ -28,6 +28,9 @@ beforeAll(() => {
     async fetch(req) {
       const url = new URL(req.url)
       if (url.pathname === "/session") return Response.json([])
+      if (url.pathname === "/session/status") {
+        return Response.json({ ses_busy: { type: "busy" } })
+      }
       if (url.pathname === "/permission") {
         // OpenCode keeps the requests of each directory apart
         return Response.json(
@@ -101,6 +104,15 @@ async function eventsOf(sessionId: string) {
   return events
 }
 
+test("a client that connects in the middle of a turn hears of it", async () => {
+  const stream = await streamSessionEvents("run-requests", "/src", "ses_busy")
+  await stream!.next()
+  expect((await stream!.next()).value).toEqual({
+    type: "session.status",
+    properties: { sessionID: "ses_busy", status: { type: "busy" } },
+  })
+})
+
 test("a client that connects late gets its session's open requests", async () => {
   expect(await eventsOf("ses_a")).toContainEqual({
     type: "permission.asked",
@@ -111,6 +123,10 @@ test("a client that connects late gets its session's open requests", async () =>
 test("a client gets the requests of its session's subagents, and no more", async () => {
   expect(await eventsOf("ses_a")).toEqual([
     { type: "server.connected", properties: {} },
+    {
+      type: "session.status",
+      properties: { sessionID: "ses_a", status: { type: "idle" } },
+    },
     { type: "permission.asked", properties: request("per_1", "ses_a") },
     { type: "permission.asked", properties: request("per_sub", "ses_sub_sub") },
     { type: "permission.replied", properties: { sessionID: "ses_sub" } },
