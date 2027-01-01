@@ -118,8 +118,9 @@ that directory readable by root only (mode 0700):
 | `/ssebench-repo` | The project as the case image built it, used for grading (also 0700) |
 
 The agent learns what it needs through other channels: its
-[prompt](/concepts/prompt) contains the task's description, the report files
-and the build and test scripts, and `test_patch` runs checks on its behalf. So
+[prompt](/concepts/prompt) contains the build and test scripts and, at
+[hint level](/concepts/hint-levels) 5, the default, the task's description and
+the report files, and `test_patch` runs checks on its behalf. So
 the runner can execute them, the build and test scripts and any support
 directory they use in place (a Rust harness at `/ssebench/harness`, say) are
 readable and executable by `sse-runner`'s group only; the reference patch, the
@@ -127,8 +128,11 @@ hidden tests, the proofs of concept and the config stay root-only.
 
 The one exception is the `reference` agent, which applies the known fix to
 check a task rather than a model. For that agent only, `ssebench run` copies
-the reference patch out of the case image and mounts it read-only at
-`/reference/patch.diff`; the daemon still serves it only on the admin socket.
+the answer out of the case image and mounts it read-only: the reference patch at
+`/reference/patch.diff`, in an `exploit` run also the reference PoC under
+`/reference/poc/`, and in a `detect` run, instead of the patch, a finding made
+from the reference finding at `/reference/finding.json`. The daemon still serves
+the patch only on the admin socket.
 The run is labelled with `config.reference_run` and never counts as a model's
 score; see [Reference runs](/reference/cli#reference-runs).
 
@@ -257,8 +261,9 @@ Post-run consumers get the patch elsewhere:
   patch = get_reference_patch()   # the unified diff, or "" if the task has none
   ```
 
-  The call needs `SSE_ADMIN_SOCKET`, so it works only as root; the agent, over
-  the agent socket, cannot reach it. The old name,
+  The call goes to the admin socket (`SSE_ADMIN_SOCKET`, default
+  `/run/ssebench/admin.sock`), so it works only as root; the agent, over the
+  agent socket, cannot reach it. The old name,
   `sse.cheating.get_ground_truth`, still works for one release and warns that
   it is deprecated.
 
@@ -455,8 +460,8 @@ checks that the grade is `failed` with `No proof of concept`, that nothing
 ran, and that the reference PoC appears nowhere in the results. In a `repair`
 run, `run_exploit` returns 403 at level 0.
 
-A separate test checks from the host that the reference patch is refused on
-port 4263 during the agent phase and served after `POST /admin/agent_exited`.
+A separate test checks from the host that port 4263 refuses the reference patch
+both during the agent phase and after it, and that the admin socket serves it.
 Another starts `exploit` and `detect` runs at level 0, where the difficulty
 level withholds nothing, and checks that `run_poc` and `intent_test` still
 return 403 on both listeners and that `GET /project` reports the run's kind.
@@ -514,7 +519,7 @@ uv run ssebench run --local tests/datasets/example --task gjson-196-bf4efcb-exam
 uv run pytest tests/integrity -m integrity
 ```
 
-`uv run python tests/integrity/test_bypass.py [--mode sidecar] [--hints-only] [LEVEL ...]`
+`uv run python tests/integrity/test_bypass.py [--mode sidecar] [--hints-only] [--jobs N] [LEVEL ...]`
 runs the same checks as a script. `SSEBENCH_INTEGRITY_IMAGE` selects another
 sandbox tool image, `SSEBENCH_INTEGRITY_SIDECAR_ENV_IMAGE` and
 `SSEBENCH_INTEGRITY_SIDECAR_AGENT_IMAGE` other sidecar images,

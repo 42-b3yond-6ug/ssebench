@@ -6,8 +6,10 @@
  * FAKE_RUNNER_DIR holds:
  *   state.json   { backend, supports_exec, runs, past, endpoints, logs, env }
  *   calls.log    one argument per line, `--` after each invocation
- *   run.mode     what `run` does: `exit:N` (default `exit:0`) or `hang`, which
- *                waits for a file named `done` and notes SIGTERM in events.log
+ *   run.mode     what `run` does: `exit:N` (default `exit:0`); `hang`, which
+ *                waits for a file named `done` and notes SIGTERM in
+ *                events.log; or `pieces`, which prints lines in pieces that
+ *                end inside a word and inside a character
  */
 
 import {
@@ -84,6 +86,18 @@ if (group === "run") {
     while (!existsSync(join(dir, "done"))) await Bun.sleep(50)
     appendFileSync(join(dir, "events.log"), "finished\n")
     process.exit(0)
+  }
+  if (mode === "pieces") {
+    const bytes = Buffer.from("hello world\n\nsize \u2500 ok\nlast")
+    const cut = bytes.indexOf(0xe2) + 1
+    for (const [start, end] of [
+      [0, 6],
+      [6, cut],
+      [cut, bytes.length],
+    ]) {
+      process.stdout.write(bytes.subarray(start, end))
+      await Bun.sleep(100)
+    }
   }
   process.exit(Number(mode.split(":")[1] ?? 0))
 }
