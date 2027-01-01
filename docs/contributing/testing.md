@@ -22,6 +22,7 @@ your change touches, and `ci-ok` aggregates them. It is the one required check.
 | Docs | the generated reference pages are current, and the VitePress build passes |
 | Dataset | task configs, `manifest.json`, `images.lock.json`, the JSON Schemas and `THIRD_PARTY.md` |
 | Helm chart | `helm lint`, `kubeconform` on every values variant, and `helm package` |
+| Reference docs | the tests in `tools/docs`, which scan the sources of every language for environment variables; only when the Python job, which includes them, doesn't run |
 
 ## Verify before review
 

@@ -49,29 +49,20 @@ jobs:
             workflow: &workflow
               - .github/workflows/ci.yml
               - .github/actions/**
+            # The Python tests read files all over the repository, so everything
+            # counts but what none of them opens. The reference docs job covers
+            # the scan of these for environment variables.
             python:
-              - *workflow
-              - VERSION
-              - pyproject.toml
-              - uv.lock
-              - bench/**
-              - runtime/evaluator/**
-              - runtime/mcp/**
-              - runtime/plugins/**
-              - sdk/python/**
-              - sdk/tests/integration/**
-              - agents/**
-              - images/litellm/**
-              - tools/dataset/**
-              - tools/docs/**
-              - tools/release/**
-              - tools/report/**
-              - tests/**
-              - docs/reference/**
-              # The chart's tests compare it with the RBAC manifest and the docs.
-              - deploy/helm/**
-              - deploy/k8s/**
-              - docs/deployment/kubernetes.md
+              - '**'
+              - '!*.md'
+              - '!catalog/**'
+              - '!docs/!(dataset|deployment|reference)/**'
+              - '!docs/*'
+              - '!flake.*'
+              - '!nix/**'
+              - '!runtime/entrypoint/**'
+              - '!sdk/daemon/src/**'
+              - '!webui/**'
             rust:
               - *workflow
               - Cargo.toml
@@ -292,6 +283,22 @@ jobs:
       - name: eslint
         run: bun run --cwd webui lint
 
+  reference:
+    name: Reference docs
+    needs: changes
+    # These tests scan the sources of every language for environment variables,
+    # so no list of paths covers them. The Python job runs them too.
+    if: needs.changes.outputs.python != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-python
+      - name: pytest tools/docs
+        run: uv run pytest tools/docs
+
   docs:
     name: Docs
     needs: changes
@@ -378,7 +385,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, secrets, versions, python, rust, go, webui, docs, dataset, helm]
+    needs: [changes, secrets, versions, python, rust, go, webui, reference, docs, dataset, helm]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
