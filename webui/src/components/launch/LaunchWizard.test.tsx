@@ -9,11 +9,14 @@ const realFetch = globalThis.fetch
 
 /** What the server answers to a launch of each task, once `answer` is called */
 let refused: Record<string, string>
+/** Tasks whose launch reaches the server, but whose answer is lost */
+let lost: string[]
 let launched: string[]
 let answer: () => void
 
 beforeEach(() => {
   refused = {}
+  lost = []
   launched = []
   const answered = new Promise<void>((resolve) => (answer = resolve))
   const get: Record<string, unknown> = {
@@ -31,6 +34,7 @@ beforeEach(() => {
     const { task } = JSON.parse(options?.body as string) as { task: string }
     launched.push(task)
     await answered
+    if (lost.includes(task)) throw new TypeError("Failed to fetch")
     return refused[task]
       ? Response.json({ error: refused[task] }, { status: 400 })
       : Response.json({ launch_id: task })
@@ -67,7 +71,7 @@ async function review() {
 }
 
 describe("launching from the wizard", () => {
-  test("a second click while the server answers starts nothing more", async () => {
+  test("a second click starts nothing more, until the wizard has closed", async () => {
     const wizard = await review()
     await wizard.press("Launch 2 Tasks")
     await wizard.press("Launch")
@@ -75,6 +79,9 @@ describe("launching from the wizard", () => {
 
     await act(async () => answer())
     expect(wizard.isClosed()).toBe(true)
+    // The panel around the wizard refreshes its list of runs before it closes
+    await wizard.press("Launch")
+    expect(launched).toEqual(["alpha", "beta"])
   })
 
   test("a refused launch keeps the wizard open, and only that task selected", async () => {
@@ -85,12 +92,29 @@ describe("launching from the wizard", () => {
 
     expect(wizard.isClosed()).toBe(false)
     expect(wizard.container.querySelector('[role="alert"]')?.textContent).toBe(
-      "Started 1 of 2 tasks. Not started: beta (Unknown local task)"
+      "Started 1 of 2 tasks. Not started: beta (Unknown local task)."
     )
 
     refused = {}
     await wizard.press("Launch Task")
     expect(launched).toEqual(["alpha", "beta", "beta"])
     expect(wizard.isClosed()).toBe(true)
+  })
+
+  test("a launch whose answer is lost may have started, so it is not offered again", async () => {
+    refused = { beta: "Unknown local task" }
+    lost = ["alpha"]
+    const wizard = await review()
+    await wizard.press("Launch 2 Tasks")
+    await act(async () => answer())
+
+    expect(wizard.isClosed()).toBe(false)
+    expect(wizard.container.querySelector('[role="alert"]')?.textContent).toBe(
+      "Not started: beta (Unknown local task). No answer for alpha (Failed to fetch): this may have started, so check the sidebar before you launch it again."
+    )
+
+    refused = {}
+    await wizard.press("Launch Task")
+    expect(launched).toEqual(["alpha", "beta", "beta"])
   })
 })

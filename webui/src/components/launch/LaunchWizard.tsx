@@ -36,7 +36,7 @@ import {
 } from "../../lib/taskKinds"
 import { settingValues } from "../../lib/agentSettings"
 import { StepReview, type StepReviewRef } from "./StepReview"
-import { describeRefused, type RefusedLaunch } from "../../lib/launchEach"
+import { describeFailed, type FailedLaunch } from "../../lib/launchEach"
 import type { DetectGrader } from "../../types/container"
 import type {
   AgentSetting,
@@ -353,17 +353,18 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
     stepReviewRef.current.triggerLaunch()
   }, [isLaunching])
 
-  // Called by StepReview once the server answered every launch
+  // Called by StepReview once every launch was answered or failed
   const handleLaunched = useCallback(
-    (refused: RefusedLaunch[]) => {
-      setIsLaunching(false)
-      if (refused.length > 0) {
+    (failed: FailedLaunch[]) => {
+      if (failed.length > 0) {
         // Only the refused tasks stay selected, so launching again does not
         // start the others a second time
-        const ids = refused.map((r) => r.task)
-        setLaunchError(describeRefused(refused, selectedTasks.length))
+        const ids = failed.filter((f) => !f.unanswered).map((f) => f.task)
+        setLaunchError(describeFailed(failed, selectedTasks.length))
         setSelectedTasks(ids)
         setSelectedTaskInfo((prev) => prev.filter((t) => ids.includes(t.id)))
+        if (ids.length === 0) setCurrentStep(0)
+        setIsLaunching(false)
         return
       }
       saveLastLaunch({
@@ -371,7 +372,8 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
         model: selectedModel,
         mode: selectedMode,
       })
-      // Close wizard — status will be tracked in sidebar
+      // Close wizard — status will be tracked in sidebar. Closing can take a
+      // moment, in which Launch stays off.
       onLaunch()
     },
     [onLaunch, selectedTasks, selectedAgent, selectedModel, selectedMode]

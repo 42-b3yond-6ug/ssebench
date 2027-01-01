@@ -9,7 +9,7 @@ import { useCallback, forwardRef, useImperativeHandle } from "react"
 import type { TaskSource, LaunchMode, LaunchConfig } from "../../types/launch"
 import type { StepId } from "./WizardSteps"
 import { launchTask } from "../../lib/api"
-import { launchEach, type RefusedLaunch } from "../../lib/launchEach"
+import { launchEach, type FailedLaunch } from "../../lib/launchEach"
 import {
   DEFAULT_DIFFICULTY,
   DEFAULT_EGRESS,
@@ -50,8 +50,8 @@ interface StepReviewProps {
     | "agentSettings"
   >
   onEdit: (step: StepId) => void
-  /** Called once every launch was answered, with those that did not start */
-  onLaunched: (refused: RefusedLaunch[]) => void
+  /** Called once every launch was answered or failed, with those that failed */
+  onLaunched: (failed: FailedLaunch[]) => void
 }
 
 export interface StepReviewRef {
