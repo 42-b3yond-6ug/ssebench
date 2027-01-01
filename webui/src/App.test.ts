@@ -235,6 +235,7 @@ describe("the list of runs", () => {
   test("leaves the assistant open when the run ends under it", async () => {
     await render(createElement(App))
     await openRun("run-a")
+    await showTab("AI")
     await click("Chat in run-a")
     listing = { containers: [over("run-a", "passed")] }
     await pass(20)
