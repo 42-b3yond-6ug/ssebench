@@ -9,6 +9,7 @@ needs a storage class or a shared file system, and the runner may be outside the
 
 import base64
 import binascii
+import contextlib
 import logging
 import shlex
 import signal
@@ -471,7 +472,10 @@ class KubernetesBackend(Backend):
             what = "agent's archive"
             self._retry(lambda: self._fetch(handle, manifests.COLLECTOR_ARCHIVE, dest / "archive"))
         except KubeError as e:
-            handle.unread = e.status != 404  # without a pod, nothing is left to read
+            if e.status == 404:
+                # A node can answer so for a pod that is still there; only the pod's absence means nothing is left.
+                with contextlib.suppress(KubeError):
+                    handle.unread = self._pod(handle) is not None
             raise BackendError(f"Could not read the {what} of {handle.name}: {e}") from e
         except archive.UnsafeArchiveError as e:
             handle.unread = False  # a second copy would be refused as well

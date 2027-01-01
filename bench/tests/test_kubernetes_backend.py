@@ -744,9 +744,10 @@ def test_a_grade_that_was_read_is_kept_when_only_the_archive_could_not_be(
     assert ("job", handle.name) in kube.objects
 
 
-@pytest.mark.parametrize("status", [401, 403, 404])
+@pytest.mark.parametrize(("status", "pod_gone"), [(401, False), (403, False), (404, False), (404, True)])
 def test_a_refused_transfer_is_not_tried_again(
     status: int,
+    pod_gone: bool,
     tmp_path: Path,
     backend: KubernetesBackend,
     kube: FakeKube,
@@ -759,6 +760,8 @@ def test_a_refused_transfer_is_not_tried_again(
 
     def refuse(pod: str, container: str, command: list[str]) -> Iterator[str]:
         transfers.append(command[-1])
+        if pod_gone:
+            del kube.objects[("pod", pod)]
         raise KubeError("no", status)
 
     monkeypatch.setattr(kube, "exec", refuse)
@@ -769,7 +772,7 @@ def test_a_refused_transfer_is_not_tried_again(
 
     assert len(transfers) == 1
     # Without a pod there is nothing left to read, so nothing to leave.
-    assert (("job", handle.name) in kube.objects) is (status != 404)
+    assert (("job", handle.name) in kube.objects) is not pod_gone
 
 
 @pytest.mark.parametrize("full", ["buffer", "results", "archive"])
