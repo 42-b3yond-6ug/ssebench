@@ -21,6 +21,8 @@ CONNECT_SECONDS = 10.0
 """How long a connection to the API server may take."""
 ANSWER_SECONDS = 30.0
 """How long the API server may take to answer a call."""
+FOLLOW_SECONDS = 3600.0
+"""How long a followed log may be silent before it is opened again; an agent can think for long."""
 SILENCE_SECONDS = 60.0
 """How long a command in a container may print nothing. Those of the backend end at once or print all the time."""
 
@@ -238,7 +240,7 @@ class KubeClient:
             "container": container,
             "follow": follow,
             "timestamps": timestamps,
-            "_request_timeout": (CONNECT_SECONDS, None if follow else ANSWER_SECONDS),
+            "_request_timeout": (CONNECT_SECONDS, FOLLOW_SECONDS if follow else ANSWER_SECONDS),
         }
         if since_seconds:
             options["since_seconds"] = since_seconds
