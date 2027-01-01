@@ -149,7 +149,7 @@ def node_tree(tmp_path: Path) -> Path:
     return source
 
 
-@pytest.mark.parametrize("form", ["{}/", "{}/../app"])
+@pytest.mark.parametrize("form", ["{}", "{}/", "{}/../app"])
 def test_commands_that_set_node_path_to_the_source_are_found(node_tree: Path, form: str) -> None:
     assert node_path_shims(form.format(node_tree)) == [
         str(node_tree / "node_modules/.bin/dep"),
