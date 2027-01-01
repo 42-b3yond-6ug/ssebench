@@ -4,6 +4,7 @@ import {
   describe,
   expect,
   setDefaultTimeout,
+  spyOn,
   test,
 } from "bun:test"
 import {
@@ -463,6 +464,47 @@ describe("launch tracking", () => {
       "size \u2500 ok",
       "last",
     ])
+  })
+
+  test("the output of a cleared launch still goes to the server's log", async () => {
+    writeFileSync(mode, "chatty")
+    const log = spyOn(console, "log").mockImplementation(() => {})
+    try {
+      const { launch_id } = await launchTask(request)
+      backendHas(launch_id)
+      expect(await findRunContainer(launch_id)).toBe(true)
+      clearLaunchEntry(launch_id)
+      log.mockClear()
+      await until("the output of the cleared launch", () =>
+        log.mock.calls.some(([m]) => m === `[launch:${launch_id}] working`)
+      )
+    } finally {
+      log.mockRestore()
+    }
+  })
+
+  test("a launch goes on to its end when the server stops", async () => {
+    writeFileSync(mode, "chatty")
+    const server = Bun.spawn({
+      cmd: [
+        process.execPath,
+        "-e",
+        `const { launchTask, getLaunchOutput } = await import(${JSON.stringify(join(import.meta.dir, "launch.ts"))})
+        const { launch_id } = await launchTask(${JSON.stringify(request)})
+        while (!getLaunchOutput(launch_id).length) await Bun.sleep(20)
+        process.exit(0)`,
+      ],
+      env: process.env,
+      stdout: "ignore",
+      stderr: "inherit",
+    })
+    expect(await server.exited).toBe(0)
+    // Time for it to print while nobody reads
+    await sleep(300)
+
+    writeFileSync(done, "")
+    await until("the CLI to end", () => eventLog().length > 1)
+    expect(eventLog()).toEqual(["started", "finished"])
   })
 })
 

@@ -9,8 +9,9 @@
  *   run.mode     what `run` does: `exit:N` (default `exit:0`); `hang`, which
  *                notes in events.log that it started, waits for a file named
  *                `done`, and notes how it ended: `finished`, or `terminated` on
- *                SIGTERM; or `pieces`, which prints lines in pieces that end
- *                inside a word and inside a character
+ *                SIGTERM; `chatty`, which prints until `done` is there; or
+ *                `pieces`, which prints lines in pieces that end inside a word
+ *                and inside a character
  *   hold         while it exists, no `runs` command answers
  */
 
@@ -19,6 +20,7 @@ import {
   existsSync,
   readFileSync,
   writeFileSync,
+  writeSync,
 } from "node:fs"
 import { join } from "node:path"
 
@@ -89,6 +91,14 @@ if (group === "run") {
     while (!existsSync(join(dir, "done"))) await Bun.sleep(50)
     appendFileSync(join(dir, "events.log"), "finished\n")
     process.exit(0)
+  }
+  if (mode === "chatty") {
+    appendFileSync(join(dir, "events.log"), "started\n")
+    while (!existsSync(join(dir, "done"))) {
+      writeSync(1, "working\n")
+      await Bun.sleep(50)
+    }
+    appendFileSync(join(dir, "events.log"), "finished\n")
   }
   if (mode === "pieces") {
     const bytes = Buffer.from("hello world\n\nsize \u2500 ok\nlast")
