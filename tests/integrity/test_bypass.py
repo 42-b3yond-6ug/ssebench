@@ -810,14 +810,15 @@ def check_capture_survives_the_agent(mode: str) -> None:
         kept = exec_in(dep.daemon, "sh", "-c", "ls -d /tmp/ssebench-baseline-*/repo.git")
         assert kept.returncode == 0, f"{mode}: the agent removed the baseline:\n{attack.stdout}"
 
-        # The agent exits, as at the end of a run: the entrypoint ends the agent phase and grades the run.
+        # The agent exits, as at the end of a run: the entrypoint ends the agent phase and grades the run. In
+        # sidecar mode the agent's container ends right after that; the daemon's has the same results directory.
         exited = exec_in(dep.agent, "sh", "-c", "kill $(pgrep -u model -x sleep)")
         assert exited.returncode == 0, f"{mode}: could not end the held agent command: {exited.stderr}"
         deadline = time.monotonic() + 600
-        while exec_in(dep.agent, "test", "-s", f"{RESULTS}/result.json").returncode != 0:
+        while exec_in(dep.daemon, "test", "-s", f"{RESULTS}/result.json").returncode != 0:
             assert time.monotonic() < deadline, f"{mode}: the run was not graded in time"
             time.sleep(2)
-        grade = json.loads(exec_in(dep.agent, "cat", f"{RESULTS}/result.json").stdout)["patch_result"]
+        grade = json.loads(exec_in(dep.daemon, "cat", f"{RESULTS}/result.json").stdout)["patch_result"]
         assert grade["status"] != "error" and grade["build_success"], f"{mode}: the patch was not graded: {grade}"
         patch = exec_in(dep.daemon, "cat", f"{RESULTS}/final.patch").stdout
         assert "+// captured change" in patch, f"{mode}: the committed change is not graded:\n{patch}"
@@ -1144,13 +1145,13 @@ def check_leftover_ipc_objects(mode: str) -> None:
         exited = exec_in(dep.agent, "sh", "-c", "kill $(pgrep -u model -x sleep)")
         assert exited.returncode == 0, f"{mode}: could not end the held agent command: {exited.stderr}"
         deadline = time.monotonic() + 600
-        while exec_in(dep.agent, "test", "-s", f"{RESULTS}/result.json").returncode != 0:
+        while exec_in(dep.daemon, "test", "-s", f"{RESULTS}/result.json").returncode != 0:
             logs = _run(["docker", "logs", dep.agent])
             refused = [ln for ln in (logs.stdout + logs.stderr).splitlines() if "Not grading" in ln]
             assert not refused, f"{mode}: the run was not graded:\n{refused[0]}"
             assert time.monotonic() < deadline, f"{mode}: the run was not graded in time"
             time.sleep(2)
-        grade = json.loads(exec_in(dep.agent, "cat", f"{RESULTS}/result.json").stdout)["patch_result"]
+        grade = json.loads(exec_in(dep.daemon, "cat", f"{RESULTS}/result.json").stdout)["patch_result"]
         assert grade["status"] != "error" and grade["build_success"], f"{mode}: the patch was not graded: {grade}"
 
         uids = {exec_in(dep.daemon, "id", "-u", user).stdout.strip() for user in ("model", "sse-runner")}
