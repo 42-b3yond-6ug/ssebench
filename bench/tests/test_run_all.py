@@ -1,6 +1,7 @@
 """The `just run-all` recipe, run as the Bash script it is, with a stand-in for `uv`."""
 
 import os
+import signal
 import subprocess
 import textwrap
 from pathlib import Path
@@ -43,6 +44,8 @@ def test_ctrl_c_stops_the_remaining_tasks(tmp_path: Path) -> None:
         text=True,
         timeout=30,
         start_new_session=True,
+        # A shell's background job starts with Ctrl+C ignored, and its children inherit that.
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
     )
 
     assert runs.read_text().split() == ["first"], result.stderr
