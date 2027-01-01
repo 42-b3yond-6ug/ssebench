@@ -35,6 +35,17 @@
   }
 }
 
+// An amount in US dollars. The spend of a run is none when the proxy did not say.
+#let fmt-spend(spend) = if spend == none { [–] } else {
+  [\$#calc.round(decimal(spend), digits: 2)]
+}
+
+// The average spend of the runs whose spend is known.
+#let fmt-avg-spend(results) = {
+  let known = results.map(r => r.spend).filter(s => s != none)
+  fmt-spend(if known.len() > 0 { known.sum() / known.len() })
+}
+
 #let fmt-mean(values, digits: 1) = {
   if values.len() == 0 { "–" } else {
     str(calc.round(decimal(values.sum() / values.len()), digits: digits))

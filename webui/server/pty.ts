@@ -97,6 +97,9 @@ const sessions = new Map<string, PTYSession>()
 /** WebSocket to Session mapping - for cleanup on disconnect */
 const wsToSession = new Map<ServerWebSocket<unknown>, string>()
 
+/** What the clients of sessions that are still starting have sent */
+const earlyMessages = new Map<ServerWebSocket<unknown>, (string | Buffer)[]>()
+
 /** Session to WebSocket mapping - for orphan detection */
 const sessionToWs = new Map<string, ServerWebSocket<unknown>>()
 
@@ -170,6 +173,30 @@ export async function createPTYSession(
   command: string[] = [],
   workDir?: string
 ): Promise<PTYSession | null> {
+  // The client sends the size of its terminal as soon as it is connected
+  const early: (string | Buffer)[] = []
+  earlyMessages.set(ws, early)
+  const session = await startSession(
+    containerId,
+    ws,
+    cols,
+    rows,
+    command,
+    workDir
+  )
+  earlyMessages.delete(ws)
+  if (session) for (const message of early) handleMessage(ws, message)
+  return session
+}
+
+async function startSession(
+  containerId: string,
+  ws: ServerWebSocket<unknown>,
+  cols: number,
+  rows: number,
+  command: string[],
+  workDir?: string
+): Promise<PTYSession | null> {
   // Validate the run exists, has a container, and is running
   const run = await resolveRun(containerId)
   if (!run || run.source !== "container") {
@@ -205,6 +232,10 @@ export async function createPTYSession(
     })
     return null
   }
+
+  // handleClose has run already if the client left in the meantime, so nothing
+  // would end the process
+  if (ws.readyState !== WebSocket.OPEN) return null
 
   const sessionId = generateSessionId()
   const now = new Date()
@@ -384,6 +415,12 @@ export function handleMessage(
   ws: ServerWebSocket<unknown>,
   rawData: string | Buffer
 ): void {
+  const early = earlyMessages.get(ws)
+  if (early) {
+    early.push(rawData)
+    return
+  }
+
   const sessionId = wsToSession.get(ws)
   if (!sessionId) {
     console.warn("[PTY] Received message for unknown WebSocket")

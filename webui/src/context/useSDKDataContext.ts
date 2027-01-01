@@ -16,6 +16,8 @@ export interface SDKDataContextValue {
   // Connection state
   /** Whether SDK is initializing (waiting for connection) */
   isInitializing: boolean
+  /** The view has loaded and its connection is gone; it is being retried */
+  isReconnecting: boolean
   /** Whether SDK connection is ready */
   sdkReady: boolean
   /** Current retry attempt count during initialization */

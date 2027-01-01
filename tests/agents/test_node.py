@@ -1,4 +1,4 @@
-"""On a Node task, the agent works with the task's Node, and an agent's own Node stays out of the way.
+"""On a Node task, the agent works with the task's Node, and Codex runs without it.
 
 The tests use defu-3942bfb from tests/datasets/node-example, whose case image installs Node 22.23.5
 and pnpm 10.33.0 on base-generic-node. Two run a one-command agent in a real sandbox run. In the
@@ -7,7 +7,8 @@ leave no change in the diff, since node_modules and dist are git-ignored. In the
 module in its tree's git-ignored node_modules and patches in a test that loads it, and that reads it by
 its absolute path: grading runs on a copy of the original tree plus the patch, and the agent's tree is
 closed to the runner then, so neither must find it. The third builds the
-Codex agent image, which brings its own Node, and checks that Codex runs without the task's Node.
+Codex agent image and checks that Codex, a native binary, runs without the task's Node, and that its
+launcher raises the soft limit on open files to the hard one, as Node does.
 None makes a model call, so they need no proxy and no key.
 
     make -C images/base-images generic-node
@@ -135,7 +136,7 @@ def test_grading_loads_no_module_from_the_agents_tree(tmp_path: Path, monkeypatc
     assert (grade["build_success"], grade["func_test_success"]) == (True, True), grade
 
 
-def test_codex_brings_its_own_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_codex_needs_no_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from ssebench.agents import Agent
     from ssebench.models import NoModel
     from ssebench.runner import BenchmarkSandboxRunner
@@ -148,14 +149,17 @@ def test_codex_brings_its_own_node(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     # As the entrypoint starts the agent, `su -p` as model; then once more with the task's Node gone.
     script = (
         'echo "node=$(command -v node) $(node --version)"; codex --version; test -e /usr/bin/node || echo ok; '
-        "PATH=/usr/bin:/bin; command -v node || echo no-node; /usr/local/bin/codex --version"
+        "PATH=/usr/bin:/bin; command -v node || echo no-node; /usr/local/bin/codex --version; "
+        # The launcher without its last line, which starts Codex.
+        "{ sed '$d' /usr/local/bin/codex; echo 'ulimit -Sn'; } | sh"
     )
     out = subprocess.run(
-        ["docker", "run", "--rm", "--network", "none", "--entrypoint", "su", agent.image_name]
+        ["docker", "run", "--rm", "--network", "none", "--ulimit", "nofile=1024:4096"]
+        + ["--entrypoint", "su", agent.image_name]
         + ["-p", "-s", "/bin/sh", "model", "-c", script],
         capture_output=True,
         text=True,
         check=True,
     ).stdout.splitlines()
 
-    assert out == [f"node={TASK_NODE}", "codex-cli 0.174.0", "ok", "no-node", "codex-cli 0.174.0"], out
+    assert out == [f"node={TASK_NODE}", "codex-cli 0.174.0", "ok", "no-node", "codex-cli 0.174.0", "4096"], out

@@ -268,7 +268,7 @@ class OpenCodeAgent:
         async with OpenCodeAgent(directory="/path/to/project", config=config) as agent:
             session_id = await agent.create_session()
             response = await agent.send_prompt(session_id, "hello")
-            print(response)
+            print(response.final_message)
     """
 
     def __init__(

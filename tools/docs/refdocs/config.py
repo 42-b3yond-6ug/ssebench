@@ -72,7 +72,8 @@ def rows(schema: dict[str, Any], root: dict[str, Any], prefix: str = "") -> list
             ]
         )
         # An optional section is anyOf [object, null]: its keys are listed like those of a required one.
-        objects = [resolve(o, root) for o in resolved.get("anyOf", [resolved])]
+        # An object whose anyOf only says which keys may stand alone keeps its own properties.
+        objects = [resolved] if "properties" in resolved else [resolve(o, root) for o in resolved.get("anyOf", [])]
         for nested in (o for o in objects if "properties" in o):
             found += rows(nested, root, f"{key}.")
     return found

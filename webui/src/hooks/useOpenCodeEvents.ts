@@ -501,11 +501,11 @@ export function useOpenCodeEvents({
       }
       if (wsRef.current) {
         console.log("[useOpenCodeEvents] Closing WebSocket connection")
-        // A closed socket must not schedule a reconnect for a stale session
+        // A closed socket must not schedule a reconnect for a stale session,
+        // and one that is still connecting must not deliver events twice
         wsRef.current.onclose = null
-        if (wsRef.current.readyState === WebSocket.OPEN) {
-          wsRef.current.close()
-        }
+        wsRef.current.onmessage = null
+        wsRef.current.close()
         wsRef.current = null
       }
       setIsConnected(false)

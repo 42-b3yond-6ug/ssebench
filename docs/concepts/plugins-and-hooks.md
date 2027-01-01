@@ -98,7 +98,8 @@ Two more rules keep plugins from changing the grade:
 
 ## The contract
 
-When its hook comes, the entrypoint runs the plugin's `run.sh` with Bash:
+When its hook comes, the entrypoint executes the plugin's `run.sh`, which must be
+an executable file; its shebang line picks the interpreter:
 
 | | |
 |---|---|

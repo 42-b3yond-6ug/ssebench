@@ -16,12 +16,13 @@ change SSEBench, add tasks or agents, or use the `just` recipes, see
 
 ## What you need
 
-- A **Linux** host with **Docker Engine** and its buildx and Compose plugins.
-  An x86-64 host is recommended, because every pilot task builds an amd64
+- A **Linux** host with **Docker Engine** 25 or later and its buildx and Compose
+  plugins. An x86-64 host is recommended, because every pilot task builds an amd64
   image. macOS with Docker Desktop is untested; see
   [macOS and Docker Desktop](/deployment/host#macos-and-docker-desktop).
 - [**uv**](https://docs.astral.sh/uv/): `curl -LsSf https://astral.sh/uv/install.sh | sh`.
-- About **5 GB** of free disk for images, and network access.
+- **10 GiB** of free disk for images (`demo up` stops below that), and network
+  access.
 - The API key of a model provider: Anthropic, OpenAI or Google. Without one,
   you can still run the demo with an agent that calls no model.
 
@@ -123,7 +124,7 @@ curl -s http://127.0.0.1:3001/api/containers/<id>/result
 | `--task ID` | Run another pilot task; `uvx ssebench tasks list` shows them. Choose one that builds quickly; C tasks take longer. |
 | `--agent NAME`, `--model NAME` | The agent and its model. `--model` is optional for `reference` only. |
 | `--timeout SECONDS` | How long the agent may run. |
-| `--build` | Build every image from a checkout instead of pulling the published ones; see [Quickstart](/getting-started/quickstart#run-the-demo). |
+| `--build` | Build the images from a checkout instead of pulling the published ones; see [Quickstart](/getting-started/quickstart#run-the-demo). |
 
 `demo up` again replaces the earlier run in the web UI. The
 [CLI reference](/reference/cli#ssebench-demo) lists the options.
