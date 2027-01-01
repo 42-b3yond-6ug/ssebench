@@ -11,6 +11,7 @@ import {
   expect,
   test,
 } from "bun:test"
+import { randomBytes } from "node:crypto"
 import {
   existsSync,
   mkdirSync,
@@ -20,6 +21,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { constants, inflateRawSync } from "node:zlib"
 import type { Subprocess } from "bun"
 import { version } from "../package.json"
 import {
@@ -73,10 +75,11 @@ interface RunningServer {
 }
 
 function spawnServer(
-  env: Record<string, string>
+  env: Record<string, string>,
+  cwd = join(import.meta.dir, "..")
 ): Subprocess<"ignore", "pipe", "pipe"> {
   return Bun.spawn(["bun", SERVER_ENTRY], {
-    cwd: join(import.meta.dir, ".."),
+    cwd,
     env: {
       ...fakes.env,
       PATH: process.env.PATH ?? "",
@@ -91,10 +94,11 @@ function spawnServer(
 }
 
 async function startServer(
-  env: Record<string, string> = {}
+  env: Record<string, string> = {},
+  cwd?: string
 ): Promise<RunningServer> {
   const port = freePort()
-  const proc = spawnServer({ PORT: String(port), ...env })
+  const proc = spawnServer({ PORT: String(port), ...env }, cwd)
   const base = `http://127.0.0.1:${port}`
   for (let i = 0; i < 100; i++) {
     try {
@@ -440,17 +444,86 @@ function wsMessages(
   })
 }
 
+interface Frame {
+  compressed: boolean
+  payload: Buffer
+}
+
+/**
+ * The frames a WebSocket client that offers compression gets, up to the first
+ * compressed one. Bun's own client does not say how a message came.
+ */
+async function framesUntilCompressed(url: URL): Promise<Frame[]> {
+  const { promise, resolve, reject } = Promise.withResolvers<Frame[]>()
+  let received = Buffer.alloc(0)
+  const read = () => {
+    const frames: Frame[] = []
+    let at = received.indexOf("\r\n\r\n") + 4
+    while (at >= 4 && at + 10 <= received.length) {
+      let size = received[at + 1]
+      let start = at + 2
+      if (size === 126) {
+        size = received.readUInt16BE(start)
+        start += 2
+      } else if (size === 127) {
+        size = Number(received.readBigUInt64BE(start))
+        start += 8
+      }
+      if (start + size > received.length) return
+      const compressed = (received[at] & 0x40) !== 0
+      frames.push({
+        compressed,
+        payload: received.subarray(start, start + size),
+      })
+      if (compressed) return resolve(frames)
+      at = start + size
+    }
+  }
+  const socket = await Bun.connect({
+    hostname: url.hostname,
+    port: Number(url.port),
+    socket: {
+      data(_socket, data) {
+        received = Buffer.concat([received, data])
+        read()
+      },
+    },
+  })
+  const timer = setTimeout(() => reject(new Error("no compressed frame")), 3000)
+  socket.write(
+    [
+      `GET ${url.pathname} HTTP/1.1`,
+      `Host: ${url.host}`,
+      "Connection: Upgrade",
+      "Upgrade: websocket",
+      "Sec-WebSocket-Version: 13",
+      `Sec-WebSocket-Key: ${randomBytes(16).toString("base64")}`,
+      "Sec-WebSocket-Extensions: permessage-deflate",
+      "\r\n",
+    ].join("\r\n")
+  )
+  try {
+    return await promise
+  } finally {
+    clearTimeout(timer)
+    socket.end()
+  }
+}
+
 describe("finished runs", () => {
   let server: RunningServer
   let dir: string
+  let longDir: string
 
   beforeAll(async () => {
     dir = finishedRun()
+    longDir = finishedRun()
     setState(fakes, {
       runs: [runJson("still-here", { state: "exited", results_dir: dir })],
       past: [
         pastJson("still-here", dir),
         pastJson("container-gone", dir, { status: "passed" }),
+        pastJson("long-dialog", longDir),
       ],
     })
     server = await startServer()
@@ -458,6 +531,7 @@ describe("finished runs", () => {
   afterAll(() => {
     server.stop()
     rmSync(dir, { recursive: true, force: true })
+    rmSync(longDir, { recursive: true, force: true })
   })
 
   test("are listed after the runs the backend has, container or no container", async () => {
@@ -467,6 +541,7 @@ describe("finished runs", () => {
     expect(containers.map((c) => [c.id, c.source])).toEqual([
       ["still-here", "container"],
       ["container-gone", "results"],
+      ["long-dialog", "results"],
     ])
   })
 
@@ -495,6 +570,33 @@ describe("finished runs", () => {
     expect(await get("project")).toMatchObject({ id: "demo-task-1" })
     expect(await get("reference/patch")).toEqual({
       diff: "the reference patch\n",
+    })
+  })
+
+  test("send a long dialog over the run WebSocket compressed, and a short message as it is", async () => {
+    const entries = Array.from({ length: 200 }, (_, seq) => ({
+      seq,
+      type: "assistant",
+      text: `step ${seq} of a long run`,
+    }))
+    writeFileSync(
+      join(longDir, "archive", "dialog.jsonl"),
+      entries.map((entry) => JSON.stringify(entry)).join("\n")
+    )
+
+    const frames = await framesUntilCompressed(
+      new URL(`${server.base}/api/containers/long-dialog/sdk-ws`)
+    )
+
+    const last = frames.at(-1)!
+    // A message ends with a flush, not with the end of a deflate stream
+    const message = inflateRawSync(last.payload, {
+      finishFlush: constants.Z_SYNC_FLUSH,
+    }).toString()
+    expect(JSON.parse(message)).toMatchObject({ type: "dialog", entries })
+    expect(last.payload.length).toBeLessThan(message.length / 4)
+    expect(JSON.parse(frames[0].payload.toString())).toMatchObject({
+      type: "status",
     })
   })
 
@@ -709,5 +811,43 @@ describe("hosted server", () => {
 
   test("does not report on the host", async () => {
     expect((await fetch(`${server.base}/api/launch/doctor`)).status).toBe(403)
+  })
+})
+
+describe("the built client", () => {
+  let server: RunningServer
+  let dir: string
+  const script = "console.log('x')\n".repeat(200)
+
+  beforeAll(async () => {
+    // The server serves ./dist of the directory it runs in
+    dir = mkdtempSync(join(tmpdir(), "webui-dist-"))
+    mkdirSync(join(dir, "dist", "assets"), { recursive: true })
+    writeFileSync(join(dir, "dist", "index.html"), "<!doctype html>")
+    writeFileSync(join(dir, "dist", "assets", "index-abc.js"), script)
+    server = await startServer({}, dir)
+  })
+  afterAll(async () => {
+    await server.stop()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  test("is compressed, and kept by the browser except for the page itself", async () => {
+    const asset = await fetch(`${server.base}/assets/index-abc.js`)
+    expect(asset.headers.get("content-encoding")).toBe("gzip")
+    expect(asset.headers.get("cache-control")).toContain("immutable")
+    expect(await asset.text()).toBe(script)
+
+    const plain = await fetch(`${server.base}/assets/index-abc.js`, {
+      headers: { "Accept-Encoding": "identity" },
+    })
+    expect(plain.headers.get("content-encoding")).toBeNull()
+    expect(await plain.text()).toBe(script)
+
+    for (const path of ["/", "/index.html", "/some/route", "/assets/gone.js"]) {
+      const page = await fetch(`${server.base}${path}`)
+      expect(await page.text()).toBe("<!doctype html>")
+      expect(page.headers.get("cache-control")).toBe("no-cache")
+    }
   })
 })
