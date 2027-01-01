@@ -4,11 +4,13 @@ import argparse
 import json
 import os
 import re
+import shutil
 import signal
 import stat
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,6 +18,7 @@ from ssebench import stack
 from ssebench.agents import Agent
 from ssebench.backends import RUN_ID_LABEL, DockerBackend, Images
 from ssebench.cli import cli
+from ssebench.errors import UserError
 from ssebench.models import NoModel
 from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner
 from ssebench.runner.lifecycle import RunGuard, check_run_id, execute
@@ -149,6 +152,23 @@ def test_run_refuses_an_id_that_has_results_before_it_starts_anything(
     assert cli.cmd_run(run_args(local=str(tmp_path / "pilot"), run_id="again")) == 1
     assert "already has results" in caplog.text
     assert list(taken.iterdir()) == []
+
+
+def test_run_refuses_a_full_disk_before_it_starts_anything(
+    task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    def fail() -> None:
+        raise AssertionError("the proxy must not start")
+
+    monkeypatch.setattr(stack, "up", fail)
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(total=10**12, free=10**6))
+
+    with pytest.raises(UserError, match="Only 0 MiB are free"):
+        _ = cli.cmd_run(run_args(local=str(tmp_path / "pilot")))
+
+    assert not (tmp_path / "results").exists()
 
 
 # A stand-in for `docker` that runs a "container" until it is stopped: `run` writes the --cidfile and

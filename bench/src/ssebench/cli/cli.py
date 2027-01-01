@@ -50,6 +50,7 @@ from ssebench.runner.layout import new_run_id, run_dir
 from ssebench.runner.lifecycle import RUN_ID_LABEL, RunGuard, check_run_id
 from ssebench.runner.reference import REFERENCE_AGENT, is_reference_run, reference_patch_path
 from ssebench.runner.result import describe_grade
+from ssebench.runner.runner import check_free_space
 from ssebench.tasks import CatalogError, CatalogTask, LocalTask, Task, load_catalog
 from ssebench.tasks.hints import check_hint_level
 from ssebench.tasks.kinds import check_task_kind
@@ -250,12 +251,13 @@ def cmd_run(args: argparse.Namespace) -> int:
     if arch.is_emulated(task.arch):
         logger.warning(arch.emulation_warning(task.arch))
 
-    # Refuse a taken ID before the proxy starts or anything is built.
+    # Refuse a taken ID and a full disk before the proxy starts or anything is built.
     run_id = getattr(args, "run_id", None) or new_run_id()
     taken = run_dir(task.name, args.agent, NO_MODEL if reference_run else str(args.model), run_id)
     if taken.exists():
         logger.error(f"{taken} already has results; give the run another --run-id, or none to get a new ID")
         return 1
+    check_free_space(taken)
 
     if proxy is None:
         try:
