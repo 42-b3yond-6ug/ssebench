@@ -93,8 +93,8 @@ The agent never sees `diffs/` or `pocs/`.
 - [Dataset manifest](../../docs/dataset/manifest.md) describes the folder rules,
   every key of `config.yaml` and the format of `manifest.json`.
 - [`datasets/schema/`](../schema/) holds the JSON Schemas of `config.yaml`
-  (`task.schema.json`), `dataset.yaml` and `manifest.json`, exported from the
-  models in `bench/src/ssebench/tasks/`.
+  (`task.schema.json`), `dataset.yaml`, `manifest.json` and `images.lock.json`,
+  exported from the models in `bench/src/ssebench/tasks/`.
 - [Tasks and datasets](../../docs/concepts/tasks-and-datasets.md) explains what
   the agent sees and what only the grader uses.
 
@@ -107,8 +107,10 @@ uv run ssebench dataset manifest --check  # manifest.json is up to date
 
 The difficulty level decides which results the agent's `test_patch` tool can
 return while it works. It does not change the task or the final grade. The agent
-always gets the source tree and the report; it never gets the reference patch,
-the proof-of-concept inputs or the hidden tests, whatever the level.
+gets the source tree and, unless the run lowers the
+[hint level](../../docs/concepts/hint-levels.md), the report; it never gets the
+reference patch, the proof-of-concept inputs or the hidden tests, whatever the
+level.
 
 | Level | Name | `test_patch` runs | Withheld from the agent |
 |---|---|---|---|
@@ -182,8 +184,9 @@ tasks you changed with `just verify dataset`. See
   Linux hosts. See
   [Architectures](../../docs/deployment/host.md#architectures).
 - **Builds need the network; grading does not.** A case image build clones the
-  upstream project at a pinned commit and fetches packages, Go modules, crates
-  and toolchains, so it depends on those hosts being reachable. A build that
+  upstream project at a pinned commit (the `RUSTSEC` tasks copy a vendored crate
+  instead) and fetches packages, Go modules, crates and toolchains, so it depends
+  on those hosts being reachable. A build that
   loses the network fails and can be repeated. Grading runs offline: under the
   default egress policy the container reaches only the LiteLLM proxy, so
   everything the scripts need is already in the image. See
@@ -231,7 +234,8 @@ read, so its results under the two versions are not comparable.
 
 Every task builds on a pinned base image, `base-generic-<language>:1.0.0`, and
 its Dockerfile checks out the upstream project at the pinned commit
-`trigger_commit`. Packages that a build installs from a distribution are not
+`trigger_commit`, or copies a vendored crate of that commit
+([`third_party.json`](third_party.json) records any edit to it). Packages that a build installs from a distribution are not
 pinned by version, so a rebuilt image can differ from an older one in them.
 `manifest.json` records the SHA-256 of every task file, so a change to a task
 shows up as a change to the manifest, and CI fails when the manifest is stale.
