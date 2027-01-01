@@ -178,6 +178,13 @@ async function waitForSDKReady(conn: SDKConnection): Promise<boolean> {
       }
     }
 
+    // A run can end before its daemon ever answers, and then has only files
+    const run = await resolveRun(conn.containerId)
+    if (run && !usesDaemon(run)) {
+      syncFromFiles(conn, run, true)
+      return false
+    }
+
     attempt++
     const elapsed = Math.round((Date.now() - startTime) / 1000)
     const remaining = Math.round(

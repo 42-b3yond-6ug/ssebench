@@ -97,6 +97,9 @@ const sessions = new Map<string, PTYSession>()
 /** WebSocket to Session mapping - for cleanup on disconnect */
 const wsToSession = new Map<ServerWebSocket<unknown>, string>()
 
+/** What the clients of sessions that are still starting have sent */
+const earlyMessages = new Map<ServerWebSocket<unknown>, (string | Buffer)[]>()
+
 /** Session to WebSocket mapping - for orphan detection */
 const sessionToWs = new Map<string, ServerWebSocket<unknown>>()
 
@@ -170,6 +173,30 @@ export async function createPTYSession(
   command: string[] = [],
   workDir?: string
 ): Promise<PTYSession | null> {
+  // The client sends the size of its terminal as soon as it is connected
+  const early: (string | Buffer)[] = []
+  earlyMessages.set(ws, early)
+  const session = await startSession(
+    containerId,
+    ws,
+    cols,
+    rows,
+    command,
+    workDir
+  )
+  earlyMessages.delete(ws)
+  if (session) for (const message of early) handleMessage(ws, message)
+  return session
+}
+
+async function startSession(
+  containerId: string,
+  ws: ServerWebSocket<unknown>,
+  cols: number,
+  rows: number,
+  command: string[],
+  workDir?: string
+): Promise<PTYSession | null> {
   // Validate the run exists, has a container, and is running
   const run = await resolveRun(containerId)
   if (!run || run.source !== "container") {
@@ -205,6 +232,10 @@ export async function createPTYSession(
     })
     return null
   }
+
+  // handleClose has run already if the client left in the meantime, so nothing
+  // would end the process
+  if (ws.readyState !== WebSocket.OPEN) return null
 
   const sessionId = generateSessionId()
   const now = new Date()
@@ -260,15 +291,16 @@ export async function createPTYSession(
     }
 
     // Stream stdout to WebSocket (JSON messages from Go PTY proxy)
-    streamOutput(session, ws, proc.stdout)
+    const shellExit = streamOutput(session, ws, proc.stdout)
 
     // Log stderr for debugging (Go proxy logs, not JSON)
     streamStderrToConsole(session, proc.stderr)
 
     // Handle process exit
-    proc.exited.then((code) => {
+    proc.exited.then(async (code) => {
       console.log(`[PTY] Session ${sessionId} exited with code ${code}`)
-      sendMessage(ws, { type: "exit", code })
+      // The proxy reports the shell's exit itself, unless it was ended first
+      if (!(await shellExit)) sendMessage(ws, { type: "exit", code })
       cleanupSession(sessionId)
     })
 
@@ -288,15 +320,18 @@ export async function createPTYSession(
 
 /**
  * Stream output from Go PTY proxy subprocess (JSON lines) to WebSocket
+ *
+ * @returns Whether the shell's exit was among it
  */
 async function streamOutput(
   session: PTYSession,
   ws: ServerWebSocket<unknown>,
   stream: ReadableStream<Uint8Array>
-): Promise<void> {
+): Promise<boolean> {
   const reader = stream.getReader()
   const decoder = new TextDecoder()
   let buffer = ""
+  let exited = false
 
   try {
     while (true) {
@@ -320,6 +355,7 @@ async function streamOutput(
             updateActivity(session)
             // Forward to WebSocket
             sendMessage(ws, message)
+            exited ||= message.type === "exit"
           } catch {
             // This shouldn't happen if Go proxy is working correctly
             // Log but don't spam - this might be a malformed message
@@ -336,6 +372,7 @@ async function streamOutput(
       console.error(`[PTY] Stream error for session ${session.id}:`, error)
     }
   }
+  return exited
 }
 
 /**
@@ -384,6 +421,12 @@ export function handleMessage(
   ws: ServerWebSocket<unknown>,
   rawData: string | Buffer
 ): void {
+  const early = earlyMessages.get(ws)
+  if (early) {
+    early.push(rawData)
+    return
+  }
+
   const sessionId = wsToSession.get(ws)
   if (!sessionId) {
     console.warn("[PTY] Received message for unknown WebSocket")
