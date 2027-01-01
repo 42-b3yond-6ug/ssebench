@@ -20,12 +20,13 @@ the agent can reach reveals the fix or changes how it is graded
 
 That is the default [task kind](https://ssebench.b3yond.ai/concepts/task-kinds),
 `repair`. An agent can also be asked to write a proof of concept (`exploit`) or
-to report the bug (`detect`, scored by a judge model), and the
+to report the bug (`detect`, scored by comparing the locations it names with the
+reference's, or by a judge model), and the
 [hint level](https://ssebench.b3yond.ai/concepts/hint-levels) sets how much of
 the bug report it is given.
 
 - **55 tasks** in the pilot dataset: 27 Go, 20 C, 8 Rust. The framework also
-  runs TypeScript and JavaScript tasks.
+  runs C#, Java, JavaScript, Python and TypeScript tasks.
 - **Any agent, any model:** Claude Code, Codex, OpenCode, pi or your own harness,
   against any model behind a LiteLLM proxy.
 - **A web UI** to launch runs and watch them live: the agent dialog, the diff,
