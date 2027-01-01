@@ -291,15 +291,16 @@ async function startSession(
     }
 
     // Stream stdout to WebSocket (JSON messages from Go PTY proxy)
-    streamOutput(session, ws, proc.stdout)
+    const shellExit = streamOutput(session, ws, proc.stdout)
 
     // Log stderr for debugging (Go proxy logs, not JSON)
     streamStderrToConsole(session, proc.stderr)
 
     // Handle process exit
-    proc.exited.then((code) => {
+    proc.exited.then(async (code) => {
       console.log(`[PTY] Session ${sessionId} exited with code ${code}`)
-      sendMessage(ws, { type: "exit", code })
+      // The proxy reports the shell's exit itself, unless it was ended first
+      if (!(await shellExit)) sendMessage(ws, { type: "exit", code })
       cleanupSession(sessionId)
     })
 
@@ -319,15 +320,18 @@ async function startSession(
 
 /**
  * Stream output from Go PTY proxy subprocess (JSON lines) to WebSocket
+ *
+ * @returns Whether the shell's exit was among it
  */
 async function streamOutput(
   session: PTYSession,
   ws: ServerWebSocket<unknown>,
   stream: ReadableStream<Uint8Array>
-): Promise<void> {
+): Promise<boolean> {
   const reader = stream.getReader()
   const decoder = new TextDecoder()
   let buffer = ""
+  let exited = false
 
   try {
     while (true) {
@@ -351,6 +355,7 @@ async function streamOutput(
             updateActivity(session)
             // Forward to WebSocket
             sendMessage(ws, message)
+            exited ||= message.type === "exit"
           } catch {
             // This shouldn't happen if Go proxy is working correctly
             // Log but don't spam - this might be a malformed message
@@ -367,6 +372,7 @@ async function streamOutput(
       console.error(`[PTY] Stream error for session ${session.id}:`, error)
     }
   }
+  return exited
 }
 
 /**

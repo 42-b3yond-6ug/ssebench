@@ -21,6 +21,9 @@ const realFs = { ...fs }
 /** What each terminal helper that was started got on its stdin */
 const helpers: unknown[][] = []
 
+/** Set to make the next helper print these messages and end with a status */
+let ending: { prints: unknown[]; status: number } | undefined
+
 beforeAll(() => {
   fakes = createFakes()
   for (const [key, value] of Object.entries(fakes.env)) {
@@ -46,15 +49,16 @@ beforeAll(() => {
     }
     const got: unknown[] = []
     helpers.push(got)
+    const printed = ending?.prints.map((m) => JSON.stringify(m) + "\n").join("")
     return {
       pid: undefined,
       stdin: {
         write: (line: Uint8Array) =>
           got.push(JSON.parse(new TextDecoder().decode(line))),
       },
-      stdout: new ReadableStream(),
+      stdout: ending ? new Response(printed).body : new ReadableStream(),
       stderr: new ReadableStream(),
-      exited: new Promise(() => {}),
+      exited: ending ? Promise.resolve(ending.status) : new Promise(() => {}),
       kill: () => {},
     }
   }) as unknown as typeof Bun.spawn)
@@ -72,11 +76,16 @@ afterAll(() => {
 
 beforeEach(() => {
   helpers.length = 0
+  ending = undefined
 })
 
 function client() {
-  const ws = { readyState: WebSocket.OPEN as number, send: () => {} }
-  return { ws, socket: ws as unknown as ServerWebSocket<unknown> }
+  const sent: unknown[] = []
+  const ws = {
+    readyState: WebSocket.OPEN as number,
+    send: (data: string) => sent.push(JSON.parse(data)),
+  }
+  return { ws, sent, socket: ws as unknown as ServerWebSocket<unknown> }
 }
 
 test("a terminal closed while it opens starts nothing", async () => {
@@ -102,4 +111,23 @@ test("the shell gets what the client sent while it was starting", async () => {
   handleMessage(socket, JSON.stringify(later))
   expect(helpers).toEqual([[resize, input, later]])
   handleClose(socket)
+})
+
+test("the client hears once that the shell ended, with the shell's code", async () => {
+  const { sent, socket } = client()
+  ending = { prints: [{ type: "exit", code: 130 }], status: 0 }
+  await createPTYSession("run-a", socket)
+  await Bun.sleep(10)
+  expect(sent).toEqual([{ type: "exit", code: 130 }])
+})
+
+test("the client hears of a helper that ended before its shell", async () => {
+  const { sent, socket } = client()
+  ending = { prints: [{ type: "output", data: "$ " }], status: 137 }
+  await createPTYSession("run-a", socket)
+  await Bun.sleep(10)
+  expect(sent).toEqual([
+    { type: "output", data: "$ " },
+    { type: "exit", code: 137 },
+  ])
 })
