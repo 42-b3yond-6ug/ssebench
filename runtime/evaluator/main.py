@@ -331,8 +331,6 @@ async def main_async():
             logger.error(f"[result] Not graded: {result.error_msg}")
 
     # Save Output
-    await asyncio.to_thread(backup_src)
-
     agent_duration = int(os.getenv("AGENT_DURATION", "0"))
     agent_timeout_flag = os.getenv("SSE_METRIC_AGENT_TIMEOUT") is not None
     evaluation_result = EvaluationResult.of(
@@ -352,6 +350,9 @@ async def main_async():
         logger.error(f"Failed to write results: {e}")
 
     logger.info(evaluation_result.to_json(indent=2))
+
+    # After the grade: the source can take minutes to pack and fill the disk.
+    await asyncio.to_thread(backup_src)
 
     # In some cases, the test function may never terminate.
     # Without calling exit(0), the event loop will continue waiting until the thread completes.
