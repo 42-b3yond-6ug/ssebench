@@ -7,6 +7,24 @@
     cache_creation_input_token_cost: 1.25e-05
     cache_read_input_token_cost: 2.5e-07
     output_cost_per_token: 5.0e-05
+- model_name: claude-opus-5-6
+  litellm_params:
+    model: anthropic/claude-opus-5-6
+    api_key: os.environ/ANTHROPIC_API_KEY
+  model_info:
+    input_cost_per_token: 4.0e-06
+    cache_creation_input_token_cost: 5.0e-06
+    cache_read_input_token_cost: 2.0e-07
+    output_cost_per_token: 2.0e-05
+- model_name: claude-sonnet-5-6
+  litellm_params:
+    model: anthropic/claude-sonnet-5-6
+    api_key: os.environ/ANTHROPIC_API_KEY
+  model_info:
+    input_cost_per_token: 2.0e-06
+    cache_creation_input_token_cost: 2.5e-06
+    cache_read_input_token_cost: 1.0e-07
+    output_cost_per_token: 1.0e-05
 - model_name: claude-opus-5-5
   litellm_params:
     model: anthropic/claude-opus-5-5

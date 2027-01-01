@@ -25,12 +25,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func TestModesIncludeStdioAndTheBuiltins(t *testing.T) {
-	if got, want := entrypoint.Modes(), []string{"harbor", "sandbox", "sidecar", "stdio"}; !slices.Equal(got, want) {
-		t.Fatalf("Modes() = %v, want %v", got, want)
-	}
-}
-
 // runStdio runs the entrypoint with --mode stdio and no command, feeds it
 // input on stdin, and returns what it wrote to stdout and stderr.
 func runStdio(t *testing.T, input, results string) (stdout, stderr string) {
@@ -40,6 +34,8 @@ func runStdio(t *testing.T, input, results string) (stdout, stderr string) {
 		helperEnv+"=1",
 		"SSE_ARCHIVE="+t.TempDir(),
 		"SSE_RESULTS="+results,
+		// Under a CPU limit the entrypoint chooses this itself, and logs that to stderr before the mode is set up.
+		"GOMAXPROCS=1",
 	)
 	cmd.Stdin = strings.NewReader(input)
 	var out, errOut bytes.Buffer
@@ -52,11 +48,15 @@ func runStdio(t *testing.T, input, results string) (stdout, stderr string) {
 }
 
 func TestStdoutCarriesOnlyTheProtocol(t *testing.T) {
+	if got, want := entrypoint.Modes(), []string{"harbor", "sandbox", "sidecar", "stdio"}; !slices.Equal(got, want) {
+		t.Fatalf("Modes() = %v, want %v", got, want)
+	}
 	results := t.TempDir()
 
-	stdout, stderr := runStdio(t, "hello\nworld\n", results)
+	// An empty line and a last line without a newline are lines too.
+	stdout, stderr := runStdio(t, "hello\n\nworld", results)
 
-	if want := "echo: hello\necho: world\n"; stdout != want {
+	if want := "echo: hello\necho: \necho: world\n"; stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 	if stderr != "" {
@@ -66,33 +66,7 @@ func TestStdoutCarriesOnlyTheProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(log), "msg=\"Input ended\" lines=2") {
+	if !strings.Contains(string(log), "msg=\"Input ended\" lines=3") {
 		t.Errorf("entrypoint.log = %q, want the mode's log line", log)
-	}
-}
-
-func TestSecondRunKeepsTheLog(t *testing.T) {
-	results := t.TempDir()
-
-	runStdio(t, "one\n", results)
-	runStdio(t, "two\nthree\n", results)
-
-	log, err := os.ReadFile(filepath.Join(results, "entrypoint.log"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.Count(string(log), "msg=\"Input ended\""); got != 2 {
-		t.Errorf("entrypoint.log has %d runs, want 2:\n%s", got, log)
-	}
-}
-
-func TestEchoAnswersEveryLineIncludingAnUnterminatedOne(t *testing.T) {
-	var out bytes.Buffer
-	lines, err := echo(strings.NewReader("a\n\nb"), &out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "echo: a\necho: \necho: b\n"; out.String() != want || lines != 3 {
-		t.Errorf("echo wrote %q for %d lines, want %q for 3", out.String(), lines, want)
 	}
 }

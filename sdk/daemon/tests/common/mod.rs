@@ -201,6 +201,9 @@ pub fn post(daemon: &Daemon, path: &str, body: &str) -> String {
 /// [`post`] for a caller that has only the socket path.
 pub fn post_to(socket: &Path, path: &str, body: &str) -> String {
     let mut conn = UnixStream::connect(socket).unwrap();
+    // A call that never answers fails the test instead of hanging it.
+    conn.set_read_timeout(Some(Duration::from_secs(60)))
+        .unwrap();
     write!(
         conn,
         "POST {path} HTTP/1.1\r\nHost: daemon\r\nConnection: close\r\n\

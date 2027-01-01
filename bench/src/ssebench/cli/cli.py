@@ -351,7 +351,7 @@ def cmd_proxy(args: argparse.Namespace) -> int:
     try:
         match args.action:
             case "up":
-                stack.up(rebuild=args.rebuild)
+                stack.up(rebuild=args.rebuild, force=args.force)
                 stack.wait_healthy()
             case "build":
                 _ = stack.build(stack.config_hash(), force=args.rebuild)
@@ -677,6 +677,12 @@ def build_parser(commands: Sequence[Command] = ()) -> tuple[argparse.ArgumentPar
         "--rebuild",
         action="store_true",
         help="With up or build, rebuild the proxy image even if it is current",
+    )
+    proxy_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="With up, restart a proxy whose configuration changed at once; without it, up waits for the runs "
+        "in progress, whose model calls would fail",
     )
 
     # ==================== init subcommand ====================

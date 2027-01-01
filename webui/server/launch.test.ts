@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, test, spyOn } from "bun:test"
 import {
   existsSync,
   mkdirSync,
@@ -26,6 +26,7 @@ const {
   findRunContainer,
   forgetRunOptions,
   getAgentSettings,
+  getLaunchOutput,
   getLaunchStatus,
   getLocalTasks,
   getPlugins,
@@ -308,12 +309,16 @@ describe("launch tracking", () => {
       (await invocations(fakes.callsLog)).filter((argv) => argv[1] === "list")
         .length
     const before = await listings()
-    // Each launch checks every 2 s, and a listing is shared for 1.5 s
-    await sleep(2400)
+    const deadline = Date.now() + 20_000
+    while ((await listings()) === before && Date.now() < deadline) {
+      await sleep(50)
+    }
+    // All three have checked by then, and check again after 2 s
+    await sleep(1000)
     unsubscribeFromLaunch(page)
 
     expect((await listings()) - before).toBe(1)
-  })
+  }, 30_000)
 
   test("a launch does not take a run of the same task that is not its own", async () => {
     useLongRunningCli()
@@ -427,6 +432,62 @@ describe("launch tracking", () => {
       status: "failed",
       error: "Process exited with code 3",
     })
+  })
+
+  test("a line of the CLI's output stays whole, however it arrives", async () => {
+    writeFileSync(mode, "pieces")
+    const launch = await launchTask(request)
+    await sleep(800)
+
+    expect(getLaunchOutput(launch.launch_id)).toEqual([
+      "hello world",
+      "size \u2500 ok",
+      "last",
+    ])
+  })
+
+  test("the output of a cleared launch still goes to the server's log", async () => {
+    writeFileSync(mode, "chatty")
+    rmSync(done, { force: true })
+    const log = spyOn(console, "log").mockImplementation(() => {})
+    try {
+      const { launch_id } = await launchTask(request)
+      backendHas(launch_id)
+      expect(await findRunContainer(launch_id)).toBe(true)
+      clearLaunchEntry(launch_id)
+      log.mockClear()
+      await sleep(600)
+      expect(log).toHaveBeenCalledWith(`[launch:${launch_id}] working`)
+    } finally {
+      log.mockRestore()
+      writeFileSync(done, "")
+      await sleep(300)
+    }
+  })
+
+  test("a launch goes on to its end when the server stops", async () => {
+    writeFileSync(mode, "chatty")
+    rmSync(done, { force: true })
+    writeFileSync(events, "")
+    const server = Bun.spawn({
+      cmd: [
+        process.execPath,
+        "-e",
+        `const { launchTask, getLaunchOutput } = await import(${JSON.stringify(join(import.meta.dir, "launch.ts"))})
+        const { launch_id } = await launchTask(${JSON.stringify(request)})
+        while (!getLaunchOutput(launch_id).length) await Bun.sleep(20)
+        process.exit(0)`,
+      ],
+      env: process.env,
+      stdout: "ignore",
+      stderr: "inherit",
+    })
+    expect(await server.exited).toBe(0)
+    await sleep(300)
+
+    writeFileSync(done, "")
+    await sleep(300)
+    expect(eventLog()).toEqual(["finished"])
   })
 
   test("the recorded arguments were the fake's", () => {
