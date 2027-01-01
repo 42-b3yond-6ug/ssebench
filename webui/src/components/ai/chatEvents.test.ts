@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { act, createElement } from "react"
 import { AIView } from "../layout/AIView"
 import type { OpenCodeMessage } from "../../types/opencode"
-import { assistantContext, chat, FakeAssistant } from "../../testing/assistant"
+import {
+  assistantContext,
+  chat,
+  CHAT_RUN,
+  FakeAssistant,
+} from "../../testing/assistant"
 import { installDom, render } from "../../testing/dom"
 
 // The events below have the shapes that OpenCode 1.19.6 sends
@@ -179,7 +184,7 @@ describe("reading the messages again", () => {
 describe("a new conversation", () => {
   test("keeps the first question the user's", async () => {
     await render(
-      assistantContext(createElement(AIView, { containerId: "run-a" }))
+      assistantContext(createElement(AIView, { containerId: CHAT_RUN }))
     )
     await send("First question")
     await part("prt_u", "text", "First question", "msg_1")
@@ -199,6 +204,50 @@ describe("the input", () => {
     await send("Question")
     expect(input().disabled).toBe(true)
     await assistant.finishTurn()
+    expect(input().disabled).toBe(false)
+  })
+})
+
+test("a run opens again with its conversation, another run without", async () => {
+  assistant.sessions = ["ses_c"]
+  assistant.messages.ses_c = [stored("msg_1", "user", "Question in C")]
+  const view = (run: string) =>
+    assistantContext(createElement(AIView, { key: run, containerId: run }))
+  const { rerender } = await render(view(CHAT_RUN))
+  const row = [...document.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("Chat ses_c")
+  )
+  await act(async () => row!.click())
+  expect(text()).toContain("Question in C")
+  await rerender(view("run-b"))
+  expect(text()).not.toContain("Question in C")
+  await rerender(view(CHAT_RUN))
+  expect(text()).toContain("Question in C")
+  // Later tests start without it
+  const fresh = [...document.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("New conversation")
+  )
+  await act(async () => fresh!.click())
+})
+
+describe("a conversation opened while its turn goes on", () => {
+  const status = (type: string) =>
+    assistant.emit("session.status", { sessionID: "ses_a", status: { type } })
+
+  test("says so and takes no message until the turn is over", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await status("busy")
+    expect(input().disabled).toBe(true)
+    expect(text()).toContain("AI is thinking")
+    await status("idle")
+    expect(input().disabled).toBe(false)
+    expect(text()).not.toContain("AI is thinking")
+  })
+
+  test("takes messages again when OpenCode is gone", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await status("busy")
+    await assistant.emit("error", {})
     expect(input().disabled).toBe(false)
   })
 })
@@ -298,7 +347,7 @@ describe("another conversation", () => {
     assistant.sessions = ["ses_a", "ses_b"]
     assistant.messages.ses_b = [stored("msg_9", "user", "Question in B")]
     await render(
-      assistantContext(createElement(AIView, { containerId: "run-a" }))
+      assistantContext(createElement(AIView, { containerId: CHAT_RUN }))
     )
     const open = async (id: string) => {
       const row = [...document.querySelectorAll("button")].find((b) =>

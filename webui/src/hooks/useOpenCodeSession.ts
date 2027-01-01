@@ -141,6 +141,8 @@ export function useOpenCodeSession({
     null
   )
   const [isStreaming, setIsStreaming] = useState(false)
+  // A turn is under way, whoever started it
+  const [isBusy, setIsBusy] = useState(false)
 
   // Track pending user message to avoid showing it as assistant message
   const [pendingUserMessage, setPendingUserMessage] = useState<string | null>(
@@ -251,6 +253,7 @@ export function useOpenCodeSession({
         // No request outlives its turn. When the prompt fails, the turn may
         // go on, and wait for an answer.
         setPendingPermissions([])
+        setIsBusy(false)
         // Read the messages before the streamed ones go, so the answer stays
         await refreshMessagesInternal(sid).catch(() => {})
       } catch (err) {
@@ -370,6 +373,7 @@ export function useOpenCodeSession({
   const handleSessionStatus = useCallback(
     (status: "idle" | "busy" | "retry", detail?: SessionRetryDetail) => {
       console.log(`[OpenCode] Session status: ${status}`)
+      setIsBusy(status !== "idle")
       if (status === "busy") {
         setIsStreaming(true)
         setRetryNotice(null)
@@ -398,6 +402,8 @@ export function useOpenCodeSession({
 
   const handleEventError = useCallback((err: Error) => {
     console.error("[OpenCode] Event stream error:", err)
+    // The server cannot reach OpenCode; the next connection tells its state
+    setIsBusy(false)
     // Don't set error state - fallback to polling
   }, [])
 
@@ -824,7 +830,7 @@ export function useOpenCodeSession({
     sessionId,
     messages: displayMessages,
     dialogEntries,
-    isLoading: isLoading || isInitializing,
+    isLoading: isLoading || isBusy || isInitializing,
     error: error ?? (wantsSession && !canCreate ? MISSING_API_KEY : null),
     isHealthy,
     isConnecting,
