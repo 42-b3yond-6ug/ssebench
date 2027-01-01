@@ -11,6 +11,7 @@ import {
   useCallback,
   type JSX,
   type KeyboardEvent,
+  type MouseEvent,
 } from "react"
 import type { PendingPermission } from "../../types/opencode"
 
@@ -283,7 +284,14 @@ export function PermissionDialog({
         </div>
 
         {/* Actions */}
-        <div className="border-bg-3 flex items-center justify-end gap-2 border-t p-4">
+        <div
+          // The next request's buttons appear where these were, so the second
+          // click of a double click would answer a request nobody has read
+          onClickCapture={(e: MouseEvent) => {
+            if (e.detail > 1) e.stopPropagation()
+          }}
+          className="border-bg-3 flex items-center justify-end gap-2 border-t p-4"
+        >
           <button
             onClick={handleDeny}
             className="bg-bg-2 hover:bg-bg-3 text-fg-3 rounded px-4 py-2 text-sm font-medium transition-colors"

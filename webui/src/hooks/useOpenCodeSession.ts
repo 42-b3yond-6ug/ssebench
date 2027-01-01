@@ -74,6 +74,11 @@ interface UseOpenCodeSessionResult {
   retryNotice: string | null
 }
 
+/** What "Always Allow" covers: one type of request in one conversation */
+function allowedKey(permission: PendingPermission): string {
+  return `${permission.sessionID} ${permission.permission}`
+}
+
 /**
  * Hook to manage OpenCode session
  */
@@ -128,8 +133,8 @@ export function useOpenCodeSession({
   const [pendingPermissions, setPendingPermissions] = useState<
     PendingPermission[]
   >([])
-  // The types answered with "Always Allow". OpenCode is told "once" each time,
-  // so it goes on asking and the client answers.
+  // What was answered with "Always Allow", per conversation. OpenCode is told
+  // "once" each time, so it goes on asking and the client answers.
   const allowedTypesRef = useRef(new Set<string>())
 
   // Reasoning state
@@ -444,7 +449,7 @@ export function useOpenCodeSession({
         `[OpenCode] Permission asked: ${permission.permission}`,
         permission.patterns
       )
-      if (allowedTypesRef.current.has(permission.permission)) {
+      if (allowedTypesRef.current.has(allowedKey(permission))) {
         allowWithoutAsking(permission)
       } else {
         addPendingPermission(permission)
@@ -649,12 +654,13 @@ export function useOpenCodeSession({
       )
 
       // "Always Allow" also answers the requests of that type in the queue
-      const type = pendingPermissions.find((p) => p.id === id)?.permission
-      const covered =
-        allow && alwaysAllow && type
-          ? pendingPermissions.filter((p) => p.permission === type)
-          : []
-      if (covered.length > 0) allowedTypesRef.current.add(type!)
+      const answered = pendingPermissions.find((p) => p.id === id)
+      let covered: PendingPermission[] = []
+      if (allow && alwaysAllow && answered) {
+        const key = allowedKey(answered)
+        allowedTypesRef.current.add(key)
+        covered = pendingPermissions.filter((p) => allowedKey(p) === key)
+      }
 
       // Optimistically remove from pending list
       setPendingPermissions((prev) =>
