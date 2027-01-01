@@ -118,15 +118,12 @@ the [run summary](/concepts/results#the-summary). Since every run has its own
 user, that is exactly what the run cost. When the proxy does not report it for a
 minute and a half, `spend` is `null`: unknown, not free.
 
-The proxy books the cost of finished calls every few seconds. When a run is
-graded faster than that, `spend` can miss the calls of its last seconds. Before
-SSEBench 1.3 the delay was up to about 20 seconds, so more runs were affected.
-
-The proxy books calls in batches, so a call shows up in the user's spend up to
-26 seconds after it was made. When a run with a model ends, its container
-therefore stays until 30 seconds after the agent, or the last plugin with
-`llm: true`, has ended. Grading counts towards that, and a run without a model
-does not wait. The container of an interrupted run stays for at most 10 seconds.
+The proxy books the cost of finished calls every few seconds. So that `spend`
+includes the last ones, the container of a run with a model stays until 10
+seconds after the agent, or the last plugin with `llm: true`, has ended. Grading
+counts towards that, and a run without a model does not wait. Before SSEBench
+1.3 the proxy took up to about 20 seconds, so the `spend` of a run that was
+graded quickly can miss the calls of its last seconds.
 
 A `detect` run graded by the judge (`--detect-grader judge`) has a second
 user and key, for the judge. It may use only the judge model (`--judge-model`) and has its own

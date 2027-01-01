@@ -84,7 +84,7 @@ type Config struct {
 	// CleanupWait is how long the container of a run with a model lives on
 	// after the agent phase, or the last plugin with the model's key, has ended.
 	// The runner reads the run's spend once the container has exited, and the
-	// LiteLLM proxy books calls in batches, up to 26 seconds late when measured.
+	// LiteLLM proxy books calls in batches, up to 6 seconds late.
 	CleanupWait time.Duration
 	// WaitLogInterval is the time between "still waiting" log messages.
 	WaitLogInterval time.Duration
@@ -150,7 +150,7 @@ func defaultConfig() Config {
 		DaemonTimeout:      5 * time.Minute,
 		MCPTimeout:         5 * time.Minute,
 		ShutdownTimeout:    5 * time.Second,
-		CleanupWait:        30 * time.Second,
+		CleanupWait:        10 * time.Second,
 		WaitLogInterval:    10 * time.Second,
 		HTTPRequestTimeout: 2 * time.Second,
 	}

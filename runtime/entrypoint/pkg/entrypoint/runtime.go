@@ -627,11 +627,6 @@ func (rt *Runtime) KeepAlive() {
 	}
 }
 
-// interruptWait replaces [Config.CleanupWait] when a signal interrupts the run:
-// the runner records what an interrupted run spent as well, but kills the
-// container 20 seconds after it asked it to stop.
-const interruptWait = 10 * time.Second
-
 // hasModel reports whether the run has a model, so calls that cost something.
 func hasModel() bool {
 	return os.Getenv("SSE_API_KEY") != ""
@@ -688,7 +683,8 @@ func (rt *Runtime) stopOn(sig os.Signal) int {
 	logger.Warn("Received signal, initiating cleanup...", "signal", sig)
 	rt.sm.cleanup()
 	if hasModel() {
-		time.Sleep(min(interruptWait, rt.cfg.CleanupWait))
+		// The runner records what an interrupted run spent as well.
+		time.Sleep(rt.cfg.CleanupWait)
 	}
 	return 1
 }
