@@ -846,6 +846,10 @@ export default {
       return new Response("WebSocket upgrade failed", { status: 500 })
     }
 
+    // Starting the assistant can take longer than the 10 seconds that Bun
+    // leaves a request without an answer
+    if (url.pathname.includes("/opencode/")) srv.timeout(request, 60)
+
     // Handle all other routes with Hono
     return app.fetch(request, srv)
   },
