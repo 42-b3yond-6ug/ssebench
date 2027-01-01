@@ -2,6 +2,9 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::Command;
+use std::sync::OnceLock;
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tempfile::TempDir;
 
@@ -56,8 +59,23 @@ fn task() -> (TempDir, Baseline) {
     (dir, baseline)
 }
 
+/// The grading diff, which the live diff and file list must equal.
 fn diff(baseline: &Baseline) -> String {
-    String::from_utf8(baseline.diff().unwrap()).unwrap()
+    let graded = String::from_utf8(baseline.diff().unwrap()).unwrap();
+    assert_eq!(live_diff(baseline), graded);
+    let mut files = files_in(&graded);
+    // A file that became a link is a deletion and an addition in the patch.
+    files.dedup();
+    let listed = baseline.changed_files().unwrap();
+    assert_eq!(
+        listed.iter().map(|f| &f.path).collect::<Vec<_>>(),
+        files.iter().collect::<Vec<_>>()
+    );
+    graded
+}
+
+fn live_diff(baseline: &Baseline) -> String {
+    String::from_utf8(baseline.live_diff().unwrap()).unwrap()
 }
 
 fn files_in(patch: &str) -> Vec<String> {
@@ -301,7 +319,7 @@ fn captures_share_nothing_and_leave_the_repository_as_recorded() {
                 s.spawn(|| {
                     baseline.changed_files().unwrap();
                     baseline.commit_messages();
-                    baseline.diff().unwrap()
+                    baseline.live_diff().unwrap()
                 })
             })
             .collect();
@@ -311,11 +329,18 @@ fn captures_share_nothing_and_leave_the_repository_as_recorded() {
         assert_eq!(String::from_utf8(patch).unwrap(), expected);
     }
 
-    let left: Vec<_> = fs::read_dir(baseline.dir.path())
+    let mut left: Vec<_> = fs::read_dir(baseline.dir.path())
         .unwrap()
         .map(|e| e.unwrap().file_name())
         .collect();
-    assert_eq!(left, ["repo.git"], "a capture left its scratch directory");
+    left.sort();
+    assert_eq!(
+        left,
+        ["index", "repo.git"],
+        "a capture left its scratch directory"
+    );
+    let index = fs::metadata(baseline.dir.path().join("index")).unwrap();
+    assert_eq!(index.permissions().mode() & 0o777, 0o600);
     let mut stack = vec![baseline.repo()];
     while let Some(path) = stack.pop() {
         let meta = fs::symlink_metadata(&path).unwrap();
@@ -443,5 +468,162 @@ fn lists_the_changed_files_with_line_counts() {
             file("new.c", "added", 2, 0),
             file("sub/util.c", "deleted", 0, 1),
         ]
+    );
+}
+
+/// Set the modification time of `path`, not following a link.
+fn set_mtime(path: &Path, from: &str) {
+    let out = Command::new("touch")
+        .args(["-h", "-d", from])
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(out.success());
+}
+
+/// A tree whose files are older than its index, as a task's are, so that git
+/// trusts the stat data rather than reading them as "racy".
+fn old_task(before_record: impl FnOnce(&Path)) -> (TempDir, Baseline) {
+    let dir = TempDir::new().unwrap();
+    let src = dir.path();
+    for name in [
+        "same.c",
+        "swapped.c",
+        "mode.c",
+        "gone.c",
+        "typed.c",
+        "early.c",
+    ] {
+        write(src, name, "int a;\n");
+        set_mtime(&src.join(name), OLD);
+    }
+    symlink("same.c", src.join("link")).unwrap();
+    git(src, &["init", "-q"]);
+    git(src, &["add", "-A"]);
+    git(src, &["commit", "-qm", "buggy commit"]);
+    before_record(src);
+    let baseline = Baseline::record(src).unwrap();
+    baseline.kept_index().unwrap();
+    // Git may compare ctimes to the second only; a run's agent starts later
+    // than that after the tree was last touched.
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    thread::sleep(Duration::from_millis(1020 - u64::from(now.subsec_millis())));
+    (dir, baseline)
+}
+
+const OLD: &str = "2020-01-01T00:00:00Z";
+
+#[test]
+fn the_live_diff_sees_edits_that_keep_size_and_mtime() {
+    let (dir, baseline) = old_task(|_| {});
+    let src = dir.path();
+    assert_eq!(diff(&baseline), "");
+
+    // In place: only the ctime tells.
+    write(src, "same.c", "int b;\n");
+    set_mtime(&src.join("same.c"), OLD);
+    // Another inode.
+    write(src, "new", "int c;\n");
+    set_mtime(&src.join("new"), OLD);
+    fs::rename(src.join("new"), src.join("swapped.c")).unwrap();
+    fs::set_permissions(src.join("mode.c"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::remove_file(src.join("gone.c")).unwrap();
+    fs::remove_file(src.join("typed.c")).unwrap();
+    symlink("same.c", src.join("typed.c")).unwrap();
+    fs::remove_file(src.join("link")).unwrap();
+    symlink("mode.c", src.join("link")).unwrap();
+
+    assert_eq!(
+        files_in(&diff(&baseline)),
+        // A file that became a link is a deletion and an addition.
+        [
+            "gone.c",
+            "link",
+            "mode.c",
+            "same.c",
+            "swapped.c",
+            "typed.c",
+            "typed.c"
+        ]
+    );
+}
+
+#[test]
+fn the_live_diff_sees_files_changed_before_the_baseline() {
+    let (_dir, baseline) = old_task(|src| {
+        write(src, "early.c", "int z;\n");
+        set_mtime(&src.join("early.c"), OLD);
+        fs::remove_file(src.join("gone.c")).unwrap();
+    });
+    assert_eq!(files_in(&diff(&baseline)), ["early.c", "gone.c"]);
+}
+
+#[test]
+fn the_live_diff_sees_a_replaced_tree() {
+    let (dir, baseline) = old_task(|_| {});
+    let src = dir.path();
+    let copy = TempDir::new().unwrap();
+    let cp = |from: &Path, to: &Path| {
+        let status = Command::new("cp")
+            .arg("-a")
+            .arg(from.join("."))
+            .arg(to)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    cp(src, copy.path());
+    write(copy.path(), "same.c", "int b;\n");
+    set_mtime(&copy.path().join("same.c"), OLD);
+    for entry in fs::read_dir(src).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() && !path.is_symlink() {
+            fs::remove_dir_all(path).unwrap();
+        } else {
+            fs::remove_file(path).unwrap();
+        }
+    }
+    cp(copy.path(), src);
+
+    assert_eq!(files_in(&diff(&baseline)), ["same.c"]);
+}
+
+#[test]
+fn a_copy_of_the_index_keeps_its_mtime() {
+    let (_dir, baseline) = task();
+    let mtime = |path: &Path| fs::metadata(path).unwrap().modified().unwrap();
+    let capture = baseline.capture(baseline.kept_index()).unwrap();
+    assert_eq!(
+        mtime(&capture.scratch.path().join("index")),
+        mtime(baseline.kept_index().unwrap())
+    );
+}
+
+#[test]
+fn without_the_index_the_live_diff_reads_every_file() {
+    let (dir, mut baseline) = task();
+    baseline.index = OnceLock::from(None);
+    write(dir.path(), "lib.c", "int fixed;\n");
+    assert_eq!(files_in(&diff(&baseline)), ["lib.c"]);
+}
+
+/// Only what is displayed may depend on the kept index.
+#[test]
+fn a_wrong_index_hides_nothing_from_grading() {
+    let (dir, baseline) = task();
+    let index = baseline.kept_index().unwrap();
+    let out = Command::new("git")
+        .args(["update-index", "--assume-unchanged", "lib.c"])
+        .current_dir(dir.path())
+        .env("GIT_INDEX_FILE", index)
+        .status()
+        .unwrap();
+    assert!(out.success());
+    write(dir.path(), "lib.c", "int fixed;\n");
+
+    assert_eq!(live_diff(&baseline), "");
+    assert_eq!(
+        files_in(&String::from_utf8(baseline.diff().unwrap()).unwrap()),
+        ["lib.c"]
     );
 }

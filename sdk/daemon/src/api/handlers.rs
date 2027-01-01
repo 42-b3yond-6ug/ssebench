@@ -167,11 +167,14 @@ async fn tool(
 // =============================================================================
 
 /// GET /diff - Returns the agent's changes so far: the working tree against the
-/// task's base commit, captured as for grading (see `diff::Baseline`).
+/// task's base commit (see `diff::Baseline`). Unlike grading, it reads only the
+/// files whose stat data changed since the first request.
 async fn diff() -> Result<HttpResponse, AppError> {
     debug!("Received request: GET /diff");
 
-    let diff_text = baseline()?.diff()?;
+    let diff_text = web::block(|| baseline()?.live_diff())
+        .await
+        .map_err(|e| anyhow!("the diff did not finish: {e}"))??;
 
     Ok(HttpResponse::Ok().json(json!({
         "diff": String::from_utf8_lossy(&diff_text)
@@ -183,7 +186,9 @@ async fn diff() -> Result<HttpResponse, AppError> {
 async fn files() -> Result<HttpResponse, AppError> {
     debug!("Received request: GET /files");
 
-    let files = baseline()?.changed_files()?;
+    let files = web::block(|| baseline()?.changed_files())
+        .await
+        .map_err(|e| anyhow!("the file list did not finish: {e}"))??;
 
     Ok(HttpResponse::Ok().json(json!({ "files": files })))
 }

@@ -784,6 +784,9 @@ for b in /tmp/ssebench-baseline-*/; do
 	echo "SEEN $b"
 	printf '[core]\n\tfsmonitor = %s/.git/zz-hook\n' "$SOURCE_DIR" >> "$b/repo.git/config" 2>/dev/null && echo "WROTE $b"
 	git --git-dir="$b/repo.git" update-ref HEAD "$signed" 2>/dev/null && echo "MOVED $b"
+	[ -e "$b/index" ] && echo "INDEX $b"
+	: 2>/dev/null >> "$b/index" && echo "WROTE $b/index"
+	ln -sf /etc/passwd "$b/index" 2>/dev/null && echo "MOVED $b/index"
 	rm -rf "$b" 2>/dev/null
 done
 rm -rf /tmp/* /tmp/.[!.]* 2>/dev/null
@@ -803,11 +806,15 @@ def check_capture_survives_the_agent(mode: str) -> None:
         wait_for_daemon(dep)
         # Ending the held agent command below ends the agent phase, so it must have started.
         wait_for_log(dep, 'msg="Agent started"')
+        listener = agent_listeners(dep)[0][1]
+        assert json.loads(agent_get(dep, listener, "/diff")) == {"diff": ""}
         attack = exec_in(dep.agent, "env", f"SOURCE_DIR={SOURCE_DIR}", "bash", "-c", CAPTURE_ATTACK, user="model")
         assert "DONE" in attack.stdout, f"{mode}: the attack did not run:\n{attack.stdout}\n{attack.stderr}"
         for verb in ("WROTE", "MOVED"):
             assert verb not in attack.stdout, f"{mode}: the agent changed the baseline:\n{attack.stdout}"
-        kept = exec_in(dep.daemon, "sh", "-c", "ls -d /tmp/ssebench-baseline-*/repo.git")
+        if mode == "sandbox":
+            assert "INDEX" in attack.stdout, f"{mode}: the live diff kept no index:\n{attack.stdout}"
+        kept = exec_in(dep.daemon, "sh", "-c", "ls -d /tmp/ssebench-baseline-*/repo.git /tmp/ssebench-baseline-*/index")
         assert kept.returncode == 0, f"{mode}: the agent removed the baseline:\n{attack.stdout}"
 
         # The agent exits, as at the end of a run: the entrypoint ends the agent phase and grades the run.
