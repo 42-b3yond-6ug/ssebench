@@ -17,10 +17,13 @@ const run = (id: string) => ({
 })
 
 const requested: string[] = []
+/** What the server lists */
+let listing: { containers: unknown[]; runnerError?: string }
 let fetchSpy: { mockRestore: () => void }
 
 beforeEach(() => {
   requested.length = 0
+  listing = { containers: [run("run-a"), run("run-b")] }
   const answer = async (input: unknown) => {
     const path = String(input)
     requested.push(path)
@@ -28,7 +31,7 @@ beforeEach(() => {
       return Response.json({ status: "ok", terminal: false, assistant: true })
     }
     if (path === "/api/containers") {
-      return Response.json({ containers: [run("run-a"), run("run-b")] })
+      return Response.json(listing)
     }
     const [, id, rest] =
       /^\/api\/containers\/([^/]+)\/opencode\/([^?]+)/.exec(path) ?? []
@@ -88,4 +91,48 @@ test("the AI tab shows no conversation of the run that was open before", async (
   expect(requested).not.toContain(
     "/api/containers/run-b/opencode/sessions/ses_run-a/messages"
   )
+})
+
+/** The home page reads the list of runs when it opens */
+async function readTheListAgain() {
+  await openRun("run-b")
+  await click("Home")
+}
+
+test("open runs stay when the backend cannot be listed", async () => {
+  await render(createElement(App))
+  listing = { containers: [], runnerError: "the backend does not answer" }
+  await readTheListAgain()
+  expect(text()).toContain("model of run-a")
+  expect(text()).toContain("model of run-b")
+})
+
+test("an open run stays while its container is gone and its results are not there", async () => {
+  const start = Date.now()
+  const clock = spyOn(Date, "now").mockReturnValue(start)
+  try {
+    await render(createElement(App))
+    listing = { containers: [run("run-b")] }
+    await readTheListAgain()
+    expect(text()).toContain("model of run-a")
+
+    listing = {
+      containers: [
+        { ...run("run-a"), status: "exited", source: "results" },
+        run("run-b"),
+      ],
+    }
+    await readTheListAgain()
+    expect(text()).toContain("model of run-a")
+
+    // One that stays away was removed
+    listing = { containers: [run("run-b")] }
+    await readTheListAgain()
+    clock.mockReturnValue(start + 61_000)
+    await readTheListAgain()
+    expect(text()).not.toContain("model of run-a")
+    expect(text()).toContain("model of run-b")
+  } finally {
+    clock.mockRestore()
+  }
 })
