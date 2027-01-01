@@ -5,10 +5,11 @@
  * Fires N independent launches (one per task) on submit.
  */
 
-import { useState, useCallback, forwardRef, useImperativeHandle } from "react"
+import { useCallback, forwardRef, useImperativeHandle } from "react"
 import type { TaskSource, LaunchMode, LaunchConfig } from "../../types/launch"
 import type { StepId } from "./WizardSteps"
 import { launchTask } from "../../lib/api"
+import { launchEach, type RefusedLaunch } from "../../lib/launchEach"
 import {
   DEFAULT_DIFFICULTY,
   DEFAULT_EGRESS,
@@ -49,14 +50,12 @@ interface StepReviewProps {
     | "agentSettings"
   >
   onEdit: (step: StepId) => void
-  /** Called once all launches have been fired (wizard should close) */
-  onLaunched?: () => void
-  onLaunchError?: (error: string) => void
+  /** Called once every launch was answered, with those that did not start */
+  onLaunched: (refused: RefusedLaunch[]) => void
 }
 
 export interface StepReviewRef {
   triggerLaunch: () => void
-  isLaunching: boolean
 }
 
 export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
@@ -72,61 +71,28 @@ export const StepReview = forwardRef<StepReviewRef, StepReviewProps>(
       options,
       onEdit,
       onLaunched,
-      onLaunchError,
     },
     ref
   ) {
-    const [isLaunching, setIsLaunching] = useState(false)
-
     const handleLaunch = useCallback(async () => {
-      setIsLaunching(true)
-
-      try {
-        // Fire all launches in parallel — each is independent
-        const results = await Promise.allSettled(
-          tasks.map((task) =>
-            launchTask({
-              task,
-              ...(model ? { model } : {}),
-              agent,
-              mode,
-              source,
-              ...options,
-            })
-          )
+      onLaunched(
+        await launchEach(tasks, (task) =>
+          launchTask({
+            task,
+            ...(model ? { model } : {}),
+            agent,
+            mode,
+            source,
+            ...options,
+          })
         )
-
-        // Check if any failed at the API level (not the build itself)
-        const failures = results.filter((r) => r.status === "rejected")
-        if (failures.length > 0 && failures.length === tasks.length) {
-          // All failed
-          const firstError =
-            failures[0].status === "rejected"
-              ? (failures[0].reason as Error).message
-              : "Launch failed"
-          setIsLaunching(false)
-          onLaunchError?.(firstError)
-          return
-        }
-
-        // At least some succeeded — close the wizard.
-        // Individual launch status is tracked via LaunchContext WebSocket.
-        onLaunched?.()
-      } catch (err) {
-        setIsLaunching(false)
-        onLaunchError?.(err instanceof Error ? err.message : "Launch failed")
-      }
-    }, [tasks, model, agent, mode, source, options, onLaunched, onLaunchError])
+      )
+    }, [tasks, model, agent, mode, source, options, onLaunched])
 
     // Expose launch function to parent via ref
-    useImperativeHandle(
-      ref,
-      () => ({
-        triggerLaunch: handleLaunch,
-        isLaunching,
-      }),
-      [handleLaunch, isLaunching]
-    )
+    useImperativeHandle(ref, () => ({ triggerLaunch: handleLaunch }), [
+      handleLaunch,
+    ])
 
     const taskCount = tasks.length
     const taskKind = options.taskKind ?? DEFAULT_TASK_KIND

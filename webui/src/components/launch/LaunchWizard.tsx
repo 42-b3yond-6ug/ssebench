@@ -36,6 +36,7 @@ import {
 } from "../../lib/taskKinds"
 import { settingValues } from "../../lib/agentSettings"
 import { StepReview, type StepReviewRef } from "./StepReview"
+import { describeRefused, type RefusedLaunch } from "../../lib/launchEach"
 import type { DetectGrader } from "../../types/container"
 import type {
   AgentSetting,
@@ -346,28 +347,35 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
 
   // Launch handler for wizard navigation button
   const handleLaunchFromNavigation = useCallback(() => {
-    if (stepReviewRef.current) {
-      stepReviewRef.current.triggerLaunch()
-    }
-  }, [])
+    if (isLaunching || !stepReviewRef.current) return
+    setIsLaunching(true)
+    setLaunchError(null)
+    stepReviewRef.current.triggerLaunch()
+  }, [isLaunching])
 
-  // Called by StepReview after all POST requests succeed
-  const handleLaunched = useCallback(() => {
-    setIsLaunching(false)
-    saveLastLaunch({
-      agent: selectedAgent,
-      model: selectedModel,
-      mode: selectedMode,
-    })
-    // Close wizard — status will be tracked in sidebar
-    onLaunch()
-  }, [onLaunch, selectedAgent, selectedModel, selectedMode])
-
-  // Handle launch error
-  const handleLaunchError = useCallback((errorMsg: string) => {
-    setLaunchError(errorMsg)
-    setIsLaunching(false)
-  }, [])
+  // Called by StepReview once the server answered every launch
+  const handleLaunched = useCallback(
+    (refused: RefusedLaunch[]) => {
+      setIsLaunching(false)
+      if (refused.length > 0) {
+        // Only the refused tasks stay selected, so launching again does not
+        // start the others a second time
+        const ids = refused.map((r) => r.task)
+        setLaunchError(describeRefused(refused, selectedTasks.length))
+        setSelectedTasks(ids)
+        setSelectedTaskInfo((prev) => prev.filter((t) => ids.includes(t.id)))
+        return
+      }
+      saveLastLaunch({
+        agent: selectedAgent,
+        model: selectedModel,
+        mode: selectedMode,
+      })
+      // Close wizard — status will be tracked in sidebar
+      onLaunch()
+    },
+    [onLaunch, selectedTasks, selectedAgent, selectedModel, selectedMode]
+  )
 
   // Render current step
   const renderCurrentStep = () => {
@@ -481,7 +489,6 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
             options={options}
             onEdit={handleJumpToStep}
             onLaunched={handleLaunched}
-            onLaunchError={handleLaunchError}
           />
         )
 
@@ -555,7 +562,9 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
       {/* Launch error banner */}
       {launchError && (
         <div className="bg-gruvbox-red/10 border-gruvbox-red/30 flex items-center gap-2 border-b px-6 py-3">
-          <span className="text-gruvbox-red text-sm">{launchError}</span>
+          <span role="alert" className="text-gruvbox-red text-sm">
+            {launchError}
+          </span>
           <button
             onClick={() => setLaunchError(null)}
             className="text-gruvbox-red/60 hover:text-gruvbox-red ml-auto text-xs"
