@@ -541,6 +541,35 @@ export async function createSession(
 }
 
 /**
+ * Keep a session's agent from the question tool, which the web UI cannot
+ * answer, so that its turn would never end.
+ *
+ * This adds a rule to the session's own. The `tools` of a prompt would replace
+ * them for good, and give a subagent back what it was denied.
+ */
+async function denyQuestions(
+  client: OpencodeClient,
+  sessionId: string
+): Promise<void> {
+  const path = { id: sessionId }
+  const session = await client.session.get({ path })
+  // The prompt reports a session that is gone
+  if (!session.data) return
+  // The SDK's types leave the rules out
+  const { permission: rules = [] } = session.data as {
+    permission?: { permission: string; action: string }[]
+  }
+  // The last rule for a tool decides
+  const rule = rules.filter((r) => r.permission === "question").at(-1)
+  if (rule?.action === "deny") return
+  const body = {
+    permission: [{ permission: "question", pattern: "*", action: "deny" }],
+  }
+  const { error } = await client.session.update({ path, body: body as object })
+  if (error) throw new Error(`no rule against questions: ${String(error)}`)
+}
+
+/**
  * Send a message to a session
  *
  * @param containerId Container ID
@@ -573,13 +602,10 @@ export async function sendMessage(
   try {
     console.log(`[OpenCode] Calling session.prompt for session: ${sessionId}`)
 
+    await denyQuestions(client, sessionId)
     const result = await client.session.prompt({
       path: { id: sessionId },
-      body: {
-        parts: [{ type: "text", text: message }],
-        // The web UI cannot answer this tool, so its turn would never end
-        tools: { question: false },
-      },
+      body: { parts: [{ type: "text", text: message }] },
     })
 
     console.log(
@@ -879,9 +905,12 @@ export async function replyToPermission(
 
   const client = await getSDKClient(containerId, directory)
   if (!client) {
+    // 503 tells the client that the request is gone with its run. A server
+    // that is only busy still waits for the answer.
+    const isRunning = (await resolveRun(containerId))?.status === "running"
     return {
       data: { error: "OpenCode SDK client unavailable" },
-      status: 503,
+      status: isRunning ? 500 : 503,
     }
   }
 
@@ -959,6 +988,22 @@ async function isSubagentOf(
 }
 
 /**
+ * The state of a session as the event that reports it, for a client that
+ * connects in the middle of a turn
+ */
+async function sessionStatus(
+  client: OpencodeClient,
+  sessionId: string
+): Promise<Event[]> {
+  const { data } = await client.session.status()
+  // OpenCode lists only the sessions that are at work
+  const status = data?.[sessionId] ?? { type: "idle" }
+  return data
+    ? [{ type: "session.status", properties: { sessionID: sessionId, status } }]
+    : []
+}
+
+/**
  * Stream OpenCode session events via SSE
  *
  * Subscribes to OpenCode event stream and yields events.
@@ -1010,6 +1055,7 @@ export async function streamSessionEvents(
         yield event
         // Only now does the stream deliver, so no request falls in between
         if ((event as { type: string }).type === "server.connected") {
+          if (sessionId) yield* await sessionStatus(client!, sessionId)
           yield* await openPermissionRequests(containerId, directory)
         }
       }

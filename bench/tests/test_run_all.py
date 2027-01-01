@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import signal
 import subprocess
 import textwrap
 from pathlib import Path
@@ -69,6 +70,8 @@ def run_all(tmp_path: Path, uv_script: str, **env: str) -> tuple[subprocess.Comp
         text=True,
         timeout=30,
         start_new_session=True,
+        # A shell's background job starts with Ctrl+C ignored, and its children inherit that.
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
     )
     return result, runs.read_text().split()
 

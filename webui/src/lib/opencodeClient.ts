@@ -20,7 +20,7 @@ import { apiFetch } from "./api"
 export class PermissionReplyError extends Error {
   constructor(
     message: string,
-    /** False when OpenCode is gone, and the request with it */
+    /** False when the run is gone, and the request with it */
     readonly stillOpen: boolean
   ) {
     super(message)
