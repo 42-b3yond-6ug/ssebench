@@ -64,8 +64,8 @@ On Docker Desktop, `--network host` is the virtual machine's network and works
 only with **Enable host networking** turned on (4.34 or later); it is untested.
 See [macOS and Docker Desktop](/deployment/host#macos-and-docker-desktop).
 
-`just demo` starts this image, with the catalog and the LiteLLM proxy, and opens
-a finished run in it; see [Run the demo](/getting-started/try#run-the-demo).
+`just demo` starts this image, with the catalog and the LiteLLM proxy, runs a
+task and prints the address where you can watch the run; see [Run the demo](/getting-started/try#run-the-demo).
 
 The image carries the `ssebench` CLI, which the server uses to find and reach
 runs (`SSEBENCH_CLI=ssebench`), and the `docker` and `kubectl` CLIs. It has no

@@ -57,7 +57,8 @@ kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/v3.31.0/
 kubectl -n kube-system rollout status daemonset/calico-node
 
 # 2. The images of a task and agent (see "Prebuilt images"), loaded into the nodes
-kind load docker-image --name ssebench "$SSEBENCH_REGISTRY/agent-reference/gjson-196-bf4efcb:1.0.0-dev"
+export SSEBENCH_REGISTRY=<registry>
+kind load docker-image --name ssebench "$SSEBENCH_REGISTRY/agent-reference/gjson-196-bf4efcb:$(cat VERSION)"
 
 # 3. The namespace, the role, and a proxy to talk to
 kubectl create namespace ssebench
@@ -65,7 +66,7 @@ kubectl apply -n ssebench -f deploy/k8s/rbac.yaml
 kubectl apply -n ssebench -f deploy/k8s/litellm-test.yaml   # only for runs that use a model
 
 # 4. Run
-export SSEBENCH_K8S_NAMESPACE=ssebench SSEBENCH_REGISTRY=<registry>
+export SSEBENCH_K8S_NAMESPACE=ssebench
 uv run ssebench run --backend kubernetes --prebuilt --task gjson-196-bf4efcb --agent reference
 ```
 
@@ -106,8 +107,9 @@ installs the parts of a cluster deployment and connects them:
 | **Web UI** | The [web UI](/webui/) with `SSEBENCH_BACKEND=kubernetes`. It shows the runs of the runs' namespace, and, when you turn hosted mode off, launches them |
 | **RBAC** | A service account for the web UI, and the [Role](#rbac) of `deploy/k8s/rbac.yaml` bound to it in the runs' namespace |
 
-The runs' Jobs are not part of the release: the web UI or `ssebench run` creates them
-when a run starts, and removes them when it ends.
+The runs' Jobs are not part of the release: the web UI or `ssebench run` creates
+one when a run starts. `ssebench run` removes it when the run ends, unless you pass
+`--keep-container`, as the web UI does; a kept run stays until you remove it.
 
 ### Install
 
@@ -146,20 +148,24 @@ kubectl -n ssebench port-forward svc/ssebench-webui 3001:3001
 kubectl -n ssebench get secret ssebench-auth -o jsonpath='{.data.SSEBENCH_WEBUI_TOKEN}' | base64 -d
 ```
 
-To run a task from your machine instead, point `ssebench` at the release:
+To run a task from your machine instead, push its
+[prebuilt image](/concepts/runner-backends#prebuilt-images) to a registry that the nodes
+can pull from, since releases publish no agent images, and point `ssebench` at that
+registry and the release:
 
 ```sh
 kubectl -n ssebench port-forward svc/ssebench-litellm 4000:4000 &
 export SSEBENCH_BACKEND=kubernetes SSEBENCH_PREBUILT=1
-export SSEBENCH_REGISTRY=ghcr.io/42-b3yond-6ug/ssebench SSEBENCH_K8S_NAMESPACE=ssebench-runs
+export SSEBENCH_REGISTRY=<registry> SSEBENCH_K8S_NAMESPACE=ssebench-runs
 export SSEBENCH_K8S_PROXY_NAMESPACE=ssebench SSEBENCH_K8S_PROXY_URL=http://ssebench-litellm.ssebench.svc:4000
 export SSEBENCH_K8S_PROXY_SELECTOR=app.kubernetes.io/name=litellm,app.kubernetes.io/instance=ssebench
 export LITELLM_MASTER_KEY=$(kubectl -n ssebench get secret ssebench-auth -o jsonpath='{.data.LITELLM_MASTER_KEY}' | base64 -d)
 ssebench run --agent reference --task gjson-196-bf4efcb
 ```
 
-The runs need the [prebuilt images](/concepts/runner-backends#prebuilt-images) of the
-task and agent under `runs.registry`, where the nodes can pull them.
+Runs launched from the web UI need the prebuilt images under `runs.registry` instead. Its
+default, the registry of the release, has none, so install the chart with
+`--set runs.registry=<registry>`.
 
 ### On kind
 
@@ -480,7 +486,8 @@ the Job's creation time as `created_at`.
   `--workdir` by `cd`. It cannot pass `--env` variables, since `kubectl exec` has no way
   to take a value from the environment without showing it in the process list; a
   command that asks for them fails. The web UI's terminal works; its assistant, which
-  passes its provider configuration that way, does not start on this backend yet.
+  passes the configuration for the run's model that way, cannot use that model on this
+  backend yet.
 
 ## Stopping and cleaning up
 
@@ -501,10 +508,10 @@ the Job's creation time as `created_at`.
 ## Limits
 
 - Sandbox mode only, and prebuilt images only.
-- The images are pulled for the node's architecture from a multi-arch image; the
-  backend does not choose a node by architecture.
+- The backend does not choose a node by architecture. Every `pilot` task is `amd64` only,
+  so run them on amd64 nodes.
 - `emptyDir` volumes are node-local, so a run that outlives its node loses its results.
-- `runs endpoint` and `runs exec` need `kubectl`. The web UI's assistant does not work, since it needs `runs exec --env`.
+- `runs endpoint` and `runs exec` need `kubectl`. The web UI's assistant cannot use the run's model, since that needs `runs exec --env`.
 
 ## Next steps
 

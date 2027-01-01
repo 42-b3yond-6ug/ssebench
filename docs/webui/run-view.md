@@ -84,8 +84,9 @@ container's `ssebench.task-id` label or the run's summary: below
 [hint level](/concepts/hint-levels#the-task-id) 5 the agent sees an opaque ID,
 and the daemon gives the web UI neither the report nor the PoC paths, so
 **More Details** shows none. On the right, once the run is graded, its verdict:
-**Passed**, **Failed** or **Error**, with the checks a failed repair failed, a
-finding's score, or "no PoC" for an exploit run that left none; click it to bring the [Evaluation Result](#evaluation-result)
+**Passed**, **Failed** or **Error**, with the checks a failed repair failed,
+`location ±N` for a finding graded by the location match or its score for a
+judged one, or "no PoC" for an exploit run that left none; click it to bring the [Evaluation Result](#evaluation-result)
 into view. The three buttons next to it hide and show the left, center and
 bottom areas, and the SDK version follows once the run's daemon has answered.
 
@@ -172,7 +173,7 @@ buttons stay missing until you reload the page.
 
 The grade is a card at the end of the [agent dialog](#agent-dialog), after the
 session card. It is missing until the evaluator has started grading, reads
-`Evaluating patch...` (or `Evaluating exploit...`, `Judging finding...`) while
+`Evaluating patch...` (or `Evaluating exploit...`, `Grading finding...`) while
 it runs, and then shows the grade of the run's
 [task kind](/concepts/task-kinds); the dialog then opens on the top of the card.
 Whether the run passed comes from the grade's `status` alone, as
@@ -211,9 +212,11 @@ cause, trigger), the judge's summary, and the judge's model, calls and spend;
 `judge.json` in the run directory, and the spend from `judge_spend` in the
 summary, which the CLI writes when the container stops.
 
-Below that every card shows how long the agent ran, a `TIMEOUT` mark if it hit
-its time limit, and the evaluator's error message, with the error log behind
-**Show log**. `N/A` marks a check that did not run for the task.
+Below that, a card shows the agent's exit code when the grade records one that is
+not zero, a `TIMEOUT` mark if the agent hit its time limit, and the evaluator's
+error message, with the error log behind **Show log**. How long the agent ran is
+on the session card above, when it was a second or more. `–` marks a check that did not run for
+the task.
 
 On a [reference run](/reference/cli#reference-runs) the card carries a note that
 the grade checks the task, not a model.
@@ -221,9 +224,9 @@ the grade checks the task, not a model.
 The grade comes from the container's daemon. When the daemon has none, or the
 container has stopped, the web UI reads `result.json` from the run's results
 directory on the host instead: the run's own directory, which the container's
-`ssebench.results` label names. The daemon serves the grade of `repair` runs
-only, so the card of an `exploit` or `detect` run always comes from that
-directory.
+`ssebench.results` label names. The daemon serves the grade of every task
+kind; for a `detect` run graded by the judge, the web UI adds the judge's reasons
+and spend from that directory.
 
 ## Review
 
@@ -267,9 +270,10 @@ the shell.
 - `SSEBENCH_WEBUI_TERMINAL=0` turns the terminal off and hides its tabs, and so
   does [hosted mode](/webui/security#hosted-mode); see
   [Security model](/webui/security#terminal).
-- A terminal process is cleaned up after five minutes without activity; the
-  `PTY_*` variables in [Environment variables](/reference/environment#web-ui)
-  change that.
+- The web UI ends a terminal's process on the host when its connection closes. One left without a
+  connection is cleaned up after five minutes without activity; the `PTY_*`
+  variables in [Environment variables](/reference/environment#web-ui) change
+  that.
 
 ## AI assistant
 
@@ -353,8 +357,7 @@ a container that has already stopped, or removing one that is already gone,
 succeeds without doing anything. Removing a container does not touch its
 `results/` directory.
 
-A kept container serves its daemon API, including the reference patch, for as
-long as it runs. Stop kept containers when you are done, and do not keep
+A kept container serves its daemon API for as long as it runs. Stop kept containers when you are done, and do not keep
 finished containers of a task while other runs of that task are in progress; see
 [Integrity and egress](/deployment/integrity-and-egress#what-the-restricted-policy-does-not-cover).
 
