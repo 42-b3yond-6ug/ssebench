@@ -119,13 +119,17 @@ test("the assistant moves to the proxy's model when the proxy is back", async ()
 
   isBroken = false
   const now = Date.now
-  using _later = spyOn(Date, "now").mockImplementation(() => now() + 31_000)
-  expect(await checkHealth("run-move")).toMatchObject({
-    healthy: true,
-    proxyModel: "model-x",
-  })
-  // Again, when the first server has had the time to exit
-  expect((await checkHealth("run-move")).healthy).toBe(true)
+  const later = spyOn(Date, "now").mockImplementation(() => now() + 31_000)
+  try {
+    expect(await checkHealth("run-move")).toMatchObject({
+      healthy: true,
+      proxyModel: "model-x",
+    })
+    // Again, when the first server has had the time to exit
+    expect((await checkHealth("run-move")).healthy).toBe(true)
+  } finally {
+    later.mockRestore()
+  }
   expect(starts()).toEqual(["4096", "4098"])
 }, 60_000)
 
