@@ -331,6 +331,22 @@ describe("launch tracking", () => {
     expect(eventLog()).toEqual(["finished"])
   })
 
+  test("a launch that no page watches runs once its container exists, and outlives its entry", async () => {
+    useLongRunningCli()
+    const launch = await launchTask(request)
+    backendHas(launch.launch_id)
+    for (let i = 0; i < 80; i++) {
+      if (getLaunchStatus(launch.launch_id)?.status === "running") break
+      await sleep(50)
+    }
+    expect(getLaunchStatus(launch.launch_id)?.status).toBe("running")
+
+    clearLaunchEntry(launch.launch_id)
+    writeFileSync(done, "")
+    await sleep(300)
+    expect(eventLog()).toEqual(["finished"])
+  })
+
   test("clearing a launch that has no container yet stops the CLI", async () => {
     useLongRunningCli()
     const launch = await launchTask(request)
