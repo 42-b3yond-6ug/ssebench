@@ -1,6 +1,7 @@
 """What the host side of a Docker run must never do: put the run on the open network unasked, leave a sidecar pair or
-the judge's key behind, or hand the proxy's master key to a container."""
+the judge's key behind, hand the proxy's master key to a container, or get a key for more than its own model."""
 
+import json
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -27,18 +28,18 @@ both_modes = pytest.mark.parametrize("mode", [BenchmarkSandboxRunner, BenchmarkS
 
 
 @pytest.fixture(autouse=True)
-def authorized(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """An empty working directory and a proxy that gives each model a key; the credentials the proxy was sent."""
+def proxied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:
+    """An empty working directory and a proxy that gives each model a key; the requests the proxy was sent."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("LITELLM_MASTER_KEY", MASTER_KEY)
     monkeypatch.setenv("COMPOSE_PROJECT_NAME", "mine")
-    sent: list[str] = []
+    sent: list[httpx.Request] = []
+    keys = iter(KEYS.values())  # the run asks for its own key first, then for the judge's
 
     def proxy(request: httpx.Request) -> httpx.Response:
-        sent.append(request.headers["Authorization"])
+        sent.append(request)
         if request.method == "POST":
-            [key] = [key for model, key in KEYS.items() if model in request.content.decode()]
-            return httpx.Response(200, json={"user_id": "u", "key": key}, request=request)
+            return httpx.Response(200, json={"user_id": "u", "key": next(keys)}, request=request)
         body = {"data": [{"id": model} for model in KEYS], "user_id": "u", "user_info": {"spend": 0.1}}
         return httpx.Response(200, json=body, request=request)
 
@@ -166,7 +167,7 @@ def test_the_judges_key_is_gone_after_a_failed_start(
 
 @both_modes
 def test_no_container_gets_the_proxys_master_key(
-    mode: type[Runner], docker: FakeDocker, tmp_path: Path, authorized: list[str]
+    mode: type[Runner], docker: FakeDocker, tmp_path: Path, proxied: list[httpx.Request]
 ) -> None:
     mounted: list[str] = []
 
@@ -177,7 +178,8 @@ def test_no_container_gets_the_proxys_master_key(
     docker.on_run = on_run
     _ = judged_run(mode).run()
 
-    assert set(authorized) == {f"Bearer {MASTER_KEY}"}  # the run did use it, on the host
+    # The run did use it, on the host.
+    assert {request.headers["Authorization"] for request in proxied} == {f"Bearer {MASTER_KEY}"}
     assert mounted == []
     environment = [variable for cmd in docker.runs() for variable in values(cmd, "-e", "--env")]
     assert "SSE_API_KEY=sk-of-the-run" in environment
@@ -185,3 +187,17 @@ def test_no_container_gets_the_proxys_master_key(
     assert [variable for variable in environment if "=" not in variable] == []
     for text in (MASTER_KEY, "LITELLM_MASTER_KEY", "--env-file"):
         assert docker.mentioning(text) == []
+
+
+@both_modes
+def test_each_key_of_a_run_is_limited_to_its_own_model_and_budget(
+    mode: type[Runner], docker: FakeDocker, proxied: list[httpx.Request]
+) -> None:
+    _ = judged_run(mode).run()
+
+    created = [json.loads(request.content) for request in proxied if request.url.path == "/user/new"]
+    # To the proxy, a key with no models or an empty list may use every model.
+    assert created == [
+        {"models": ["agent-model"], "max_budget": 10},
+        {"models": ["judge-model"], "max_budget": 0.5},
+    ]
