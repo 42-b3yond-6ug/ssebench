@@ -411,6 +411,18 @@ def test_results_skips_unfinished_and_damaged_runs(tmp_path: Path, capsys: pytes
     assert json.loads(out) == {"runs": []}
 
 
+def test_results_says_which_summary_is_too_large_to_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = write_run(tmp_path, "demo-1", "m", "dummy", "r1")
+    monkeypatch.setattr(runs, "MAX_SUMMARY_BYTES", 10)
+
+    status, out, err = run_cli(capsys, "results", "--dir", str(tmp_path), "--json")
+
+    assert status == 0 and json.loads(out) == {"runs": []}
+    assert f"Skipping {run / 'summary.json'}" in err
+
+
 def test_results_of_a_missing_directory_is_empty(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     status, out, _ = run_cli(capsys, "results", "--dir", str(tmp_path / "none"), "--json")
 
