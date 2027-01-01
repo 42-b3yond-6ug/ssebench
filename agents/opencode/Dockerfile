@@ -8,11 +8,6 @@ FROM ssebench-agent
 RUN mkdir -p /app/agents/opencode/opencode-sse && chown -R model:model /app
 WORKDIR /app/agents/opencode/opencode-sse
 
-# Ensure model user's home and cache directories have correct ownership
-RUN mkdir -p /home/model/.cache && \
-    rm -rf /home/model/.cache/uv && \
-    chown -R model:model /home/model
-
 COPY --from=workspace --chown=model:model pyproject.toml uv.lock /app/
 COPY --from=workspace --chown=model:model sdk/python/pyproject.toml sdk/python/README.md /app/sdk/python/
 COPY --from=workspace --chown=model:model sdk/python/sse/ /app/sdk/python/sse/
