@@ -5,6 +5,7 @@
  * Each launch has its own independent status and log stream, keyed by launch_id.
  *
  * WebSocket message formats from backend:
+ *   { type: "snapshot", launch_ids: string[] }
  *   { type: "status",  launch_id: string, data: LaunchStatus }
  *   { type: "log",     launch_id: string, data: string }
  *   { type: "cleared", launch_id: string }
@@ -70,7 +71,20 @@ export function LaunchProvider({ children }: LaunchProviderProps) {
             return
           }
 
-          if (msg.type === "status" && launchId) {
+          if (msg.type === "snapshot") {
+            // Status and logs of these follow from the start, and the server
+            // no longer knows any other launch. Emptying the map instead would
+            // count as no active launch for a moment.
+            const known = new Set(msg.launch_ids as string[])
+            setLaunches(
+              (prev) =>
+                new Map(
+                  [...prev]
+                    .filter(([id]) => known.has(id))
+                    .map(([id, entry]) => [id, { ...entry, logs: [] }])
+                )
+            )
+          } else if (msg.type === "status" && launchId) {
             setLaunches((prev) => {
               // Double-check inside functional update (dismissedIds may have been
               // added between the outer check and when React processes this update)

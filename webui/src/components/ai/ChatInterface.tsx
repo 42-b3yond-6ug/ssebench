@@ -41,7 +41,6 @@ export function ChatInterface({
     isStreaming,
     streamingMessageId,
     pendingPermissions,
-    allowedPermissions,
     reasoningContent,
     sendMessage,
     replyToPermission,
@@ -160,12 +159,10 @@ export function ChatInterface({
     )
   }
 
-  // A modal overlay, also over an error: the turn may still wait for the answer
   const permissionDialog = (
     <PermissionDialogContainer
       permissions={pendingPermissions}
       onReply={replyToPermission}
-      allowedPermissions={allowedPermissions}
     />
   )
 
@@ -176,7 +173,9 @@ export function ChatInterface({
 
     return (
       <ViewContainer className="h-full">
+        {/* OpenCode waits for an answer, whatever else went wrong */}
         {permissionDialog}
+
         {/* Messages area - fills remaining space, scrollable */}
         <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
           <MessageList
@@ -240,6 +239,7 @@ export function ChatInterface({
   // Main chat interface
   return (
     <ViewContainer className="h-full">
+      {/* Permission dialog - modal overlay */}
       {permissionDialog}
 
       {/* Connection status banner - fixed height */}

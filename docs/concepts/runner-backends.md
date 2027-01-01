@@ -47,7 +47,7 @@ needs.
 | `env` | The environment of that container: the run's model key and proxy URL, the difficulty level, the task kind, the hint level, the timeout and the paths of the [container contract](/guides/extension-points#environment-variables). It holds a secret, so it is left out of the dataclass's `repr`; never log it. |
 | `results` | The run's staging directory, `results/.staging/<random hex>`, which takes the run directory's place when the run ends; mounted at `/var/lib/ssebench/results`. Root-only in the container: it holds the grade. Its path names no task, since the container can read the host path of a mount. |
 | `archive` | The run directory's `archive/`, mounted at `/tmp/sse-archive`. It belongs to the agent's user. |
-| `artifacts` | Read-only files for the container. For the `reference` agent this is the reference patch, at `/reference/patch.diff`; for every other agent it is empty. |
+| `artifacts` | Read-only files for the container, for the `reference` agent only: the reference patch at `/reference/patch.diff`, and in an `exploit` run also the reference PoC at `/reference/poc/<name>`; in a `detect` run, a finding made from the reference finding, at `/reference/finding.json`, instead. Empty for every other agent. |
 | `network` | A `NetworkPolicy`: `restricted` reaches the LiteLLM proxy and nothing else, and `open` also has internet access (`--egress`). |
 | `platform` | The `linux/<arch>` platform of every image and container of the run, or `None` for the backend's own. |
 | `labels` | Labels of the container the [web UI](/webui/) lists; see [Labels](#labels). |
@@ -308,9 +308,10 @@ to it, rounded down, so Go before 1.25 does not size itself by the host.
 (`builds_images` is `False`). It keeps the run's environment in a Secret and its
 network policy in a NetworkPolicy, keeps the results in `emptyDir` volumes of the
 pod, and reads them out through the API in `collect_results`. It supplies its own
-LiteLLM proxy endpoint through `proxy()`, and refuses sidecar mode, `detect`
-runs and agent settings, because the pod's results volume starts empty and has
-no way to carry the settings files. See
+LiteLLM proxy endpoint through `proxy()`, and refuses sidecar mode. It also
+refuses agent settings and a `detect` run graded by the judge
+(`--detect-grader judge`), because the pod's results volume starts empty and has
+no way to carry their settings files. See
 [Kubernetes](/deployment/kubernetes).
 
 ## Write a backend

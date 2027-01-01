@@ -83,7 +83,8 @@ The CLI does that for you. It hashes `models/*.yaml`, `models/*.yml` and the
 files in `images/litellm/`, and stores the hash in the image's
 `ssebench.litellm-config` label. `proxy up`, `proxy build` and `ssebench run`
 compare the label with the current files and rebuild the image when they
-differ, and Compose then recreates the proxy container. The published image
+differ. `proxy up` and `ssebench run` then recreate the proxy container; `proxy
+build` leaves it alone. The published image
 carries the same label, computed from the files it was built from, so a pulled
 image that matches your `models/` is used as it is. Provider keys are not
 part of the image: after changing them in `.env`, run `just launch` so the
@@ -106,7 +107,8 @@ Before each run, `ssebench run` uses the master key to:
 The key goes into the run container; the master key never does. After the run,
 the CLI reads the user's spend (`GET /user/info`) and records it as `spend` in
 the [run summary](/concepts/results#the-summary). Since every run has its own
-user, that is exactly what the run cost.
+user, that is exactly what the run cost. When the proxy does not report it, even
+after five tries two seconds apart, `spend` is `null`: unknown, not free.
 
 A `detect` run graded by the judge (`--detect-grader judge`) has a second
 user and key, for the judge. It may use only the judge model (`--judge-model`) and has its own
