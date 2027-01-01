@@ -164,6 +164,12 @@ Launching several tasks starts all their `ssebench run` processes at once, with
 no limit. Each builds images and starts a container, so a large selection can
 exhaust the host's CPU, memory or disk.
 
+When a launch is refused, for example because its task no longer exists, the
+wizard stays open, names the task and the reason, and keeps only the refused
+tasks selected. The others have started. A task whose launch got no answer, for
+example because the connection dropped, may have started too: the wizard says so
+and deselects it. Check the sidebar before you launch it again.
+
 Each launch has an ID, which the web UI passes to `ssebench run --run-id`, and
 the run writes `results/<task>/<model>/<agent>/<id>/`. Launching a task twice
 with one agent and model therefore keeps both results, as two trials.
@@ -256,8 +262,8 @@ runs.
 
 A sidecar run with `--keep-container` keeps two containers and two volumes, all
 labelled `ssebench.run`. The web UI tracks the task container, which holds the
-daemon. The agent container has no web UI label and is not listed. Remove both
-containers and both volumes yourself when you are done.
+daemon. The agent container has no web UI label and is not listed. Stopping the
+run stops both containers, and removing it removes both and their volumes.
 
 The evaluator of a sidecar run runs in the agent container, and writes the grade to
 the results directory that both containers mount. The **Evaluation Result** card

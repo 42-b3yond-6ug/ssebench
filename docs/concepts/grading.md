@@ -118,7 +118,7 @@ status is the verdict:
 - **non-zero**: the vulnerability still triggers. For the C tasks, which build
   with AddressSanitizer, `run.sh` fails when the output contains a sanitizer
   report or a segmentation fault. For the Go tasks, the proof of concept is a
-  program that panics on the bug, so it exits non-zero. The Rust tasks run a
+  program that panics or exits non-zero when the bug triggers. The Rust tasks run a
   harness that fails the same way.
 - **zero**: the program ran to completion without triggering the bug. The PoC
   passes.
@@ -162,7 +162,7 @@ The evaluator writes one JSON document to `result.json`:
     "error_msg": "PoC failed: /ssebench/pocs/poc.go",
     "error_log": "panic: runtime error: slice bounds out of range [1:0] ..."
   },
-  "runtime_result": { "agent_duration": 0, "agent_timeout": false, "evaluator_timeout": false }
+  "runtime_result": { "agent_duration": 0, "agent_timeout": false, "evaluator_timeout": false, "agent_exit_code": 0 }
 }
 ```
 
@@ -251,7 +251,7 @@ evaluator, through the admin socket:
   what it does: a comment of random content and random length at the end of
   every source file that `files.patch` changes and of a random number of
   other source files, up to as many again (`//` for Go, Rust, C++,
-  JavaScript, TypeScript and Java, `/* */` for C, `#` for Python, Ruby and
+  JavaScript, TypeScript, Java, C#, Kotlin, Swift and Scala, `/* */` for C, `#` for Python, Ruby and
   shell, by the extension in any case; `.git`, `node_modules`, `vendor` and
   `target` are left alone). So neither which files changed, nor how many,
   nor by how much tells the decoy from the patched build. A PoC that triggers
@@ -475,8 +475,9 @@ OPENROUTER_API_KEY=... uv run python runtime/evaluator/calibration/calibrate.py 
 
 This is the one definition of `status`. The evaluator computes it with
 `sse.verdict` in the [Python SDK](/reference/python-sdk) and writes it into
-`result.json`; the CLI, the web UI and the report read the `status` it wrote
-and never work it out again from the checks.
+`result.json`; the CLI, the web UI and the report read the `status` it wrote.
+The CLI works it out from the checks only for a `result.json` from an older
+evaluator that has none.
 
 | Kind | `passed` | `failed` | `error` |
 |---|---|---|---|

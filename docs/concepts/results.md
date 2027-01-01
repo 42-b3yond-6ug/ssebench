@@ -39,7 +39,8 @@ writes `results/gjson-196-bf4efcb/claude-sonnet-4-6/dummy/<run-id>/`. A
 
 Every run has an ID, which is the name of its run directory and the value of
 the `ssebench.run-id` label on its containers. `--run-id` sets it, with 1 to 64
-letters, digits, `.`, `_` or `-`, and not `latest`. Without it, the CLI makes
+letters, digits, `.`, `_` or `-`, starting with a letter or digit, and not
+`latest`. Without it, the CLI makes
 one from the UTC time the command started and six random hex digits, such as
 `20260929-153012-a1b2c3`; such IDs sort in the order the commands started.
 
@@ -88,9 +89,11 @@ container exits, so the `artifact` plugin's manifest does not list them.
 |---|---|---|
 | `result.json` | evaluator, then the CLI | The grade and the run settings; see [below](#result-json). |
 | `archive/dialog.jsonl` | the agent's wrapper | The agent's session, one JSON object per line, in the [dialog protocol](/reference/dialog-protocol) format. The web UI renders it. An agent without a wrapper, such as `dummy`, writes none. |
+| `archive/finding.json` | agent | `detect` runs: the agent's finding; see [The finding](/concepts/task-kinds#the-finding). |
+| `archive/exploit/` | entrypoint, then agent | `exploit` runs, and `detect` runs of a task that declares `exploit`: the task's exploit workspace without the reference PoCs, and what the agent adds to it, such as an `exploit` run's proof of concept; see [The deliverable](/concepts/task-kinds#the-deliverable). |
 | `final.patch` | daemon, when grading starts | The patch the grader applied, as a git diff; empty when the agent changed nothing. See [Capturing the patch](/concepts/grading#_1-capturing-the-patch). |
 | `commits.log` | daemon, when grading starts | Hash, subject and body of each commit the agent made, separated by `---`; empty when it made none. |
-| `source.tar.gz` | evaluator | The source tree the agent worked in, as it was after grading, without the `node_modules` directories of Node tasks. |
+| `source.tar.gz` | evaluator | The source tree the agent worked in, as it was after grading, without any `node_modules` directory. |
 | `finding.json` | evaluator | `detect` runs: the finding that was graded, copied from the archive. |
 | `judge.json` | evaluator | `detect` runs: the judgment: the status, the score, the band, each dimension's level, weight and reason, the location check, the judge's usage and cost. Written when the finding was valid. |
 | `judge.jsonl` | evaluator | `detect` runs: the judge's conversation, one message per line, for audit. |
@@ -101,6 +104,7 @@ container exits, so the `artifact` plugin's manifest does not list them.
 | `daemon.log` | entrypoint | The daemon's log, including its difficulty gate and every tool call. |
 | `mcp.log` | entrypoint | The MCP server's log, including the difficulty level it read. |
 | `evaluator.log` | entrypoint | The evaluator's log, ending with the result it wrote. |
+| `entrypoint.log` | entrypoint | The entrypoint's own log, only for a [container mode](/guides/extension-points#modes-that-own-stdio-or-take-no-command) that sets `LogTo` to `LogToFile`. |
 | `opencode.log` | entrypoint | The OpenCode server's log; empty unless the image has OpenCode. |
 | `scriptrunner-<ms>.log` | daemon | The command line, exit code, standard output and standard error of one task script, named by the time it started in milliseconds. There is one for each check `test_patch` ran during the run, followed by those of grading. |
 | `patch-<ms>.log` | daemon | The result of applying the hidden tests before an intent test. |
@@ -202,7 +206,7 @@ comes from the CLI. For the dummy run (the task config shortened):
     "agent_settings": {}
   },
   "patch_result": { "status": "failed", "build_success": true, "pov_passed": 0, "pov_total": 1, "…": "…" },
-  "runtime_result": { "agent_duration": 0, "agent_timeout": false, "evaluator_timeout": false },
+  "runtime_result": { "agent_duration": 0, "agent_timeout": false, "evaluator_timeout": false, "agent_exit_code": 0 },
   "spend": 0.0,
   "judge_spend": 0.0,
   "run_id": "20260929-153012-a1b2c3",
@@ -213,7 +217,7 @@ comes from the CLI. For the dummy run (the task config shortened):
 
 | Field | Meaning |
 |---|---|
-| `task` | The task's `config.yaml`, validated, with every key present; see [Dataset manifest](/dataset/manifest#task-config). |
+| `task` | The task's `config.yaml`, validated, with every key present except those added in 1.2 that hold their default; see [Dataset manifest](/dataset/manifest#task-config). |
 | `config.agent` | Agent name, the directory under `agents/`. |
 | `config.model` | Model name, as in `models/*.yaml`. |
 | `config.mode` | `sandbox` or `sidecar`. |
@@ -234,7 +238,7 @@ comes from the CLI. For the dummy run (the task config shortened):
 | `judge_spend` | What the judge's calls cost, in US dollars, in a `detect` run; 0 in the other kinds. `spend` stays the agent's. |
 | `run_id` | The run's ID, the name of its directory. |
 | `started_at` | When the run's container was started, in UTC. It orders the runs of one task, model and agent; [the report](#reports) takes the latest. |
-| `plugin_results` | How each [plugin](/concepts/plugins-and-hooks#outcomes) that ran ended: `name`, `hook`, `status` (`ok`, `skipped`, `failed`, `timeout` or `error`), and `reason` for a skipped one. Empty when none ran. |
+| `plugin_results` | How each [plugin](/concepts/plugins-and-hooks#outcomes) that ran ended: `name`, `hook`, `status` (`ok`, `skipped`, `failed`, `timeout` or `error`), `exit_code`, `duration_seconds`, `reason` for a skipped one and `error` for one that failed. Empty when none ran. |
 
 When the container leaves `result.json` empty, for example because it failed to
 start, the CLI still writes it and the summary, with `status` `error`, every
@@ -420,7 +424,7 @@ and the web UI shows it from there; see
 ```text
 Result: build passed, PoC 1/1 passed, functional tests passed, intent tests passed
 Result: vulnerable build triggered, patched build not triggered, decoy build triggered
-Result: finding valid, location match (vulngym within 5 lines): 1 of 1 reference entries matched
+Result: finding valid, location match (vulngym within 5 lines): 1 of 2 paths matched, covering 1 of 1 reference entries; precision 0.50, recall 1.00, F1 0.67
 Result: finding valid, score 81.25 (close): location 3, root cause 3, trigger 4
 ```
 
@@ -475,8 +479,9 @@ A task, model and agent can have many runs, so the report needs a rule for
 which it counts:
 
 - **The latest run** is the default. For each task, model, agent,
-  [task kind](/concepts/task-kinds), [hint level](/concepts/hint-levels) and
-  [difficulty level](/concepts/difficulty-levels), the run with the latest
+  [task kind](/concepts/task-kinds), [hint level](/concepts/hint-levels),
+  [difficulty level](/concepts/difficulty-levels) and, for `detect`, grader and
+  line tolerance, the run with the latest
   `started_at` counts, since those settings change what a run measures; a tie
   goes to the later run ID, and a summary without `started_at` counts as older
   than any that has one. Earlier trials are left out, and the command says how
@@ -490,7 +495,7 @@ report reads (`--runs latest|all`, `--results`, `--output`).
 
 The report has one section per [task kind](/concepts/task-kinds) that has
 runs, and in each a row per model, agent, hint level and difficulty level,
-and for `detect` per grader, since those settings change what a run measures. A summary without
+and for `detect` per grader and line tolerance, since those settings change what a run measures. A summary without
 `config.hint_level` counts as level 5. Each section shows the average spend
 and time and the share of runs that passed, and:
 
