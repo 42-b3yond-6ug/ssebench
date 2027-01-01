@@ -19,10 +19,12 @@ search the source tree at SOURCE, read a file and write and edit NOTE in it. Eac
 request's log line holds the tool results it carries, so a test can tell what the
 agent's tools returned.
 
+With `--run COMMAND`, the stub has the agent run that one command in its shell in the same way.
+
 With `--refuse`, the stub rejects every model call with 401, as the proxy does for an
 invalid key, so the model never answers.
 
-    python stub_llm.py [PORT] [--tools SOURCE] [--refuse]   # default port 4000, the proxy's
+    python stub_llm.py [PORT] [--tools SOURCE | --run COMMAND] [--refuse]   # default port 4000, the proxy's
 
 Standard library only: it runs in a plain Python image on a network without
 internet access.
@@ -92,6 +94,16 @@ def scripts(source: str) -> dict[str, list[tuple[str, dict[str, Any]]]]:
     }
 
 
+def shell_scripts(command: str) -> dict[str, list[tuple[str, dict[str, Any]]]]:
+    """As `scripts`, with `command` in each agent's shell as the only call."""
+    return {
+        "glob": [("bash", {"command": command})],
+        "Bash": [("Bash", {"command": command, "description": "Run the command"})],
+        "exec_command": [("exec_command", {"cmd": command})],
+        "bash": [("bash", {"command": command, "timeout": None})],
+    }
+
+
 def text_of(content: Any) -> str:
     """The text of a tool result, a string or a list of content blocks."""
     if isinstance(content, str):
@@ -127,10 +139,12 @@ def offered(request: dict[str, Any]) -> set[str]:
     return {str(t.get("name") or (t.get("function") or {}).get("name")) for t in tools}
 
 
-def next_call(request: dict[str, Any], source: str) -> tuple[str, dict[str, Any]] | None:
+def next_call(
+    request: dict[str, Any], scripts: dict[str, list[tuple[str, dict[str, Any]]]]
+) -> tuple[str, dict[str, Any]] | None:
     """The next call of the script for the agent that sent `request`, if any is left."""
     names = offered(request)
-    for key, script in scripts(source).items():
+    for key, script in scripts.items():
         if key in names:
             done = len(tool_results(request))
             return script[done] if done < len(script) else None
@@ -337,8 +351,8 @@ ROUTES = {
     "/responses": responses,
     "/chat/completions": chat_completions,
 }
-# The source tree of `--tools`; None answers every call with ANSWER.
-TOOLS_SOURCE: str | None = None
+# The tool calls of `--tools` or `--run`; None answers every call with ANSWER.
+SCRIPTS: dict[str, list[tuple[str, dict[str, Any]]]] | None = None
 REFUSE = False
 
 
@@ -401,8 +415,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(401, "application/json", json.dumps(body).encode())
         elif route == "/messages/count_tokens":
             self.reply(200, "application/json", b'{"input_tokens": 1}')
-        elif TOOLS_SOURCE is not None and route in ROUTES:
-            self.reply(200, *ROUTES[route](model, stream, next_call(request, TOOLS_SOURCE)))
+        elif SCRIPTS is not None and route in ROUTES:
+            self.reply(200, *ROUTES[route](model, stream, next_call(request, SCRIPTS)))
         elif route == "/chat/completions":
             call = (TOOL_CALL, {}) if wants_tool_call(request) else None
             self.reply(200, *chat_completions(model, stream, call, fill=call is not None))
@@ -413,15 +427,16 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    global TOOLS_SOURCE, REFUSE
+    global SCRIPTS, REFUSE
     args = sys.argv[1:]
     if "--refuse" in args:
         REFUSE = True
         args.remove("--refuse")
-    if "--tools" in args:
-        at = args.index("--tools")
-        TOOLS_SOURCE = args[at + 1]
-        del args[at : at + 2]
+    for option, make in (("--tools", scripts), ("--run", shell_scripts)):
+        if option in args:
+            at = args.index(option)
+            SCRIPTS = make(args[at + 1])
+            del args[at : at + 2]
     port = int(args[0]) if args else 4000
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     print(json.dumps({"listening": port}), flush=True)

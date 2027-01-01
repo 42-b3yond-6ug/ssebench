@@ -486,7 +486,9 @@ The `Dockerfile` above shows the pattern for Python:
 - do not fetch anything from the command: `npm install` and a `uv run` that
   has to sync the environment would need the network. The bundled wrappers
   install their environments in their images, and their `run.sh` scripts start
-  with `uv run --offline --no-sync main.py`.
+  with `uv run --offline --no-sync main.py`. `uv run` puts the wrapper's Python
+  first on the agent's `PATH`, so on an image with a `python` of its own, that of
+  a Python task, they run `.venv/bin/python` instead.
 
 An agent that runs on Node.js brings its own and keeps it off `PATH`, as the
 `codex` agent does: a stage `FROM node:<version>` installs the CLI with
