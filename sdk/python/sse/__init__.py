@@ -4,7 +4,8 @@ Agents, plugins and the evaluator run inside the task container and import this 
 ``sse``. It talks to ``ssebench-daemon`` over the Unix socket in ``SSE_DAEMON_SOCKET``; see
 :mod:`sse.daemon`. ``import sse`` loads :mod:`sse.ai`, :mod:`sse.exploit`, :mod:`sse.finding`, :mod:`sse.grading`,
 :mod:`sse.reference`, :mod:`sse.tools` and :mod:`sse.verdict` without contacting the daemon;
-:mod:`sse.project` and :mod:`sse.prompt` ask the daemon for the task when they are imported.
+:mod:`sse.project` asks the daemon for the task when it is imported, and :func:`sse.prompt.task_prompt`
+when it is called.
 """
 
 from importlib.metadata import version

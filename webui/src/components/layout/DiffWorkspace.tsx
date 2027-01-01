@@ -149,8 +149,8 @@ function parseDiff(diffText: string): DiffFile[] {
     // Skip index line
     if (line.startsWith("index ")) continue
 
-    // Old file path: --- a/path
-    if (line.startsWith("--- ")) {
+    // Old file path: --- a/path. In a hunk, it is a removed line `-- ...`
+    if (!currentHunk && line.startsWith("--- ")) {
       if (currentFile) {
         const path = line.slice(4)
         if (path !== "/dev/null") {
@@ -160,8 +160,8 @@ function parseDiff(diffText: string): DiffFile[] {
       continue
     }
 
-    // New file path: +++ b/path
-    if (line.startsWith("+++ ")) {
+    // New file path: +++ b/path. In a hunk, it is an added line `++ ...`
+    if (!currentHunk && line.startsWith("+++ ")) {
       if (currentFile) {
         const path = line.slice(4)
         if (path !== "/dev/null") {
@@ -203,7 +203,12 @@ function parseDiff(diffText: string): DiffFile[] {
           content: line.slice(1),
           oldLineNo: oldLineNo++,
         })
-      } else if (line.startsWith(" ") || line === "") {
+      } else if (
+        line.startsWith(" ") ||
+        // An empty context line that lost its space, unless the hunk is
+        // complete: then it is only the end of the text
+        (line === "" && oldLineNo < currentHunk.oldStart + currentHunk.oldCount)
+      ) {
         currentHunk.lines.push({
           type: "context",
           content: line.slice(1) || "",
@@ -784,17 +789,16 @@ function DiffPane({
   getLanguage: (filePath: string) => string | undefined
   emptyMessage: string
 }) {
-  const [expandedFiles, setExpandedFiles] = useState<Set<number>>(
-    () => new Set(files.map((_, i) => i))
-  )
+  // What the user closed, so that files a running agent adds start open
+  const [collapsedPaths, setCollapsedPaths] = useState<Set<string>>(new Set())
 
-  const toggleFile = (index: number) => {
-    setExpandedFiles((prev) => {
+  const togglePath = (path: string) => {
+    setCollapsedPaths((prev) => {
       const next = new Set(prev)
-      if (next.has(index)) {
-        next.delete(index)
+      if (next.has(path)) {
+        next.delete(path)
       } else {
-        next.add(index)
+        next.add(path)
       }
       return next
     })
@@ -852,15 +856,16 @@ function DiffPane({
           <div className="flex flex-col">
             {files.map((file, fileIdx) => {
               const stats = getFileStats(file)
-              const language = getLanguage(file.newPath || file.oldPath)
+              const path = file.newPath || file.oldPath
+              const language = getLanguage(path)
               return (
                 <DiffFileCard
                   key={fileIdx}
                   file={file}
                   stats={stats}
                   language={language}
-                  isExpanded={expandedFiles.has(fileIdx)}
-                  onToggle={() => toggleFile(fileIdx)}
+                  isExpanded={!collapsedPaths.has(path)}
+                  onToggle={() => togglePath(path)}
                   compact
                 />
               )
@@ -1153,23 +1158,15 @@ function calculateDiffSimilarity(
 ): number | null {
   if (!agentDiff.trim() || !truthDiff.trim()) return null
 
-  // Extract change lines (+ and -) from both diffs, excluding diff headers
+  // The added and removed lines of a diff (normalize whitespace)
   const extractChangeLines = (diff: string): Set<string> => {
     const lines = new Set<string>()
-    for (const line of diff.split("\n")) {
-      // Skip diff metadata lines
-      if (
-        line.startsWith("diff ") ||
-        line.startsWith("index ") ||
-        line.startsWith("--- ") ||
-        line.startsWith("+++ ") ||
-        line.startsWith("@@ ")
-      ) {
-        continue
-      }
-      // Include actual change lines (normalize whitespace)
-      if (line.startsWith("+") || line.startsWith("-")) {
-        lines.add(line.trim())
+    for (const file of parseDiff(diff)) {
+      for (const hunk of file.hunks) {
+        for (const line of hunk.lines) {
+          if (line.type === "context") continue
+          lines.add(`${line.type === "add" ? "+" : "-"}${line.content}`.trim())
+        }
       }
     }
     return lines
@@ -1287,9 +1284,9 @@ export function DiffWorkspace() {
     }
   }
 
-  // Export diff as patch file
+  // Export the patch on screen
   const exportDiff = () => {
-    const blob = new Blob([diff], { type: "text/plain" })
+    const blob = new Blob([displayDiff], { type: "text/plain" })
     const url = URL.createObjectURL(blob)
     const a = document.createElement("a")
     a.href = url

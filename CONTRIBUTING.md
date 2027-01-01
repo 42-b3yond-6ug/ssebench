@@ -13,7 +13,7 @@ improvements are all welcome.
 
 You need:
 
-- Docker with buildx;
+- Docker Engine 25 or later with buildx;
 - [just](https://just.systems/);
 - Python 3.12 or newer and [uv](https://docs.astral.sh/uv/);
 - if you work on the daemon, the Go services or the web UI and docs: Rust at
@@ -72,6 +72,7 @@ The flake covers x86-64 and ARM64 Linux and Apple silicon macOS.
 
 ```sh
 just fmt         # format all code
+just check       # everything below and the rest of the light CI gate except the chart and the secret scan
 just lint        # all linters and type checkers
 just test        # unit tests for every component
 just docs-check  # generated reference pages, JSON Schemas and the daemon's OpenAPI description
@@ -79,8 +80,11 @@ just docs-check  # generated reference pages, JSON Schemas and the daemon's Open
 
 `fmt`, `lint` and `test` take component names to narrow them down (`python`,
 `rust`, `go`, `webui`), for example `just test python` or `just lint rust go`.
-Run `just lint`, `just test` and `just docs-check` before you open a pull
-request; CI runs the same checks, on the parts of the tree your change touches.
+`check` also takes `docs`, `dataset` and `versions`. Each check prints one
+line when it ends, and the whole output of those that failed follows at the end;
+`CHECK_JOBS` limits how many run at the same time.
+Run `just check` before you open a pull request; CI runs the same checks, the
+Helm chart's and a secret scan, on the parts of the tree your change touches.
 That is all CI runs for a pull request: it is a light gate that finishes in a
 few minutes. The heavy checks run on your machine, see
 [Verify before review](#verify-before-review).
@@ -93,9 +97,9 @@ While iterating on one component, you can run its tools directly:
 |---|---|---|
 | Python | `bench/`, `runtime/evaluator/`, `runtime/mcp/`, `runtime/plugins/`, `sdk/python/`, `agents/*/*-sse/` | `uv run ruff format`, `uv run ruff check`, `uv run basedpyright`, `uv run pytest` (one uv workspace; run from the repository root) |
 | Rust | `sdk/daemon/` | `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` |
-| Go | `runtime/entrypoint/`, `catalog/`, `webui/pty-proxy/` | `gofmt -l .`, `go vet ./...`, `go test ./...` |
-| TypeScript | `webui/` | `bun run lint`, `bun run typecheck`, `bun run build` |
-| Docs | `docs/` | `bun run build`; `just docs-check` checks the generated reference pages and `just docs-gen` rewrites them |
+| Go | `runtime/entrypoint/`, `catalog/`, `webui/pty-proxy/` | `gofmt -l runtime/entrypoint catalog webui/pty-proxy`, `go vet work`, `go test work` (one Go workspace; run from the repository root) |
+| TypeScript | `webui/` | `bun run --cwd webui lint`, `bun run --cwd webui typecheck`, `bun run --cwd webui build` |
+| Docs | `docs/` | `bun run docs:build`; `just docs-check` checks the generated reference pages and `just docs-gen` rewrites them |
 | Dataset | `datasets/`, `tools/dataset/` | `uv run ssebench dataset validate`, `uv run ssebench dataset manifest --check`, `python3 tools/dataset/third_party.py --check` |
 
 ### Generated reference docs
@@ -164,7 +168,7 @@ uv run ssebench run --local datasets/pilot --task <task-id> --agent reference
 | `bench/` | Python | The `ssebench` CLI: image layers, runs, results. |
 | `runtime/entrypoint/` | Go | Container entrypoint: starts the daemon, MCP server, agent and evaluator. |
 | `runtime/evaluator/` | Python | Grades the final source tree. |
-| `runtime/mcp/` | Python | MCP server with the `test_patch` tool. |
+| `runtime/mcp/` | Python | MCP server with the `test_patch`, `test_exploit` and `check_finding` tools. |
 | `runtime/plugins/` | Python, shell | Plugins hooked before, during or after the agent and grading phases. |
 | `sdk/daemon/` | Rust | `ssebench-daemon`: build, PoC and test actions over a Unix socket and HTTP. |
 | `sdk/python/` | Python | `ssebench-sdk` (`import sse`): client used inside task containers. |
@@ -174,11 +178,11 @@ uv run ssebench run --local datasets/pilot --task <task-id> --agent reference
 | `catalog/` | Go | Task catalog service. |
 | `webui/` | TypeScript, Go | Web UI and its terminal proxy. |
 | `datasets/pilot/` | mixed | The pilot tasks, `dataset.yaml`, the generated `manifest.json`, `third_party.json` and the `THIRD_PARTY.md` generated from it. |
-| `datasets/schema/` | JSON | JSON Schemas of the task config, `dataset.yaml` and the manifest, generated from the CLI's models. |
-| `tools/` | shell, Python, Typst | Task preprocessing (`bear`), the third-party license file (`dataset`), reference docs generation (`docs`), version bumps (`release`), reports (`report`). |
+| `datasets/schema/` | JSON | JSON Schemas of the task config, `dataset.yaml`, the manifest and the images lock, generated from the CLI's models. |
+| `tools/` | shell, Python, Typst | Task preprocessing (`bear`), the light checks (`check`), the third-party license file (`dataset`), reference docs generation (`docs`), an example Harbor metric (`harbor`), version bumps (`release`), reports (`report`), the heavy checks (`verify`). |
 | `tests/` | Python, shell | End-to-end smoke run, integrity bypass suite, offline test of every agent. |
 | `docs/` | Markdown | Documentation site (VitePress). |
-| `deploy/` | YAML | Deployment configurations (Docker Compose). |
+| `deploy/` | YAML | Deployment configurations: the Docker Compose stack, the Helm chart and manifests for the Kubernetes backend. |
 | `nix/`, `flake.nix` | Nix | The optional flake: development shell, packages, checks, formatter. |
 | `just/`, `Justfile` | just | The recipes. |
 
@@ -253,8 +257,7 @@ The pilot dataset is a benchmark, so its files are held to a few rules:
    changes.
 5. If you used AI tools to write the change, say so in the pull request
    description, or add an `Assisted-by:` trailer naming the tool and model.
-6. Make sure `just lint`, `just test` and `just docs-check` pass, and that
-   `bun run docs:build` does if you changed `docs/`. Commit what
+6. Make sure `just check` passes. Commit what
    `just docs-gen`, `ssebench dataset manifest` and
    `python3 tools/dataset/third_party.py` regenerate.
 7. Run `just verify` (or the parts that cover your change, such as

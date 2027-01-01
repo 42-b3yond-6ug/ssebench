@@ -93,11 +93,14 @@ FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde6
 ARG OPENCODE_VERSION
 WORKDIR /home/model/.config/opencode
 COPY images/sandbox/opencode/package.json images/sandbox/opencode/package-lock.json ./
+# Nothing reads source maps and type declarations at run time, and every task's
+# tool image stores its own copy of this directory.
 RUN pinned="$(node -p 'require("./package.json").dependencies["@opencode-ai/plugin"]')" && \
     if [ "${pinned}" != "${OPENCODE_VERSION}" ]; then \
       echo "images/sandbox/opencode pins plugin SDK ${pinned}, not OpenCode ${OPENCODE_VERSION}" >&2; exit 1; \
     fi && \
     npm ci --ignore-scripts --omit=dev --no-audit --no-fund --cache /tmp/npm-cache && \
+    find node_modules -type f \( -name '*.map' -o -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' \) -delete && \
     rm -r /tmp/npm-cache
 
 
@@ -138,7 +141,11 @@ COPY --from=daemon-builder /ssebench-daemon /ssebench/ssebench-daemon
 COPY --from=entrypoint-builder /entrypoint /usr/local/bin/entrypoint
 
 
+# The agent's tree gets a git history of its own. Dropping the project's here keeps
+# it out of the layer that the copy below makes, where deleting it later would not.
 FROM case-image AS case-image-builder
+ARG SOURCE_DIR
+RUN find "${SOURCE_DIR}" -name .git -type d -prune -exec rm -rf {} +
 
 FROM case-image
 ARG SOURCE_DIR

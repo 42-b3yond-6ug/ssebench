@@ -39,7 +39,8 @@ The server runs as the user that started it, and:
   `.`, `_` and `-`, starting with a letter or digit), so a request cannot name
   anything but a run or inject a command. The server itself never runs `docker`;
 - talks to the daemon in a container at the address the backend gives, to read
-  the dialog, the diff, the grade and the reference patch;
+  the dialog, the diff and the grade. It reads the reference patch on the host,
+  from the run directory or the task's folder in the local dataset;
 - reads the run directories under `results/`, for finished runs. It reads plain
   files only, and does not follow a link, since the agent can write to
   `archive/`.
@@ -160,11 +161,12 @@ too.
 
 The **AI** tab runs OpenCode in the container, and OpenCode can run shell commands
 there. The web UI passes OpenCode's permission requests on as a prompt with
-**Allow**, **Deny** and **Always allow**, the last for the rest of the session,
-but it sets no permission rules of its own. OpenCode decides what it asks about,
-so treat the assistant as able to run commands without asking. This does not
-depend on `SSEBENCH_WEBUI_TERMINAL`; only [hosted mode](#hosted-mode) turns the
-assistant off.
+**Allow**, **Deny** and **Always allow**, but it sets no permission rules of its
+own. **Always allow** lasts until you open another conversation or run, or reload
+the page. OpenCode decides what it asks about, so treat the assistant as able to
+run commands without asking. This does not depend on
+`SSEBENCH_WEBUI_TERMINAL`; only [hosted mode](#hosted-mode) turns the assistant
+off.
 Anyone who can use the API can start a session, with the key from Settings or
 with one of their own, and can approve what it asks.
 
@@ -175,8 +177,11 @@ environment) and a budget of 5 dollars. The server starts a second OpenCode serv
 in the container, on port 4098, and hands it that key in its environment. Anyone
 with a shell in the container can read the key; it is limited to the run's model
 and that budget, and it is separate from the run's own key, so its spending is not
-part of the run's recorded spend. Without a model in the container, or without the
-master key, the assistant falls back to your key:
+part of the run's recorded spend. Without a model in the container, without the
+master key, or when the proxy cannot be reached or refuses to make the key, the
+assistant falls back to your key. On
+[Kubernetes](/deployment/kubernetes#limits), a server that can make the proxy key
+cannot start the assistant at all; one that cannot make it uses your key.
 
 ![The Settings dialog, with the field for the API key](/images/webui/settings.png)
 

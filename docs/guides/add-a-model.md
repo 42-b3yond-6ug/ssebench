@@ -60,12 +60,14 @@ just launch
 ```
 
 ```text
-INFO:ssebench.stack:models/ changed since the LiteLLM image ghcr.io/42-b3yond-6ug/ssebench/litellm:1.0.0-dev was built; rebuilding it
+INFO:ssebench.stack:models/ changed since the LiteLLM image ghcr.io/42-b3yond-6ug/ssebench/litellm:<version> was built; rebuilding it
 INFO:ssebench.stack:Starting the LiteLLM proxy (project ssebench, http://localhost:4000)
 INFO:ssebench.stack:The LiteLLM proxy now serves the current models/
 ```
 
-`ssebench run` does the same when it starts, so this step is optional. Only
+While other runs are in progress, the restart waits for them to end; see
+[LiteLLM proxy](/concepts/litellm-proxy#the-model-list). `ssebench run` does the
+same when it starts, so this step is optional. Only
 `ssebench proxy up` (or `just launch`) switches a running proxy over: `ssebench
 proxy build` builds the image when it is missing or out of date but leaves the
 container as it is, and `--rebuild` forces a rebuild of an image that is

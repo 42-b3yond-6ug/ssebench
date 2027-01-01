@@ -1,69 +1,19 @@
-# Go runs with CGO_ENABLED=0 below: every Go binary ships static (see the
-# Dockerfiles), so it is tested the same way and no C compiler is needed.
+# The recipes below run side by side what tools/check/check.sh lists for each component.
+
+# What the light CI gate runs, except the chart and the secret scan (all components, or some of: python rust go webui docs dataset versions)
+[group('develop')]
+check *components:
+    @tools/check/check.sh check "$@"
 
 # Run the unit tests (all components, or some of: python rust go webui)
 [group('develop')]
 test *components:
-    #!/usr/bin/env bash
-    set -uo pipefail
-    [ $# -gt 0 ] || set -- python rust go webui
-    failed=()
-    for component; do
-        echo "==> test $component"
-        case "$component" in
-            python) uv run pytest -n auto --maxprocesses 8 ;;
-            rust) cargo test --locked ;;
-            go) CGO_ENABLED=0 go test work ;;
-            webui) (cd webui && bun test) ;;
-            *) echo "unknown component '$component' (python, rust, go, webui)" >&2; exit 2 ;;
-        esac || failed+=("$component")
-    done
-    if [ ${#failed[@]} -gt 0 ]; then
-        echo "Tests failed: ${failed[*]}" >&2
-        exit 1
-    fi
+    @tools/check/check.sh test "$@"
 
 # Check formatting, lints and types (all components, or some of: python rust go webui)
 [group('develop')]
 lint *components:
-    #!/usr/bin/env bash
-    set -uo pipefail
-    [ $# -gt 0 ] || set -- python rust go webui
-    failed=()
-    check() { echo "--> $*"; "$@" || failed+=("$*"); }
-    gofmt_check() {
-        local unformatted
-        unformatted=$(gofmt -l $(go list -m -f '{{{{.Dir}}')) || return 1
-        [ -z "$unformatted" ] || { echo "$unformatted"; echo "run \`just fmt go\`"; return 1; }
-    }
-    for component; do
-        echo "==> lint $component"
-        case "$component" in
-            python)
-                check uv run ruff format --check
-                check uv run ruff check
-                check uv run basedpyright
-                ;;
-            rust)
-                check cargo fmt --check
-                check cargo clippy --locked --all-targets -- -D warnings
-                ;;
-            go)
-                check gofmt_check
-                check env CGO_ENABLED=0 go vet work
-                ;;
-            webui)
-                check bun run --cwd webui format:check
-                check bun run --cwd webui typecheck
-                check bun run --cwd webui lint
-                ;;
-            *) echo "unknown component '$component' (python, rust, go, webui)" >&2; exit 2 ;;
-        esac
-    done
-    if [ ${#failed[@]} -gt 0 ]; then
-        printf 'Failed: %s\n' "${failed[@]}" >&2
-        exit 1
-    fi
+    @tools/check/check.sh lint "$@"
 
 # Format the code (all components, or some of: python rust go webui)
 [group('develop')]

@@ -52,6 +52,7 @@ join by default. See [Integrity and egress](/deployment/integrity-and-egress).
 | `ssebench proxy build` | Only build the image, if it is missing or out of date. |
 | `ssebench proxy down`, `just stop` | Stop the stack and remove its containers and networks. The database volume is kept. |
 | `--rebuild` | With `up` or `build`: rebuild the image even if it is current. |
+| `--force` | With `up`: restart a proxy whose configuration changed without waiting for the runs in progress. |
 
 You rarely need these: `ssebench run` runs the equivalent of `proxy up` before
 every run. `ssebench doctor` checks whether the proxy answers.
@@ -75,23 +76,31 @@ parameters for it:
 The list is **baked into the proxy image**. When the image is built,
 `images/litellm/config_gen.py` merges every `.yaml` and `.yml` file in `models/`
 into LiteLLM's configuration, `/litellm-config.yaml`, together with the master
-key and a few global settings (a 600-second request timeout, and dropping or
-adapting request parameters a provider does not support). So a change to
+key and a few global settings (a 600-second request timeout, dropping or
+adapting request parameters a provider does not support, and [prompt caching for
+Claude models](#prompt-caching)). So a change to
 `models/` takes effect only once the image is rebuilt.
 
 The CLI does that for you. It hashes `models/*.yaml`, `models/*.yml` and the
 files in `images/litellm/`, and stores the hash in the image's
 `ssebench.litellm-config` label. `proxy up`, `proxy build` and `ssebench run`
 compare the label with the current files and rebuild the image when they
-differ, and Compose then recreates the proxy container. The published image
+differ. `proxy up` and `ssebench run` then recreate the proxy container; `proxy
+build` leaves it alone. The published image
 carries the same label, computed from the files it was built from, so a pulled
 image that matches your `models/` is used as it is. Provider keys are not
 part of the image: after changing them in `.env`, run `just launch` so the
 proxy restarts with them.
 
-The `model_info` costs are what the proxy charges each run's key, so keep them
-in line with the provider's prices. To add a model, see
-[Add a model](/guides/add-a-model).
+A restart makes the model calls of every agent at work fail. So when `models/`
+or `.env` changed while runs are in progress, `proxy up` and `ssebench run` name
+those runs and wait until they end; new runs wait too. Kept containers that have
+their grade do not count. To restart the proxy at once, and lose those runs, run
+`ssebench proxy up --force`.
+
+The `model_info` costs are what the proxy charges each run's key, even when the
+provider returns a cost of its own, so keep them in line with the provider's
+prices. To add a model, see [Add a model](/guides/add-a-model).
 
 ## One key per run
 
@@ -106,7 +115,12 @@ Before each run, `ssebench run` uses the master key to:
 The key goes into the run container; the master key never does. After the run,
 the CLI reads the user's spend (`GET /user/info`) and records it as `spend` in
 the [run summary](/concepts/results#the-summary). Since every run has its own
-user, that is exactly what the run cost.
+user, that is exactly what the run cost. When the proxy does not report it for a
+minute and a half, `spend` is `null`: unknown, not free.
+
+The proxy books the cost of finished calls every few seconds. When a run is
+graded faster than that, `spend` can miss the calls of its last seconds. Before
+SSEBench 1.3 the delay was up to about 20 seconds, so more runs were affected.
 
 A `detect` run graded by the judge (`--detect-grader judge`) has a second
 user and key, for the judge. It may use only the judge model (`--judge-model`) and has its own
@@ -114,6 +128,41 @@ budget (`--judge-budget`, 0.50 US dollars by default). The agent never gets
 this key: the CLI hands it to the evaluator alone, through a root-only file
 (see [The judge's key](/concepts/integrity#the-judge-s-key)). Its cost is
 recorded apart from the run's, as `judge_spend`.
+
+## Prompt caching
+
+An agent sends its whole conversation with every model call. Providers charge
+much less for the part they have cached from an earlier call. Most cache on
+their own, but Claude models cache only up to the places that a request marks.
+
+Claude Code and OpenCode set these marks themselves, and the proxy leaves their
+requests as they are. pi, Codex and [the judge](/concepts/grading#the-judge) set
+none, so for the models in `models/anthropic-claude.yaml` the proxy marks the
+system prompt and the last message. Codex sends its instructions as `developer`
+messages, so only its last message is marked. The marks are not part of the
+prompt, so the model reads the same text.
+
+Claude looks for a cached prompt at most 20 blocks before a mark. When one turn
+adds more, such as 10 tool calls at once with their results, pi still reads its
+system prompt from the cache, but Codex pays for writing the whole prompt again.
+
+Writing to the cache costs 25% more than plain input, so a run of a single call
+gets more expensive, and so does a call that comes more than five minutes after
+the one before it, when the cached prompt has expired. The cache belongs to the
+provider key, so a run that starts right after another one on the same task can
+cost a little less. If every call of a long session missed the cache, the
+session would cost about 25% more than without the marks.
+
+SSEBench 1.2 and earlier did not set the marks. The costs of pi and Codex on
+Claude models (`spend`), and of a judge on a Claude model (`judge_spend`), cannot
+be compared with those runs, and neither can how far a run gets on its budget:
+in a test with recorded pi calls and calculated prices, $1 lasted for 79 calls
+of Claude Sonnet 5.5 instead of 23.
+
+To turn it off, set `enable_anthropic_prompt_caching` to `False` in
+`images/litellm/config_gen.py` and run `just launch`, which rebuilds the proxy
+image. The published package has no setting for this: clone the repository,
+change the file there and run `ssebench` from the clone.
 
 ## What the agent gets
 

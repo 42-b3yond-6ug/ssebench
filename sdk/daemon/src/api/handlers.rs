@@ -731,10 +731,7 @@ mod result_tests {
         assert_eq!(result["available"], true);
         assert_eq!(result["patch_result"]["status"], "error");
         assert_eq!(result["patch_result"]["error_msg"], "Timeout (60s)");
-    }
 
-    #[test]
-    fn result_without_a_status_is_still_served() {
         let result = served(
             r#"{"patch_result": {"build_success": true},
                 "runtime_result": {"agent_duration": 3, "agent_timeout": false, "evaluator_timeout": false}}"#,

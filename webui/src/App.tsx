@@ -24,7 +24,12 @@ import { LaunchProvider } from "./context/LaunchContext"
 import { useLaunchAutoAttach } from "./hooks/useLaunchAutoAttach"
 import { useLaunchContext } from "./context/useLaunchContext"
 import { NewPanelContext, SettingsPanelContext } from "./context/usePanels"
-import { Dock, DockProvider, useDock } from "./components/dock"
+import {
+  Dock,
+  DockProvider,
+  useActivePanelId,
+  useDock,
+} from "./components/dock"
 import { useResizableRight, useResizableTop } from "./hooks/useResizable"
 import { useReview } from "./hooks/useReview"
 import { useNarrow } from "./hooks/useNarrow"
@@ -205,6 +210,17 @@ function useAutoSwitchToLogs() {
   }, [hasActiveLaunches, setActivePanel])
 }
 
+/**
+ * The assistant of a run, mounted when its tab is first shown: listing its
+ * conversations can start an OpenCode server in the run's container.
+ */
+function AIPanel({ containerId }: { containerId: string }) {
+  const isShown = useActivePanelId("center") === "ai"
+  const [wasShown, setWasShown] = useState(isShown)
+  if (isShown && !wasShown) setWasShown(true)
+  return wasShown && <AIView containerId={containerId} />
+}
+
 // =============================================================================
 // Container Layout - uses the Dock system
 // =============================================================================
@@ -223,7 +239,14 @@ function ContainerLayout({ containerId }: { containerId: string }) {
   // off, and a finished run that has no container has neither
   const serverInfo = useServerInfo()
   const { activeContainer } = useContainers()
-  const hasContainer = activeContainer?.source !== "results"
+  // One that loses its container while it is open keeps both, with what the
+  // user has on the screen
+  const [openedWithContainer, setOpenedWithContainer] = useState("")
+  const hasContainerNow = activeContainer?.source !== "results"
+  if (hasContainerNow && openedWithContainer !== containerId) {
+    setOpenedWithContainer(containerId)
+  }
+  const hasContainer = hasContainerNow || openedWithContainer === containerId
   const terminalEnabled = serverInfo.terminal && hasContainer
   const assistantEnabled = serverInfo.assistant && hasContainer
 
@@ -317,7 +340,8 @@ function ContainerLayout({ containerId }: { containerId: string }) {
             </Dock.Panel>
             {assistantEnabled && (
               <Dock.Panel id="ai" name="AI" icon={<AIIcon />}>
-                <AIView containerId={containerId} />
+                {/* A run has conversations of its own */}
+                <AIPanel key={containerId} containerId={containerId} />
               </Dock.Panel>
             )}
             {terminalEnabled && (

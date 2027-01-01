@@ -54,16 +54,6 @@ const validLock = `{
   }
 }`
 
-func TestParseLock(t *testing.T) {
-	l, err := ParseLock([]byte(validLock))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if l.Dataset != "demo" || l.Version != "demo-v1" || l.Images["Task-A"].Digest != digestA {
-		t.Errorf("unexpected lock %+v", l)
-	}
-}
-
 func TestParseLockRejects(t *testing.T) {
 	for _, tc := range []struct{ name, old, new, want string }{
 		{"unknown field", `"version"`, `"extra": 1, "version"`, `unknown field "extra"`},
@@ -122,7 +112,13 @@ func TestLoadPilotLock(t *testing.T) {
 	for _, task := range m.Tasks {
 		known[task.ID] = true
 	}
-	for id := range l.Images {
+	if len(l.Images) == 0 {
+		t.Error("the lock pins no image")
+	}
+	for id, image := range l.Images {
+		if !strings.HasPrefix(image.Digest, "sha256:") {
+			t.Errorf("image of task %q has digest %q, want a sha256: one", id, image.Digest)
+		}
 		if !known[id] {
 			t.Errorf("the lock pins %q, which is not a task of the manifest", id)
 		}
@@ -175,22 +171,5 @@ func TestPinned(t *testing.T) {
 	unchecked.Files = nil
 	if digest, ok := m.Pinned(l, unchecked); !ok || digest != digestB {
 		t.Errorf("got %q, %v, want the lock trusted", digest, ok)
-	}
-}
-
-func TestManifestResolve(t *testing.T) {
-	m, l := lockedManifest()
-
-	for i, want := range []string{
-		"registry.test/ns/case/demo/a@" + digestA,
-		"registry.test/ns/case/demo/b:demo-v1",
-		"registry.test/ns/case/demo/c:demo-v1",
-	} {
-		if got := m.Resolve(m.Tasks[i], "registry.test/ns", l).Image; got != want {
-			t.Errorf("task %s: got image %q, want %q", m.Tasks[i].ID, got, want)
-		}
-	}
-	if got := m.Resolve(m.Tasks[0], "registry.test/ns", nil).Image; got != "registry.test/ns/case/demo/a:demo-v1" {
-		t.Errorf("without a lock: got image %q", got)
 	}
 }

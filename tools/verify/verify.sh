@@ -125,7 +125,8 @@ remove_part_objects() {
 	project=$(project_of "$part")
 	remove_containers "$(registry_of "$part")"
 	docker compose -p "$project" -f "$COMPOSE_FILE" down -v --remove-orphans >/dev/null 2>&1 || true
-	docker network rm "$project-integrity" >/dev/null 2>&1 || true
+	local mode
+	for mode in sandbox sidecar; do docker network rm "$project-integrity-$mode" >/dev/null 2>&1 || true; done
 	if [ "$part" = kind ] && command -v kind >/dev/null 2>&1; then
 		kind delete cluster --name "$project" >/dev/null 2>&1 || true
 	fi
@@ -134,6 +135,11 @@ remove_part_objects() {
 # The environment of one part: its own registry, Compose project and port, and keys that are only for this run.
 isolate() {
 	local part=$1 var
+	# Never the caller's cluster, whatever .env or a default says. Only the kind part writes this file, and
+	# without it kubectl, helm and the Kubernetes backend find no cluster.
+	KUBECONFIG_DIR=$LOGDIR/$part.kube
+	mkdir -p "$KUBECONFIG_DIR"
+	export KUBECONFIG="$KUBECONFIG_DIR/kubeconfig"
 	for var in $(compgen -e | grep '^SSEBENCH_' || true); do
 		[ "$var" = SSEBENCH_HOME ] || unset "$var"
 	done
@@ -146,8 +152,10 @@ isolate() {
 	LITELLM_MASTER_KEY=sk-$(secret)
 	POSTGRES_PASSWORD=$(secret)
 	export ANTHROPIC_API_KEY=sk-not-a-real-key OPENAI_API_KEY=sk-not-a-real-key GOOGLE_API_KEY=not-a-real-key
-	export SSEBENCH_INTEGRITY_NETWORK="$COMPOSE_PROJECT_NAME-integrity"
 }
+
+# The network of the bypass tests of a mode.
+integrity_network() { echo "$COMPOSE_PROJECT_NAME-integrity-$1"; }
 
 # Unique results directory names: a run ID is used once.
 run_id() { echo "verify-$1-$(date -u +%Y%m%d-%H%M%S)-$$"; }
@@ -158,32 +166,54 @@ build_base_image() { make -C images/base-images "$@" SSEBENCH_REGISTRY="$SSEBENC
 
 # Run the commands of the lines on stdin, "name<TAB>command", with at most $1 at a time, each logging to its own file.
 bounded() {
-	local limit=$1 name cmd failed=0 pids=() names=() i
-	while IFS=$'\t' read -r name cmd; do
-		[ -n "$name" ] || continue
+	local limit=$(($1 > 0 ? $1 : 1)) name cmd failed=0 pids=() names=() i line lines=() reported=0
+	# The whole list before the first command starts, which could otherwise read the rest of it.
+	mapfile -t lines
+	# The signal reaches the whole process group. Wait for the commands to stop their containers, since the part
+	# cleans up when this returns.
+	trap 'wait; exit 143' TERM INT HUP
+	for line in "${lines[@]}"; do
+		IFS=$'\t' read -r name cmd <<<"$line"
 		while [ "$(jobs -rp | wc -l)" -ge "$limit" ]; do wait -n || true; done
 		echo "==> $name: $cmd"
-		(eval "$cmd") >"$LOGDIR/$PART.$name.log" 2>&1 &
+		(trap 'exit 143' TERM INT HUP; eval "$cmd") </dev/null >"$LOGDIR/$PART.$name.log" 2>&1 &
 		pids+=("$!")
 		names+=("$name")
 	done
 	for i in "${!pids[@]}"; do
+		reported=$((reported + 1))
 		if ! wait "${pids[$i]}"; then
 			echo "FAILED: ${names[$i]}; log: $LOGDIR/$PART.${names[$i]}.log" >&2
-			tail -n 25 "$LOGDIR/$PART.${names[$i]}.log" >&2
+			# Not fatal: the part must not clean up while other commands run.
+			tail -n 25 "$LOGDIR/$PART.${names[$i]}.log" >&2 || true
 			failed=1
 		else
 			echo "ok: ${names[$i]}"
 		fi
 	done
+	if [ "$reported" -ne "${#lines[@]}" ]; then
+		echo "FAILED: only $reported of ${#lines[@]} commands ran" >&2
+		failed=1
+	fi
 	return "$failed"
 }
 
 part_e2e() {
 	need docker jq uv
 	docker_up
+	# What every run needs or several lanes build first: the base image of the Go tasks, and the proxy. The sandbox
+	# and sidecar lanes also build the same case images, which BuildKit does once.
 	build_base_image generic-go
+	uv run ssebench proxy up
+	# Not in a condition: that would turn off `set -e` in the lanes.
+	printf '%s\t%s\n' sandbox e2e_sandbox sidecar e2e_sidecar java e2e_java csharp e2e_csharp python e2e_python |
+		bounded "${VERIFY_E2E_JOBS:-3}"
+}
 
+# The bypass tests of each mode create and remove a network, so each lane has its own.
+e2e_bypass() { SSEBENCH_INTEGRITY_NETWORK=$(integrity_network "$1") uv run python tests/integrity/test_bypass.py --mode "$1"; }
+
+e2e_sandbox() {
 	local sandbox
 	sandbox=$(run_id sandbox)
 	uv run ssebench run --model "$MODEL" --agent dummy --task "$TASK" --mode sandbox --local datasets/pilot --run-id "$sandbox"
@@ -202,32 +232,43 @@ part_e2e() {
 	# The task's own PoC triggers on the vulnerable build only.
 	jq -e '.exploit_result.status == "passed"' "$result"
 
-	uv run python tests/integrity/test_bypass.py
+	e2e_bypass sandbox
+}
+
+e2e_sidecar() {
 	SSEBENCH_SMOKE_TASK=$TASK SSEBENCH_SMOKE_MODEL=$MODEL tests/e2e/smoke.sh sidecar
+	local exploit
 	exploit=$(run_id exploit-sidecar)
 	uv run ssebench run --model "$MODEL" --agent dummy --task "$EXAMPLE_TASK" --task-kind exploit --mode sidecar \
 		--local "$EXAMPLE_DATASET" --run-id "$exploit"
-	result="results/$EXAMPLE_TASK/$MODEL/dummy/$exploit/result.json"
+	local result="results/$EXAMPLE_TASK/$MODEL/dummy/$exploit/result.json"
 	jq . "$result"
 	# No PoC fails without running anything.
 	jq -e '.exploit_result.status == "failed" and .exploit_result.poc == null' "$result"
-	uv run python tests/integrity/test_bypass.py --mode sidecar
 
-	# The Java example: the reference fix passes every check, built offline with Maven on JDK 17.
+	e2e_bypass sidecar
+}
+
+# The Java example: the reference fix passes every check, built offline with Maven on JDK 17.
+e2e_java() {
 	build_base_image generic-jvm
 	local java
 	java=$(run_id java)
 	uv run ssebench run --agent reference --task "$JAVA_TASK" --mode sandbox --local "$JAVA_DATASET" --run-id "$java"
-	result="results/$JAVA_TASK/none/reference/$java/result.json"
+	local result="results/$JAVA_TASK/none/reference/$java/result.json"
 	jq . "$result"
 	jq -e '.patch_result.status == "passed"' "$result"
+}
 
-	# The C# example: every kind it declares, repair, exploit and detect, graded with the reference and dummy
-	# agents, built and tested offline with .NET SDK 8.
+# The C# example: every kind it declares, repair, exploit and detect, graded with the reference and dummy
+# agents, built and tested offline with .NET SDK 8.
+e2e_csharp() {
 	build_base_image generic-dotnet
 	uv run ssebench dataset verify --dir "$CSHARP_DATASET" --model "$MODEL" -o "results/$(run_id csharp)"
+}
 
-	# The Python example, every kind it declares, with the dependencies that its case image installed.
+# The Python example, every kind it declares, with the dependencies that its case image installed.
+e2e_python() {
 	build_base_image generic-python
 	uv run ssebench dataset verify --dir "$PYTHON_DATASET" --model "$MODEL" -o "results/$(run_id python)"
 }
@@ -245,9 +286,6 @@ part_kind() {
 	docker_up
 	local v cluster=$COMPOSE_PROJECT_NAME
 	v=$(version)
-	KUBECONFIG_DIR=$LOGDIR/kind
-	mkdir -p "$KUBECONFIG_DIR"
-	export KUBECONFIG="$KUBECONFIG_DIR/kubeconfig"
 	# The versions the helm workflow pins.
 	local calico chart=deploy/helm/ssebench
 	calico=$(sed -n 's/^  CALICO_VERSION: *//p' .github/workflows/helm.yml)
@@ -478,8 +516,9 @@ main() {
 	export VERIFY_SINCE=$since
 
 	mkdir -p "$ROOT/.verify"
-	exec 9>"$ROOT/.verify/lock"
-	flock -n 9 || { echo "another just verify is running in this checkout; use VERIFY_ID to run a second one" >&2; return 1; }
+	# What a verification creates is named after its id, so only two with the same id are in each other's way.
+	exec 9>"$ROOT/.verify/$id.lock"
+	flock -n 9 || { echo "another just verify with the id $id is running; set VERIFY_ID to run a second one" >&2; return 1; }
 
 	if [ -f .env ] && grep -Eq '^(ANTHROPIC|OPENAI|GOOGLE)_API_KEY=.+' .env; then
 		log "warning: .env holds provider keys. They reach only the proxy containers that the parts start, which make no model call."
@@ -487,8 +526,14 @@ main() {
 	command -v uv >/dev/null 2>&1 && uv sync --locked --quiet
 
 	LOGDIR=$ROOT/.verify/$(date +%Y%m%d-%H%M%S)
+	# Another id can start in the same second. Any other failure, such as a full disk, would repeat for ever.
+	local error
+	until error=$(mkdir "$LOGDIR" 2>&1); do
+		[ -d "$LOGDIR" ] || { echo "$error" >&2; return 1; }
+		sleep 1
+		LOGDIR=$ROOT/.verify/$(date +%Y%m%d-%H%M%S)
+	done
 	export LOGDIR
-	mkdir -p "$LOGDIR"
 	ln -sfn "$LOGDIR" "$ROOT/.verify/latest"
 	log "id $id, parts: ${parts[*]}, $jobs at a time; logs in $LOGDIR"
 
