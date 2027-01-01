@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sse.verdict import RESULT_KEYS, TaskKind
 
 from ssebench.agents import Agent
 from ssebench.backends import (
@@ -19,6 +20,7 @@ from ssebench.backends import (
     DockerBackend,
     Images,
 )
+from ssebench.cli.runs import MAX_SUMMARY_BYTES, past_run
 from ssebench.errors import UserError
 from ssebench.models import NoModel
 from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner
@@ -160,6 +162,25 @@ def test_the_result_is_replaced_not_rewritten(task: LocalTask, tmp_path: Path, m
 
     assert '"agent":"dummy"' in result.read_text()
     assert (tmp_path / "summary.json").is_file()
+
+
+@pytest.mark.parametrize("kind", ["repair", "exploit", "detect"])
+def test_a_run_whose_check_printed_without_end_is_still_listed(kind: TaskKind, task: LocalTask, tmp_path: Path) -> None:
+    run = tmp_path / "results" / TASK / "m" / "dummy" / "r1"
+    run.mkdir(parents=True)
+    log = "first line\n" + "\x1b" * (MAX_SUMMARY_BYTES // 4) + "\nlast line"
+    grade = {"status": "failed", "error_msg": "Function test failed", "error_log": log}
+    runtime = {"agent_duration": 1, "agent_timeout": False, "evaluator_timeout": False}
+    _ = (run / "result.json").write_text(json.dumps({RESULT_KEYS[kind]: grade, "runtime_result": runtime}))
+    config = RunConfig(agent="dummy", model="m", mode="sandbox", timeout=60, difficulty=2, task_kind=kind)
+
+    summary = record_results(task, config, 0.5, run / "result.json", "r1")
+
+    kept = summary.grade.error_log
+    assert kept is not None and kept.startswith("first line\n") and kept.endswith("\nlast line")
+    assert "characters left out; result.json has all of them" in kept
+    assert json.loads((run / "result.json").read_text())[RESULT_KEYS[kind]]["error_log"] == log
+    assert [found["run_id"] for found in map(past_run, [run / "summary.json"]) if found] == ["r1"]
 
 
 def record_with_plugin_report(task: LocalTask, run_dir: Path, report: str | None) -> dict[str, Any]:
