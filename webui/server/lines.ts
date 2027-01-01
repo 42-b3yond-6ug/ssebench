@@ -52,8 +52,11 @@ export async function* followOutput(
       const buffer = new Uint8Array(64 * 1024)
       const size = readSync(fd, buffer, 0, buffer.length, position)
       position += size
-      if (size > 0) yield buffer.subarray(0, size)
-      else if (over) return
+      if (size > 0) {
+        yield buffer.subarray(0, size)
+        // A process that prints without a pause must not hold up the server
+        await Bun.sleep(0)
+      } else if (over) return
       else await Bun.sleep(POLL_MS)
     }
   } finally {

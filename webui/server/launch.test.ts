@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, test, spyOn } from "bun:test"
 import {
   existsSync,
   mkdirSync,
@@ -444,6 +444,25 @@ describe("launch tracking", () => {
       "size \u2500 ok",
       "last",
     ])
+  })
+
+  test("the output of a cleared launch still goes to the server's log", async () => {
+    writeFileSync(mode, "chatty")
+    rmSync(done, { force: true })
+    const log = spyOn(console, "log").mockImplementation(() => {})
+    try {
+      const { launch_id } = await launchTask(request)
+      backendHas(launch_id)
+      expect(await findRunContainer(launch_id)).toBe(true)
+      clearLaunchEntry(launch_id)
+      log.mockClear()
+      await sleep(600)
+      expect(log).toHaveBeenCalledWith(`[launch:${launch_id}] working`)
+    } finally {
+      log.mockRestore()
+      writeFileSync(done, "")
+      await sleep(300)
+    }
   })
 
   test("a launch goes on to its end when the server stops", async () => {

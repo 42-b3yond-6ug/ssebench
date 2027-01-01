@@ -261,11 +261,20 @@ A kept container serves its API for as long as it runs.
 
 A launched run goes on when the web UI server stops, and still writes its
 summary. After a restart, the run is in the list as soon as its container exists;
-its launch card and the launch output are gone. Only <kbd>Ctrl</kbd>+<kbd>C</kbd>
-in the server's terminal also reaches the `ssebench run` processes: it stops their
-containers, and the runs are recorded with what they had produced. To keep them,
-stop the server with `kill <pid>` instead. A service manager or a container that
-ends every process of the server ends the runs too.
+its launch card and the launch output are gone. A launch that is still building
+its images goes on too: it starts its container later and then spends, and until
+then the page neither shows it nor can cancel it.
+
+Some ways to stop the server reach the `ssebench run` processes as well:
+
+- <kbd>Ctrl</kbd>+<kbd>C</kbd> in the server's terminal stops their containers,
+  and the runs are recorded with what they had produced.
+- Closing that terminal ends the processes; do not count on a summary.
+- Stopping the container or the pod that the server runs in ends the processes,
+  while the runs themselves go on and keep spending. These runs get no summary.
+  After the restart you can stop them from the list.
+
+To keep the runs, stop the server with `kill <pid>` instead.
 
 ### Sidecar runs
 

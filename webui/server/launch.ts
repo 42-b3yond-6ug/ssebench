@@ -979,13 +979,12 @@ export async function launchTask(config: LaunchConfig): Promise<LaunchStatus> {
 
     entry.process = proc
 
-    // The lines of a cleared launch belong to no launch any more
     let exited = false
     ;(async () => {
-      const isOver = () => exited || launches.get(launch_id) !== entry
-      for await (const line of readLines(followOutput(output, isOver))) {
-        if (launches.get(launch_id) !== entry) return
+      for await (const line of readLines(followOutput(output, () => exited))) {
         console.log(`[launch:${launch_id}] ${line}`)
+        // The lines of a cleared launch belong to no launch any more
+        if (launches.get(launch_id) !== entry) continue
         entry.output.push(line)
         if (entry.output.length > MAX_LAUNCH_OUTPUT_LINES) {
           entry.output.shift()
