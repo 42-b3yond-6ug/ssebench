@@ -160,6 +160,15 @@ export function ChatInterface({
     )
   }
 
+  // A modal overlay, also over an error: the turn may still wait for the answer
+  const permissionDialog = (
+    <PermissionDialogContainer
+      permissions={pendingPermissions}
+      onReply={replyToPermission}
+      allowedPermissions={allowedPermissions}
+    />
+  )
+
   // Show error state if there's an error
   if (error && !isLoading) {
     const isSessionExpired =
@@ -167,6 +176,7 @@ export function ChatInterface({
 
     return (
       <ViewContainer className="h-full">
+        {permissionDialog}
         {/* Messages area - fills remaining space, scrollable */}
         <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
           <MessageList
@@ -230,12 +240,7 @@ export function ChatInterface({
   // Main chat interface
   return (
     <ViewContainer className="h-full">
-      {/* Permission dialog - modal overlay */}
-      <PermissionDialogContainer
-        permissions={pendingPermissions}
-        onReply={replyToPermission}
-        allowedPermissions={allowedPermissions}
-      />
+      {permissionDialog}
 
       {/* Connection status banner - fixed height */}
       {isProcessRunning && !isHealthy && (

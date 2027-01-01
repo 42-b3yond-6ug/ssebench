@@ -132,6 +132,15 @@ const toolPart = (status: string, output?: string) => ({
 })
 
 describe("reading the messages again", () => {
+  test("keeps stored text that the events only gave a part of", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await part("prt_msg_2", "text", "")
+    await delta("prt_msg_2", "The ans")
+    assistant.messages.ses_a = [stored("msg_2", "assistant", "The answer")]
+    await completed("msg_1")
+    expect(text()).toContain("The answer")
+  })
+
   test("does not bring back what a later read replaced", async () => {
     await render(chat({ sessionId: "ses_a" }))
     await send("Question")
@@ -195,23 +204,66 @@ describe("the input", () => {
 })
 
 describe("a permission request", () => {
-  const ask = () =>
+  const ask = (id = "per_1", command = "ls") =>
     assistant.emit("permission.asked", {
-      id: "per_1",
+      id,
       sessionID: "ses_a",
       permission: "bash",
-      patterns: ["ls"],
+      patterns: [command],
     })
+  const dialog = () => document.querySelector("[role=alertdialog]")?.textContent
+  const allow = async () => {
+    const button = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Allow"
+    )
+    await act(async () => button!.click())
+  }
 
   test("comes back when the answer does not get through", async () => {
     await render(chat({ sessionId: "ses_a" }))
     await send("Question")
     await ask()
-    assistant.refusesReplies = true
-    const allow = [...document.querySelectorAll("button")].find(
-      (b) => b.textContent?.trim() === "Allow"
-    )
-    await act(async () => allow!.click())
+    assistant.replyStatus = 500
+    await allow()
+    expect(dialogOpen()).toBe(true)
+  })
+
+  test("lets the next one go first when its answer fails", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await send("Question")
+    await ask("per_1", "first-command")
+    await ask("per_2", "second-command")
+    assistant.replyStatus = 500
+    await allow()
+    expect(dialog()).toContain("second-command")
+    assistant.replyStatus = 200
+    await allow()
+    expect(dialog()).toContain("first-command")
+  })
+
+  test("closes when OpenCode no longer knows it", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await send("Question")
+    await ask()
+    assistant.replyStatus = 404
+    await allow()
+    expect(dialogOpen()).toBe(false)
+  })
+
+  test("closes when the run is gone", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await send("Question")
+    await ask()
+    assistant.replyStatus = 503
+    await allow()
+    expect(dialogOpen()).toBe(false)
+  })
+
+  test("stays open when the prompt's own request fails", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await send("Question")
+    await ask()
+    await assistant.finishTurn(500)
     expect(dialogOpen()).toBe(true)
   })
 

@@ -573,6 +573,8 @@ export async function sendMessage(
       path: { id: sessionId },
       body: {
         parts: [{ type: "text", text: message }],
+        // The web UI cannot answer this tool, so its turn would never end
+        tools: { question: false },
       },
     })
 
@@ -894,7 +896,8 @@ export async function replyToPermission(
 
     if (result.error) {
       console.error(`${logPrefix} Permission reply error:`, result.error)
-      return { data: result.error, status: 400 }
+      const status = result.response.status === 404 ? 404 : 400
+      return { data: result.error, status }
     }
 
     return { data: result.data ?? { success: true }, status: 200 }

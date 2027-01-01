@@ -1,12 +1,13 @@
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { rmSync } from "node:fs"
-import { streamSessionEvents } from "./opencode"
+import { replyToPermission, sendMessage, streamSessionEvents } from "./opencode"
 import { refreshRuns } from "./runner"
 import { createFakes, runJson, setState, type Fakes } from "./testing"
 
 let fakes: Fakes
 let opencode: ReturnType<typeof Bun.serve>
 const savedEnv: Record<string, string | undefined> = {}
+let prompt: { tools?: Record<string, boolean> } = {}
 
 const request = (id: string, sessionID: string) => ({
   id,
@@ -24,7 +25,7 @@ beforeAll(() => {
   opencode = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    fetch(req) {
+    async fetch(req) {
       const url = new URL(req.url)
       if (url.pathname === "/session") return Response.json([])
       if (url.pathname === "/permission") {
@@ -41,7 +42,15 @@ beforeAll(() => {
           headers: { "content-type": "text/event-stream" },
         })
       }
-      return new Response("", { status: 404 })
+      if (url.pathname === "/session/ses_a/message") {
+        prompt = (await req.json()) as typeof prompt
+        return Response.json({})
+      }
+      // What OpenCode 1.19.6 says about a request that is no longer open
+      return Response.json(
+        { _tag: "PermissionNotFoundError", message: "not found" },
+        { status: 404 }
+      )
     },
   })
   setState(fakes, {
@@ -71,4 +80,14 @@ test("a client that connects late gets its session's open requests", async () =>
     { type: "server.connected", properties: {} },
     { type: "permission.asked", properties: request("per_1", "ses_a") },
   ])
+})
+
+test("an answer to a request that is gone says so", async () => {
+  const reply = await replyToPermission("run-requests", "ses_a", "per_0", true)
+  expect(reply.status).toBe(404)
+})
+
+test("a prompt offers no tool that waits for an answer in a terminal", async () => {
+  await sendMessage("run-requests", "ses_a", "Hello", "/src")
+  expect(prompt.tools).toEqual({ question: false })
 })

@@ -5,7 +5,11 @@
  */
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react"
-import { OpenCodeClient, transformToDialogEntries } from "../lib/opencodeClient"
+import {
+  OpenCodeClient,
+  PermissionReplyError,
+  transformToDialogEntries,
+} from "../lib/opencodeClient"
 import type {
   OpenCodeMessage,
   MessagePart,
@@ -24,11 +28,14 @@ function partId(part: MessagePart): string | undefined {
   return "id" in part ? part.id : undefined
 }
 
-/** Whether a stored part is a tool that is done, which no event changes */
-function isFinishedTool(part: MessagePart): boolean {
+/** Whether a stored part says more than the events did: some can be missed */
+function isAhead(stored: MessagePart, live: MessagePart): boolean {
+  if (stored.type === "text" && live.type === "text") {
+    return stored.text.length > live.text.length
+  }
   return (
-    part.type === "tool" &&
-    (part.state.status === "completed" || part.state.status === "error")
+    stored.type === "tool" &&
+    (stored.state.status === "completed" || stored.state.status === "error")
   )
 }
 
@@ -232,6 +239,9 @@ export function useOpenCodeSession({
       try {
         const response = await client.sendMessage(sid, message, workingDir)
         console.log("[OpenCode] Message sent, response:", response)
+        // No request outlives its turn. When the prompt fails, the turn may
+        // go on, and wait for an answer.
+        setPendingPermissions([])
         // Read the messages before the streamed ones go, so the answer stays
         await refreshMessagesInternal(sid).catch(() => {})
       } catch (err) {
@@ -248,8 +258,6 @@ export function useOpenCodeSession({
         setToolExecutions(new Map())
         setReasoningContent(new Map())
         setPendingUserMessage(null)
-        // No request outlives its turn
-        setPendingPermissions([])
       }
     },
     [client, workingDir, refreshMessagesInternal]
@@ -632,15 +640,15 @@ export function useOpenCodeSession({
         setError(null)
       } catch (err) {
         console.error("[OpenCode] Failed to reply to permission:", err)
-        // OpenCode goes on waiting, so ask again
-        const unanswered = pendingPermissions.filter((p) => p.id === id)
-        setPendingPermissions((prev) => [...unanswered, ...prev])
+        const request = pendingPermissions.find((p) => p.id === id)
+        const gone = err instanceof PermissionReplyError && !err.stillOpen
+        if (request && !gone) handlePermissionAsked(request)
         setError(
           err instanceof Error ? err.message : "Failed to reply to permission"
         )
       }
     },
-    [sessionId, pendingPermissions, client]
+    [sessionId, pendingPermissions, client, handlePermissionAsked]
   )
 
   // Compute tools to display - show all tools while streaming, only active when idle
@@ -708,7 +716,7 @@ export function useOpenCodeSession({
       const parts = msg.parts.map((part) => {
         const newer = byId.get(partId(part))
         byId.delete(partId(part))
-        return newer && !isFinishedTool(part) ? newer : part
+        return newer && !isAhead(part, newer) ? newer : part
       })
       return { ...msg, parts: [...parts, ...byId.values()] }
     })
