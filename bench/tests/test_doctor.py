@@ -96,6 +96,16 @@ def test_missing_buildx_is_a_failure(healthy_host: Path, monkeypatch: pytest.Mon
     assert doctor.check_buildx().status is Status.FAIL
 
 
+@pytest.mark.parametrize(
+    ("version", "status"),
+    [("24.0.9", Status.FAIL), ("25.0.0", Status.OK), ("29.10.2", Status.OK), ("master-dockerproject", Status.OK)],
+)
+def test_docker_engine_minimum(version: str, status: Status, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(doctor, "run", lambda cmd: (0, version))
+
+    assert doctor.check_docker().status is status
+
+
 @pytest.mark.parametrize(("free_gib", "status"), [(5, Status.FAIL), (30, Status.WARN), (200, Status.OK)])
 def test_disk_thresholds(healthy_host: Path, monkeypatch: pytest.MonkeyPatch, free_gib: int, status: Status) -> None:
     monkeypatch.setattr(shutil, "disk_usage", lambda _: Usage(0, 0, free_gib * doctor.GIB))
