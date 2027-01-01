@@ -230,7 +230,9 @@ class KubeClient:
                 _preload_content=False,
             )
         except self._client.ApiException as e:
-            raise KubeError(f"exec in {pod} failed: {_message(e)}", e.status) from e
+            # The package gives every failure to open the channel the status 0. A refusal is in its cause.
+            status = e.status or getattr(e.__context__, "status_code", None)
+            raise KubeError(f"exec in {pod} failed: {_message(e)}", status) from e
         errors = ""
         try:
             while channel.is_open():

@@ -369,13 +369,14 @@ regular files and directories are unpacked, never through a link, never outside 
 directory, and no more than 2 GiB or 200 000 files. Anything else is skipped, and a
 stream that breaks these rules fails the collection.
 
-While the API does not answer, `ssebench` tries again, up to 10 times in a row, one
-second apart. If that fails, the run has no grade on the runner's host, and its Job is
-left in the cluster, with the results until the run's
-[deadline](#stopping-and-cleaning-up). The log names the `kubectl exec` command that
-copies them out of the collector, and `ssebench runs remove <id> --backend kubernetes`
-removes the Job. The agent wrote the archive in that copy, so unpack it as you would any
-untrusted file.
+While the API refuses or drops connections, `ssebench` tries again, up to 10 times in a
+row, one second apart. A `Ctrl-C` in that time reaches the run once the API answers
+again. If the results still cannot be read, the run has no grade on the runner's host; if
+only the agent's archive cannot, the grade is kept. Either way the Job is left in the
+cluster, with the results until the run's [deadline](#stopping-and-cleaning-up). The log
+names the `kubectl exec` command that copies them out of the collector, and
+`ssebench runs remove <id> --backend kubernetes` removes the Job. The agent wrote the
+archive in that copy, so unpack it as you would any untrusted file.
 
 A run whose pod is gone before the results are read, for example after the deadline
 or a node failure, has no results. The runner records it as it does any run without a
@@ -513,6 +514,9 @@ the Job's creation time as `created_at`.
   minutes (`SSEBENCH_K8S_DEADLINE_SLACK`). End it, and so the run, with
   `kubectl exec -n <ns> <pod> -c task -- sh -c 'kill -TERM 1'`, and remove the objects with
   `kubectl delete job,secret,networkpolicy -n <ns> -l ssebench.run-id=<id>`.
+- When the API does not answer while `ssebench` removes a run, the log names the
+  `kubectl delete` command for what is still in the cluster. The run may go on until its
+  deadline, so run that command soon.
 - A run that never starts fails: `ssebench` reports the reason from the pod (an image
   that cannot be pulled, a missing Secret, no node with room) after
   90 seconds of pull errors or 10 minutes without a container.

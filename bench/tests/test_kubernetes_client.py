@@ -25,9 +25,11 @@ def frame(channel: int, text: str) -> bytes:
 
 
 class Cluster(HTTPServer):
-    """Answers an exec with `frames` and then closes the connection, and a log request with a line that is cut off."""
+    """Answers an exec with `frames`, or refuses it with the status `refuse`, and then closes the connection, and a
+    log request with a line that is cut off."""
 
     frames: bytes = b""
+    refuse: int | None = None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -45,6 +47,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
             _ = self.wfile.write(b"7\r\na line\n\r\n")
+            return
+        if self.server.refuse is not None:
+            self.send_response(self.server.refuse)
+            self.end_headers()
             return
         key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
         self.send_response(101)
@@ -128,3 +134,12 @@ def test_an_exec_yields_its_output_and_ends_with_status_0(
     cluster.frames = frame(1, "output") + frame(3, '{"status": "Success"}') + CLOSE
 
     assert "".join(connect(cluster.server_port).exec("p", "collector", ["sh", "-c", "tar"])) == "output"
+
+
+def test_a_refused_exec_has_the_status_of_the_refusal(cluster: Cluster, connect: Callable[[int], KubeClient]) -> None:
+    cluster.refuse = 403
+
+    with pytest.raises(KubeError, match="403") as refused:
+        _ = list(connect(cluster.server_port).exec("p", "collector", ["sh", "-c", "tar"]))
+
+    assert refused.value.status == 403
