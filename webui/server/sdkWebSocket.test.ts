@@ -39,6 +39,29 @@ function client() {
   return { sent, ws }
 }
 
+test("a run that has not started yet is waited for", async () => {
+  setState(fakes, { runs: [runJson("run-new", { state: "created" })] })
+  refreshRuns()
+  const { sent, ws } = client()
+  const connected = startSDKConnection("run-new", ws)
+  while (sent.length < 2) await Bun.sleep(10)
+  expect(sent.map((m) => m.status)).toEqual(["connecting", "connecting"])
+
+  using daemon = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => Response.json({ diff: "", files: [], entries: [] }),
+  })
+  setState(fakes, {
+    runs: [runJson("run-new")],
+    endpoints: { "4263": `http://127.0.0.1:${daemon.port}` },
+  })
+  refreshRuns()
+  await connected
+  stopSDKConnection("run-new", ws)
+  expect(sent).toContainEqual({ type: "status", status: "ready" })
+}, 20_000)
+
 test("a run that ends before its daemon answers shows what it left", async () => {
   const dir = join(fakes.dir, "results", "run-a")
   mkdirSync(dir, { recursive: true })

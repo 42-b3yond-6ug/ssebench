@@ -22,12 +22,9 @@ export interface RunResponse {
   status: number
 }
 
-/** Whether the run's daemon is the place to ask: the run has a container that is not known to be over */
+/** Whether the run's daemon is the place to ask, now or once it has started: the run has a container that is not known to be over */
 export function usesDaemon(run: ResolvedRun): boolean {
-  return (
-    run.source === "container" &&
-    (run.status === "running" || run.status === "unknown")
-  )
+  return run.source === "container" && run.status !== "exited"
 }
 
 /** Answer a daemon endpoint (`/project`, `/diff`, `/files`, `/agent/dialog?since=N`, `/result`) from the run directory, or null when it has none */
