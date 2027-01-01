@@ -31,8 +31,10 @@ services:
       # internet (the default egress policy).
       - default
       - agents
+    # The proxy exits, and stays down, if the database does not answer when it starts.
     depends_on:
-      - litellm_db
+      litellm_db:
+        condition: service_healthy
     healthcheck:
       # The image has Python but neither wget nor curl.
       test:
@@ -58,10 +60,16 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -d litellm -U $${POSTGRES_USER}"]
-      interval: 1s
+      # Over TCP: while Postgres creates a new volume it answers on its socket only,
+      # and then restarts.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -d litellm -U $${POSTGRES_USER}"]
+      interval: 30s
       timeout: 5s
       retries: 10
+      # Until the first success, for three minutes at most, it checks every second
+      # instead. start_interval needs Docker Engine 25.
+      start_period: 180s
+      start_interval: 1s
 
 volumes:
   postgres_data:
