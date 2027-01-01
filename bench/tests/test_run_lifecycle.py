@@ -217,10 +217,15 @@ def test_a_signal_stops_the_container_and_the_summary_is_still_written(
 
 def test_a_second_ctrl_c_ends_the_process_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(os, "isatty", lambda fd: True)
-    with RunGuard(), pytest.raises(KeyboardInterrupt):
-        os.kill(os.getpid(), signal.SIGINT)
-        time.sleep(0.3)
-        os.kill(os.getpid(), signal.SIGINT)
+    # A shell starts a background job with Ctrl-C ignored, and the guard goes back to what it found.
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        with RunGuard(), pytest.raises(KeyboardInterrupt):
+            os.kill(os.getpid(), signal.SIGINT)
+            time.sleep(0.3)
+            os.kill(os.getpid(), signal.SIGINT)
+    finally:
+        _ = signal.signal(signal.SIGINT, before)
 
 
 @pytest.mark.parametrize(("terminal", "gap"), [(True, 0), (False, 0), (False, 0.3)])
