@@ -1,7 +1,9 @@
 """The run directory: one for each run, the grade and the logs root-only in the container, the agent's files
 apart, the summary beside them, and the reference patch added from the task folder once the run is over."""
 
+import errno
 import json
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -26,6 +28,7 @@ from ssebench.runner.layout import LATEST, staging_dir
 from ssebench.runner.result import RunConfig
 from ssebench.runner.runner import (
     prepare_run_directory,
+    read_reference_patch,
     record_results,
     save_reference_patch,
     settle_run_directory,
@@ -133,7 +136,7 @@ def test_the_container_labels_name_the_task_kind_hint_level_and_difficulty(task:
 def test_the_reference_patch_is_saved_from_the_task_folder(task: LocalTask, tmp_path: Path) -> None:
     run_dir = tmp_path / "run"
     run_dir.mkdir()
-    save_reference_patch(task, run_dir)
+    save_reference_patch(read_reference_patch(task), run_dir)
     assert (run_dir / "reference.patch").read_text() == "fix\n"
 
 
@@ -141,8 +144,46 @@ def test_a_task_without_a_folder_saves_no_reference_patch(
     task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(task, "task_folder", lambda: None)
-    save_reference_patch(task, tmp_path)
+    save_reference_patch(read_reference_patch(task), tmp_path)
     assert not (tmp_path / "reference.patch").exists()
+
+
+@pytest.mark.parametrize("change", ["removed", "rewritten"])
+def test_a_run_is_recorded_with_the_task_it_ran_when_the_task_folder_changes_meanwhile(
+    change: str,
+    task: LocalTask,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    docker: FakeDocker,
+    make_task: Callable[..., Path],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    grade = Containers(True)
+
+    def switch_branch(cmd: list[str]) -> int:
+        if change == "removed":
+            shutil.rmtree(task.task_path)
+        else:
+            folder = make_task(tmp_path / "pilot", TASK, {"language": "go", "sanitizer": None})
+            _ = (folder / "sse/diffs/patch.diff").write_text("another fix\n")
+        return grade(cmd)
+
+    docker.on_run = switch_branch
+
+    outcome = sandbox(task, "r1").run()
+
+    summary = json.loads((outcome.directory / "summary.json").read_text())
+    assert summary["patch_result"]["pov_passed"] == 1
+    assert summary["task"]["language"] == "c"
+    assert (outcome.directory / "reference.patch").read_text() == "fix\n"
+
+
+def test_a_reference_patch_that_cannot_be_saved_does_not_stop_the_recording(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    save_reference_patch(b"fix\n", tmp_path / "gone")
+
+    assert "Could not save the reference patch" in caplog.text
 
 
 def test_the_result_is_replaced_not_rewritten(task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -160,6 +201,87 @@ def test_the_result_is_replaced_not_rewritten(task: LocalTask, tmp_path: Path, m
 
     assert '"agent":"dummy"' in result.read_text()
     assert (tmp_path / "summary.json").is_file()
+
+
+@pytest.mark.parametrize("damage", ["link removed", "task folder renamed", "results removed", "results renamed"])
+def test_a_run_whose_directory_is_moved_or_removed_meanwhile_is_still_recorded(
+    damage: str, task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, docker: FakeDocker
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    grade = Containers(True)
+    results = tmp_path / "results"
+
+    def container(cmd: list[str]) -> int:
+        status = grade(cmd)
+        match damage:
+            case "link removed":
+                (results / TASK / "none" / "dummy" / "r1").unlink()
+            case "task folder renamed":
+                _ = (results / TASK).rename(results / "old")
+            case "results removed":
+                shutil.rmtree(results)
+            case _:
+                _ = results.rename(tmp_path / "old")
+        return status
+
+    docker.on_run = container
+
+    outcome = sandbox(task, "r1").run()
+
+    assert outcome.directory.is_dir() and not outcome.directory.is_symlink()
+    summary = json.loads((outcome.directory / "summary.json").read_text())
+    if damage in ("link removed", "task folder renamed"):  # the files are still under results/
+        assert summary["patch_result"]["pov_passed"] == 1
+        assert (outcome.directory / "final.patch").read_text() == "patch 1\n"
+    else:
+        assert summary["patch_result"]["status"] == "error"
+        assert (
+            summary["patch_result"]["error_msg"] == "No result: result.json cannot be read: No such file or directory"
+        )
+
+
+@pytest.mark.parametrize("content", ['{"patch_result": {"build_succ', '{"score": 1}', "\udcff"])
+def test_a_result_that_is_not_a_grade_is_kept_and_the_run_is_recorded_as_an_error(
+    content: str, task: LocalTask, tmp_path: Path
+) -> None:
+    result = tmp_path / "result.json"
+    _ = result.write_text(content, errors="surrogateescape")
+    before = result.read_bytes()
+    config = RunConfig(agent="dummy", model="none", mode="sandbox", timeout=60, difficulty=2)
+
+    summary = record_results(task, config, 0.5, result)
+
+    assert summary.spend == 0.5
+    assert summary.grade.status == "error"
+    assert summary.grade.error_msg == "No result: result.json is not a grade; it is kept as result.invalid.json"
+    assert (tmp_path / "result.invalid.json").read_bytes() == before
+    assert json.loads((tmp_path / "summary.json").read_text())["spend"] == 0.5
+
+
+def test_a_full_disk_leaves_the_summary_in_the_error(
+    task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = tmp_path / "result.json"
+    grade = (
+        '{"patch_result": {"build_success": true}, '
+        '"runtime_result": {"agent_duration": 1, "agent_timeout": false, "evaluator_timeout": false}}'
+    )
+    _ = result.write_text(grade)
+    config = RunConfig(agent="dummy", model="none", mode="sandbox", timeout=60, difficulty=2)
+
+    def full(self: Path, data: str, *args: object, **kwargs: object) -> int:
+        self.touch()
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", full)
+
+    with pytest.raises(UserError, match="No space left on device") as error:
+        _ = record_results(task, config, 0.5, result)
+
+    summary = json.loads(str(error.value).splitlines()[-1])
+    assert summary["spend"] == 0.5 and summary["patch_result"]["build_success"] is True
+    assert result.read_text() == grade
+    assert [p.name for p in tmp_path.iterdir() if p.is_file()] == ["result.json"]
 
 
 def record_with_plugin_report(task: LocalTask, run_dir: Path, report: str | None) -> dict[str, Any]:

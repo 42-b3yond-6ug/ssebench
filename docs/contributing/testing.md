@@ -52,10 +52,8 @@ just verify --list
 
 The integrity bypass tests start every container with 4 GiB of memory and at
 most 8 CPUs, or the host's CPU count when that is lower, as Docker refuses a
-limit above it. They run up to four checks at once, each in containers of its
-own; `--jobs 1` runs them one after the other. They and the `e2e` and `agents`
-parts use the fixture datasets in
-[`tests/datasets/`](https://github.com/42-b3yond-6ug/ssebench/tree/main/tests/datasets),
+limit above it. They and the `e2e` and `agents` parts use the fixture datasets
+in [`tests/datasets/`](https://github.com/42-b3yond-6ug/ssebench/tree/main/tests/datasets),
 which are not benchmark datasets: `example/` has a task of every task kind,
 `node-example/` a TypeScript task, `java-example/` a Java task built with Maven,
 `gradle-example/` one built with Gradle, `csharp-example/` a C# task and

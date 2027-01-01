@@ -519,7 +519,7 @@ uv run ssebench run --local tests/datasets/example --task gjson-196-bf4efcb-exam
 uv run pytest tests/integrity -m integrity
 ```
 
-`uv run python tests/integrity/test_bypass.py [--mode sidecar] [--hints-only] [--jobs N] [LEVEL ...]`
+`uv run python tests/integrity/test_bypass.py [--mode sidecar] [--hints-only] [LEVEL ...]`
 runs the same checks as a script. `SSEBENCH_INTEGRITY_IMAGE` selects another
 sandbox tool image, `SSEBENCH_INTEGRITY_SIDECAR_ENV_IMAGE` and
 `SSEBENCH_INTEGRITY_SIDECAR_AGENT_IMAGE` other sidecar images,
