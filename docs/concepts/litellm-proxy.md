@@ -111,6 +111,10 @@ the [run summary](/concepts/results#the-summary). Since every run has its own
 user, that is exactly what the run cost. When the proxy does not report it, even
 after five tries two seconds apart, `spend` is `null`: unknown, not free.
 
+The proxy books the cost of finished calls every few seconds. When a run is
+graded faster than that, `spend` can miss the calls of its last seconds. Before
+SSEBench 1.3 the delay was up to about 20 seconds, so more runs were affected.
+
 A `detect` run graded by the judge (`--detect-grader judge`) has a second
 user and key, for the judge. It may use only the judge model (`--judge-model`) and has its own
 budget (`--judge-budget`, 0.50 US dollars by default). The agent never gets
