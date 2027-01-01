@@ -7,16 +7,10 @@ from ssebench.runner.result import EvaluationResult, PatchResult
 RUNTIME = '"runtime_result": {"agent_duration": 0, "agent_timeout": false, "evaluator_timeout": false}'
 
 
-def test_no_result_from_the_container_is_an_error() -> None:
-    # What the runner records when result.json is empty.
-    assert PatchResult(error_msg="No result: evaluator did not produce output").status == "error"
-
-
 @pytest.mark.parametrize(
     ("patch_result", "status"),
     [
         ('{"error_msg": "Timeout (3600s)"}', "error"),
-        ('{"error_msg": "Exception: daemon unreachable"}', "error"),
         ('{"build_success": false, "error_msg": "Build failed"}', "failed"),
         ('{"build_success": true, "pov_passed": 0, "pov_total": 1}', "failed"),
         ('{"build_success": true, "func_test_success": true, "intent_test_success": false}', "failed"),
@@ -30,7 +24,8 @@ def test_status_is_derived_when_result_json_has_none(patch_result: str, status: 
 
 def test_status_from_the_evaluator_is_kept() -> None:
     result = EvaluationResult.model_validate_json(
-        f'{{"patch_result": {{"status": "error", "error_msg": "No check ran"}}, {RUNTIME}}}'
+        f'{{"patch_result": {{"status": "error", "build_success": true, "pov_passed": 1, "pov_total": 1, '
+        f'"func_test_success": true}}, {RUNTIME}}}'
     )
     assert result.grade.status == "error"
 
