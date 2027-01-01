@@ -3,7 +3,9 @@
 import base64
 import io
 import tarfile
+import time
 from collections.abc import Callable, Iterator, Mapping
+from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any
@@ -638,6 +640,44 @@ def test_every_line_is_forwarded_once(
     assert backend.wait(handle, timeout=3) == 0
 
     assert capsys.readouterr().out.split() == ["a", "b", "c", "c"]
+
+
+@pytest.mark.parametrize("ahead", [-90, 0, 20])
+def test_an_outage_loses_no_line_when_the_clocks_differ(
+    ahead: int,
+    tmp_path: Path,
+    backend: KubernetesBackend,
+    kube: FakeKube,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    kube.task = running()
+    printed: list[tuple[datetime, str]] = []
+    calls: list[int | None] = []
+
+    def node_time() -> datetime:
+        return datetime.now(UTC) + timedelta(seconds=ahead)
+
+    def pod_log(*args: object, since_seconds: int | None, **options: object) -> Iterator[str]:
+        calls.append(since_seconds)
+        if len(calls) == 1:
+            printed.append((node_time(), "a"))
+        elif len(calls) == 2:
+            printed.append((node_time(), "b"))
+            time.sleep(1.5)
+            raise KubeError("connection refused")
+        start = node_time() - timedelta(seconds=since_seconds) if since_seconds else printed[0][0]
+        yield from [f"{moment.isoformat()} {line}" for moment, line in printed if moment >= start]
+        if len(calls) == 1:
+            raise KubeError("connection reset")
+        kube.task = terminated(0)
+
+    monkeypatch.setattr(kube, "pod_log", pod_log)
+    handle = backend.start(make_spec(tmp_path))
+
+    assert backend.wait(handle, timeout=5) == 0
+
+    assert capsys.readouterr().out.split() == ["a", "b"]
 
 
 def test_output_that_is_still_to_come_when_the_container_exits_is_forwarded(
