@@ -15,7 +15,6 @@ Summaries of the layout before run directories, results/<task>-<agent>-<model>.j
 import argparse
 import json
 import logging
-import os
 import sys
 from collections import defaultdict
 from collections.abc import Sequence
@@ -28,7 +27,7 @@ from pydantic import ValidationError
 from sse.verdict import RESULT_KEYS
 from sse.vulngym import DEFAULT_LINE_TOLERANCE
 
-from ssebench.runner.layout import RESULTS_DIR, SUMMARY_FILE, run_dir
+from ssebench.runner.layout import RESULTS_DIR, SUMMARY_FILE, find_summaries, run_dir
 from ssebench.runner.result import PerTaskEvaluationResult
 
 logger = logging.getLogger(__name__)
@@ -66,17 +65,6 @@ class Run:
     def order(self) -> tuple[datetime, str]:
         """What makes a run later than another: its start time, then its ID."""
         return (self.started_at, self.run_id)
-
-
-def find_summaries(results: Path) -> list[Path]:
-    """The `summary.json` of every run directory below `results`, without listing a run's own files."""
-    found: list[Path] = []
-    for directory, subdirs, files in os.walk(results):
-        if SUMMARY_FILE in files:
-            found.append(Path(directory) / SUMMARY_FILE)
-        if SUMMARY_FILE in files or "result.json" in files:
-            subdirs.clear()
-    return sorted(found)
 
 
 def load_run(path: Path, results: Path) -> Run | None:
