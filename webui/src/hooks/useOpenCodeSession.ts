@@ -19,6 +19,11 @@ import { useSettings } from "../context/useSettings"
 import { useOpenCodeEvents, type SessionRetryDetail } from "./useOpenCodeEvents"
 import { describeOpenCodeError, isReportable } from "../lib/opencodeErrors"
 
+/** The ID of a part, which the kinds of an older OpenCode lack */
+function partId(part: MessagePart): string | undefined {
+  return "id" in part ? part.id : undefined
+}
+
 interface UseOpenCodeSessionOptions {
   containerId: string
   workingDir?: string
@@ -73,11 +78,6 @@ interface UseOpenCodeSessionResult {
   proxyModel: string | null
   /** Why the provider is not answering yet, while OpenCode retries */
   retryNotice: string | null
-}
-
-/** The ID of a part, which the kinds of an older OpenCode lack */
-function partId(part: MessagePart): string | undefined {
-  return "id" in part ? part.id : undefined
 }
 
 /**
