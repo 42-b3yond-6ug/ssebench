@@ -330,7 +330,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             "them; rebuild it, or run without --agent-setting"
         )
         return 1
-    # SIGTERM or SIGINT stops the container; the results are still recorded.
+    # SIGTERM, SIGINT or SIGHUP stops the container; the results are still recorded.
     with RunGuard():
         outcome = runner.run()
     report_outcome(outcome)
@@ -432,7 +432,7 @@ def build_parser(commands: Sequence[Command] = ()) -> tuple[argparse.ArgumentPar
         help="Run a benchmark",
         description="Runs one agent on one task with one model and writes the results to "
         "results/TASK/MODEL/AGENT/RUN-ID/, a directory of its own for each run. "
-        "SIGTERM or SIGINT stops the run's container, and the results and the summary are still written; "
+        "SIGTERM, SIGINT or SIGHUP stops the run's container, and the results and the summary are still written; "
         "a second signal ends the command at once.",
     )
     run_parser.add_argument(

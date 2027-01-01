@@ -196,9 +196,10 @@ For one run, the runner:
    is written beside it. It does this also when the container failed, was
    stopped, or produced no grade.
 
-When the CLI gets SIGTERM or SIGINT during `wait`, it calls `stop` on the run,
-waits for the container to exit, and records the run as usual. A second signal
-ends the process.
+When the CLI gets SIGTERM, SIGINT or SIGHUP (its terminal was closed) during
+`wait`, it calls `stop` on the run, waits for the container to exit, and records
+the run as usual. Signals in the next second count as the same request; a later
+one ends the process. Under `nohup`, the CLI ignores SIGHUP and the run goes on.
 
 ## Results
 

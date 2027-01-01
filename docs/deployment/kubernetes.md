@@ -497,7 +497,7 @@ the Job's creation time as `created_at`.
   does: it sends SIGTERM to the container's entrypoint (`kill -TERM 1`), which
   cleans up, and the backend reads the results before removing the Job. A container
   that does not stop within 20 seconds is deleted with the Job, and its results with it.
-  A second signal ends `ssebench` at once and leaves the Job to its deadline and time
+  A second signal, more than a second after the first, ends `ssebench` at once and leaves the Job to its deadline and time
   to live.
 - `--keep-container` keeps the Job, the pod, the Secret and the policy, and the task
   container keeps running after grading, until the run's deadline: `--timeout` plus 30

@@ -200,22 +200,38 @@ def signal_when_started(tmp_path: Path, signum: signal.Signals, times: int = 1) 
             threading.Event().wait(0.025)
         for _ in range(times):
             os.kill(os.getpid(), signum)
+            threading.Event().wait(0.05)  # so that they arrive as separate signals
 
     thread = threading.Thread(target=send)
     thread.start()
     return thread
 
 
-@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT])
+@pytest.mark.parametrize("times", [1, 3])
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
 def test_a_signal_stops_the_container_and_the_summary_is_still_written(
-    signum: signal.Signals, task: LocalTask, tmp_path: Path, fake_docker: Path
+    signum: signal.Signals,
+    times: int,
+    task: LocalTask,
+    tmp_path: Path,
+    fake_docker: Path,
 ) -> None:
-    runner = sandbox_runner(task, "stopped")
-    thread = signal_when_started(tmp_path, signum)
+    # A signal that the guard does not take ends the test, not the whole test run.
+    def unguarded(signum: int, _frame: object) -> None:
+        raise AssertionError(f"{signal.Signals(signum).name} ended the run")
 
-    with RunGuard():
-        runner.run()
-    thread.join()
+    before = {sig: signal.signal(sig, unguarded) for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+    runner = sandbox_runner(task, "stopped")
+    thread = signal_when_started(tmp_path, signum, times)
+
+    try:
+        with RunGuard():
+            runner.run()
+            thread.join()
+    finally:
+        thread.join()
+        for sig, handler in before.items():
+            _ = signal.signal(sig, handler)
 
     assert "stop --time 20 container-1" in fake_docker.read_text().splitlines()
     summary = json.loads((tmp_path / "results" / TASK / "none" / "dummy" / "stopped" / "summary.json").read_text())
@@ -223,6 +239,24 @@ def test_a_signal_stops_the_container_and_the_summary_is_still_written(
     assert summary["config"]["agent"] == "dummy"
     assert summary["patch_result"]["error_msg"] == "No result: evaluator did not produce output"
     assert summary["spend"] == 0
+
+
+def test_a_signal_after_the_first_second_ends_the_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(RunGuard, "REPEAT_SECONDS", 0)
+
+    with RunGuard(), pytest.raises(KeyboardInterrupt):
+        os.kill(os.getpid(), signal.SIGINT)
+        os.kill(os.getpid(), signal.SIGINT)
+
+
+def test_a_run_under_nohup_goes_on_when_the_terminal_closes() -> None:
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        with RunGuard() as guard:
+            os.kill(os.getpid(), signal.SIGHUP)
+            assert not guard.signalled
+    finally:
+        _ = signal.signal(signal.SIGHUP, before)
 
 
 def test_the_handlers_are_restored_when_the_guard_ends(fake_docker: Path) -> None:

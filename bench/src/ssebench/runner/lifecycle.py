@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import signal
+import time
 from pathlib import Path
 from types import FrameType, TracebackType
 
@@ -33,7 +34,7 @@ def check_run_id(value: str) -> str:
 
 
 class RunGuard:
-    """Lets a run end in an orderly way when the CLI gets SIGTERM or SIGINT.
+    """Lets a run end in an orderly way when the CLI gets SIGTERM, SIGINT or SIGHUP (its terminal closed).
 
     While the guard is active, the first signal stops the run's containers instead of ending this
     process, so that the runner still records the run's results afterwards. A second signal ends the
@@ -41,10 +42,14 @@ class RunGuard:
     elsewhere the guard does nothing.
     """
 
-    SIGNALS = (signal.SIGTERM, signal.SIGINT)
+    SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+    # One request to stop can arrive several times: `timeout`, a service manager and a closed terminal signal
+    # the whole process group, and `uv run`, which is in it, passes its own copy on to this process.
+    REPEAT_SECONDS = 1.0
 
     def __init__(self) -> None:
         self.signalled = False
+        self._signalled_at = 0.0
         self._run: tuple[Backend, RunHandle] | None = None
         self._previous: dict[signal.Signals, object] = {}
 
@@ -52,6 +57,9 @@ class RunGuard:
         global _active
         try:
             for sig in self.SIGNALS:
+                # `nohup` starts the CLI with SIGHUP ignored, so that the run outlives the terminal.
+                if sig == signal.SIGHUP and signal.getsignal(sig) == signal.SIG_IGN:
+                    continue
                 self._previous[sig] = signal.signal(sig, self._on_signal)
         except ValueError:
             self._previous.clear()
@@ -72,10 +80,13 @@ class RunGuard:
 
     def _on_signal(self, signum: int, frame: FrameType | None) -> None:
         if self.signalled:
+            if time.monotonic() - self._signalled_at < self.REPEAT_SECONDS:
+                return
             self._restore()
             os.kill(os.getpid(), signum)
             return
         self.signalled = True
+        self._signalled_at = time.monotonic()
         logger.warning(f"Received {signal.Signals(signum).name}; stopping the container, then recording the run")
         if self._run is not None:
             backend, handle = self._run
