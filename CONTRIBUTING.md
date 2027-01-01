@@ -80,9 +80,9 @@ just docs-check  # generated reference pages, JSON Schemas and the daemon's Open
 
 `fmt`, `lint` and `test` take component names to narrow them down (`python`,
 `rust`, `go`, `webui`), for example `just test python` or `just lint rust go`.
-`check` also takes `docs`, `dataset` and `versions`. A check that passes prints
-one line, and one that fails prints its whole output; `CHECK_JOBS` limits how
-many run at the same time.
+`check` also takes `docs`, `dataset` and `versions`. Each check prints one
+line when it ends, and the whole output of those that failed follows at the end;
+`CHECK_JOBS` limits how many run at the same time.
 Run `just check` before you open a pull request; CI runs the same checks, the
 Helm chart's and a secret scan, on the parts of the tree your change touches.
 That is all CI runs for a pull request: it is a light gate that finishes in a
