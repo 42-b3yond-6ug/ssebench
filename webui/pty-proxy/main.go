@@ -102,7 +102,7 @@ func main() {
 	go streamPTYOutput(ptmx, done)
 
 	// Read commands from stdin (JSON)
-	go handleStdinCommands(ptmx, done)
+	go handleStdinCommands(os.Stdin, ptmx, done)
 
 	// Wait for process to exit or signal
 	go func() {
@@ -146,19 +146,26 @@ func streamPTYOutput(ptmx *os.File, done chan struct{}) {
 	}
 }
 
-func handleStdinCommands(ptmx *os.File, done chan struct{}) {
-	scanner := bufio.NewScanner(os.Stdin)
-	scanner.Buffer(make([]byte, 64*1024), 1024*1024) // 64KB initial, 1MB max
+func handleStdinCommands(stdin io.Reader, ptmx *os.File, done chan struct{}) {
+	// Not a Scanner: it stops for good at a line over its limit, and a paste
+	// is one line of any length
+	lines := bufio.NewReader(stdin)
 
-	for scanner.Scan() {
+	for {
+		line, err := lines.ReadBytes('\n')
+		if err != nil {
+			if err != io.EOF {
+				log.Printf("Stdin read error: %v", err)
+			}
+			return
+		}
 		select {
 		case <-done:
 			return
 		default:
-			line := scanner.Text()
 			var msg ClientMessage
 
-			if err := json.Unmarshal([]byte(line), &msg); err != nil {
+			if err := json.Unmarshal(line, &msg); err != nil {
 				log.Printf("Failed to parse message: %v", err)
 				continue
 			}
@@ -188,10 +195,6 @@ func handleStdinCommands(ptmx *os.File, done chan struct{}) {
 				log.Printf("Unknown message type: %s", msg.Type)
 			}
 		}
-	}
-
-	if err := scanner.Err(); err != nil {
-		log.Printf("Stdin read error: %v", err)
 	}
 }
 
