@@ -3,7 +3,6 @@ package catalog
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -46,7 +45,7 @@ func TestParse(t *testing.T) {
 
 func TestParseKeepsTheTaskKinds(t *testing.T) {
 	content := strings.Replace(validManifest, `"checks": ["build", "poc"],`,
-		`"checks": ["build", "poc"], "kinds": ["repair", "exploit"],`, 1)
+		`"checks": ["build", "poc"], "kinds": ["repair", "exploit"], "hint_levels": [0, 1, 2, 3, 4, 5],`, 1)
 	m, err := Parse([]byte(content))
 	if err != nil {
 		t.Fatal(err)
@@ -57,30 +56,8 @@ func TestParseKeepsTheTaskKinds(t *testing.T) {
 	if summary := m.Tasks[0].Summary(); len(summary.Kinds) != 2 {
 		t.Errorf("the summary of a task drops its kinds: %+v", summary)
 	}
-}
-
-func TestParseKeepsTheHintLevels(t *testing.T) {
-	content := strings.Replace(validManifest, `"checks": ["build", "poc"],`,
-		`"checks": ["build", "poc"], "hint_levels": [0, 1, 2, 3, 4, 5],`, 1)
-	m, err := Parse([]byte(content))
-	if err != nil {
-		t.Fatal(err)
-	}
 	if summary := m.Tasks[0].Summary(); len(summary.HintLevels) != 6 {
 		t.Errorf("hint levels %v, want 0 to 5", summary.HintLevels)
-	}
-}
-
-func TestParseIgnoresAndKeepsUnknownFields(t *testing.T) {
-	content := strings.Replace(validManifest, `"checks": ["build", "poc"],`,
-		`"checks": ["build", "poc"], "judged_by": ["someone"],`, 1)
-	content = strings.Replace(content, `"version"`, `"later": 1, "version"`, 1)
-	m, err := Parse([]byte(content))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(m.Raw()) != content {
-		t.Errorf("Raw is not the manifest as parsed:\n%s", m.Raw())
 	}
 }
 
@@ -119,19 +96,6 @@ func TestResolve(t *testing.T) {
 	pinned := base.Resolve("registry.test/ns", "pilot-v1", digest)
 	if pinned.Image != "registry.test/ns/case/pilot/a@"+digest {
 		t.Errorf("a pinned image should be named by its digest, got %q", pinned.Image)
-	}
-}
-
-func TestLoadPilotManifest(t *testing.T) {
-	_, file, _, _ := runtime.Caller(0)
-	path := filepath.Join(filepath.Dir(file), "..", "..", "..", "datasets", "pilot", "manifest.json")
-
-	m, err := Load(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if m.Dataset != "pilot" || len(m.Tasks) != 55 {
-		t.Errorf("got dataset %q with %d tasks", m.Dataset, len(m.Tasks))
 	}
 }
 

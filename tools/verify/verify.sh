@@ -526,8 +526,10 @@ main() {
 	command -v uv >/dev/null 2>&1 && uv sync --locked --quiet
 
 	LOGDIR=$ROOT/.verify/$(date +%Y%m%d-%H%M%S)
-	# Another id can start in the same second.
-	until mkdir "$LOGDIR" 2>/dev/null; do
+	# Another id can start in the same second. Any other failure, such as a full disk, would repeat for ever.
+	local error
+	until error=$(mkdir "$LOGDIR" 2>&1); do
+		[ -d "$LOGDIR" ] || { echo "$error" >&2; return 1; }
 		sleep 1
 		LOGDIR=$ROOT/.verify/$(date +%Y%m%d-%H%M%S)
 	done

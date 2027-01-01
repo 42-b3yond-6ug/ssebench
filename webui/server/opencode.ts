@@ -577,6 +577,8 @@ export async function sendMessage(
       path: { id: sessionId },
       body: {
         parts: [{ type: "text", text: message }],
+        // The web UI cannot answer this tool, so its turn would never end
+        tools: { question: false },
       },
     })
 
@@ -898,7 +900,8 @@ export async function replyToPermission(
 
     if (result.error) {
       console.error(`${logPrefix} Permission reply error:`, result.error)
-      return { data: result.error, status: 400 }
+      const status = result.response.status === 404 ? 404 : 400
+      return { data: result.error, status }
     }
 
     return { data: result.data ?? { success: true }, status: 200 }
@@ -908,6 +911,34 @@ export async function replyToPermission(
       data: { error: "Failed to reply to permission: " + String(error) },
       status: 500,
     }
+  }
+}
+
+/**
+ * The permission requests that wait for an answer, as `permission.asked` events
+ *
+ * OpenCode sends that event once, so a client that connects later, or again,
+ * would never learn of them while the turn waits.
+ */
+async function openPermissionRequests(
+  containerId: string,
+  directory?: string
+): Promise<Event[]> {
+  try {
+    const url = new URL("/permission", (await getOpenCodeUrl(containerId))!)
+    if (directory) url.searchParams.set("directory", directory)
+    const response = await fetch(url, { signal: AbortSignal.timeout(5000) })
+    const requests = (await response.json()) as unknown[]
+    return requests.map(
+      (properties) =>
+        ({ type: "permission.asked", properties }) as unknown as Event
+    )
+  } catch (error) {
+    console.warn(
+      `[OpenCode:${containerId.substring(0, 12)}] Cannot list the open permission requests:`,
+      error
+    )
+    return []
   }
 }
 
@@ -958,10 +989,20 @@ export async function streamSessionEvents(
 
     console.log(`${logPrefix} Event stream created successfully`)
 
+    async function* withOpenRequests() {
+      for await (const event of result.stream) {
+        yield event
+        // Only now does the stream deliver, so no request falls in between
+        if ((event as { type: string }).type === "server.connected") {
+          yield* await openPermissionRequests(containerId, directory)
+        }
+      }
+    }
+
     // Create a filtered async generator if sessionId is provided
     async function* filteredStream() {
       try {
-        for await (const event of result.stream) {
+        for await (const event of withOpenRequests()) {
           // Filter by sessionId if provided
           if (sessionId) {
             // Not every event type carries a session
