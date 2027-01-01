@@ -27,7 +27,7 @@ from ssebench.backends import (
 )
 from ssebench.backends.kubernetes import KubernetesBackend, KubernetesConfig, KubernetesRun, manifests
 from ssebench.backends.kubernetes import backend as backend_module
-from ssebench.backends.kubernetes.api import Kind, KubeError
+from ssebench.backends.kubernetes.api import Kind, KubeClient, KubeError
 from ssebench.errors import UserError
 from ssebench.tasks import LocalTask
 
@@ -119,6 +119,12 @@ def container(job: dict[str, Any], name: str) -> dict[str, Any]:
 
 
 # ==================== the objects of a run ====================
+
+
+def test_the_suite_has_no_cluster_to_reach() -> None:
+    """conftest.py hides the caller's kubeconfig; without that, a broken default could start runs on a real cluster."""
+    with pytest.raises(KubeError, match="No Kubernetes cluster to use"):
+        _ = KubeClient()
 
 
 def test_a_run_is_a_job_with_a_secret_and_a_network_policy_created_in_that_order(
