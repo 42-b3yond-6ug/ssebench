@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test"
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { checkHealth, shutdownOpenCode } from "./opencode"
 import { refreshRuns } from "./runner"
@@ -7,11 +7,13 @@ import { createFakes, runJson, setState, type Fakes } from "./testing"
 
 let fakes: Fakes
 let started: string
+let busy: string
 const savedEnv: Record<string, string | undefined> = {}
 
 beforeAll(() => {
   fakes = createFakes()
   started = join(fakes.dir, "started")
+  busy = join(fakes.dir, "busy")
   const probe = Bun.serve({ port: 0, fetch: () => new Response() })
   const port = probe.port
   probe.stop(true)
@@ -21,11 +23,14 @@ beforeAll(() => {
   const cli = join(fakes.dir, "cli.ts")
   writeFileSync(
     cli,
-    `import { appendFileSync } from "node:fs"
+    `import { appendFileSync, existsSync } from "node:fs"
 if (process.argv.includes("serve")) {
   appendFileSync(${JSON.stringify(started)}, process.pid + "\\n")
   await Bun.sleep(1500)
-  Bun.serve({ hostname: "127.0.0.1", port: ${port}, fetch: () => Response.json([]) })
+  Bun.serve({ hostname: "127.0.0.1", port: ${port}, async fetch() {
+    if (existsSync(${JSON.stringify(busy)})) await Bun.sleep(2500)
+    return Response.json([])
+  } })
 } else {
   await import(${JSON.stringify(join(import.meta.dir, "fakeRunner.ts"))})
 }
@@ -52,6 +57,8 @@ afterAll(async () => {
   rmSync(fakes.dir, { recursive: true, force: true })
 })
 
+const starts = () => readFileSync(started, "utf-8").trim().split("\n").length
+
 test("the assistant starts once, and is healthy when it answers", async () => {
   const [first, second] = await Promise.all([
     checkHealth("run-a"),
@@ -59,6 +66,11 @@ test("the assistant starts once, and is healthy when it answers", async () => {
   ])
   expect(first.healthy).toBe(true)
   expect(second.healthy).toBe(true)
-  expect(existsSync(started)).toBe(true)
-  expect(readFileSync(started, "utf-8").trim().split("\n").length).toBe(1)
+  expect(starts()).toBe(1)
+}, 20_000)
+
+test("a busy assistant is not started again", async () => {
+  writeFileSync(busy, "")
+  expect((await checkHealth("run-a")).healthy).toBe(true)
+  expect(starts()).toBe(1)
 }, 20_000)
