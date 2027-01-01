@@ -127,8 +127,13 @@ their own, but Claude models cache only up to the places that a request marks.
 Claude Code and OpenCode set these marks themselves, and the proxy leaves their
 requests as they are. pi, Codex and [the judge](/concepts/grading#the-judge) set
 none, so for the models in `models/anthropic-claude.yaml` the proxy marks the
-system prompt and the last message. The marks are not part of the prompt, so the
-model reads the same text.
+system prompt and the last message. Codex sends its instructions as `developer`
+messages, so only its last message is marked. The marks are not part of the
+prompt, so the model reads the same text.
+
+Claude looks for a cached prompt at most 20 blocks before a mark. When one turn
+adds more, such as 10 tool calls at once with their results, pi still reads its
+system prompt from the cache, but Codex pays for writing the whole prompt again.
 
 Writing to the cache costs 25% more than plain input, so a run of a single call
 gets more expensive, and so does a call that comes more than five minutes after
@@ -137,14 +142,16 @@ provider key, so a run that starts right after another one on the same task can
 cost a little less. If every call of a long session missed the cache, the
 session would cost about 25% more than without the marks.
 
-The costs of pi and Codex on Claude models, `spend`, and of a judge on a Claude
-model, `judge_spend`, cannot be compared with runs made without the marks, and
-neither can how far a run gets on its budget: in a test with recorded pi calls
-and calculated prices, $1 lasted for 79 calls of Claude Sonnet 5.5 instead of
-23.
+SSEBench 1.2 and earlier did not set the marks. The costs of pi and Codex on
+Claude models (`spend`), and of a judge on a Claude model (`judge_spend`), cannot
+be compared with those runs, and neither can how far a run gets on its budget:
+in a test with recorded pi calls and calculated prices, $1 lasted for 79 calls
+of Claude Sonnet 5.5 instead of 23.
 
 To turn it off, set `enable_anthropic_prompt_caching` to `False` in
-`images/litellm/config_gen.py` and run `just launch`.
+`images/litellm/config_gen.py` and run `just launch`, which rebuilds the proxy
+image. The published package has no setting for this: clone the repository,
+change the file there and run `ssebench` from the clone.
 
 ## What the agent gets
 

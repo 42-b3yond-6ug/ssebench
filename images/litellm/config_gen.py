@@ -22,8 +22,9 @@ litellm_settings:
   # model_info, which budgets and reports rely on.
   custom_pricing_overrides_provider_returned_cost: True
   # Claude caches a prompt only where the request marks it, and pi and Codex mark
-  # nothing. The proxy then marks the system prompt and the last message, and
-  # leaves the requests of a client that sets marks of its own as they are.
+  # nothing. The proxy then marks the system prompt, if the request has one (Codex
+  # sends developer messages instead), and the last message, and leaves the
+  # requests of a client that sets marks of its own as they are.
   enable_anthropic_prompt_caching: True
 """
 
