@@ -309,12 +309,16 @@ describe("launch tracking", () => {
       (await invocations(fakes.callsLog)).filter((argv) => argv[1] === "list")
         .length
     const before = await listings()
-    // Each launch checks every 2 s, and a listing is shared for 1.5 s
-    await sleep(2400)
+    const deadline = Date.now() + 20_000
+    while ((await listings()) === before && Date.now() < deadline) {
+      await sleep(50)
+    }
+    // All three have checked by then, and check again after 2 s
+    await sleep(1000)
     unsubscribeFromLaunch(page)
 
     expect((await listings()) - before).toBe(1)
-  })
+  }, 30_000)
 
   test("a launch does not take a run of the same task that is not its own", async () => {
     useLongRunningCli()

@@ -8,6 +8,7 @@ The proxy image bakes in its configuration from `models/` in the workspace. The 
 of those files as a label, and `up()` rebuilds the image when the hash no longer matches.
 """
 
+import fcntl
 import hashlib
 import logging
 import os
@@ -185,6 +186,26 @@ def build(current: str, force: bool = False) -> bool:
     return True
 
 
+@contextmanager
+def _starting() -> Iterator[None]:
+    """Hold the lock that lets one process at a time start the stack.
+
+    Runs launched together each start it, and Compose fails on a container that another `up` is creating.
+    """
+    path = Path(tempfile.gettempdir()) / f"ssebench-{os.getuid()}-{settings.compose_project()}.lock"
+    # Others can write to the directory too, so a link there is refused.
+    lock = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            logger.info("Waiting for another ssebench command, which is starting the LiteLLM proxy")
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(lock)
+
+
 def up(rebuild: bool = False) -> None:
     """Start the stack, rebuilding the proxy first when its configuration changed.
 
@@ -192,9 +213,10 @@ def up(rebuild: bool = False) -> None:
     """
     check_secrets()
     current = config_hash()
-    built = build(current, force=rebuild)
-    logger.info(f"Starting the LiteLLM proxy (project {settings.compose_project()}, {host_url()})")
-    compose("up", "--detach")
+    with _starting():
+        built = build(current, force=rebuild)
+        logger.info(f"Starting the LiteLLM proxy (project {settings.compose_project()}, {host_url()})")
+        compose("up", "--detach")
     if built:
         logger.info("The LiteLLM proxy now serves the current models/")
 

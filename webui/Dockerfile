@@ -69,9 +69,9 @@ COPY --from=kubectl /bin/kubectl /usr/local/bin/kubectl
 # /usr/local/bin/ssebench. The kubernetes extra is the Python client of the
 # Kubernetes backend. The SDK comes from this commit too: PyPI has only released
 # SDKs, and a tag's images build before its SDK is published there.
-COPY --from=uv /uv /usr/local/bin/uv
 COPY --from=cli-wheel /wheel/ /tmp/wheel/
-RUN UV_TOOL_DIR=/opt/ssebench/tool UV_TOOL_BIN_DIR=/usr/local/bin \
+RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+    UV_TOOL_DIR=/opt/ssebench/tool UV_TOOL_BIN_DIR=/usr/local/bin \
     UV_PYTHON_INSTALL_DIR=/opt/ssebench/python \
     uv tool install --python 3.12 \
       --with "ssebench-sdk @ file://$(ls /tmp/wheel/ssebench_sdk-*.whl)" \
