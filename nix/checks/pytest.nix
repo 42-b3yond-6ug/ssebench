@@ -8,6 +8,8 @@ pkgs.runCommand "pytest"
       venv
       # The dataset verification tests build throwaway git repositories.
       pkgs.git
+      # The tests of tools/check look for the process that runs a check.
+      pkgs.unixtools.ps
     ];
   }
   ''

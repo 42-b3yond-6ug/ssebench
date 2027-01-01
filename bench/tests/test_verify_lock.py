@@ -1,4 +1,4 @@
-"""The lock of `just verify`, with the real script in a directory of its own and a stand-in for `docker`."""
+"""The lock and the log directory of `just verify`, with the real script in a directory of its own and a stand-in for `docker`."""
 
 import os
 import shutil
@@ -58,3 +58,29 @@ def test_two_verifications_in_one_checkout_need_two_ids(tmp_path: Path) -> None:
     assert second.returncode == 0, other
     assert first.returncode == 0, output
     assert len(list((tmp_path / ".verify").glob("2*/sdk.status"))) == 2
+
+
+def test_a_log_directory_that_cannot_be_made_ends_the_verification(tmp_path: Path) -> None:
+    script, tools = tmp_path / "tools" / "verify" / "verify.sh", tmp_path / "bin"
+    script.parent.mkdir(parents=True)
+    tools.mkdir()
+    _ = shutil.copy(SCRIPT, script)
+    real = shutil.which("mkdir") or pytest.fail("no `mkdir`")
+    mkdir = tools / "mkdir"
+    _ = mkdir.write_text(
+        f'#!/bin/sh\ncase "$*" in */.verify/2*) echo "No space left on device" >&2; exit 1 ;; esac\nexec {real} "$@"\n'
+    )
+    mkdir.chmod(0o755)
+    for name in ("docker", "uv"):
+        (tools / name).symlink_to(shutil.which("true") or pytest.fail("no `true`"))
+
+    ended = subprocess.run(
+        ["bash", str(script), "sdk"],
+        env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}", "VERIFY_ID": "full"},
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+    assert ended.returncode == 1
+    assert "No space left on device" in ended.stderr
