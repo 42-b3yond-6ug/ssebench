@@ -90,9 +90,9 @@ image that matches your `models/` is used as it is. Provider keys are not
 part of the image: after changing them in `.env`, run `just launch` so the
 proxy restarts with them.
 
-The `model_info` costs are what the proxy charges each run's key, so keep them
-in line with the provider's prices. To add a model, see
-[Add a model](/guides/add-a-model).
+The `model_info` costs are what the proxy charges each run's key, even when the
+provider returns a cost of its own, so keep them in line with the provider's
+prices. To add a model, see [Add a model](/guides/add-a-model).
 
 ## One key per run
 

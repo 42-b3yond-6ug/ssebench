@@ -13,7 +13,7 @@ improvements are all welcome.
 
 You need:
 
-- Docker with buildx;
+- Docker Engine 25 or later with buildx;
 - [just](https://just.systems/);
 - Python 3.12 or newer and [uv](https://docs.astral.sh/uv/);
 - if you work on the daemon, the Go services or the web UI and docs: Rust at
