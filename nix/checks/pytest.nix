@@ -8,6 +8,8 @@ pkgs.runCommand "pytest"
       venv
       # The dataset verification tests build throwaway git repositories.
       pkgs.git
+      # tools/verify/verify.sh locks with flock.
+      pkgs.util-linux
     ];
   }
   ''
