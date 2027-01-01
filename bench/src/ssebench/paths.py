@@ -8,8 +8,8 @@ same from any working directory.
 Without a checkout, the home is the copy of those assets inside the installed package
 (`ssebench/_data/`, made by the wheel build). It is read-only and has only what the CLI needs:
 the pilot manifest but no task folders, the SDK, evaluator and MCP sources but not those of the
-daemon and the entrypoint. What the user edits or produces, `.env`, `models/` and `results/`,
-lives in the workspace, which is the current directory then.
+daemon and the entrypoint. What the user edits, `.env` and `models/`, lives in the
+workspace, which is the current directory then.
 """
 
 import os
@@ -77,7 +77,7 @@ def is_packaged() -> bool:
 
 
 def workspace() -> Path:
-    """The directory of `.env`, `models/` and `results/`: the home of a checkout, else the working directory."""
+    """The directory of `.env` and `models/`: the home of a checkout, else the working directory."""
     return Path.cwd().resolve() if is_packaged() else home()
 
 
