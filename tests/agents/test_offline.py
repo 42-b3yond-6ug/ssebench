@@ -26,7 +26,11 @@ the source tree; for OpenCode also its glob and grep tools and a scratch file in
 the edited file is in the agent's patch: a tool that needs a helper binary the image
 lacks, a download, or a home it cannot write fails it.
 
-    make -C images/base-images generic-go
+`test_the_agents_shell_has_the_projects_python` starts the stub with `--run`: on a Python
+task, `python` and `pytest` in the agent's shell must be the project's, not those of the
+wrapper, and on a Go task, whose image has no Python, the agent keeps the wrapper's.
+
+    make -C images/base-images generic-go generic-python
     uv run pytest tests/agents -m agents                  # all agents, both modes
     uv run pytest tests/agents -m agents -k "codex and sidecar"
 
@@ -524,3 +528,53 @@ def test_builtin_tools_work_offline(
     assert last_dialog_entry(run).get("status") == "success", report
     failed = offline_network.failed_lookups()
     assert not failed, "failed DNS lookups:\n" + "\n".join(failed) + f"\n{report}"
+
+
+WHICH_PYTHON = (
+    'echo "python=$(command -v python)"; echo "python3=$(command -v python3)"; echo "pytest=$(command -v pytest)"; '
+    'echo "tests=$(python -m pytest -q 2>&1 | tail -n 1)"; python -c "print(\'runs=\' + str(6 * 7))"'
+)
+
+
+@pytest.mark.parametrize("offline_network", [["--run", WHICH_PYTHON]], indirect=True, ids=["python"])
+@pytest.mark.parametrize("project", ["python", "go"])
+@pytest.mark.parametrize("case", [case for case in CASES if case.calls_model], ids=lambda case: case.agent)
+def test_the_agents_shell_has_the_projects_python(
+    case: Case,
+    project: str,
+    offline_network: OfflineNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ssebench import paths, stack
+    from ssebench.agents import Agent
+    from ssebench.runner import BenchmarkSandboxRunner
+    from ssebench.runner.layout import run_dir
+    from ssebench.tasks import LocalTask
+
+    monkeypatch.setattr(stack, "run_network", lambda egress: offline_network.name)
+    python_tasks = Path(__file__).resolve().parents[1] / "datasets" / "python-example"
+    task = (
+        LocalTask("tinynotice-fields", python_tasks)
+        if project == "python"
+        else LocalTask(TASK, paths.default_dataset_dir())
+    )
+    model = StubModel(case.model)
+    runner = BenchmarkSandboxRunner(model, Agent(case.agent, task_name=task.name), task, AGENT_TIMEOUT, 2)  # pyright: ignore[reportArgumentType]
+    runner.build()
+
+    monkeypatch.chdir(tmp_path)
+    runner.run()
+
+    run = run_dir(task.name, case.agent, case.model, runner.run_id, tmp_path / "results")
+    requests = [r for r in offline_network.model_requests() if r["method"] == "POST"]
+    results = max((cast(list[str], r["results"]) for r in requests), key=len, default=[])
+    report = f"tool results: {json.dumps(results, indent=2)}\nagent.log:\n{(run / 'agent.log').read_text()[-3000:]}"
+    assert results, report
+    found = dict(line.split("=", 1) for line in results[0].splitlines() if "=" in line)
+    print(f"{case.agent} on a {project} task: {found}")
+
+    assert found["runs"] == "42", report
+    if project == "python":
+        assert (found["python"], found["pytest"]) == ("/usr/local/bin/python", "/usr/local/bin/pytest"), report
+        assert "5 passed" in found["tests"], report
