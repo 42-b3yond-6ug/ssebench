@@ -24,7 +24,8 @@ MAX_BUDGET = 10
 SPEND_SETTLE_SECONDS = 15
 
 # How often the proxy is asked for a run's spend before it is recorded as unknown, and the seconds between.
-SPEND_ATTEMPTS = 5
+# A launch that waited for this run to end restarts the proxy right after it, which takes about half a minute.
+SPEND_ATTEMPTS = 45
 SPEND_RETRY_SECONDS = 2
 
 # The model name of a run that makes no model calls.

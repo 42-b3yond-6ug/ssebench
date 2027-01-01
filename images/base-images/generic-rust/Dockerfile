@@ -1,3 +1,12 @@
+# The Rust image leaves its toolchain world-writable. The tool layer takes that
+# bit away (setup-source.sh), which would store the whole toolchain again in the
+# tool image of every Rust task, so it goes here, before the copy.
+FROM rust:1.75.0-slim-bookworm@sha256:70c2a016184099262fd7cee46f3d35fec3568c45c62f87e37f7f665f766b1f74 AS rust
+# cargo's commands are hard links to one file, which a chmod in place would split.
+RUN mkdir /toolchain && \
+    cp -a /usr/local/cargo /usr/local/rustup /toolchain/ && \
+    chmod -R o-w /toolchain
+
 FROM ubuntu:noble-20260911@sha256:008173c23f95b170204355c12626cb5a965d779a7e1283b09e9cffbb1bf33ca3
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && \
@@ -25,8 +34,8 @@ RUN apt-get update && \
 
 
 # Install Rust toolchain
-COPY --from=rust:1.75.0-slim-bookworm@sha256:70c2a016184099262fd7cee46f3d35fec3568c45c62f87e37f7f665f766b1f74 /usr/local/cargo /usr/local/cargo
-COPY --from=rust:1.75.0-slim-bookworm@sha256:70c2a016184099262fd7cee46f3d35fec3568c45c62f87e37f7f665f766b1f74 /usr/local/rustup /usr/local/rustup
+COPY --from=rust /toolchain/cargo /usr/local/cargo
+COPY --from=rust /toolchain/rustup /usr/local/rustup
 
 ENV CARGO_HOME=/usr/local/cargo \
     RUSTUP_HOME=/usr/local/rustup \

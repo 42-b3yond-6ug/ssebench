@@ -27,7 +27,7 @@ add tasks, agents or models, build images yourself, or use the `just` recipes.
   architectures run them under emulation, and macOS is untested. See
   [Architectures](/deployment/host#architectures) and
   [macOS and Docker Desktop](/deployment/host#macos-and-docker-desktop).
-- **Docker Engine** with the buildx and Compose plugins.
+- **Docker Engine** 25 or later with the buildx and Compose plugins.
 - [**uv**](https://docs.astral.sh/uv/), [**just**](https://just.systems/) and
   **git**. uv installs Python for you.
 - **10 GB of free disk** for the demo, 15 GB when you build its images from the
@@ -207,7 +207,12 @@ takes a few minutes for the images. Names come from these places:
 
 Without arguments, `just run` opens fzf pickers for the task, the model, the
 agent and the mode. `just run-all --agent <agent> --model <model>` runs every
-pilot task, one after the other. [CLI](/reference/cli) lists every option.
+pilot task, one after the other; <kbd>Ctrl</kbd>+<kbd>C</kbd> stops the current run
+and skips the rest. At the end it counts the grades and names the tasks without a
+valid result, whose run did not start or ended in an error; its exit status is
+then 1. To leave it running after you close the terminal, start it in `tmux`, or
+on Linux with `setsid -f just run-all … > run-all.log 2>&1`; `nohup` does not
+protect a recipe. [CLI](/reference/cli) lists every option.
 Three optional settings change what a run asks of the agent:
 
 - `--task-kind` (`repair`, `exploit` or `detect`): what the agent produces; see

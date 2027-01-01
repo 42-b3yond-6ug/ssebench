@@ -516,8 +516,9 @@ main() {
 	export VERIFY_SINCE=$since
 
 	mkdir -p "$ROOT/.verify"
-	exec 9>"$ROOT/.verify/lock"
-	flock -n 9 || { echo "another just verify is running in this checkout; use VERIFY_ID to run a second one" >&2; return 1; }
+	# What a verification creates is named after its id, so only two with the same id are in each other's way.
+	exec 9>"$ROOT/.verify/$id.lock"
+	flock -n 9 || { echo "another just verify with the id $id is running; set VERIFY_ID to run a second one" >&2; return 1; }
 
 	if [ -f .env ] && grep -Eq '^(ANTHROPIC|OPENAI|GOOGLE)_API_KEY=.+' .env; then
 		log "warning: .env holds provider keys. They reach only the proxy containers that the parts start, which make no model call."
@@ -525,8 +526,14 @@ main() {
 	command -v uv >/dev/null 2>&1 && uv sync --locked --quiet
 
 	LOGDIR=$ROOT/.verify/$(date +%Y%m%d-%H%M%S)
+	# Another id can start in the same second. Any other failure, such as a full disk, would repeat for ever.
+	local error
+	until error=$(mkdir "$LOGDIR" 2>&1); do
+		[ -d "$LOGDIR" ] || { echo "$error" >&2; return 1; }
+		sleep 1
+		LOGDIR=$ROOT/.verify/$(date +%Y%m%d-%H%M%S)
+	done
 	export LOGDIR
-	mkdir -p "$LOGDIR"
 	ln -sfn "$LOGDIR" "$ROOT/.verify/latest"
 	log "id $id, parts: ${parts[*]}, $jobs at a time; logs in $LOGDIR"
 

@@ -21,13 +21,13 @@ export class FakeAssistant {
   readonly messages: Record<string, OpenCodeMessage[]> = {}
   /** The IDs of the stored conversations */
   sessions: string[] = []
-  /** Set to make the permission replies fail */
-  refusesReplies = false
+  /** The HTTP status of the permission replies */
+  replyStatus = 200
   /** Set to make the reads of messages wait in `heldReads` */
   holdsReads = false
   /** Each lets one read go on, with what was stored when it was asked for */
   readonly heldReads: (() => void)[] = []
-  private readonly turns: (() => void)[] = []
+  private readonly turns: ((status: number) => void)[] = []
 
   constructor() {
     const answer = async (
@@ -55,9 +55,13 @@ export class FakeAssistant {
       if (!session) return Response.json({ id: "ses_a" })
       // OpenCode answers a prompt when its turn is over
       if (rest === "messages") {
-        await new Promise<void>((resolve) => this.turns.push(resolve))
-      } else if (this.refusesReplies) {
-        return Response.json({ error: "no" }, { status: 500 })
+        const status = await new Promise<number>((resolve) =>
+          this.turns.push(resolve)
+        )
+        return Response.json({}, { status })
+      }
+      if (rest === "permissions" && this.replyStatus !== 200) {
+        return Response.json({ error: "no" }, { status: this.replyStatus })
       }
       return Response.json({})
     }
@@ -81,9 +85,9 @@ export class FakeAssistant {
     })
   }
 
-  /** The oldest open prompt is answered */
-  async finishTurn(): Promise<void> {
-    await act(async () => this.turns.shift()?.())
+  /** The oldest open prompt is answered, or fails with an HTTP error */
+  async finishTurn(status = 200): Promise<void> {
+    await act(async () => this.turns.shift()?.(status))
   }
 }
 

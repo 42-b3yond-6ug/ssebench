@@ -13,7 +13,7 @@ improvements are all welcome.
 
 You need:
 
-- Docker with buildx;
+- Docker Engine 25 or later with buildx;
 - [just](https://just.systems/);
 - Python 3.12 or newer and [uv](https://docs.astral.sh/uv/);
 - if you work on the daemon, the Go services or the web UI and docs: Rust at
@@ -72,6 +72,7 @@ The flake covers x86-64 and ARM64 Linux and Apple silicon macOS.
 
 ```sh
 just fmt         # format all code
+just check       # everything below and the rest of the light CI gate except the chart and the secret scan
 just lint        # all linters and type checkers
 just test        # unit tests for every component
 just docs-check  # generated reference pages, JSON Schemas and the daemon's OpenAPI description
@@ -79,8 +80,11 @@ just docs-check  # generated reference pages, JSON Schemas and the daemon's Open
 
 `fmt`, `lint` and `test` take component names to narrow them down (`python`,
 `rust`, `go`, `webui`), for example `just test python` or `just lint rust go`.
-Run `just lint`, `just test` and `just docs-check` before you open a pull
-request; CI runs the same checks, on the parts of the tree your change touches.
+`check` also takes `docs`, `dataset` and `versions`. Each check prints one
+line when it ends, and the whole output of those that failed follows at the end;
+`CHECK_JOBS` limits how many run at the same time.
+Run `just check` before you open a pull request; CI runs the same checks, the
+Helm chart's and a secret scan, on the parts of the tree your change touches.
 That is all CI runs for a pull request: it is a light gate that finishes in a
 few minutes. The heavy checks run on your machine, see
 [Verify before review](#verify-before-review).
@@ -175,7 +179,7 @@ uv run ssebench run --local datasets/pilot --task <task-id> --agent reference
 | `webui/` | TypeScript, Go | Web UI and its terminal proxy. |
 | `datasets/pilot/` | mixed | The pilot tasks, `dataset.yaml`, the generated `manifest.json`, `third_party.json` and the `THIRD_PARTY.md` generated from it. |
 | `datasets/schema/` | JSON | JSON Schemas of the task config, `dataset.yaml`, the manifest and the images lock, generated from the CLI's models. |
-| `tools/` | shell, Python, Typst | Task preprocessing (`bear`), the third-party license file (`dataset`), reference docs generation (`docs`), an example Harbor metric (`harbor`), version bumps (`release`), reports (`report`), the heavy checks (`verify`). |
+| `tools/` | shell, Python, Typst | Task preprocessing (`bear`), the light checks (`check`), the third-party license file (`dataset`), reference docs generation (`docs`), an example Harbor metric (`harbor`), version bumps (`release`), reports (`report`), the heavy checks (`verify`). |
 | `tests/` | Python, shell | End-to-end smoke run, integrity bypass suite, offline test of every agent. |
 | `docs/` | Markdown | Documentation site (VitePress). |
 | `deploy/` | YAML | Deployment configurations: the Docker Compose stack, the Helm chart and manifests for the Kubernetes backend. |
@@ -253,8 +257,7 @@ The pilot dataset is a benchmark, so its files are held to a few rules:
    changes.
 5. If you used AI tools to write the change, say so in the pull request
    description, or add an `Assisted-by:` trailer naming the tool and model.
-6. Make sure `just lint`, `just test` and `just docs-check` pass, and that
-   `bun run docs:build` does if you changed `docs/`. Commit what
+6. Make sure `just check` passes. Commit what
    `just docs-gen`, `ssebench dataset manifest` and
    `python3 tools/dataset/third_party.py` regenerate.
 7. Run `just verify` (or the parts that cover your change, such as

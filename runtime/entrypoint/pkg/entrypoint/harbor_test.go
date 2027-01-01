@@ -79,6 +79,8 @@ func TestHarborCaptureReportsAFailedScript(t *testing.T) {
 }
 
 func TestHarborCapturesNothingWhenTheAgentPhaseDidNotEnd(t *testing.T) {
+	// Waits out the retries of the daemon call; the other test that does runs beside it.
+	t.Parallel()
 	admin := newAdminServer(t)
 	rt, _ := testRuntime(t, admin, time.Minute, "true")
 	rt.cfg.AdminSocketPath = filepath.Join(t.TempDir(), "missing.sock")

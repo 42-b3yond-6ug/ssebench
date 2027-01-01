@@ -29,6 +29,7 @@ ssebench/
 │   └── schema/          # JSON Schemas of the task config, dataset.yaml, the manifest and the images lock
 ├── tools/
 │   ├── bear/            # compile_commands.json generation for C tasks
+│   ├── check/           # The light checks side by side, for `just check`, `just test` and `just lint`
 │   ├── dataset/         # Generates and checks datasets/pilot/THIRD_PARTY.md
 │   ├── docs/            # Generators of the reference pages, and their drift check
 │   ├── harbor/          # An example Harbor metric for a dataset export

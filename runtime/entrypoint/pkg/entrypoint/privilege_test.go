@@ -69,17 +69,44 @@ func TestReturnArchiveRestoresTheOwnerWithoutFollowingLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	rt := newRuntime(Config{ArchivePath: archive, ResultsPath: t.TempDir()}, []string{"true"})
-	// Without root, chown only accepts our own ids.
-	rt.archiveOwner = &[2]int{os.Getuid(), os.Getgid()}
+	// Without root, chown only accepts our own ids, and in a user namespace only
+	// the groups it maps. A supplementary group differs from the one the files
+	// already have, so the change shows.
+	probe := filepath.Join(t.TempDir(), "probe")
+	if err := os.WriteFile(probe, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gid := -1
+	for _, g := range groups {
+		if g != os.Getgid() && os.Chown(probe, -1, g) == nil {
+			gid = g
+			break
+		}
+	}
+	if gid < 0 {
+		t.Skip("no supplementary group that a file can be given to")
+	}
+	rt.archiveOwner = &[2]int{os.Getuid(), gid}
 	rt.returnArchive()
 	for _, p := range []string{archive, filepath.Join(archive, "sub"), filepath.Join(archive, "sub", "link")} {
 		info, err := os.Lstat(p)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if st := info.Sys().(*syscall.Stat_t); int(st.Uid) != os.Getuid() {
-			t.Errorf("%s owned by %d", p, st.Uid)
+		if st := info.Sys().(*syscall.Stat_t); int(st.Gid) != gid {
+			t.Errorf("%s in group %d, want %d", p, st.Gid, gid)
 		}
+	}
+	info, err := os.Stat(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := info.Sys().(*syscall.Stat_t); int(st.Gid) == gid {
+		t.Error("the link was followed")
 	}
 }
 
