@@ -11,6 +11,7 @@
 import type { Server, ServerWebSocket } from "bun"
 import { existsSync } from "fs"
 import { Hono, type Context } from "hono"
+import { compress } from "hono/compress"
 import { cors } from "hono/cors"
 import { logger } from "hono/logger"
 import { serveStatic } from "hono/bun"
@@ -128,6 +129,9 @@ const app = new Hono()
 
 // Middleware
 app.use("*", logger())
+// For a browser on another machine, through an SSH tunnel or an ingress: the
+// client alone is 1.1 MB
+app.use("*", compress())
 app.use(
   "*",
   cors({
@@ -631,7 +635,21 @@ const distPath = "./dist"
 if (existsSync(distPath)) {
   console.log(`[Static] Serving static files from ${distPath}`)
 
-  // Serve static assets (JS, CSS, images, etc.)
+  // Vite names the files in assets/ by their content, so a browser may keep
+  // them for good. Everything else, index.html above all, is checked each time.
+  app.use(
+    "/assets/*",
+    serveStatic({
+      root: distPath,
+      onFound: (_path, c) =>
+        c.header("Cache-Control", "public, max-age=31536000, immutable"),
+    })
+  )
+  app.use("*", async (c, next) => {
+    c.header("Cache-Control", "no-cache")
+    await next()
+  })
+
   app.use("/*", serveStatic({ root: distPath }))
 
   // SPA fallback - serve index.html for client-side routes
@@ -834,6 +852,9 @@ export default {
 
   // WebSocket handlers for PTY connections
   websocket: {
+    // Only for the messages that ask for it (see sdkWebSocket.ts)
+    perMessageDeflate: true,
+
     // Called when a WebSocket connection is opened
     async open(ws: ServerWebSocket<WSData>) {
       const { containerId, type, initialMessage, sessionId, directory } =
@@ -1067,6 +1088,10 @@ export default {
     error(ws: ServerWebSocket<WSData>, error: Error) {
       console.error(`[WS] Error for container ${ws.data.containerId}:`, error)
     },
+
+    // A proxy drops a connection that is silent for a while, nginx after 60
+    // seconds. Bun pings before this limit (in seconds).
+    idleTimeout: 50,
   },
 }
 

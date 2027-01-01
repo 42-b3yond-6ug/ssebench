@@ -20,7 +20,7 @@ import {
   readGrade as readRunGrade,
   readProject,
 } from "./pastRuns"
-import { gradeOf } from "./results"
+import { gradeOf, resultsDir } from "./results"
 import type {
   ProjectInfo,
   ChangedFile,
@@ -66,6 +66,8 @@ interface SDKConnection {
   clients: Set<ServerWebSocket<unknown>>
   status: "connecting" | "ready" | "error"
   sdkUrl: string | null
+  /** The run's results directory, which its labels name for good */
+  resultsDir: string | null
   errorMessage: string | null
 
   // Cached data (for change detection)
@@ -113,6 +115,11 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+/** Send a message, compressed when it is large, as a long dialog or a diff is */
+function sendJson(client: ServerWebSocket<unknown>, json: string): void {
+  client.send(json, json.length > 1024)
+}
+
 function broadcastToClients(
   conn: SDKConnection,
   message: SDKWebSocketMessage
@@ -120,7 +127,7 @@ function broadcastToClients(
   const json = JSON.stringify(message)
   for (const client of conn.clients) {
     try {
-      client.send(json)
+      sendJson(client, json)
     } catch (error) {
       console.error(
         `[SDK-WS] Failed to send to client for ${conn.containerId}:`,
@@ -313,7 +320,8 @@ async function pollSDK(conn: SDKConnection): Promise<void> {
         (await fetchSDKData(
           conn.sdkUrl,
           "/result"
-        )) as EvaluationResultResponse | null
+        )) as EvaluationResultResponse | null,
+        conn.resultsDir
       )
 
       if (resultData) {
@@ -371,7 +379,11 @@ async function fetchInitialData(conn: SDKConnection): Promise<void> {
         entries?: DialogEntry[]
       } | null>,
       fetchSDKData(conn.sdkUrl, "/result").then((result) =>
-        gradeOf(conn.containerId, result as EvaluationResultResponse | null)
+        gradeOf(
+          conn.containerId,
+          result as EvaluationResultResponse | null,
+          conn.resultsDir
+        )
       ),
       fetchSDKData(conn.sdkUrl, "/version") as Promise<{
         version?: string
@@ -521,22 +533,30 @@ export async function startSDKConnection(
       `[SDK-WS] Added client to existing connection (${conn.clients.size} clients)`
     )
 
+    // The state below leaves out an empty patch, and a client that comes back
+    // may still show an older one
+    if (conn.status === "ready" && !conn.diff) {
+      ws.send(JSON.stringify({ type: "files", files: conn.files }))
+      ws.send(JSON.stringify({ type: "diff", diff: "" }))
+    }
+
     // Send current state to new client
     if (conn.status === "ready") {
-      ws.send(JSON.stringify({ type: "status", status: "ready" }))
+      sendJson(ws, JSON.stringify({ type: "status", status: "ready" }))
 
       // Send cached data
       if (conn.project) {
-        ws.send(JSON.stringify({ type: "project", data: conn.project }))
+        sendJson(ws, JSON.stringify({ type: "project", data: conn.project }))
       }
       if (conn.files.length > 0) {
-        ws.send(JSON.stringify({ type: "files", files: conn.files }))
+        sendJson(ws, JSON.stringify({ type: "files", files: conn.files }))
       }
       if (conn.diff) {
-        ws.send(JSON.stringify({ type: "diff", diff: conn.diff }))
+        sendJson(ws, JSON.stringify({ type: "diff", diff: conn.diff }))
       }
       if (conn.dialogEntries.length > 0) {
-        ws.send(
+        sendJson(
+          ws,
           JSON.stringify({
             type: "dialog",
             entries: conn.dialogEntries,
@@ -545,12 +565,13 @@ export async function startSDKConnection(
         )
       }
       if (conn.result) {
-        ws.send(JSON.stringify({ type: "result", result: conn.result }))
+        sendJson(ws, JSON.stringify({ type: "result", result: conn.result }))
       }
     } else if (conn.status === "connecting") {
-      ws.send(JSON.stringify({ type: "status", status: "connecting" }))
+      sendJson(ws, JSON.stringify({ type: "status", status: "connecting" }))
     } else if (conn.status === "error") {
-      ws.send(
+      sendJson(
+        ws,
         JSON.stringify({
           type: "status",
           status: "error",
@@ -568,6 +589,7 @@ export async function startSDKConnection(
     clients: new Set([ws]),
     status: "connecting",
     sdkUrl: null,
+    resultsDir: null,
     errorMessage: null,
     project: null,
     files: [],
@@ -602,6 +624,7 @@ export async function startSDKConnection(
     syncFromFiles(conn, run, true)
     return
   }
+  conn.resultsDir = resultsDir(run.labels)
 
   // Wait for SDK to be ready
   const ready = await waitForSDKReady(conn)

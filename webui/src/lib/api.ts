@@ -198,8 +198,12 @@ export async function fetchDoctor(): Promise<DoctorResult> {
   return response.json()
 }
 
+/** The server answered that it did not start the launch */
+export class LaunchRefusedError extends Error {}
+
 /**
- * Launch a new benchmark task
+ * Launch a new benchmark task. Any error but LaunchRefusedError leaves open
+ * whether it started: the answer was lost, or is not the server's own.
  */
 export async function launchTask(config: LaunchConfig): Promise<LaunchStatus> {
   const response = await apiFetch("/api/launch", {
@@ -209,7 +213,9 @@ export async function launchTask(config: LaunchConfig): Promise<LaunchStatus> {
   })
   if (!response.ok) {
     const data = await response.json()
-    throw new Error(data.error || `Launch failed: ${response.status}`)
+    throw new LaunchRefusedError(
+      data.error || `Launch failed: ${response.status}`
+    )
   }
   return response.json()
 }
