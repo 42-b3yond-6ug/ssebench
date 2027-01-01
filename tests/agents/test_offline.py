@@ -26,7 +26,11 @@ the source tree; for OpenCode also its glob and grep tools and a scratch file in
 the edited file is in the agent's patch: a tool that needs a helper binary the image
 lacks, a download, or a home it cannot write fails it.
 
-    make -C images/base-images generic-go
+`test_the_agents_shell_has_the_projects_python` starts the stub with `--run`: on a Python
+task, `python` and `pytest` in the agent's shell must be the project's, not those of the
+wrapper, and on a Go task, whose image has no Python, the agent keeps the wrapper's.
+
+    make -C images/base-images generic-go generic-python
     uv run pytest tests/agents -m agents                  # all agents, both modes
     uv run pytest tests/agents -m agents -k "codex and sidecar"
 
@@ -54,6 +58,9 @@ STUB = Path(__file__).with_name("stub_llm.py")
 NOTE = "ssebench-tools.txt"
 STUB_IMAGE = "python:3.12-alpine"
 CAPTURE_IMAGE = "ssebench-offline-tcpdump"
+# The tests read `docker logs`. The host's default driver may drop lines: journald limits the rate of all containers
+# together.
+LOCAL_LOGS = ["--log-driver", "local"]
 # Long enough for any agent to start; a wrapper that waits on the internet times out.
 AGENT_TIMEOUT = 300
 
@@ -191,11 +198,13 @@ def watch_dns(network: str, stop: threading.Event, captures: list[str]) -> None:
                 continue
             seen.add(container)
             capture = f"{network}-capture-{container[:12]}"
-            started = subprocess.run(
+            captures.append(capture)
+            _ = subprocess.run(
                 [
                     "docker",
                     "run",
                     "--detach",
+                    *LOCAL_LOGS,
                     "--name",
                     capture,
                     "--network",
@@ -213,8 +222,6 @@ def watch_dns(network: str, stop: threading.Event, captures: list[str]) -> None:
                 ],
                 capture_output=True,
             )
-            if started.returncode == 0:
-                captures.append(capture)
 
 
 @pytest.fixture(scope="session")
@@ -245,6 +252,7 @@ def offline_network(capture_image: None, request: pytest.FixtureRequest) -> Iter
         _ = docker(
             "run",
             "--detach",
+            *LOCAL_LOGS,
             "--name",
             stub,
             "--network",
@@ -270,10 +278,13 @@ def offline_network(capture_image: None, request: pytest.FixtureRequest) -> Iter
             stop.set()
             watcher.join()
             failed: list[str] = []
+            assert captures, "no container was captured"
             for capture in captures:
-                log = subprocess.run(["docker", "logs", capture], capture_output=True, text=True).stdout
-                if any(word in log for word in ("ServFail", "NXDomain", "Refused")):
-                    failed.append(f"{capture}:\n{log}")
+                logs = subprocess.run(["docker", "logs", capture], capture_output=True, text=True)
+                # tcpdump says so on stderr; without it, the capture saw nothing and proves nothing.
+                assert "listening on" in logs.stderr, f"{capture} did not run:\n{logs.stderr}"
+                if any(word in logs.stdout for word in ("ServFail", "NXDomain", "Refused")):
+                    failed.append(f"{capture}:\n{logs.stdout}")
             return failed
 
         yield OfflineNetwork(name, requests, failed_lookups)
@@ -517,3 +528,53 @@ def test_builtin_tools_work_offline(
     assert last_dialog_entry(run).get("status") == "success", report
     failed = offline_network.failed_lookups()
     assert not failed, "failed DNS lookups:\n" + "\n".join(failed) + f"\n{report}"
+
+
+WHICH_PYTHON = (
+    'echo "python=$(command -v python)"; echo "python3=$(command -v python3)"; echo "pytest=$(command -v pytest)"; '
+    'echo "tests=$(PYTHONPATH=src python -m pytest -q 2>&1 | tail -n 1)"; python -c "print(\'runs=\' + str(6 * 7))"'
+)
+
+
+@pytest.mark.parametrize("offline_network", [["--run", WHICH_PYTHON]], indirect=True, ids=["python"])
+@pytest.mark.parametrize("project", ["python", "go"])
+@pytest.mark.parametrize("case", [case for case in CASES if case.calls_model], ids=lambda case: case.agent)
+def test_the_agents_shell_has_the_projects_python(
+    case: Case,
+    project: str,
+    offline_network: OfflineNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ssebench import paths, stack
+    from ssebench.agents import Agent
+    from ssebench.runner import BenchmarkSandboxRunner
+    from ssebench.runner.layout import run_dir
+    from ssebench.tasks import LocalTask
+
+    monkeypatch.setattr(stack, "run_network", lambda egress: offline_network.name)
+    python_tasks = Path(__file__).resolve().parents[1] / "datasets" / "python-example"
+    task = (
+        LocalTask("tinynotice-fields", python_tasks)
+        if project == "python"
+        else LocalTask(TASK, paths.default_dataset_dir())
+    )
+    model = StubModel(case.model)
+    runner = BenchmarkSandboxRunner(model, Agent(case.agent, task_name=task.name), task, AGENT_TIMEOUT, 2)  # pyright: ignore[reportArgumentType]
+    runner.build()
+
+    monkeypatch.chdir(tmp_path)
+    runner.run()
+
+    run = run_dir(task.name, case.agent, case.model, runner.run_id, tmp_path / "results")
+    requests = [r for r in offline_network.model_requests() if r["method"] == "POST"]
+    results = max((cast(list[str], r["results"]) for r in requests), key=len, default=[])
+    report = f"tool results: {json.dumps(results, indent=2)}\nagent.log:\n{(run / 'agent.log').read_text()[-3000:]}"
+    assert results, report
+    found = dict(line.split("=", 1) for line in results[0].splitlines() if "=" in line)
+    print(f"{case.agent} on a {project} task: {found}")
+
+    assert found["runs"] == "42", report
+    if project == "python":
+        assert (found["python"], found["pytest"]) == ("/usr/local/bin/python", "/usr/local/bin/pytest"), report
+        assert "5 passed" in found["tests"], report

@@ -1,7 +1,9 @@
 """SSEBench CLI with subcommands for running benchmarks and building images."""
 
 import argparse
+import errno
 import logging
+import os
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -332,10 +334,17 @@ def cmd_run(args: argparse.Namespace) -> int:
             "them; rebuild it, or run without --agent-setting"
         )
         return 1
-    # SIGTERM or SIGINT stops the container; the results are still recorded.
+    # SIGTERM, SIGINT or SIGHUP stops the container; the results are still recorded.
     with RunGuard():
         outcome = runner.run()
-    report_outcome(outcome)
+    try:
+        report_outcome(outcome)
+        sys.stdout.flush()
+    except OSError as e:
+        if e.errno != errno.EIO:
+            raise
+        # The terminal was closed, and the run is recorded; keep Python from reporting it at exit.
+        _ = os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
     return 1 if getattr(args, "require_pass", False) and not outcome.passed else 0
 
 
@@ -434,7 +443,7 @@ def build_parser(commands: Sequence[Command] = ()) -> tuple[argparse.ArgumentPar
         help="Run a benchmark",
         description="Runs one agent on one task with one model and writes the results to "
         "results/TASK/MODEL/AGENT/RUN-ID/, a directory of its own for each run. "
-        "SIGTERM or SIGINT stops the run's container, and the results and the summary are still written; "
+        "SIGTERM, SIGINT or SIGHUP stops the run's container, and the results and the summary are still written; "
         "a second signal ends the command at once.",
     )
     run_parser.add_argument(

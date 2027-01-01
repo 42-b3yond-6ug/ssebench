@@ -55,7 +55,6 @@ jobs:
             # the scan of these for environment variables.
             python:
               - '**'
-              - '!*.md'
               - '!catalog/**'
               - '!docs/!(dataset|deployment|reference)/**'
               - '!docs/*'
@@ -227,7 +226,7 @@ jobs:
       - name: basedpyright
         run: uv run basedpyright
       - name: pytest
-        run: uv run pytest
+        run: uv run pytest -n auto
 
   rust:
     name: Rust

@@ -2,9 +2,10 @@ import json
 import logging
 import os
 import shutil
+import threading
 from abc import ABC, abstractmethod
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -51,6 +52,7 @@ from ssebench.backends import (
 from ssebench.errors import UserError
 from ssebench.extensions import DEFAULT_BACKEND, DEFAULT_TOOL_LAYER, get_backend, get_tool_layer
 from ssebench.models import Model, NoModel
+from ssebench.models.model import SPEND_SETTLE_SECONDS
 from ssebench.runner.judge import Judge
 from ssebench.runner.layout import RESULTS_DIR, SUMMARY_FILE, mark_latest, new_run_id, run_dir, staging_dir
 from ssebench.runner.lifecycle import execute
@@ -84,6 +86,7 @@ MIN_FREE_BYTES = 200 * 2**20
 
 # What a stopped container ends with: 128 plus SIGTERM, or plus SIGKILL, which follows the grace period.
 STOP_STATUSES = (143, 137)
+GRADE_POLL_SECONDS = 2
 
 
 def check_free_space(results_path: Path) -> None:
@@ -293,8 +296,11 @@ def record_results(
     started_at: datetime | None = None,
     settled_spend: Callable[[], float | None] | None = None,
     judge: Judge | None = None,
+    container_over: bool = True,
 ) -> PerTaskEvaluationResult:
     """Complete the run's result.json with the run settings, write the summary beside it, and return it.
+
+    With `container_over` unset, a kept container still has its result.json, which is then left as it is.
 
     When the agent failed and the proxy has booked no spend, `settled_spend` is asked once more, after the
     proxy's delay in booking it, before the run is recorded as an error for which the model is not to blame.
@@ -338,10 +344,11 @@ def record_results(
             grade.error_msg = f"{reason}; grading said: {grade.error_msg}" if grade.error_msg else reason
             grade.status = "error"
     container_result.config = run_config
-    try:
-        replace_file(evaluator_file, container_result.model_dump_json())
-    except OSError as e:
-        logger.error(f"Could not add the run settings to {evaluator_file}: {e}")
+    if container_over:
+        try:
+            replace_file(evaluator_file, container_result.model_dump_json())
+        except OSError as e:
+            logger.error(f"Could not add the run settings to {evaluator_file}: {e}")
 
     judge_spend = 0.0
     if judge is not None:
@@ -486,6 +493,25 @@ class BenchmarkRunner(ABC):
         evaluator_file = prepare_run_directory(results_path, staging)
         mark_latest(results_path)
 
+        known_spend: float | None = None
+
+        def record(result_file: Path, container_over: bool = True) -> PerTaskEvaluationResult:
+            nonlocal known_spend
+            spend = self.model.get_spend()
+            # The proxy can be gone by the time somebody stops a kept container.
+            known_spend = known_spend if spend is None else spend
+            return record_results(
+                self.task,
+                self._run_config(),
+                known_spend,
+                result_file,
+                self.run_id,
+                started_at,
+                settled_spend=None if isinstance(self.model, NoModel) else self.model.settled_spend,
+                judge=self.judge,
+                container_over=container_over,
+            )
+
         # A prebuilt run has no case image; the image it runs holds the same task files.
         source_image = self.images.task_image() if self.prebuilt else None
         try:
@@ -498,7 +524,8 @@ class BenchmarkRunner(ABC):
                 spec = self.run_spec(results_path, patch)
                 logger.info(f"{self.running_message}: {self.task.name}")
                 try:
-                    status = execute(self.backend, spec, results_path)
+                    with self._recorded_once_graded(evaluator_file, record):
+                        status = execute(self.backend, spec, results_path)
                 except BackendError as e:
                     logger.error(f"{self.mode.capitalize()} run failed: {e}")
                 else:
@@ -510,17 +537,48 @@ class BenchmarkRunner(ABC):
             settle_run_directory(results_path, staging)
         save_reference_patch(patch_file, results_path)
 
-        summary = record_results(
-            self.task,
-            self._run_config(),
-            self.model.get_spend(),
-            evaluator_file,
-            self.run_id,
-            started_at,
-            settled_spend=None if isinstance(self.model, NoModel) else self.model.settled_spend,
-            judge=self.judge,
-        )
-        return RunOutcome(results_path, summary)
+        return RunOutcome(results_path, record(evaluator_file))
+
+    @contextmanager
+    def _recorded_once_graded(
+        self, result_file: Path, record: Callable[[Path, bool], PerTaskEvaluationResult]
+    ) -> Iterator[None]:
+        """While a kept container runs, write the summary as soon as the run has its grade.
+
+        The container can stay for days, and a host that goes down meanwhile takes this process with it.
+        The run is recorded again when the container ends.
+        """
+        if not self.keep_container:
+            yield
+            return
+        over = threading.Event()
+
+        def graded() -> bool:
+            with suppress(OSError):
+                return result_file.stat().st_size > 0
+            return False
+
+        def watch() -> None:
+            while not graded():
+                if over.wait(GRADE_POLL_SECONDS):
+                    return
+            # The proxy books the last calls with a delay.
+            if over.wait(0 if isinstance(self.model, NoModel) else SPEND_SETTLE_SECONDS):
+                return
+            try:
+                summary = record(result_file, False)
+            except Exception as e:
+                logger.warning(f"Could not write the summary yet; it follows when the container ends: {e}")
+                return
+            logger.info(f"Grade: {summary.grade.status}. The container is kept until you stop it")
+
+        watcher = threading.Thread(target=watch, name="grade-watcher", daemon=True)
+        watcher.start()
+        try:
+            yield
+        finally:
+            over.set()
+            watcher.join()
 
 
 @final

@@ -161,6 +161,7 @@ export function ChatInterface({
 
   const permissionDialog = (
     <PermissionDialogContainer
+      sessionId={currentSessionId}
       permissions={pendingPermissions}
       onReply={replyToPermission}
     />
