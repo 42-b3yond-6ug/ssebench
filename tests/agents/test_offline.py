@@ -54,6 +54,9 @@ STUB = Path(__file__).with_name("stub_llm.py")
 NOTE = "ssebench-tools.txt"
 STUB_IMAGE = "python:3.12-alpine"
 CAPTURE_IMAGE = "ssebench-offline-tcpdump"
+# The tests read `docker logs`. The host's default driver may drop lines: journald limits the rate of all containers
+# together.
+LOCAL_LOGS = ["--log-driver", "local"]
 # Long enough for any agent to start; a wrapper that waits on the internet times out.
 AGENT_TIMEOUT = 300
 
@@ -191,11 +194,13 @@ def watch_dns(network: str, stop: threading.Event, captures: list[str]) -> None:
                 continue
             seen.add(container)
             capture = f"{network}-capture-{container[:12]}"
-            started = subprocess.run(
+            captures.append(capture)
+            _ = subprocess.run(
                 [
                     "docker",
                     "run",
                     "--detach",
+                    *LOCAL_LOGS,
                     "--name",
                     capture,
                     "--network",
@@ -213,8 +218,6 @@ def watch_dns(network: str, stop: threading.Event, captures: list[str]) -> None:
                 ],
                 capture_output=True,
             )
-            if started.returncode == 0:
-                captures.append(capture)
 
 
 @pytest.fixture(scope="session")
@@ -245,6 +248,7 @@ def offline_network(capture_image: None, request: pytest.FixtureRequest) -> Iter
         _ = docker(
             "run",
             "--detach",
+            *LOCAL_LOGS,
             "--name",
             stub,
             "--network",
@@ -270,10 +274,13 @@ def offline_network(capture_image: None, request: pytest.FixtureRequest) -> Iter
             stop.set()
             watcher.join()
             failed: list[str] = []
+            assert captures, "no container was captured"
             for capture in captures:
-                log = subprocess.run(["docker", "logs", capture], capture_output=True, text=True).stdout
-                if any(word in log for word in ("ServFail", "NXDomain", "Refused")):
-                    failed.append(f"{capture}:\n{log}")
+                logs = subprocess.run(["docker", "logs", capture], capture_output=True, text=True)
+                # tcpdump says so on stderr; without it, the capture saw nothing and proves nothing.
+                assert "listening on" in logs.stderr, f"{capture} did not run:\n{logs.stderr}"
+                if any(word in logs.stdout for word in ("ServFail", "NXDomain", "Refused")):
+                    failed.append(f"{capture}:\n{logs.stdout}")
             return failed
 
         yield OfflineNetwork(name, requests, failed_lookups)
