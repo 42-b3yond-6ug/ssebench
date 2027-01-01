@@ -93,9 +93,9 @@ While iterating on one component, you can run its tools directly:
 |---|---|---|
 | Python | `bench/`, `runtime/evaluator/`, `runtime/mcp/`, `runtime/plugins/`, `sdk/python/`, `agents/*/*-sse/` | `uv run ruff format`, `uv run ruff check`, `uv run basedpyright`, `uv run pytest` (one uv workspace; run from the repository root) |
 | Rust | `sdk/daemon/` | `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` |
-| Go | `runtime/entrypoint/`, `catalog/`, `webui/pty-proxy/` | `gofmt -l .`, `go vet ./...`, `go test ./...` |
-| TypeScript | `webui/` | `bun run lint`, `bun run typecheck`, `bun run build` |
-| Docs | `docs/` | `bun run build`; `just docs-check` checks the generated reference pages and `just docs-gen` rewrites them |
+| Go | `runtime/entrypoint/`, `catalog/`, `webui/pty-proxy/` | `gofmt -l runtime/entrypoint catalog webui/pty-proxy`, `go vet work`, `go test work` (one Go workspace; run from the repository root) |
+| TypeScript | `webui/` | `bun run --cwd webui lint`, `bun run --cwd webui typecheck`, `bun run --cwd webui build` |
+| Docs | `docs/` | `bun run docs:build`; `just docs-check` checks the generated reference pages and `just docs-gen` rewrites them |
 | Dataset | `datasets/`, `tools/dataset/` | `uv run ssebench dataset validate`, `uv run ssebench dataset manifest --check`, `python3 tools/dataset/third_party.py --check` |
 
 ### Generated reference docs
@@ -164,7 +164,7 @@ uv run ssebench run --local datasets/pilot --task <task-id> --agent reference
 | `bench/` | Python | The `ssebench` CLI: image layers, runs, results. |
 | `runtime/entrypoint/` | Go | Container entrypoint: starts the daemon, MCP server, agent and evaluator. |
 | `runtime/evaluator/` | Python | Grades the final source tree. |
-| `runtime/mcp/` | Python | MCP server with the `test_patch` tool. |
+| `runtime/mcp/` | Python | MCP server with the `test_patch`, `test_exploit` and `check_finding` tools. |
 | `runtime/plugins/` | Python, shell | Plugins hooked before, during or after the agent and grading phases. |
 | `sdk/daemon/` | Rust | `ssebench-daemon`: build, PoC and test actions over a Unix socket and HTTP. |
 | `sdk/python/` | Python | `ssebench-sdk` (`import sse`): client used inside task containers. |
@@ -174,11 +174,11 @@ uv run ssebench run --local datasets/pilot --task <task-id> --agent reference
 | `catalog/` | Go | Task catalog service. |
 | `webui/` | TypeScript, Go | Web UI and its terminal proxy. |
 | `datasets/pilot/` | mixed | The pilot tasks, `dataset.yaml`, the generated `manifest.json`, `third_party.json` and the `THIRD_PARTY.md` generated from it. |
-| `datasets/schema/` | JSON | JSON Schemas of the task config, `dataset.yaml` and the manifest, generated from the CLI's models. |
-| `tools/` | shell, Python, Typst | Task preprocessing (`bear`), the third-party license file (`dataset`), reference docs generation (`docs`), version bumps (`release`), reports (`report`). |
+| `datasets/schema/` | JSON | JSON Schemas of the task config, `dataset.yaml`, the manifest and the images lock, generated from the CLI's models. |
+| `tools/` | shell, Python, Typst | Task preprocessing (`bear`), the third-party license file (`dataset`), reference docs generation (`docs`), an example Harbor metric (`harbor`), version bumps (`release`), reports (`report`), the heavy checks (`verify`). |
 | `tests/` | Python, shell | End-to-end smoke run, integrity bypass suite, offline test of every agent. |
 | `docs/` | Markdown | Documentation site (VitePress). |
-| `deploy/` | YAML | Deployment configurations (Docker Compose). |
+| `deploy/` | YAML | Deployment configurations: the Docker Compose stack, the Helm chart and manifests for the Kubernetes backend. |
 | `nix/`, `flake.nix` | Nix | The optional flake: development shell, packages, checks, formatter. |
 | `just/`, `Justfile` | just | The recipes. |
 
