@@ -284,6 +284,8 @@ def test_only_the_first_location_of_each_role_is_scored() -> None:
 @pytest.mark.parametrize(
     ("locations", "problem"),
     [
+        ([loc("b.go", 2, "root_cause")], "no location has the role entry_point"),
+        ([loc("a.go", 1, "entry_point")], "no location has the role root_cause"),
         (
             [loc("a.go", 1, "trace")],
             "no location has the role entry_point; no location has the role root_cause",
@@ -396,6 +398,12 @@ def test_a_path_listed_twice_counts_once() -> None:
     assert match.matched == 1
     assert [p.matched_entry for p in match.paths] == [0, None, None]
     assert (match.precision, match.recall) == (pytest.approx(1 / 3), 0.5)
+
+
+def test_paths_near_one_entry_count_once() -> None:
+    paths = [path(("a.go", 10 + d), ("op.go", 50 - d)) for d in range(MAX_PATHS)]
+    match = match_paths(scored_paths({"paths": paths}), TWO_ENTRIES)
+    assert match.matched == 1 and match.recall == 0.5
 
 
 def test_the_matching_is_maximal_not_greedy() -> None:

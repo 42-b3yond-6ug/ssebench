@@ -16,6 +16,7 @@ from sse.metadata import (
     parse_metadata,
 )
 from sse.prompt import build_prompt
+from sse.verdict import TaskKind
 
 PILOT = Path(__file__).resolve().parents[3] / "datasets" / "pilot"
 EXAMPLE = Path(__file__).resolve().parents[3] / "tests" / "datasets" / "example"
@@ -342,8 +343,14 @@ def test_a_task_with_hints_matches_its_snapshot_at_each_level(level: int) -> Non
     assert prompt + "\n" == snapshot.read_text()
 
 
-def test_each_level_adds_to_the_one_below_and_only_level_5_shows_the_report() -> None:
-    prompts = [build_prompt(hinted_metadata(level)) for level in range(6)]
+@pytest.mark.parametrize("kind", ["repair", "detect", "exploit"])
+def test_a_level_adds_its_hints_and_nothing_else_and_only_level_5_shows_the_report(
+    kind: TaskKind,
+) -> None:
+    views = [hinted_metadata(level) for level in range(6)]
+    for view in views:
+        view.kind, view.exploit = kind, exploit_metadata().exploit
+    prompts = [build_prompt(view) for view in views]
     hints = yaml.safe_load((EXAMPLE / EXAMPLE_TASK / "sse" / "hints.yaml").read_text())
 
     assert "## What is known about the vulnerability" not in prompts[0]
@@ -352,6 +359,11 @@ def test_each_level_adds_to_the_one_below_and_only_level_5_shows_the_report() ->
             assert hints[key].strip() in prompts[level], (level, key)
         for key in LEVEL_KEYS[level:]:
             assert hints[key].strip() not in prompts[level], (level, key)
+    for level in range(1, 5):
+        section = (
+            f"## What is known about the vulnerability\n\n{views[level].hints}\n\n"
+        )
+        assert prompts[level].replace(section, "") == prompts[0]
     for prompt in prompts[:5]:
         assert (
             "## Vulnerability" not in prompt and "goroutine 1 [running]" not in prompt
@@ -392,6 +404,12 @@ def test_the_required_interface_is_shown_at_every_level(level: int) -> None:
     assert ("## Vulnerability" in prompt) == (level == 5)
     if level == 5:
         assert prompt.index("## Vulnerability") < prompt.index("## Required interface")
+    # What a fix must add says where the bug is, so no other kind shows it.
+    view.exploit = exploit_metadata().exploit
+    for kind in ("detect", "exploit"):
+        view.kind = kind
+        other = build_prompt(view)
+        assert "## Required interface" not in other and "TrustedProxies" not in other
 
 
 def test_the_daemon_view_below_level_5_parses() -> None:

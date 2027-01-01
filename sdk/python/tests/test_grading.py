@@ -40,6 +40,7 @@ class TestPatchResultStatus:
 
     def test_a_failed_check_is_failed(self):
         assert PatchResult(build_success=False).status() == "failed"
+        assert not PatchResult(build_success=False).is_fully_successful()
         assert PatchResult(pov_passed=0, pov_total=1).status() == "failed"
         assert (
             PatchResult(build_success=True, func_test_success=False).status()

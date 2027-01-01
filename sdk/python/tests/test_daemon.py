@@ -22,7 +22,7 @@ def test_same_release_in_both_spellings(sdk_version, daemon_version):
     assert daemon.same_version(sdk_version, daemon_version)
 
 
-@pytest.mark.parametrize("daemon_version", ["1.0.0-rc.1", "dev"])
+@pytest.mark.parametrize("daemon_version", ["1.0.0-rc.1", "1.0.1", "dev"])
 def test_different_or_unparsable_versions(daemon_version):
     assert not daemon.same_version("1.0.0", daemon_version)
 
