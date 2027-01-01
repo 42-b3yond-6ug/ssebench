@@ -65,10 +65,12 @@ services:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -d litellm -U $${POSTGRES_USER}"]
       interval: 30s
       timeout: 5s
-      retries: 10
-      # Until the first success, for three minutes at most, it checks every second
-      # instead. start_interval needs Docker Engine 25.
-      start_period: 180s
+      retries: 2
+      # Until the first success, for two minutes at most, it checks every second
+      # instead. `compose up` waits for this, so a database that never answers fails
+      # it within the three minutes that the CLI gives the proxy. start_interval
+      # needs Docker Engine 25.
+      start_period: 120s
       start_interval: 1s
 
 volumes:
