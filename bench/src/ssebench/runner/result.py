@@ -248,6 +248,7 @@ def model_never_answered(result: EvaluationResult, spend: float | None) -> str |
     model: the provider key may be invalid, or the provider down. Its grade is that of the unmodified
     project, which a model that tried and failed also gets, so the run is an error, not a failure.
     With an unknown spend, None, the proxy may have been down for the agent too, so the run is an error as well.
+    Neither case looks at the grade: a run that passed every check becomes an error too, and keeps its checks.
     """
     code = result.runtime_result.agent_exit_code
     if code is None or code == 0 or (spend is not None and spend > 0):

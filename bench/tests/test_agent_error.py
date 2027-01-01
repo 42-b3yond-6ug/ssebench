@@ -212,7 +212,13 @@ def test_a_run_is_recorded_when_the_proxy_does_not_give_its_spend(
 
 def test_the_spend_is_asked_for_again_when_the_proxy_restarts(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(model_module.time, "sleep", lambda seconds: None)
-    answers = iter([502, 503, 200])
-    body = {"user_id": "user", "user_info": {"spend": 0.7}}
+    answers = iter(
+        [
+            httpx.Response(502, text="bad gateway"),
+            # The status decides, also when the body reads like a spend.
+            httpx.Response(503, json={"user_id": "user", "user_info": {"spend": 0.0}}),
+            httpx.Response(200, json={"user_id": "user", "user_info": {"spend": 0.7}}),
+        ]
+    )
 
-    assert proxy_model(lambda _: httpx.Response(next(answers), json=body)).get_spend() == 0.7
+    assert proxy_model(lambda _: next(answers)).get_spend() == 0.7
