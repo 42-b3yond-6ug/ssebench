@@ -27,7 +27,7 @@ beforeEach(() => {
   const answer = async (input: unknown) => {
     const path = String(input)
     requested.push(path)
-    if (path === "/api/health") {
+    if (path.startsWith("/api/health")) {
       return Response.json({ status: "ok", terminal: false, assistant: true })
     }
     if (path === "/api/containers") {
