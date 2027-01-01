@@ -7,7 +7,8 @@ leave no change in the diff, since node_modules and dist are git-ignored. In the
 module in its tree's git-ignored node_modules and patches in a test that loads it, and that reads it by
 its absolute path: grading runs on a copy of the original tree plus the patch, and the agent's tree is
 closed to the runner then, so neither must find it. The third builds the
-Codex agent image and checks that Codex, a native binary, runs without the task's Node.
+Codex agent image and checks that Codex, a native binary, runs without the task's Node, and that its
+launcher raises the soft limit on open files to the hard one, as Node does.
 None makes a model call, so they need no proxy and no key.
 
     make -C images/base-images generic-node
@@ -148,14 +149,17 @@ def test_codex_needs_no_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     # As the entrypoint starts the agent, `su -p` as model; then once more with the task's Node gone.
     script = (
         'echo "node=$(command -v node) $(node --version)"; codex --version; test -e /usr/bin/node || echo ok; '
-        "PATH=/usr/bin:/bin; command -v node || echo no-node; /usr/local/bin/codex --version"
+        "PATH=/usr/bin:/bin; command -v node || echo no-node; /usr/local/bin/codex --version; "
+        # The launcher without its last line, which starts Codex.
+        "{ sed '$d' /usr/local/bin/codex; echo 'ulimit -Sn'; } | sh"
     )
     out = subprocess.run(
-        ["docker", "run", "--rm", "--network", "none", "--entrypoint", "su", agent.image_name]
+        ["docker", "run", "--rm", "--network", "none", "--ulimit", "nofile=1024:4096"]
+        + ["--entrypoint", "su", agent.image_name]
         + ["-p", "-s", "/bin/sh", "model", "-c", script],
         capture_output=True,
         text=True,
         check=True,
     ).stdout.splitlines()
 
-    assert out == [f"node={TASK_NODE}", "codex-cli 0.174.0", "ok", "no-node", "codex-cli 0.174.0"], out
+    assert out == [f"node={TASK_NODE}", "codex-cli 0.174.0", "ok", "no-node", "codex-cli 0.174.0", "4096"], out
