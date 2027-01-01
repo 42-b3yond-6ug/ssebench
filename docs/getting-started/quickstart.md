@@ -27,7 +27,7 @@ add tasks, agents or models, build images yourself, or use the `just` recipes.
   architectures run them under emulation, and macOS is untested. See
   [Architectures](/deployment/host#architectures) and
   [macOS and Docker Desktop](/deployment/host#macos-and-docker-desktop).
-- **Docker Engine** with the buildx and Compose plugins.
+- **Docker Engine** 25 or later with the buildx and Compose plugins.
 - [**uv**](https://docs.astral.sh/uv/), [**just**](https://just.systems/) and
   **git**. uv installs Python for you.
 - **10 GB of free disk** for the demo, 15 GB when you build its images from the
