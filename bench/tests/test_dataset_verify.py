@@ -1,7 +1,10 @@
 import json
 import subprocess
-from collections.abc import Callable
+import threading
+import time
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -9,6 +12,7 @@ import pytest
 from ssebench.cli import main
 from ssebench.dataset import verify
 from ssebench.dataset.generate import MANIFEST, build_manifest, render_manifest
+from ssebench.dataset.validate import TaskReport
 from ssebench.runner.result import PatchResult, PerTaskEvaluationResult, RunConfig, RuntimeResult
 from ssebench.tasks.manifest import Check
 from ssebench.tasks.metadata import TaskMetadata
@@ -466,3 +470,154 @@ def test_an_exploit_task_needs_its_three_exploit_runs() -> None:
     assert v.ok
     markdown = verify.summary_markdown([v], "Demo")
     assert "| demo-1 | ok | ok | ok | ok | ok | ok | ok |" in markdown
+
+
+# Scheduling the runs
+
+
+class Runs:
+    """Stands in for the real runs: records which run together, and lets a run wait for company."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *, builds: bool = True) -> None:
+        self.lock = threading.Condition()
+        self.running: list[tuple[str, str]] = []
+        self.started: list[tuple[str, str]] = []
+        self.together: set[frozenset[tuple[str, str]]] = set()
+        self.most = 0
+        self.company = 1
+        self.built: list[str] = []
+        self.builds = builds
+        self.image = "sha256:aa"
+        monkeypatch.setattr(verify, "run_agent", self.run)
+        monkeypatch.setattr(verify, "build_case", self.build)
+
+    def build(self, _opts: verify.Options, task: TaskReport) -> str | None:
+        with self.lock:
+            self.built.append(task.id)
+        return self.image if self.builds else None
+
+    def run(self, _opts: verify.Options, task: TaskReport, agent: str) -> verify.RunReport:
+        me = (task.id, agent)
+        with self.lock:
+            self.running.append(me)
+            self.started.append(me)
+            self.most = max(self.most, len(self.running))
+            self.together |= {frozenset((me, other)) for other in self.running if other != me}
+            self.lock.notify_all()
+            _ = self.lock.wait_for(lambda: self.most >= self.company, timeout=5)
+            self.running.remove(me)
+        return verify.RunReport(agent=agent, exit_code=0, seconds=1.0, log="", image="sha256:aa")
+
+
+def verify_tasks(tmp_path: Path, make_task: MakeTask, names: Sequence[str], jobs: int) -> list[verify.TaskVerdict]:
+    dataset = tmp_path / "demo"
+    for name in names:
+        _ = make_task(dataset, name, {"project": name})
+    opts = verify.Options(dataset=dataset, output=tmp_path / "out")
+    return verify.verify(opts, verify.load_tasks(dataset).tasks, jobs, progress=lambda _: None)
+
+
+def test_the_runs_of_one_task_share_the_jobs(
+    tmp_path: Path, make_task: MakeTask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = Runs(monkeypatch)
+    runs.company = 2
+    [result] = verify_tasks(tmp_path, make_task, ["a-1"], jobs=2)
+
+    assert runs.most == 2
+    assert runs.built == ["a-1"]
+    assert list(result.runs) == [verify.REFERENCE, verify.DUMMY]
+    assert verify.read_verdict(tmp_path / "out", "a-1") == result
+
+
+def test_one_job_runs_one_at_a_time_and_builds_nothing_first(
+    tmp_path: Path, make_task: MakeTask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = Runs(monkeypatch)
+    _ = verify_tasks(tmp_path, make_task, ["a-1", "b-1"], jobs=1)
+
+    assert runs.most == 1 and runs.built == []
+    assert runs.started == [(task, agent) for task in ("a-1", "b-1") for agent in verify.AGENTS]
+
+
+def test_a_task_whose_image_does_not_build_first_keeps_its_runs_apart(
+    tmp_path: Path, make_task: MakeTask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = Runs(monkeypatch, builds=False)
+    [result] = verify_tasks(tmp_path, make_task, ["a-1"], jobs=4)
+
+    assert runs.most == 1
+    assert list(result.runs) == list(verify.AGENTS)
+
+
+def test_no_more_runs_than_jobs(tmp_path: Path, make_task: MakeTask, monkeypatch: pytest.MonkeyPatch) -> None:
+    runs = Runs(monkeypatch)
+    runs.company = 3
+    results = verify_tasks(tmp_path, make_task, ["a-1", "b-1", "c-1", "d-1"], jobs=3)
+
+    assert runs.most == 3
+    assert [r.task for r in results] == ["a-1", "b-1", "c-1", "d-1"]
+    assert len(runs.started) == len(set(runs.started)) == 8
+
+
+def test_helpers_keep_the_runs_of_one_project_to_two(
+    tmp_path: Path, make_task: MakeTask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = Runs(monkeypatch)
+    runs.company = 2
+    monkeypatch.setattr(verify, "AGENTS", ("a", "b", "c", "d"))
+    _ = verify_tasks(tmp_path, make_task, ["a-1"], jobs=4)
+
+    assert len(runs.started) == 4 and runs.most == 2
+
+
+def test_an_image_replaced_during_the_runs_fails_the_task(
+    tmp_path: Path, make_task: MakeTask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = Runs(monkeypatch)
+    runs.image = "sha256:built-first"
+    [result] = verify_tasks(tmp_path, make_task, ["a-1"], jobs=2)
+
+    assert {run.image for run in result.runs.values()} == {"sha256:aa"}
+    assert not result.ok and "was replaced" in result.failures[0]
+
+
+@pytest.mark.parametrize("jobs", [1, 3])
+def test_a_run_that_raises_leaves_the_other_tasks_their_verdicts(
+    tmp_path: Path, make_task: MakeTask, monkeypatch: pytest.MonkeyPatch, jobs: int
+) -> None:
+    runs = Runs(monkeypatch)
+
+    def broken(opts: verify.Options, task: TaskReport, agent: str) -> verify.RunReport:
+        if task.id == "a-1":
+            raise OSError("no space left on device")
+        return runs.run(opts, task, agent)
+
+    monkeypatch.setattr(verify, "run_agent", broken)
+    with pytest.raises(OSError, match="no space left"):
+        _ = verify_tasks(tmp_path, make_task, ["a-1", "b-1", "c-1"], jobs)
+
+    assert [v.task for v in verify.read_verdicts(tmp_path / "out")] == ["b-1", "c-1"]
+
+
+def test_runs_that_end_together_finish_their_task_once(
+    tmp_path: Path, make_task: MakeTask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Switching(threading.Condition):
+        """Lets the other thread in after every release."""
+
+        def __exit__(self, *exc: Any) -> None:
+            super().__exit__(*exc)
+            time.sleep(0.002)
+
+    gate = threading.Barrier(2)
+
+    def together(_opts: verify.Options, _task: TaskReport, agent: str) -> verify.RunReport:
+        _ = gate.wait(5)
+        return verify.RunReport(agent=agent, exit_code=0, seconds=1.0, log="", image="sha256:aa")
+
+    _ = Runs(monkeypatch)
+    monkeypatch.setattr(verify, "run_agent", together)
+    monkeypatch.setattr(verify, "threading", SimpleNamespace(Condition=Switching))
+    for _ in range(20):
+        assert len(verify_tasks(tmp_path, make_task, ["a-1"], jobs=2)) == 1

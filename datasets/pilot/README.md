@@ -197,7 +197,8 @@ tasks you changed with `just verify dataset`. See
   `test_io` can fail; one run failed at a load average of about 135 with six
   CPython containers running together. Run the CPython tasks with fewer parallel
   jobs, and repeat a task that fails only on those tests. `dataset verify`
-  already spreads the tasks of one project over a run.
+  already spreads the tasks of one project over a run; with `--jobs 1`, a task's
+  own runs do not overlap either.
 - **Upstream tests adjusted for three tasks.** For `argo-workflows-2a2ecc9`,
   `gin-5929d52` and `opa-ad20632`, the upstream fix changes behavior and
   upstream rewrote the project's tests together with it, so the existing tests

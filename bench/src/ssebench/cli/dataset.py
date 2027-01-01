@@ -86,7 +86,9 @@ def add_parser(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]"
     _ = check.add_argument(
         "--list", action="store_true", help="Print the selected tasks and their base images as JSON; run nothing"
     )
-    _ = check.add_argument("-j", "--jobs", type=int, default=2, help="Tasks to verify in parallel (default: 2)")
+    _ = check.add_argument(
+        "-j", "--jobs", type=int, default=2, help="Runs at a time, of one task or of several (default: 2)"
+    )
     _ = check.add_argument(
         "-o", "--output", default="results/dataset-verify", help="Output directory (default: results/dataset-verify)"
     )
@@ -399,7 +401,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
         except (TimeoutError, subprocess.CalledProcessError) as e:
             print(f"Could not start the LiteLLM proxy: {e}", file=sys.stderr)
             return 1
-        print(f"Verifying {len(tasks)} task(s), {args.jobs} at a time; logs in {output / 'logs'}", flush=True)
+        print(f"Verifying {len(tasks)} task(s), {args.jobs} run(s) at a time; logs in {output / 'logs'}", flush=True)
         _ = verify.verify(opts, tasks, args.jobs, progress=lambda line: print(line, flush=True))
 
     # A summary of named tasks counts a task without a result as failed, as when its CI job broke off.
