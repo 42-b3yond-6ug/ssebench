@@ -256,8 +256,8 @@ runs.
 
 A sidecar run with `--keep-container` keeps two containers and two volumes, all
 labelled `ssebench.run`. The web UI tracks the task container, which holds the
-daemon. The agent container has no web UI label and is not listed. Remove both
-containers and both volumes yourself when you are done.
+daemon. The agent container has no web UI label and is not listed. Stopping the
+run stops both containers, and removing it removes both and their volumes.
 
 The evaluator of a sidecar run runs in the agent container, and writes the grade to
 the results directory that both containers mount. The **Evaluation Result** card

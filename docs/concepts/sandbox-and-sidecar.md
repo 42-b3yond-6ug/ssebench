@@ -79,7 +79,8 @@ difficulty level, task kind and hint level. Both containers and the volumes
 carry the label `ssebench.run=<run id>`; the CLI logs the run ID when it starts
 the task container. That container is named `ssebench-env-<run id>`: the agent
 container can resolve the name, so it leaves out the task ID, which can name
-the bug. Remove a kept run with
+the bug. `ssebench runs remove` removes a kept run by the ID that names its
+results directory; by hand, use
 `docker rm -f $(docker ps -aq --filter label=ssebench.run=<run id>)` and then
 `docker volume rm $(docker volume ls -q --filter label=ssebench.run=<run id>)`.
 
