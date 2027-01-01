@@ -379,6 +379,12 @@ async function checkOrStart(containerId: string): Promise<boolean> {
     return true
   }
 
+  // The one started here is alive, so it is busy: its answer comes late, and a
+  // second server could not have its port
+  if (openCodeProcesses.has(containerId)) {
+    return true
+  }
+
   // Not running - attempt to start
   console.log(`${logPrefix} Starting OpenCode server...`)
   return startOpenCode(containerId)
