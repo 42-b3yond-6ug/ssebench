@@ -942,6 +942,22 @@ async function openPermissionRequests(
   }
 }
 
+/** Whether a session belongs to a subagent, at any depth, of another session */
+async function isSubagentOf(
+  client: OpencodeClient,
+  id: string,
+  sessionId: string
+): Promise<boolean> {
+  let parent: string | undefined = id
+  while (parent && parent !== sessionId) {
+    const session: { data?: { parentID?: string } } = await client.session.get({
+      path: { id: parent },
+    })
+    parent = session.data?.parentID
+  }
+  return parent === sessionId
+}
+
 /**
  * Stream OpenCode session events via SSE
  *
@@ -1018,8 +1034,16 @@ export async function streamSessionEvents(
               props?.part?.sessionID ||
               props?.message?.sessionID
 
-            // Only yield events for this session
-            if (eventSessionId && eventSessionId !== sessionId) {
+            // Only yield events for this session, and its subagents' permission
+            // requests: nobody else can answer them, and the turn waits
+            if (
+              eventSessionId &&
+              eventSessionId !== sessionId &&
+              !(
+                event.type.startsWith("permission.") &&
+                (await isSubagentOf(client!, eventSessionId, sessionId))
+              )
+            ) {
               continue
             }
           }
