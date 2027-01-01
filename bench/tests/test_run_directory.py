@@ -2,6 +2,7 @@
 apart, the summary beside them, and the reference patch added from the task folder once the run is over."""
 
 import json
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -24,7 +25,8 @@ from ssebench.cli.runs import MAX_SUMMARY_BYTES, past_run
 from ssebench.errors import UserError
 from ssebench.models import NoModel
 from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner
-from ssebench.runner.layout import LATEST, staging_dir
+from ssebench.runner import runner as runner_module
+from ssebench.runner.layout import LATEST, find_summaries, staging_dir
 from ssebench.runner.result import RunConfig
 from ssebench.runner.runner import (
     prepare_run_directory,
@@ -110,6 +112,48 @@ def test_the_container_mounts_a_staged_run_directory_that_names_no_task(task: Lo
     assert (run_dir / "archive" / "dialog.jsonl").read_text() == "{}\n"
     settle_run_directory(run_dir)
     assert run_dir.is_dir()
+
+
+GRADED = json.dumps(
+    {
+        "patch_result": {"build_success": True, "pov_passed": 1, "pov_total": 1, "func_test_success": True},
+        "runtime_result": {"agent_duration": 1, "agent_timeout": False, "evaluator_timeout": False},
+    }
+)
+
+
+def test_a_kept_run_is_recorded_while_its_container_still_runs(
+    task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, docker: FakeDocker
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(runner_module, "GRADE_POLL_SECONDS", 0.01)
+    found: list[dict[str, Any]] = []
+    untouched: list[str] = []
+
+    def kept_container(cmd: list[str]) -> int:
+        [results] = [Path(v.removesuffix(f":{RESULTS_PATH}")) for v in options(cmd, "-v") if v.endswith(RESULTS_PATH)]
+        _ = (results / "result.json").write_text(GRADED)
+        for _ in range(500):
+            if summaries := find_summaries(tmp_path / "results"):
+                found.extend(json.loads(path.read_text()) for path in summaries)
+                untouched.append((results / "result.json").read_text())
+                break
+            time.sleep(0.01)
+        return 143
+
+    docker.on_run = kept_container
+    runner = BenchmarkSandboxRunner(
+        NoModel(), Agent("dummy", task_name=TASK), task, 60, 2, keep_container=True, run_id="r"
+    )
+    runner.images = Images(agent="registry.test/image")
+
+    outcome = runner.run()
+
+    [early] = found
+    assert early["run_id"] == "r"
+    assert early["patch_result"]["status"] == outcome.summary.grade.status == "passed"
+    assert untouched == [GRADED]
+    assert find_summaries(tmp_path / "results") == [outcome.directory / "summary.json"]
 
 
 def test_a_staged_run_never_reuses_a_run_directory(tmp_path: Path) -> None:
