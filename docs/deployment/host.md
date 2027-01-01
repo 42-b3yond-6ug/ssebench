@@ -20,7 +20,7 @@ overlay2 store of older installs does. Sizes as `docker images` reports them:
 | Base images `generic-c`, `generic-go`, `generic-rust` | 1.6 GB, 1.0 GB and 2.3 GB | 1.1 GB, 0.7 GB and 1.6 GB |
 | Base image `generic-node`, before a task installs Node.js | about 0.8 GB | 0.5 GB |
 | Base image `generic-jvm` | 2.2 GB | 1.5 GB |
-| Base image `generic-dotnet` | 3.4 GB | 2.3 GB |
+| Base image `generic-dotnet` | 2.9 GB | 2.1 GB |
 | Base image `generic-python` | 1.6 GB | 1.2 GB |
 | LiteLLM proxy | 1.7 GB | 1.2 GB |
 | Postgres, the proxy's database | 0.6 GB | 0.5 GB |
