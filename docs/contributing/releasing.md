@@ -438,8 +438,9 @@ try a wheel by hand, do the same with `SSEBENCH_HOME` unset.
 
 The Images workflow (`.github/workflows/images.yml`) builds these images. A
 `v*` tag publishes all of them, and a push to `main` publishes the ones whose
-inputs it changed (an image's Dockerfile and sources, `models/` for `litellm`,
-and `VERSION` for all), as
+inputs changed since the last successful run for a push to `main` (an image's
+Dockerfile and sources, `models/` for `litellm`, and `VERSION` for all), so a
+run that failed or was cancelled is made up for by the next push. They go to
 `ghcr.io/42-b3yond-6ug/ssebench/<name>`, for `linux/amd64` and `linux/arm64`:
 
 | Image | Contents |
