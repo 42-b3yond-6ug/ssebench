@@ -19,6 +19,8 @@ export class FakeAssistant {
   readonly calls: string[] = []
   /** The stored messages of each session */
   readonly messages: Record<string, OpenCodeMessage[]> = {}
+  /** The IDs of the stored conversations */
+  sessions: string[] = []
   /** Set to make the permission replies fail */
   refusesReplies = false
   private readonly turns: (() => void)[] = []
@@ -31,6 +33,11 @@ export class FakeAssistant {
       const path = String(input)
       if (path.endsWith("/health")) {
         return Response.json({ healthy: true, proxyModel: "test-model" })
+      }
+      if (init?.method !== "POST" && /sessions(\?|$)/.test(path)) {
+        return Response.json(
+          this.sessions.map((id) => ({ id, title: `Chat ${id}` }))
+        )
       }
       const [session, rest] = path.slice(SESSIONS.length + 1).split("/")
       if (init?.method !== "POST") {
@@ -71,11 +78,8 @@ export class FakeAssistant {
   }
 }
 
-export function chat(props: {
-  sessionId?: string
-  initialMessage?: string
-  onSessionCreated?: (id: string) => void
-}): ReactNode {
+/** Puts a component inside the contexts that the assistant's tab provides */
+export function assistantContext(node: ReactNode): ReactNode {
   const data = { project: { source: "/src" } } as SDKDataContextValue
   return createElement(
     SettingsProvider,
@@ -86,8 +90,14 @@ export function chat(props: {
       createElement(
         SettingsPanelContext.Provider,
         { value: { openSettings: () => {} } },
-        createElement(ChatInterface, { containerId: "run-a", ...props })
+        node
       )
     )
+  )
+}
+
+export function chat(props: { sessionId: string }): ReactNode {
+  return assistantContext(
+    createElement(ChatInterface, { containerId: "run-a", ...props })
   )
 }
