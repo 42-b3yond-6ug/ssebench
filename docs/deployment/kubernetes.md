@@ -107,7 +107,9 @@ installs the parts of a cluster deployment and connects them:
 | **RBAC** | A service account for the web UI, and the [Role](#rbac) of `deploy/k8s/rbac.yaml` bound to it in the runs' namespace |
 
 The runs' Jobs are not part of the release: the web UI or `ssebench run` creates them
-when a run starts, and removes them when it ends.
+when a run starts, and removes them when it ends. A Job whose results could not be read,
+because the cluster's API stopped answering, stays until its time limit
+(see [Results](#results)).
 
 ### Install
 
