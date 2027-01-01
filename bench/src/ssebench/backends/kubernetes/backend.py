@@ -310,27 +310,30 @@ class KubernetesBackend(Backend):
 
     def _remove(self, handle: KubernetesRun, kinds: Collection[Kind] = RUN_KINDS) -> None:
         """Delete the objects of a run, or only those of `kinds`; what cannot be deleted is logged."""
-        left: list[Kind] = []
-        for kind in RUN_KINDS:
-            if kind not in kinds:
-                continue
+        wanted = [kind for kind in RUN_KINDS if kind in kinds]
+        left = list(wanted)
+        failed = False
+        try:
+            for kind in wanted:
 
-            def delete(kind: Kind = kind) -> None:
-                self.api.delete(kind, handle.name)
+                def delete(kind: Kind = kind) -> None:
+                    self.api.delete(kind, handle.name)
 
-            try:
-                # After one object could not be deleted, the cluster had its time to come back.
-                delete() if left else self._retry(delete)
-            except KubeError as e:
-                logger.warning(f"Could not delete the {kind} {handle.name}: {e}")
-                left.append(kind)
-        if left:
-            objects = " ".join(f"{kind}/{handle.name}" for kind in left)
-            going = ", and the run may still be going" if "job" in left else ""
-            logger.error(
-                f"Parts of the run {handle.run_id} are still in the cluster{going}. Delete them with "
-                f"`kubectl {self._context_option()}delete -n {self.api.namespace} {objects}`"
-            )
+                try:
+                    # After one object could not be deleted, the cluster had its time to come back.
+                    delete() if failed else self._retry(delete)
+                    left.remove(kind)
+                except KubeError as e:
+                    logger.warning(f"Could not delete the {kind} {handle.name}: {e}")
+                    failed = True
+        finally:  # a Ctrl+C during the retries must not hide what is left
+            if left:
+                objects = " ".join(f"{kind}/{handle.name}" for kind in left)
+                going = ", and the run may still be going" if "job" in left else ""
+                logger.error(
+                    f"Parts of the run {handle.run_id} are still in the cluster{going}. Delete them with "
+                    f"`kubectl {self._context_option()}delete -n {self.api.namespace} {objects}`"
+                )
 
     def _context_option(self) -> str:
         """The option that makes a `kubectl` command in a message use this backend's cluster."""

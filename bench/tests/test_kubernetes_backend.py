@@ -826,6 +826,30 @@ def test_cleanup_deletes_a_stopped_run_or_says_how_to(
     assert (command in caplog.text) is not back
 
 
+@pytest.mark.parametrize("job_deleted", [True, False])
+def test_a_ctrl_c_while_cleanup_tries_again_still_says_what_is_left(
+    job_deleted: bool,
+    tmp_path: Path,
+    backend: KubernetesBackend,
+    kube: FakeKube,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    handle = backend.start(make_spec(tmp_path))
+    kube.fail[f"delete {'secret' if job_deleted else 'job'}"] = KubeError("connection refused")
+
+    def ctrl_c(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("time.sleep", ctrl_c)
+
+    with pytest.raises(KeyboardInterrupt):
+        backend.cleanup(handle)
+
+    left = f"secret/{handle.name} networkpolicy/{handle.name}"
+    assert f"`kubectl delete -n runs {left if job_deleted else f'job/{handle.name} {left}'}`" in caplog.text
+
+
 # ==================== stopping and cleaning up ====================
 
 
