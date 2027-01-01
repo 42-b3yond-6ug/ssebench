@@ -24,9 +24,9 @@ interface HealthResponse {
 
 const HEALTH_CHECK_INTERVAL = 60000 // 60 seconds
 
-async function fetchHealth(): Promise<HealthStatus> {
+async function fetchHealth(path = "/api/health"): Promise<HealthStatus> {
   try {
-    const response = await apiFetch("/api/health")
+    const response = await apiFetch(path)
 
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}`)
@@ -67,10 +67,9 @@ export function useBackendHealth() {
 
   // Initial check + interval
   useEffect(() => {
-    const check = () => {
-      fetchHealth().then(setHealth)
-    }
-    check()
+    const check = () => fetchHealth().then(setHealth)
+    // What the server last knew shows until it has looked again
+    fetchHealth("/api/health?cached").then(setHealth).then(check)
     const interval = setInterval(check, HEALTH_CHECK_INTERVAL)
     return () => clearInterval(interval)
   }, [])

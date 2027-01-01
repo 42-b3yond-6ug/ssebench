@@ -11,6 +11,10 @@ model_list: []
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
+  # ssebench reads a run's spend as soon as its container ends. LiteLLM writes the
+  # spend of finished calls every 10 seconds by default, and adds up to 5 seconds
+  # of its own, so the last calls could be missing.
+  proxy_batch_write_at: 1
 
 litellm_settings:
   request_timeout: 600
@@ -18,6 +22,14 @@ litellm_settings:
   json_logs: True
   modify_params: True
   drop_params: True
+  # From LiteLLM 1.116 a cost that the provider returns replaces the prices in
+  # model_info, which budgets and reports rely on.
+  custom_pricing_overrides_provider_returned_cost: True
+  # Claude caches a prompt only where the request marks it, and pi and Codex mark
+  # nothing. The proxy then marks the system prompt, if the request has one (Codex
+  # sends developer messages instead), and the last message, and leaves the
+  # requests of a client that sets marks of its own as they are.
+  enable_anthropic_prompt_caching: True
 """
 
 # Load the base template structure into a Python dictionary.

@@ -203,7 +203,12 @@ function parseDiff(diffText: string): DiffFile[] {
           content: line.slice(1),
           oldLineNo: oldLineNo++,
         })
-      } else if (line.startsWith(" ") || line === "") {
+      } else if (
+        line.startsWith(" ") ||
+        // An empty context line that lost its space, unless the hunk is
+        // complete: then it is only the end of the text
+        (line === "" && oldLineNo < currentHunk.oldStart + currentHunk.oldCount)
+      ) {
         currentHunk.lines.push({
           type: "context",
           content: line.slice(1) || "",

@@ -13,7 +13,7 @@ COPY catalog/ ./
 ARG TARGETOS TARGETARCH VERSION=dev
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/ssebench-catalog ./cmd/ssebench-catalog
 
-FROM alpine:3.24
+FROM alpine:3.25
 
 ARG DATASET=pilot
 COPY --from=build /out/ssebench-catalog /usr/local/bin/

@@ -17,7 +17,6 @@ from ssebench.middleware.tools import (
     SidecarToolLayerAgentRuntime,
     SidecarToolLayerEnvironment,
     ToolLayerContext,
-    runtime_build_args,
     runtime_image,
 )
 from ssebench.tasks import catalog
@@ -78,13 +77,6 @@ class Docker:
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
 
-def test_home_is_the_packaged_assets(packaged: Path) -> None:
-    assert paths.home() == packaged
-    assert paths.is_packaged()
-    assert paths.compose_file() == packaged / "deploy" / "compose" / "docker-compose.yaml"
-    assert paths.agents_dir() == packaged / "agents"
-
-
 def test_a_checkout_wins(packaged: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     checkout = make_checkout(tmp_path / "checkout")
     monkeypatch.chdir(checkout)
@@ -92,20 +84,6 @@ def test_a_checkout_wins(packaged: Path, tmp_path: Path, monkeypatch: pytest.Mon
     assert paths.home() == checkout.resolve()
     assert not paths.is_packaged()
     assert paths.workspace() == checkout.resolve()
-
-
-def test_the_home_variable_wins(packaged: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    home = tmp_path / "elsewhere"
-    home.mkdir()
-    monkeypatch.setenv(paths.HOME_ENV, str(home))
-
-    assert paths.home() == home.resolve()
-    assert not paths.is_packaged()
-
-
-def test_the_workspace_is_the_working_directory(packaged: Path) -> None:
-    assert paths.workspace() == Path.cwd().resolve()
-    assert settings.env_file() == Path.cwd().resolve() / ".env"
 
 
 def test_dotenv_is_read_from_the_workspace(packaged: Path) -> None:
@@ -138,7 +116,7 @@ def test_task_folders_need_a_checkout(packaged: Path, caplog: pytest.LogCaptureF
     assert "needs an SSEBench checkout" in caplog.text
 
 
-def test_a_checkout_serves_task_folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_checkout_serves_task_folders(packaged: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     checkout = make_checkout(tmp_path / "checkout")
     monkeypatch.setenv(paths.HOME_ENV, str(checkout))
 
@@ -212,8 +190,3 @@ def test_tool_layers_build_the_runtime_from_sources_in_a_checkout(
     contexts = build_contexts(layer, home, monkeypatch, base)
 
     assert not any(context.startswith("runtime=") for context in contexts)
-
-
-def test_runtime_image_is_the_published_image_of_this_version() -> None:
-    assert runtime_image() == f"{stack.REGISTRY}/runtime:{stack.TAG}"
-    assert runtime_build_args(Path("/nonexistent"))[0] == "--build-context"

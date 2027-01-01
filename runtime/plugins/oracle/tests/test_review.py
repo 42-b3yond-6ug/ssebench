@@ -73,12 +73,9 @@ def test_the_agent_patch_comes_from_the_admin_socket(review: ModuleType, monkeyp
     assert review.get_agent_patch() == AGENT_PATCH
 
     assert FakeDaemon.connections == ["/run/elsewhere/admin.sock"]
-
-
-def test_the_admin_socket_defaults_to_the_standard_one(review: ModuleType) -> None:
+    monkeypatch.delenv("SSE_ADMIN_SOCKET")
     _ = review.get_agent_patch()
-
-    assert FakeDaemon.connections == ["/run/ssebench/admin.sock"]
+    assert FakeDaemon.connections[-1] == "/run/ssebench/admin.sock"
 
 
 def test_the_prompt_carries_both_patches_and_does_not_ask_for_git_diff(review: ModuleType, tmp_path: Path) -> None:

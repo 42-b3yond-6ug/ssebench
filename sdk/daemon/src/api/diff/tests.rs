@@ -99,14 +99,6 @@ fn apply_to_base(baseline: &Baseline, patch: &[u8]) -> TempDir {
 }
 
 #[test]
-fn nothing_changed_is_an_empty_diff() {
-    let (_dir, baseline) = task();
-    assert_eq!(diff(&baseline), "");
-    assert_eq!(baseline.changed_files().unwrap(), vec![]);
-    assert_eq!(baseline.commit_messages(), "");
-}
-
-#[test]
 fn takes_unstaged_staged_deleted_and_new_files() {
     let (dir, baseline) = task();
     let src = dir.path();
@@ -136,6 +128,8 @@ fn leaves_out_ignored_files_and_nested_repositories() {
     git(&src.join("nested"), &["commit", "-qm", "n"]);
 
     assert_eq!(diff(&baseline), "");
+    assert_eq!(baseline.changed_files().unwrap(), vec![]);
+    assert_eq!(baseline.commit_messages(), "");
 }
 
 #[test]

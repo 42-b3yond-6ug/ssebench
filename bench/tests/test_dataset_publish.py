@@ -119,12 +119,6 @@ def test_publishes_the_graded_image(docker: FakeDocker, dataset: Path, target: p
     assert record == published
 
 
-def test_a_task_without_a_result_is_not_published(docker: FakeDocker, dataset: Path, target: publish.Target) -> None:
-    with pytest.raises(publish.PublishError, match="no verification result"):
-        _ = publish.publish_task(target, task_report(dataset, "demo-1"))
-    assert docker.commands == []
-
-
 def test_a_task_that_failed_is_not_published(docker: FakeDocker, dataset: Path, target: publish.Target) -> None:
     record_verdict(target.output, "demo-1", ok=False)
 

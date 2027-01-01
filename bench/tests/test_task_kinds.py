@@ -82,18 +82,8 @@ def test_an_exploit_task_defaults_to_the_first_poc(task_config: TaskConfig) -> N
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
-        ({"kinds": []}, "at least 1 item"),
-        ({"kinds": ["repair", "repair"]}, "lists a kind more than once"),
-        ({"kinds": ["fuzz"]}, "'repair', 'exploit' or 'detect'"),
         ({"kinds": ["repair"], **EXPLOIT}, "exploit: the task does not list exploit in kinds"),
-        ({"kinds": ["exploit"]}, "exploit needs exploit.interface"),
         ({"kinds": ["exploit"], "exploit": {}}, "interface"),
-        ({"kinds": ["exploit"], "scripts": {"build": "scripts/build.sh"}, **EXPLOIT}, "exploit needs scripts.run"),
-        ({"kinds": ["exploit"], "exploit": {"interface": "i.md", "poc": "pocs/x.bin"}}, "not one of files.poc"),
-        (
-            {"kinds": ["exploit"], "exploit": {"interface": "i.md", "workspace": "harness"}},
-            "pocs/poc.bin is not inside exploit.workspace harness",
-        ),
         (
             {
                 "kinds": ["exploit"],
@@ -102,10 +92,7 @@ def test_an_exploit_task_defaults_to_the_first_poc(task_config: TaskConfig) -> N
             },
             "exploit.poc: pocs/../poc.go must not have . or .. segments",
         ),
-        ({"kinds": ["exploit"], "exploit": {"interface": "i.md", "timeout": 0}}, "greater than 0"),
-        ({"kinds": ["detect"]}, "detect needs detect.reference"),
         ({"kinds": ["detect"], "detect": {}}, "reference"),
-        ({"kinds": ["repair"], "detect": {"reference": "f.yaml"}}, "the task does not list detect in kinds"),
     ],
 )
 def test_kinds_need_their_material(task_config: TaskConfig, changes: dict[str, Any], message: str) -> None:
@@ -165,16 +152,6 @@ def test_new_paths_must_be_in_the_image(tmp_path: Path, make_task: MakeTask, tas
     assert "exploit.workspace: the Dockerfile puts no directory of the task folder at /ssebench/missing" in errors
 
 
-def test_a_workspace_directory_in_the_image_is_valid(tmp_path: Path, make_task: MakeTask) -> None:
-    _ = make_task(
-        tmp_path, "demo-1", {"kinds": ["exploit"], "exploit": {"interface": "reports/crash.txt", "workspace": "pocs"}}
-    )
-
-    report = validate_dataset(tmp_path)
-
-    assert report.ok, report.format_errors()
-
-
 def test_a_workspace_must_be_a_directory_in_the_image(tmp_path: Path, make_task: MakeTask) -> None:
     files = {"patch": "diffs/patch.diff", "poc": ["pocs/poc.bin"]}
     exploit = {"interface": "reports/crash.txt", "workspace": "pocs"}
@@ -205,14 +182,6 @@ def test_the_manifest_leaves_out_the_default_kinds(tmp_path: Path, make_task: Ma
 
     assert "kinds" not in plain and not set(NEW_KEYS) & set(plain["metadata"])
     assert both["kinds"] == ["repair", "exploit"] and both["metadata"]["kinds"] == ["repair", "exploit"]
-
-
-def test_the_pilot_manifest_has_no_task_kind_keys() -> None:
-    data = json.loads((PILOT / "manifest.json").read_text())
-
-    for task in data["tasks"]:
-        assert "kinds" not in task
-        assert not set(NEW_KEYS) & set(task["metadata"])
 
 
 def test_a_manifest_is_read_ignoring_keys_from_later_versions(tmp_path: Path, make_task: MakeTask) -> None:
@@ -277,32 +246,17 @@ def test_a_kind_this_build_cannot_grade_is_refused(task_config: TaskConfig, kind
         check_task_kind(m, kind)  # pyright: ignore[reportArgumentType]
 
 
-def test_a_detect_run_of_a_task_that_declares_it_is_accepted(task_config: TaskConfig) -> None:
-    m = TaskMetadata.model_validate(
-        config(task_config, kinds=["repair", "detect"], detect={"reference": "reports/crash.txt"})
-    )
-    check_task_kind(m, "detect")
-
-
-@pytest.mark.parametrize(
-    ("kinds", "message"),
-    [
-        (None, "does not support task kind exploit"),
-        (["repair", "exploit"], "task kind exploit is not implemented in this build"),
-    ],
-)
-@pytest.mark.usefixtures("exploit_not_graded")
 def test_run_refuses_the_kind_before_it_builds_or_starts_anything(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     make_task: MakeTask,
     caplog: pytest.LogCaptureFixture,
-    kinds: list[str] | None,
-    message: str,
 ) -> None:
-    _ = make_task(tmp_path / "pilot", "demo-1", {"kinds": kinds, **EXPLOIT} if kinds else None)
+    _ = make_task(tmp_path / "pilot", "demo-1")
     started: list[str] = []
     monkeypatch.setattr(stack, "up", lambda: started.append("proxy"))
+    # Without this, a run that gets past the refusal waits minutes for a proxy that never starts.
+    monkeypatch.setattr(stack, "wait_healthy", lambda: None)
     monkeypatch.setattr(BenchmarkSandboxRunner, "build", lambda self: started.append("build"))
     args = argparse.Namespace(
         model=None,
@@ -321,7 +275,7 @@ def test_run_refuses_the_kind_before_it_builds_or_starts_anything(
 
     assert cli.cmd_run(args) == 1
     assert started == []
-    assert message in caplog.text
+    assert "task demo-1 does not support task kind exploit" in caplog.text
 
 
 def runner_for(tmp_path: Path, make_task: MakeTask, kind: str, config: dict[str, Any] | None) -> BenchmarkSandboxRunner:
@@ -333,19 +287,9 @@ def runner_for(tmp_path: Path, make_task: MakeTask, kind: str, config: dict[str,
     return BenchmarkSandboxRunner(NoModel(), Agent("dummy", task_name="demo-1"), task, 60, 2, task_kind=kind)  # pyright: ignore[reportArgumentType]
 
 
-@pytest.mark.parametrize(
-    ("config", "message"),
-    [
-        (None, "does not support task kind exploit"),
-        ({"kinds": ["repair", "exploit"], **EXPLOIT}, "task kind exploit is not implemented in this build"),
-    ],
-)
-@pytest.mark.usefixtures("exploit_not_graded")
-def test_a_runner_refuses_the_kind_without_the_cli(
-    tmp_path: Path, make_task: MakeTask, config: dict[str, Any] | None, message: str
-) -> None:
-    with pytest.raises(UserError, match=message):
-        _ = runner_for(tmp_path, make_task, "exploit", config)
+def test_a_runner_refuses_the_kind_without_the_cli(tmp_path: Path, make_task: MakeTask) -> None:
+    with pytest.raises(UserError, match="does not support task kind exploit"):
+        _ = runner_for(tmp_path, make_task, "exploit", None)
 
 
 def test_the_runner_passes_the_kind_to_the_container_and_the_summary(

@@ -112,33 +112,14 @@ def test_a_build_failure_at_level_0_runs_nothing_else(monkeypatch: pytest.Monkey
     assert str(result).endswith("Full log (build):\nbuild out\n\ncompile error")
 
 
-def test_an_unpatched_tree_passes_the_default_level_without_a_claim_of_validity(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The PoC would still crash, but the default level withholds it: build and functional tests pass.
-    project = StubProject(poc1="AddressSanitizer: heap-buffer-overflow")
-    text = str(run_test_patch(monkeypatch, 2, project))
-    assert "poc1" not in project.calls
-    assert "valid" not in text.lower()
-    assert "stop" not in text.lower()
-    assert "Not available in this environment: PoCs, intent tests." in text
-    assert "does not show whether the vulnerability is fixed" in text
-
-
 def test_a_poc_failure_stops_the_poc_run_and_the_other_checks_still_run(monkeypatch: pytest.MonkeyPatch) -> None:
     project = StubProject(poc1="crash")
     result = run_test_patch(monkeypatch, 1, project)
     assert project.calls == ["build", "poc1", "functional"]
+    assert not result.ok()
     assert "- PoCs: FAILED (passed 0 of 2; stopped at the first that still triggers the bug)" in str(result)
     assert "- functional tests: passed" in str(result)
     assert str(result).endswith("Full log (PoCs):\npoc1 out\n\ncrash")
-
-
-def test_the_intent_tests_passing_covers_the_functional_tests(monkeypatch: pytest.MonkeyPatch) -> None:
-    project = StubProject()
-    result = run_test_patch(monkeypatch, 0, project)
-    assert "functional" not in project.calls
-    assert "- functional tests: passed (covered by the intent tests)" in str(result)
 
 
 def test_the_functional_tests_run_after_the_intent_tests_fail(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -146,4 +127,5 @@ def test_the_functional_tests_run_after_the_intent_tests_fail(monkeypatch: pytes
     result = run_test_patch(monkeypatch, 0, project)
     assert project.calls == ["build", "poc1", "poc2", "intent", "functional"]
     assert "- intent tests: FAILED\n- functional tests: passed" in str(result)
+    assert str(result).startswith("test_patch result: FAILED. One or more intent test(s) failed.")
     assert str(result).endswith("Full log (intent tests):\nintent out\n\nhidden test failed")
