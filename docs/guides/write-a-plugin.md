@@ -89,8 +89,8 @@ the run directory, `results/gjson-196-bf4efcb/none/reference/latest/`:
 ```
 
 The summary, `summary.json` in the run directory, lists it in `config.plugins`
-and its outcome in `plugin_results`. `result.json` is the same as without the
-plugin.
+and its outcome in `plugin_results`. The grade in `result.json` is the same as
+without the plugin.
 
 To run it in every run, set `enabled: true`.
 
@@ -105,7 +105,7 @@ root `pyproject.toml`; a plugin with only a `run.sh` is not listed there:
 # runtime/plugins/diffstat/pyproject.toml
 [project]
 name = "ssebench-plugin-diffstat"
-version = "1.0.0.dev0"
+version = "1.3.0.dev0"
 requires-python = ">=3.12"
 dependencies = [
   "ssebench-sdk",
@@ -115,7 +115,9 @@ dependencies = [
 ssebench-sdk = { workspace = true }
 ```
 
-Add `"runtime/plugins/diffstat"` to the workspace members and run `uv lock`. The tool layer syncs it into
+Set `version` to the one in the `VERSION` file, in Python's spelling
+(`1.3.0-dev` is `1.3.0.dev0`). Add `"runtime/plugins/diffstat"` to the workspace
+members and run `uv lock`. The tool layer syncs it into
 `/plugins/<name>/.venv`, and `run.sh` starts it with that environment's Python:
 
 ```bash
@@ -140,8 +142,8 @@ why.
 
 ## Rules
 
-- Never change the grade. Do not write `result.json` or `/sse_result`, and do
-  not change the project's source tree before grading has finished.
+- Never change the grade. Do not write `result.json`, and do not
+  change the project's source tree before grading has finished.
 - In the agent phase, do not give the agent anything it could not reach itself;
   running as `model` already keeps the task files out of reach.
 - Write only under `SSE_ARCHIVE`, in a folder named after the plugin.
