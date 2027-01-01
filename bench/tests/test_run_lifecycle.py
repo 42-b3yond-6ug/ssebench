@@ -245,16 +245,20 @@ def test_a_signal_stops_the_container_and_the_summary_is_still_written(
     assert summary["spend"] == 0
 
 
-def test_a_second_ctrl_c_ends_the_process_at_once() -> None:
+def test_a_second_ctrl_c_ends_the_process_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "isatty", lambda fd: True)
     with RunGuard(), pytest.raises(KeyboardInterrupt):
         os.kill(os.getpid(), signal.SIGINT)
         time.sleep(0.3)
         os.kill(os.getpid(), signal.SIGINT)
 
 
-def test_one_ctrl_c_that_arrives_twice_counts_once() -> None:
+@pytest.mark.parametrize(("terminal", "gap"), [(True, 0), (False, 0), (False, 0.3)])
+def test_one_ctrl_c_that_arrives_twice_counts_once(monkeypatch: pytest.MonkeyPatch, terminal: bool, gap: float) -> None:
+    monkeypatch.setattr(os, "isatty", lambda fd: terminal)
     with RunGuard() as guard:
         os.kill(os.getpid(), signal.SIGINT)
+        time.sleep(gap)
         os.kill(os.getpid(), signal.SIGINT)
         assert guard.signalled
 
