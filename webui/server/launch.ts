@@ -897,13 +897,6 @@ export function subscribeToLaunch(ws: ServerWebSocket<unknown>): void {
       console.error("Failed to send initial state to subscriber:", error)
     }
   }
-
-  // Start container check for any active launches
-  for (const [launchId, entry] of launches) {
-    if (entry.status.status === "launching") {
-      startContainerCheck(launchId)
-    }
-  }
 }
 
 /** Unsubscribe a WebSocket client */
@@ -945,10 +938,9 @@ export async function launchTask(config: LaunchConfig): Promise<LaunchStatus> {
   launches.set(launch_id, entry)
   broadcastStatus(launch_id)
 
-  // Start container check if there are subscribers
-  if (launchSubscribers.size > 0) {
-    startContainerCheck(launch_id)
-  }
+  // Also when no page watches: clearing a launch stops its CLI unless the
+  // launch is known to have its container
+  startContainerCheck(launch_id)
 
   console.log(`[launch:${launch_id}] Starting: ${command}`)
   console.log(`[launch:${launch_id}] Working directory: ${SSEBENCH_PATH}`)
