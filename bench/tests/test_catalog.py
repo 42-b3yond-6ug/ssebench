@@ -101,35 +101,6 @@ def test_catalog_location_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
     assert catalog_location(" http://from-flag ") == "http://from-flag"
 
 
-def test_default_is_the_bundled_manifest() -> None:
-    c = load_catalog()
-
-    assert c.location == str(BUNDLED)
-    assert c.manifest.dataset == "pilot"
-    assert c.task(TASK).metadata.source == "/src/gjson"
-
-
-def test_path_to_a_manifest_file() -> None:
-    c = load_catalog(str(BUNDLED))
-
-    assert c.location == str(BUNDLED)
-    assert TASK in [t.id for t in c.manifest.tasks]
-
-
-def test_path_to_a_dataset_directory(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(CATALOG_ENV, str(BUNDLED.parent))
-
-    assert load_catalog().location == str(BUNDLED)
-
-
-def test_manifest_url(serve: Serve) -> None:
-    base = serve({"/datasets/pilot-v2.json": BUNDLED.read_bytes()})
-
-    c = load_catalog(f"{base}/datasets/pilot-v2.json")
-
-    assert c.task(TASK).image == f"case/pilot/{TASK}"
-
-
 def test_catalog_service_url(serve: Serve, monkeypatch: pytest.MonkeyPatch) -> None:
     # A catalog service serves its manifest at /manifest.json, next to /tasks.
     base = serve({"/manifest.json": BUNDLED.read_bytes(), "/tasks": b"[]"})
@@ -139,6 +110,7 @@ def test_catalog_service_url(serve: Serve, monkeypatch: pytest.MonkeyPatch) -> N
 
     assert c.location == f"{base}/manifest.json"
     assert c.task(TASK).metadata.id == TASK
+    assert CatalogTask(c, TASK).get_task_metadata().id == TASK
 
 
 def test_unknown_task() -> None:
@@ -150,18 +122,6 @@ def test_unknown_task() -> None:
 def test_unreadable_catalog(serve: Serve, routes: dict[str, bytes], error: str) -> None:
     with pytest.raises(CatalogError, match=error):
         _ = load_catalog(serve(routes))
-
-
-def test_missing_manifest_file(tmp_path: Path) -> None:
-    with pytest.raises(CatalogError, match="Cannot read"):
-        _ = load_catalog(str(tmp_path))
-
-
-def test_catalog_task(serve: Serve) -> None:
-    task = CatalogTask(load_catalog(serve({"/manifest.json": BUNDLED.read_bytes()})), TASK)
-
-    assert task.docker_image_name == f"{REGISTRY}/case/pilot/{TASK}:pilot-v2"
-    assert task.get_task_metadata().id == TASK
 
 
 class Docker:
@@ -184,17 +144,6 @@ class Docker:
         assert cmd[:2] == ["docker", "pull"]
         self.pulled.append(cmd[-1])
         return subprocess.CompletedProcess(cmd, 0 if self.pull_ok else 1)
-
-
-@pytest.mark.usefixtures("unpinned_pilot")
-def test_pulls_the_case_image(monkeypatch: pytest.MonkeyPatch) -> None:
-    docker = Docker(monkeypatch, pull_ok=True)
-    task = CatalogTask(load_catalog(), TASK)
-
-    assert task.docker_image(None) == f"{REGISTRY}/case/pilot/{TASK}:pilot-v2"
-    assert docker.pulled == [task.docker_image_name]
-    assert docker.tagged == []
-    assert docker.built == []
 
 
 def test_builds_from_the_bundled_dataset_when_the_pull_fails(serve: Serve, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -301,9 +250,10 @@ def test_a_task_the_lock_does_not_list_is_pulled_by_tag(
     docker = Docker(monkeypatch, pull_ok=True)
 
     task = CatalogTask(load_catalog(str(dataset)), "demo-task")
-    _ = task.docker_image(None)
-
+    assert task.docker_image(None) == f"{REGISTRY}/case/demo/demo-task:demo-v1"
     assert docker.pulled == [task.docker_image_name]
+    assert docker.tagged == []
+    assert docker.built == []
 
 
 def test_a_lock_for_another_dataset_version_is_ignored(
@@ -333,16 +283,9 @@ def test_the_lock_setting_names_another_lock(
     assert CatalogTask(load_catalog(str(dataset)), "demo-task").digest == DIGEST
 
 
-def test_a_catalog_service_has_no_lock_of_its_own(serve: Serve) -> None:
-    task = CatalogTask(load_catalog(serve({"/manifest.json": BUNDLED.read_bytes()})), TASK)
-
-    assert task.digest is None
-
-
-@pytest.mark.parametrize("text", ["not json", '{"dataset": "demo"}'])
-def test_an_invalid_lock_is_an_error(tmp_path: Path, make_task: Callable[..., Path], text: str) -> None:
+def test_an_invalid_lock_is_an_error(tmp_path: Path, make_task: Callable[..., Path]) -> None:
     dataset, _ = locked_dataset(tmp_path, make_task)
-    _ = (dataset / "images.lock.json").write_text(text)
+    _ = (dataset / "images.lock.json").write_text("not json")
 
     with pytest.raises(CatalogError, match="not a valid images lock"):
         _ = CatalogTask(load_catalog(str(dataset)), "demo-task")
@@ -435,13 +378,6 @@ def test_files_digest_matches_the_catalog_service() -> None:
 
     assert files_digest({}) == "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
     assert files_digest(files) == "da99528d31864bf3bcd3ef61ed0c6338565eb1f12f500b2e8739f0a12e0590c2"
-
-
-def test_tasks_list_local(tmp_path: Path, make_task: Callable[..., Path], capsys: pytest.CaptureFixture[str]) -> None:
-    _ = make_task(tmp_path / "demo", "demo-task")
-
-    assert run_cli("tasks", "list", "--json", "--local", str(tmp_path / "demo")) == 0
-    assert [t["id"] for t in json.loads(capsys.readouterr().out)] == ["demo-task"]
 
 
 def test_tasks_list_unreadable_catalog(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

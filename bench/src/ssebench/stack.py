@@ -8,6 +8,7 @@ The proxy image bakes in its configuration from `models/` in the workspace. The 
 of those files as a label, and `up()` rebuilds the image when the hash no longer matches.
 """
 
+import fcntl
 import hashlib
 import logging
 import os
@@ -22,6 +23,7 @@ from pathlib import Path
 import httpx
 
 from ssebench import paths, settings
+from ssebench.backends.base import MODEL_LABEL, RESULTS_LABEL, RUN_ID_LABEL, TASK_LABEL
 from ssebench.pipe import REGISTRY, TAG
 
 logger = logging.getLogger(__name__)
@@ -29,6 +31,7 @@ logger = logging.getLogger(__name__)
 SERVICE = "litellm"
 CONTAINER_PORT = 4000
 CONFIG_LABEL = "ssebench.litellm-config"
+RUNS_POLL_SECONDS = 5
 REQUIRED_SECRETS = ("LITELLM_MASTER_KEY", "POSTGRES_PASSWORD")
 
 
@@ -122,10 +125,9 @@ def compose_env() -> dict[str, str]:
     }
 
 
-def compose(*args: str, overlays: Sequence[Path] = ()) -> None:
-    """Run `docker compose` on the stack, with the Compose files in `overlays` layered over it."""
+def _compose_command(*args: str, overlays: Sequence[Path] = ()) -> list[str]:
     files = [paths.compose_file(), *overlays]
-    cmd = [
+    return [
         "docker",
         "compose",
         "--project-name",
@@ -133,7 +135,11 @@ def compose(*args: str, overlays: Sequence[Path] = ()) -> None:
         *(arg for file in files for arg in ("--file", str(file))),
         *args,
     ]
-    _ = subprocess.run(cmd, env=compose_env(), check=True)
+
+
+def compose(*args: str, overlays: Sequence[Path] = ()) -> None:
+    """Run `docker compose` on the stack, with the Compose files in `overlays` layered over it."""
+    _ = subprocess.run(_compose_command(*args, overlays=overlays), env=compose_env(), check=True)
 
 
 def built_config() -> str | None:
@@ -185,16 +191,103 @@ def build(current: str, force: bool = False) -> bool:
     return True
 
 
-def up(rebuild: bool = False) -> None:
+@contextmanager
+def _starting() -> Iterator[None]:
+    """Hold the lock that lets one process at a time start the stack.
+
+    Runs launched together each start it, and Compose fails on a container that another `up` is creating.
+    """
+    path = Path(tempfile.gettempdir()) / f"ssebench-{os.getuid()}-{settings.compose_project()}.lock"
+    # Others can write to the directory too, so a link there is refused.
+    lock = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            logger.info("Waiting for another ssebench command, which is starting the LiteLLM proxy")
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(lock)
+
+
+def _would_restart(current: str) -> bool:
+    """Whether `up()` would replace a container of the running stack: its image or its settings changed."""
+    found = _service_container(SERVICE)
+    if found is None or found[1] != "running":
+        return False
+    if built_config() != current:
+        return True
+    # The image can be newer than the container, after `ssebench proxy build`.
+    used = _docker_output("container", "inspect", "--format", "{{.Image}}", found[0])
+    if used != _docker_output("image", "inspect", "--format", "{{.Id}}", image()):
+        return True
+    hashes = subprocess.run(
+        _compose_command("config", "--hash", "*"), env=compose_env(), capture_output=True, text=True, check=True
+    )
+    for line in hashes.stdout.splitlines():
+        service, _, wanted = line.partition(" ")
+        container = _service_container(service)
+        label = '{{ index .Config.Labels "com.docker.compose.config-hash" }}'
+        if container and _docker_output("container", "inspect", "--format", label, container[0]) != wanted:
+            return True
+    return False
+
+
+def _graded(results: str) -> bool:
+    try:
+        return (Path(results) / "result.json").stat().st_size > 0
+    except OSError:
+        return False
+
+
+def runs_in_progress() -> list[str]:
+    """The runs whose agent or grader may be calling the proxy, as `<task> (run <ID>)`.
+
+    A kept container that has its grade and a run without a model do not count.
+    """
+    from ssebench.models.model import NO_MODEL  # imports this module
+
+    labels = (RUN_ID_LABEL, TASK_LABEL, MODEL_LABEL, RESULTS_LABEL)
+    networks = (option for name in (network(), agents_network()) for option in ("--filter", f"network={name}"))
+    out = subprocess.run(
+        ["docker", "ps", *networks, "--filter", f"label={RUN_ID_LABEL}"]
+        + ["--format", "\t".join(f'{{{{.Label "{label}"}}}}' for label in labels)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    runs = (line.split("\t") for line in out.splitlines())
+    return sorted(
+        f"{task} (run {run})" for run, task, model, results in runs if model != NO_MODEL and not _graded(results)
+    )
+
+
+def up(rebuild: bool = False, force: bool = False) -> None:
     """Start the stack, rebuilding the proxy first when its configuration changed.
 
-    `compose up` recreates the proxy container when its image or its `.env` changed.
+    `compose up` replaces the proxy container when its image or its `.env` changed, and the calls of every
+    agent at work then fail. So it waits for the runs in progress first, unless `force` is set.
     """
     check_secrets()
-    current = config_hash()
-    built = build(current, force=rebuild)
-    logger.info(f"Starting the LiteLLM proxy (project {settings.compose_project()}, {host_url()})")
-    compose("up", "--detach")
+    waiting_for: list[str] = []
+    while True:
+        with _starting():
+            current = config_hash()
+            runs = runs_in_progress() if not force and (rebuild or _would_restart(current)) else []
+            if not runs:
+                built = build(current, force=rebuild)
+                logger.info(f"Starting the LiteLLM proxy (project {settings.compose_project()}, {host_url()})")
+                compose("up", "--detach")
+                break
+        if runs != waiting_for:
+            logger.warning(
+                "The LiteLLM proxy has to restart to take its new configuration (models/, .env or version), which "
+                f"would break the runs that use it. Waiting for {len(runs)} to end: {', '.join(runs)}. "
+                "To restart it now, run `ssebench proxy up --force`."
+            )
+            waiting_for = runs
+        time.sleep(RUNS_POLL_SECONDS)
     if built:
         logger.info("The LiteLLM proxy now serves the current models/")
 

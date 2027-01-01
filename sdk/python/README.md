@@ -33,9 +33,9 @@ if result.is_success():
     print(project.function_test().stdout)
 ```
 
-`import sse` does not contact the daemon. `sse.project` and `sse.prompt` ask it
-for the task when they are imported, so import them only inside a task
-container.
+`import sse` does not contact the daemon. `sse.project` asks it for the task when
+it is imported, and `sse.prompt.task_prompt()` when it is called, so use them only
+inside a task container.
 
 ## Versions
 

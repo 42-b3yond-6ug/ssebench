@@ -93,7 +93,7 @@ describe("Always Allow", () => {
     await ask("per_1")
     await answer("Always Allow")
 
-    assistant.refusesReplies = true
+    assistant.replyStatus = 500
     await ask("per_2")
     expect(dialog()?.textContent).toContain("command of per_2")
   })
@@ -108,6 +108,35 @@ describe("the dialog", () => {
     await secondClick("Allow")
     expect(assistant.calls).toEqual([allowed("per_1")])
     expect(dialog()?.textContent).toContain("command of per_2")
+  })
+
+  test("does not pass a click under way on to the next request", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await ask("per_1")
+    await ask("per_2", "edit")
+    const pressed = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Allow"
+    )
+    // Answered elsewhere between the press and the release of the button
+    await assistant.emit("permission.replied", {
+      sessionID: "ses_a",
+      requestID: "per_1",
+      reply: "once",
+    })
+    await act(async () => pressed?.click())
+    expect(assistant.calls).toEqual([])
+    expect(dialog()?.textContent).toContain("command of per_2")
+  })
+
+  test("says when a subagent asks, and what Always Allow covers then", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await ask("per_1")
+    expect(dialog()?.textContent).not.toContain("subagent")
+    await answer("Allow")
+    await ask("per_2", "bash", "ses_sub")
+    expect(dialog()?.textContent).toContain(
+      "Asked by a subagent. Always Allow covers this subagent only."
+    )
   })
 
   test("still opens after the assistant reported an error", async () => {

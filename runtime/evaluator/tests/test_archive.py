@@ -1,6 +1,7 @@
 """The source archive keeps the agent's tree and leaves installed Node packages out."""
 
 import importlib.util
+import os
 import sys
 import tarfile
 from pathlib import Path
@@ -36,3 +37,23 @@ def test_node_modules_are_left_out(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     with tarfile.open(results / "source.tar.gz") as tar:
         files = sorted(m.name for m in tar.getmembers() if m.isfile())
     assert files == ["./packages/a/a.ts", "./src/index.ts"]
+
+
+def test_an_archive_that_is_cut_off_is_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setitem(sys.modules, "sse.project", SimpleNamespace(metadata=SimpleNamespace(source=str(tmp_path))))
+    archive = load_archive()
+    tar = tmp_path / "bin" / "tar"
+    tar.parent.mkdir()
+    _ = tar.write_text('#!/bin/sh\necho half > "$2"\necho "tar: No space left on device" >&2\nexit 2\n')
+    tar.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tar.parent}{os.pathsep}{os.environ['PATH']}")
+    results = tmp_path / "results"
+    results.mkdir()
+    monkeypatch.setenv("SSE_RESULTS", str(results))
+
+    archive.backup_src()
+
+    assert list(results.iterdir()) == []
+    assert "No space left on device" in caplog.text

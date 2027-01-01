@@ -1,6 +1,6 @@
 use std::io::{self, Read};
 use std::os::unix::process::CommandExt;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::thread;
@@ -24,8 +24,7 @@ const KILL_ROUNDS: usize = 20;
 static LIVE_GROUPS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 
 /// Set by [`kill_live_groups`]. A tool call that waited for the tool lock
-/// starts its child only after the daemon began to stop; that child is killed
-/// as soon as it is tracked.
+/// would start its child only after the daemon began to stop.
 static STOPPING: AtomicBool = AtomicBool::new(false);
 
 /// A child's process group, listed in [`kill_live_groups`] until dropped.
@@ -33,19 +32,20 @@ static STOPPING: AtomicBool = AtomicBool::new(false);
 pub struct TrackedGroup(i32);
 
 impl TrackedGroup {
-    /// Track the group `pgid`, which must be that of a child the caller
-    /// waits for and started with `process_group(0)`.
-    pub fn new(pgid: u32) -> Option<Self> {
-        let pgid = i32::try_from(pgid).ok()?;
+    /// Start `cmd`, which must lead its own group (`process_group(0)`) and
+    /// which the caller waits for, and track that group.
+    ///
+    /// Starting and tracking are one step for [`kill_live_groups`]: no child
+    /// starts once it has run, so the daemon leaves none when it exits.
+    pub fn spawn(cmd: &mut Command) -> io::Result<(Child, Self)> {
         let mut groups = LIVE_GROUPS.lock().unwrap();
-        groups.push(pgid);
         if STOPPING.load(Ordering::SeqCst) {
-            // SAFETY: see kill_process_group.
-            unsafe {
-                libc::kill(-pgid, libc::SIGKILL);
-            }
+            return Err(io::Error::other("the daemon is stopping"));
         }
-        Some(Self(pgid))
+        let child = cmd.spawn()?;
+        let pgid = child.id() as i32;
+        groups.push(pgid);
+        Ok((child, Self(pgid)))
     }
 }
 
@@ -78,10 +78,10 @@ const BUSY_WAIT: Duration = Duration::from_millis(10);
 /// (ETXTBSY): a process that another thread forks while the script was open
 /// for writing holds that descriptor until it execs. Once that exec happens
 /// the script can run, so a busy script is tried again.
-fn spawn(cmd: &mut Command) -> io::Result<std::process::Child> {
+fn spawn(cmd: &mut Command) -> io::Result<(Child, TrackedGroup)> {
     let mut tries = 0;
     loop {
-        match cmd.spawn() {
+        match TrackedGroup::spawn(cmd) {
             Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) && tries < BUSY_RETRIES => {
                 tries += 1;
                 thread::sleep(BUSY_WAIT);
@@ -113,8 +113,7 @@ pub fn run_captured_within(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
-    let mut child = spawn(&mut cmd)?;
-    let _group = TrackedGroup::new(child.id());
+    let (mut child, _group) = spawn(&mut cmd)?;
     let stdout = child.stdout.take().map(drain);
     let stderr = child.stderr.take().map(drain);
 
@@ -323,18 +322,23 @@ mod tests {
 
     #[test]
     fn stdin_is_closed() {
-        let out = run_captured(sh("cat; echo done"), None).unwrap();
-        assert_eq!(out.stdout, "done\n");
+        let mut cmd = sh("readlink /proc/$$/fd/0");
+        // A test's own stdin can be /dev/null, which a child would inherit.
+        cmd.stdin(Stdio::piped());
+        let out = run_captured(cmd, None).unwrap();
+        assert_eq!(out.stdout, "/dev/null\n");
     }
 
     #[test]
     fn background_processes_in_the_group_are_killed() {
-        // Without the kill, the background sleep would hold stdout open and
-        // collecting the output would wait for it.
-        let started = Instant::now();
-        let out = run_captured(sh("sleep 30 & echo started"), None).unwrap();
-        assert_eq!(out.stdout, "started\n");
-        assert!(started.elapsed() < Duration::from_secs(20));
+        let out = run_captured(sh("sleep 60 & echo $!"), None).unwrap();
+        let stat = format!("/proc/{}/stat", out.stdout.trim());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        // A zombie has exited; init has not collected it yet.
+        while std::fs::read_to_string(&stat).is_ok_and(|s| !s.contains(") Z ")) {
+            assert!(Instant::now() < deadline, "the background sleep survived");
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]
