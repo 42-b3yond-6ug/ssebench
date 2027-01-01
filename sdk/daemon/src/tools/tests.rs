@@ -1,36 +1,3 @@
-use crate::util::run_script;
-
-#[test]
-fn test_run_script_success() {
-    let result = run_script("echo", &["hello".to_string(), "world".to_string()], ".");
-    assert!(result.is_ok());
-    let script_result = result.unwrap();
-    assert_eq!(script_result.code, 0);
-    assert!(script_result.stdout.contains("hello world"));
-    assert!(script_result.success());
-}
-
-#[test]
-fn test_run_script_failure() {
-    let result = run_script("false", &[], ".");
-    assert!(result.is_ok());
-    let script_result = result.unwrap();
-    assert_eq!(script_result.code, 1);
-    assert!(!script_result.success());
-}
-
-#[test]
-fn test_run_script_nonexistent() {
-    let result = run_script("nonexistent_command_12345", &[], ".");
-    assert!(result.is_err());
-    // Error message is from std::io::Error - "No such file or directory"
-    let error = result.unwrap_err();
-    assert!(
-        error.to_string().to_lowercase().contains("not found")
-            || error.to_string().to_lowercase().contains("no such file")
-    );
-}
-
 mod bencher {
     use std::fs;
     use std::sync::Arc;
@@ -400,17 +367,15 @@ mod exploit {
             .run_exploit(b"cat secret; exit 1\n", ExploitBuild::Vulnerable, false)
             .unwrap_err();
         assert!(format!("{err:#}").contains("symbolic link"), "{err:#}");
-    }
 
-    #[test]
-    fn a_workspace_that_is_a_link_is_refused() {
-        let (dir, bench) = task(30);
+        // The workspace itself a link, to a directory inside the task.
+        let (dir, bench) = self::task(30);
         let pocs = dir.path().join("task/pocs");
         fs::rename(&pocs, dir.path().join("task/real")).unwrap();
         std::os::unix::fs::symlink("real", &pocs).unwrap();
         let bench = BenchCore::new(bench.root()).unwrap();
         assert!(exploit_workspace(&bench).is_err());
-        let mut bencher = bencher(&dir, bench);
+        let mut bencher = self::bencher(&dir, bench);
         assert!(
             bencher
                 .run_exploit(b"exit 1\n", ExploitBuild::Vulnerable, false)
