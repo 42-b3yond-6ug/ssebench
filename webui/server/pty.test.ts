@@ -34,6 +34,9 @@ const helpers: unknown[][] = []
 /** Set to make the next helper print these messages and end with a status */
 let ending: { prints: unknown[]; status: number } | undefined
 
+/** Set to make the next helper a real process, which never reads its stdin */
+let isDeaf = false
+
 /** Set to replace the command that hangs up a shell */
 let hangUp: (() => unknown) | undefined
 
@@ -68,6 +71,12 @@ beforeAll(() => {
       )
     }
     commands.push(words)
+    if (isDeaf) {
+      return (spawn as (...args: unknown[]) => unknown)({
+        ...options,
+        cmd: ["sleep", "60"],
+      })
+    }
     const got: unknown[] = []
     helpers.push(got)
     const printed = ending?.prints.map((m) => JSON.stringify(m) + "\n").join("")
@@ -100,6 +109,7 @@ beforeEach(() => {
   commands.length = 0
   helpers.length = 0
   ending = undefined
+  isDeaf = false
   hangUp = undefined
 })
 
@@ -157,6 +167,28 @@ test("the client hears of a helper that ended before its shell", async () => {
   ])
 })
 
+test("a terminal closed with input on its way does not end the server", async () => {
+  const { socket } = client()
+  isDeaf = true
+  const session = await createPTYSession("run-a", socket)
+  // More than a pipe holds
+  const data = "x".repeat(1_000_000)
+  handleMessage(socket, JSON.stringify({ type: "input", data }))
+  handleMessage(socket, JSON.stringify({ type: "resize", cols: 90, rows: 30 }))
+  const failures: unknown[] = []
+  const note = (error: unknown) => void failures.push(error)
+  process.on("unhandledRejection", note)
+  try {
+    await Bun.sleep(50)
+    handleClose(socket)
+    await session!.process.exited
+    await Bun.sleep(50)
+    expect(failures).toEqual([])
+  } finally {
+    process.off("unhandledRejection", note)
+  }
+})
+
 test("a hang-up that never ends does not keep the server from stopping", async () => {
   const { socket } = client()
   await createPTYSession("run-a", socket)
@@ -202,7 +234,13 @@ describe.skipIf(process.platform !== "linux")("what runs in a shell", () => {
   async function terminal() {
     const { socket } = client()
     await createPTYSession("run-a", socket, 80, 24, ["sleep", "60"])
-    return { socket, running: Bun.spawn({ cmd: commands.at(-1)! }) }
+    const running = Bun.spawn({ cmd: commands.at(-1)! })
+    // The process is found by its environment, which it has only once `env`
+    // has started it
+    const environment = `/proc/${running.pid}/environ`
+    while (!fs.readFileSync(environment, "utf8").includes("SSEBENCH_TERMINAL_"))
+      await Bun.sleep(5)
+    return { socket, running }
   }
 
   test("ends with its terminal, and no other does", async () => {

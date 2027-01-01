@@ -21,6 +21,7 @@ import type {
   DeliverableResponse,
   ReviewResponse,
 } from "../src/types/container"
+import { keepAlive } from "./keepAlive"
 import { readDeliverable, readReview } from "./pastRuns"
 import { gradeOf } from "./results"
 import { getDoctorReport } from "./doctor"
@@ -662,6 +663,7 @@ const PORT = process.env.PORT ? parseInt(process.env.PORT) : 3001
 
 // Store server reference for WebSocket upgrades
 let server: Server<WSData>
+const openSockets = keepAlive<WSData>()
 
 /** Run ID segment of WebSocket routes (see isRunId) */
 const WS_CONTAINER_ID = `(${RUN_ID_SOURCE})`
@@ -864,6 +866,7 @@ export default {
     async open(ws: ServerWebSocket<WSData>) {
       const { containerId, type, initialMessage, sessionId, directory } =
         ws.data
+      openSockets.add(ws)
       console.log(
         `[WS] Connection opened for container: ${containerId}, type: ${type || "bash"}, hasMessage: ${!!initialMessage}`
       )
@@ -1001,6 +1004,9 @@ export default {
                 console.error("[WS] Failed to send error event:", sendError)
               }
             }
+          } finally {
+            // No event comes any more: the client has to connect again
+            if (ws.readyState === 1) ws.close(1011, "No more events")
           }
         })
 
@@ -1054,9 +1060,12 @@ export default {
       handleMessage(ws, message)
     },
 
+    pong: openSockets.answered,
+
     // Called when the WebSocket connection is closed
     close(ws: ServerWebSocket<WSData>) {
       const { containerId, type } = ws.data
+      openSockets.remove(ws)
 
       // Handle unified launch unsubscribe
       if (type === "launch") {
@@ -1093,10 +1102,6 @@ export default {
     error(ws: ServerWebSocket<WSData>, error: Error) {
       console.error(`[WS] Error for container ${ws.data.containerId}:`, error)
     },
-
-    // A proxy drops a connection that is silent for a while, nginx after 60
-    // seconds. Bun pings before this limit (in seconds).
-    idleTimeout: 50,
   },
 }
 

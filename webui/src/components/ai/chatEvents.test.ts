@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
 import { act, createElement } from "react"
 import { AIView } from "../layout/AIView"
 import type { OpenCodeMessage } from "../../types/opencode"
@@ -8,7 +8,7 @@ import {
   CHAT_RUN,
   FakeAssistant,
 } from "../../testing/assistant"
-import { installDom, render } from "../../testing/dom"
+import { FakeWebSocket, installDom, render } from "../../testing/dom"
 
 // The events below have the shapes that OpenCode 1.19.6 sends
 
@@ -374,5 +374,52 @@ describe("another conversation", () => {
     expect(text()).not.toContain("Question in A")
     expect(text()).not.toContain("Answer in A")
     expect(dialogOpen()).toBe(false)
+  })
+})
+
+describe("a connection that breaks", () => {
+  beforeEach(() => void jest.useFakeTimers())
+  afterEach(() => void jest.useRealTimers())
+
+  const events = () =>
+    FakeWebSocket.live.find((ws) => ws.url.includes("/events-ws?"))
+  const pass = (seconds: number) =>
+    act(async () => void jest.advanceTimersByTime(seconds * 1000))
+
+  test("is made again after an outage of any length", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    for (let minutes = 0; minutes < 60; minutes++) {
+      await act(async () => events()?.finish(1006))
+      await pass(60)
+    }
+    expect(events()).toBeDefined()
+  })
+
+  test("is not tried every second while the server has no events", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    const tries = () =>
+      FakeWebSocket.all.filter((ws) => ws.url.includes("/events-ws?")).length
+    for (let seconds = 0; seconds < 120; seconds++) {
+      const ws = events()
+      if (ws) {
+        await act(async () => {
+          ws.accept()
+          ws.receive({ type: "connection", data: { status: "connected" } })
+          ws.finish(1011)
+        })
+      }
+      await pass(1)
+    }
+    expect(tries()).toBeLessThan(12)
+  })
+
+  test("brings the answer that came in the meantime", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await assistant.emit("server.connected", {})
+    await act(async () => events()!.finish(1006))
+    assistant.messages.ses_a = [stored("msg_2", "assistant", "Meanwhile")]
+    await pass(1)
+    await assistant.emit("server.connected", {})
+    expect(text()).toContain("Meanwhile")
   })
 })

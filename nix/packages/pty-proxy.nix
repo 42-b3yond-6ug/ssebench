@@ -3,7 +3,8 @@ pkgs.buildGo126Module {
   pname = "pty-proxy";
   inherit (flake.lib) version;
   src = ../../webui/pty-proxy;
-  vendorHash = "sha256-KTzxPnXE4vvPy20h72AayzKM1gHpag5VKtsjiFtB/6o=";
+  proxyVendor = true;
+  vendorHash = "sha256-g1QVr/rV849GEz+klUIrH+PV2cgTuu4lPzwWp+FK65U=";
 
   env.CGO_ENABLED = 0;
   ldflags = [

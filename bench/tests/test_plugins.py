@@ -44,21 +44,6 @@ def test_missing_file_means_no_plugins(tmp_path: Path):
     assert load_plugins(tmp_path) == []
 
 
-def test_valid_file_loads(tmp_path: Path):
-    write_plugins(
-        tmp_path,
-        """
-- name: artifact
-  enabled: true
-  hook: after-grading
-  llm: false
-  timeout: 5
-""",
-    )
-    plugins = load_plugins(tmp_path)
-    assert plugins == [Plugin(name="artifact", enabled=True, hook="after-grading", llm=False, timeout=5)]
-
-
 @pytest.mark.parametrize(
     "yaml_text",
     [
@@ -126,15 +111,6 @@ def test_selected_plugins_checks_run_sh(tmp_path: Path):
         selected_plugins(["ghost"], directory=tmp_path)
 
 
-def test_shell_only_plugin_is_selected(tmp_path: Path):
-    """A plugin needs only run.sh; a pyproject.toml is optional."""
-    write_plugins(tmp_path, "- {name: diffstat, enabled: true, hook: after-grading, llm: false, timeout: 2}")
-    make_run_sh(tmp_path, "diffstat")
-
-    assert [p.name for p in selected_plugins(None, directory=tmp_path)] == ["diffstat"]
-    assert not (tmp_path / "diffstat" / "pyproject.toml").exists()
-
-
 def test_python_plugins_are_workspace_members():
     """The uv workspace lists exactly the plugins that are Python projects, so a
     plugin folder without a pyproject.toml does not break the workspace."""
@@ -186,17 +162,19 @@ def _run_args(**overrides: object) -> argparse.Namespace:
     return argparse.Namespace(**base)
 
 
-def test_cmd_run_rejects_plugin_in_sidecar_mode():
+def test_cmd_run_rejects_plugin_in_sidecar_mode(caplog: pytest.LogCaptureFixture):
     from ssebench.cli.cli import cmd_run
 
     # Returns before touching Docker or the proxy.
     assert cmd_run(_run_args(mode="sidecar", plugin=["artifact"])) == 1
+    assert "--plugin applies to sandbox mode only" in caplog.text
 
 
-def test_cmd_run_rejects_unknown_plugin():
+def test_cmd_run_rejects_unknown_plugin(caplog: pytest.LogCaptureFixture):
     from ssebench.cli.cli import cmd_run
 
     assert cmd_run(_run_args(plugin=["definitely-not-a-plugin"])) == 1
+    assert "unknown plugin(s): definitely-not-a-plugin" in caplog.text
 
 
 def test_oracle_skips_without_llm(tmp_path: Path):

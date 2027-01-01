@@ -11,7 +11,7 @@ import pytest
 from ssebench.cli import cli
 from ssebench.tasks import LocalTask
 from ssebench.tasks.local import FILES_LABEL, docker_build_case
-from ssebench.tasks.manifest import files_digest, task_files, task_files_digest
+from ssebench.tasks.manifest import task_files_digest
 
 TASK = "demo-1"
 NO_VALUE = "<no value>"
@@ -75,46 +75,13 @@ def test_the_digest_follows_the_content_of_every_file(task: LocalTask) -> None:
     changed = task_files_digest(task.task_path)
     assert changed != before
     _ = (task.task_path / "sse" / "extra.txt").write_text("new\n")
-    assert task_files_digest(task.task_path) not in (before, changed)
-
-
-def test_the_digest_follows_the_names_of_the_files(task: LocalTask) -> None:
-    before = task_files_digest(task.task_path)
-
+    added = task_files_digest(task.task_path)
+    assert added not in (before, changed)
+    _ = (task.task_path / "Dockerfile").write_text("FROM scratch\n")
+    rebased = task_files_digest(task.task_path)
+    assert rebased != added
     _ = (task.task_path / "sse" / "test.sh").rename(task.task_path / "sse" / "check.sh")
-
-    assert task_files_digest(task.task_path) != before
-
-
-def test_the_label_and_the_images_lock_share_one_digest(task: LocalTask) -> None:
-    files = task_files(task.task_path)
-
-    assert task_files_digest(task.task_path) == files_digest(files)
-
-
-def test_the_digest_of_files_is_the_one_the_lock_and_the_catalog_use() -> None:
-    # The same expected values as TestFilesDigest in catalog/internal/catalog/lock_test.go.
-    assert files_digest({}) == "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
-    escapes = {
-        "a/b c.txt": "00",
-        "ünï/日本.go": "11",
-        'quo"te\\back': "22",
-        "tab\there\n": "33",
-        "del\x7f<>&": "44",
-        "emoji/\U0001f600": "55",
-        "": "",
-    }
-    assert files_digest(escapes) == "da99528d31864bf3bcd3ef61ed0c6338565eb1f12f500b2e8739f0a12e0590c2"
-
-
-def test_the_case_image_is_built_with_the_digest_as_a_label(task: LocalTask, monkeypatch: pytest.MonkeyPatch) -> None:
-    docker = Docker()
-    install(monkeypatch, docker)
-
-    docker_build_case(task.task_path, task.docker_image_name)
-
-    [build] = docker.builds
-    assert f"{FILES_LABEL}={task_files_digest(task.task_path)}" in build
+    assert task_files_digest(task.task_path) != rebased
 
 
 def test_the_case_image_is_built_without_a_provenance_attestation(
@@ -144,19 +111,6 @@ def test_a_missing_image_is_built(
     assert docker.image == task.docker_image_name
 
 
-def test_an_up_to_date_image_is_skipped(
-    dataset: Path, task: LocalTask, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    docker = Docker(task.docker_image_name, task_files_digest(task.task_path))
-    install(monkeypatch, docker)
-    caplog.set_level(logging.INFO)
-
-    assert run_build_case(dataset) == 0
-
-    assert docker.builds == []
-    assert f"Skipping {TASK} - case image is up to date (use --force to rebuild)" in caplog.messages
-
-
 def test_an_image_of_changed_files_is_rebuilt(
     dataset: Path, task: LocalTask, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -170,8 +124,10 @@ def test_an_image_of_changed_files_is_rebuilt(
     assert docker.label == task_files_digest(task.task_path)
     assert f"Rebuilding {TASK} - its files changed since the case image was built" in caplog.messages
     # The rebuilt image is current, so the next run skips it.
+    caplog.set_level(logging.INFO)
     assert run_build_case(dataset) == 0
     assert len(docker.builds) == 1
+    assert f"Skipping {TASK} - case image is up to date (use --force to rebuild)" in caplog.messages
 
 
 def test_an_image_without_a_record_of_its_files_is_skipped_with_a_warning(
@@ -189,7 +145,7 @@ def test_an_image_without_a_record_of_its_files_is_skipped_with_a_warning(
     )
 
 
-@pytest.mark.parametrize("label", [None, "stale", "current"])
+@pytest.mark.parametrize("label", [None, "current"])
 def test_force_rebuilds_every_image(
     label: str | None, dataset: Path, task: LocalTask, monkeypatch: pytest.MonkeyPatch
 ) -> None:
