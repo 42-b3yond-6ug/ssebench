@@ -453,9 +453,10 @@ above is a `repair` agent.
   its exit status, and the evaluator grades whatever the agent did. Exit
   non-zero when the agent fails, above all when it never started or never got
   an answer from the model: the CLI then records the run as `error`, if the
-  proxy booked no spend for it, instead of grading the untouched project as
-  the model's failure (see [The result](/concepts/grading#the-result)). The
-  bundled wrappers exit 0 only when their agent finished its session.
+  proxy booked no spend for it or did not report it, instead of grading the
+  untouched project as the model's failure (see
+  [The result](/concepts/grading#the-result)). The bundled wrappers exit 0 only
+  when their agent finished its session.
 - **Time limit.** At `TIMEOUT` seconds the entrypoint kills the agent's process
   group with `SIGKILL`, and the exit status is 124. The agent gets no chance to
   clean up, so an agent that wants to end its dialog with `complete` must stop

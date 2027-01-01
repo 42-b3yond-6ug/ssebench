@@ -217,6 +217,7 @@ def record_results(
 
     When the agent failed and the proxy has booked no spend, `settled_spend` is asked once more, after the
     proxy's delay in booking it, before the run is recorded as an error for which the model is not to blame.
+    A failed agent whose spend the proxy does not report, None, is recorded as such an error too.
     A run with no `settled_spend` uses no model. `judge` is the judge of a detect run, whose spend is recorded
     apart from the agent's.
     """

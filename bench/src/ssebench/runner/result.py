@@ -247,11 +247,16 @@ def model_never_answered(result: EvaluationResult, spend: float | None) -> str |
     An agent that exits non-zero while the proxy booked no spend for the run was not answered by the
     model: the provider key may be invalid, or the provider down. Its grade is that of the unmodified
     project, which a model that tried and failed also gets, so the run is an error, not a failure.
-    An unknown spend, None, shows nothing and keeps the grade.
+    With an unknown spend, None, the proxy may have been down for the agent too, so the run is an error as well.
     """
     code = result.runtime_result.agent_exit_code
-    if code is None or code == 0 or spend is None or spend > 0:
+    if code is None or code == 0 or (spend is not None and spend > 0):
         return None
+    if spend is None:
+        return (
+            f"The agent exited with status {code} and the LiteLLM proxy did not report the run's spend, so nothing "
+            "shows that the model answered; check the proxy and the agent's log"
+        )
     return (
         f"The agent exited with status {code} and the model answered no call (spend {spend}), so this run does "
         "not show what the model can do; check the provider key and the agent's log"

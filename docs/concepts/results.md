@@ -250,7 +250,9 @@ never started or the provider key is invalid, and the grade is that of the
 unmodified project. `error_msg` says so. Because the proxy books spend in
 batches, the CLI waits up to 15 seconds for it before it decides. A model without prices in `models/` always
 shows a spend of 0, so give it `input_cost_per_token` and `output_cost_per_token`
-for this check to work. A run whose spend is unknown (`null`) keeps its grade.
+for this check to work. When the proxy does not report the spend (`null`), a run
+whose agent exited non-zero is an `error` too, because the proxy may have been
+down for the agent as well; a run whose agent exited with 0 keeps its grade.
 
 ## Results per task kind
 
