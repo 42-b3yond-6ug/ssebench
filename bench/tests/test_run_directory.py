@@ -2,8 +2,10 @@
 apart, the summary beside them, and the reference patch added from the task folder once the run is over."""
 
 import json
+import shutil
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -69,6 +71,29 @@ def test_a_run_directory_that_exists_is_never_reused(tmp_path: Path) -> None:
         _ = prepare_run_directory(run_dir)
 
     assert (run_dir / "archive" / "dialog.jsonl").read_text() == "{}\n"
+
+
+@pytest.mark.parametrize(("total", "free", "starts"), [(10**12, 10**6, False), (10**12, 10**9, True), (0, 0, True)])
+def test_no_run_starts_on_a_disk_that_cannot_hold_its_results(
+    total: int, free: int, starts: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[Path] = []
+
+    def disk_usage(path: Path) -> SimpleNamespace:
+        asked.append(path)
+        return SimpleNamespace(total=total, free=free)
+
+    monkeypatch.setattr(shutil, "disk_usage", disk_usage)
+    run_dir = tmp_path / "results" / TASK / "m" / "a" / "r"
+
+    if starts:
+        _ = prepare_run_directory(run_dir)
+    else:
+        with pytest.raises(UserError, match="Only 0 MiB are free .* needs 200 MiB for its results"):
+            _ = prepare_run_directory(run_dir)
+
+    assert asked == [tmp_path]
+    assert (tmp_path / "results").exists() is starts
 
 
 def test_the_sandbox_container_gets_the_results_root_only_and_the_archive_apart(
