@@ -532,7 +532,7 @@ def test_builtin_tools_work_offline(
 
 WHICH_PYTHON = (
     'echo "python=$(command -v python)"; echo "python3=$(command -v python3)"; echo "pytest=$(command -v pytest)"; '
-    'echo "tests=$(python -m pytest -q 2>&1 | tail -n 1)"; python -c "print(\'runs=\' + str(6 * 7))"'
+    'echo "tests=$(PYTHONPATH=src python -m pytest -q 2>&1 | tail -n 1)"; python -c "print(\'runs=\' + str(6 * 7))"'
 )
 
 
