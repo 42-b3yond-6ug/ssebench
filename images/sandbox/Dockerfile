@@ -42,6 +42,19 @@ RUN mkdir -p /plugins && \
         chmod +x "/plugins/${name}/run.sh" || exit 1 ; \
     done
 
+# The venvs need neither the shared libpython, since the python binary is static,
+# nor Tk, the C headers and pip, and many tool images store their own copy of this
+# directory. The last command fails the build if the binary stops being static.
+RUN cd /root/.local/share/uv/python && \
+    for python in cpython-*/; do \
+        rm -rf "${python}"include "${python}"share \
+            "${python}"lib/libpython* "${python}"lib/libtcl* "${python}"lib/tcl* \
+            "${python}"lib/libtk* "${python}"lib/tk* "${python}"lib/itcl* "${python}"lib/thread* \
+            "${python}"lib/python3.*/ensurepip "${python}"lib/python3.*/idlelib \
+            "${python}"lib/python3.*/tkinter "${python}"lib/python3.*/site-packages/pip* ; \
+    done && \
+    /evaluator/.venv/bin/python -c "import ssl"
+
 
 # Only unpacks downloads, so it runs on the build platform; TARGETARCH picks the
 # builds to fetch. To bump OPENCODE_VERSION, update both checksums from the
