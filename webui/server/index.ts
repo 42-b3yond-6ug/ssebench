@@ -173,9 +173,10 @@ function respond(c: Context, { data, status }: RunResponse) {
   return c.json(data as never, status as never)
 }
 
-// Health check
+// Health check. The page paints nothing before it has an answer, so it asks for
+// a `cached` one, which does not wait for the runner.
 app.get("/api/health", async (c) => {
-  const runner = await checkRunnerAccess()
+  const runner = await checkRunnerAccess(c.req.query("cached") !== undefined)
   const canExec = runner.ok && runner.supportsExec
   // The terminal needs the pty-proxy helper and a backend that runs commands
   // in a run, as well as the switch

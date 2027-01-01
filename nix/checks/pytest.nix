@@ -10,6 +10,8 @@ pkgs.runCommand "pytest"
       pkgs.git
       # The tests of tools/check look for the process that runs a check.
       pkgs.unixtools.ps
+      # tools/verify/verify.sh locks with flock.
+      pkgs.util-linux
     ];
   }
   ''

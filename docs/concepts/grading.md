@@ -37,8 +37,8 @@ evaluator, through the admin socket:
    3. PoCs              run.sh <poc>, for every proof of concept
    4. function_test     test.sh
    5. intent_test       apply the hidden tests, then test.sh
-   6. archive           source.tar.gz of the agent's source tree
-   7. write result.json
+   6. write result.json
+   7. archive           source.tar.gz of the agent's source tree
 ```
 
 The grader works on `/ssebench-repo`, the project exactly as the case image

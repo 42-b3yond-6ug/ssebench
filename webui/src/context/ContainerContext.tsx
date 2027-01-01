@@ -31,6 +31,16 @@ const RECENT_CONTAINERS_KEY = "ssebench:recentContainers"
  */
 const MISSING_MS = 60_000
 
+/** How often the list is read again while a run goes on */
+const REFRESH_MS = 15_000
+/** How often it is read once all runs are over: a grade can come after the end */
+const LAST_REFRESHES = 4
+
+/** `next`, or `prev` when it says the same, so that nothing renders again */
+function unlessSame<T>(prev: T, next: T): T {
+  return JSON.stringify(prev) === JSON.stringify(next) ? prev : next
+}
+
 // Load recent containers from localStorage
 function loadRecentContainers(): RecentContainer[] {
   try {
@@ -87,46 +97,52 @@ export function ContainerProvider({ children }: { children: ReactNode }) {
   const activeContainer =
     attachedContainers.find((c) => c.id === activeContainerId) || null
 
+  const fetchContainers = useCallback(async (): Promise<DockerContainer[]> => {
+    const response = await apiFetch("/api/containers")
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${response.statusText}`)
+    }
+
+    const data: ContainersResponse = await response.json()
+    setContainers((prev) => unlessSame(prev, data.containers))
+
+    const listed = new Map(data.containers.map((c) => [c.id, c]))
+    const removed = new Set<string>()
+    // Without its backend, the server does not know which runs are live
+    if (!data.runnerError) {
+      const missingSince = missingSinceRef.current
+      for (const id of listed.keys()) missingSince.set(id, null)
+      for (const [id, since] of missingSince) {
+        if (listed.has(id)) continue
+        if (since === null) missingSince.set(id, Date.now())
+        else if (Date.now() - since >= MISSING_MS) removed.add(id)
+      }
+    }
+
+    // Update attached containers with fresh data (status might have changed)
+    setAttachedContainers((prev) =>
+      unlessSame(
+        prev,
+        prev
+          .filter((attached) => !removed.has(attached.id))
+          .map((attached) => listed.get(attached.id) ?? attached)
+      )
+    )
+    setActiveContainerId((prevId) =>
+      prevId && removed.has(prevId) ? null : prevId
+    )
+
+    return data.containers
+  }, [])
+
   const refreshContainers = useCallback(async (): Promise<
     DockerContainer[]
   > => {
     setIsLoading(true)
     setError(null)
-
     try {
-      const response = await apiFetch("/api/containers")
-
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`)
-      }
-
-      const data: ContainersResponse = await response.json()
-      setContainers(data.containers)
-
-      const listed = new Map(data.containers.map((c) => [c.id, c]))
-      const removed = new Set<string>()
-      // Without its backend, the server does not know which runs are live
-      if (!data.runnerError) {
-        const missingSince = missingSinceRef.current
-        for (const id of listed.keys()) missingSince.set(id, null)
-        for (const [id, since] of missingSince) {
-          if (listed.has(id)) continue
-          if (since === null) missingSince.set(id, Date.now())
-          else if (Date.now() - since >= MISSING_MS) removed.add(id)
-        }
-      }
-
-      // Update attached containers with fresh data (status might have changed)
-      setAttachedContainers((prev) =>
-        prev
-          .filter((attached) => !removed.has(attached.id))
-          .map((attached) => listed.get(attached.id) ?? attached)
-      )
-      setActiveContainerId((prevId) =>
-        prevId && removed.has(prevId) ? null : prevId
-      )
-
-      return data.containers
+      return await fetchContainers()
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Failed to fetch containers"
@@ -136,7 +152,34 @@ export function ContainerProvider({ children }: { children: ReactNode }) {
     } finally {
       setIsLoading(false)
     }
-  }, [])
+  }, [fetchContainers])
+
+  // The state of the runs changes without the page having a part in it. The
+  // next look makes up for one that fails.
+  const hasLiveRun = [...containers, ...attachedContainers].some(
+    (c) => c.status !== "exited"
+  )
+  useEffect(() => {
+    if (STATIC_SITE) return
+    let left = hasLiveRun ? Infinity : LAST_REFRESHES
+    // A busy host can take longer for the list than the time between two looks
+    let isLooking = false
+    const look = async () => {
+      if (document.hidden || isLooking) return
+      isLooking = true
+      await fetchContainers().catch(() => {})
+      isLooking = false
+    }
+    const timer = setInterval(() => {
+      if (left-- > 0) look()
+      else clearInterval(timer)
+    }, REFRESH_MS)
+    document.addEventListener("visibilitychange", look)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener("visibilitychange", look)
+    }
+  }, [hasLiveRun, fetchContainers])
 
   const attachContainer = useCallback(
     (id: string) => {
