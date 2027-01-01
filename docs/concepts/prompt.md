@@ -46,10 +46,9 @@ the comment lines directly above it: the agent cannot read those files, so it
 is not shown steps that it cannot run. Code fences are made longer than any run of backticks in what they
 hold, so a report in Markdown with its own code blocks stays intact.
 
-Apart from the path of the archive, which is the same in every run container, the
-prompt depends on nothing else, except that a `detect` prompt also depends on the
-run's grader (`--detect-grader`): the same task, task kind, hint level
-and grader give the same prompt, byte for byte, in every run.
+The prompt depends only on the task, the task kind, the hint level and, in a
+`detect` run, the grader (`--detect-grader`). Runs that share these get the same
+prompt, byte for byte.
 
 ## How it reads
 
