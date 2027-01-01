@@ -103,9 +103,9 @@ Every recipe runs without prompts, except the fzf pickers that `just run` and
 | `just run-all --agent <agent> --model <model>` | Run one agent × model on every pilot task, one after the other. Costs real money with a real agent. |
 | `just launch` / `just stop` | Start (rebuilding when `models/` changed) or stop the LiteLLM proxy. |
 | `just report [preset] [runs]` | Build the PDF report from `results/` (needs Typst). It counts the latest run of each task, model and agent, or every run with `all`; reference runs are left out of the scores. |
-| `just check [components]` | What the light CI gate runs except the chart and the secret scan, side by side: the two rows below, the web UI and docs builds, the generated docs, the dataset files and the versions. One line for a check that passes, the whole output of one that fails. Also takes `docs`, `dataset` and `versions`. |
 | `just test [components]` | Unit tests: pytest, `cargo test`, `go test`, `bun test` in webui. |
 | `just lint [components]` | ruff, basedpyright, cargo fmt and clippy, gofmt and go vet, webui Prettier check, typecheck and eslint. |
+| `just check [components]` | What the light CI gate runs except the chart and the secret scan, side by side: the two rows above, the web UI and docs builds, the generated docs, the dataset files and the versions. One line for a check that passes, the whole output of one that fails. Also takes `docs`, `dataset` and `versions`. |
 | `just fmt [components]` | ruff, cargo fmt, gofmt, prettier. |
 | `just images` | Build the base images and the runtime, LiteLLM and catalog images (`just base-images`, `just runtime-images`); `just case-build [tasks]` and `just case-clean` build and remove case images. |
 | `just dataset-verify [tasks]` | Grade tasks with the reference agent (every check must pass) and the dummy agent (the PoCs must still trigger), as the Dataset workflow does; `--changed-since origin/main` picks the tasks a branch changed. |
