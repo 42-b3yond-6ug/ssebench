@@ -86,27 +86,16 @@ UNTOUCHED: dict[TaskKind, tuple[str, dict[str, object]]] = {
 
 
 @pytest.mark.parametrize("kind", list(UNTOUCHED))
-@pytest.mark.parametrize(
-    ("exit_code", "spend", "status"),
-    [
-        # The agent never started, or never got a model answer: an error, in every kind.
-        (1, 0.0, "error"),
-        # The agent ran, spent, and left nothing: the model's failure.
-        (0, 0.3, "failed"),
-        (1, 0.3, "failed"),
-    ],
-    ids=["never-started", "ran-empty", "ran-then-failed"],
-)
 def test_only_an_agent_that_never_got_an_answer_is_an_error_in_every_kind(
-    task: LocalTask, tmp_path: Path, kind: TaskKind, exit_code: int, spend: float, status: str
+    task: LocalTask, tmp_path: Path, kind: TaskKind
 ) -> None:
     key, grade_ = UNTOUCHED[kind]
-    runtime = {"agent_duration": 120, "agent_timeout": False, "evaluator_timeout": False, "agent_exit_code": exit_code}
+    runtime = {"agent_duration": 120, "agent_timeout": False, "evaluator_timeout": False, "agent_exit_code": 1}
     result = EvaluationResult.model_validate({key: grade_, "runtime_result": runtime})
 
-    recorded, summary = record(task, tmp_path, result, spend, lambda: spend, kind)
+    recorded, summary = record(task, tmp_path, result, 0.0, lambda: 0.0, kind)
 
-    assert recorded[key]["status"] == summary[key]["status"] == status
+    assert recorded[key]["status"] == summary[key]["status"] == "error"
 
 
 def test_the_grading_message_is_kept(task: LocalTask, tmp_path: Path) -> None:
@@ -131,13 +120,22 @@ def test_a_proxy_that_goes_silent_before_it_books_spend_makes_the_run_an_error(t
     assert summary["spend"] is None
 
 
-@pytest.mark.parametrize("settled", [None, lambda: pytest.fail("no spend to wait for")])
+@pytest.mark.parametrize(
+    ("exit_code", "spend", "settled"),
+    [
+        (1, 0.0, None),
+        (0, 0.0, lambda: pytest.fail("no spend to wait for")),
+        (0, 0.5, lambda: pytest.fail("no spend to wait for")),
+    ],
+    ids=["no-model", "agent-succeeded", "agent-succeeded-and-spent"],
+)
 def test_a_run_that_uses_no_model_or_whose_agent_succeeded_keeps_its_grade(
-    task: LocalTask, tmp_path: Path, settled: Callable[[], float] | None
+    task: LocalTask, tmp_path: Path, exit_code: int, spend: float, settled: Callable[[], float] | None
 ) -> None:
-    result, _ = record(task, tmp_path, grade(1 if settled is None else 0), 0.0, settled)
+    result, summary = record(task, tmp_path, grade(exit_code), spend, settled)
 
     assert result["patch_result"]["status"] == "failed"
+    assert summary["spend"] == spend
 
 
 def test_the_spend_is_awaited_until_the_proxy_books_it(monkeypatch: pytest.MonkeyPatch) -> None:
