@@ -293,6 +293,7 @@ class KubernetesBackend(Backend):
         proxy_url = config.service_url(self.config, api.namespace)
         handle = KubernetesRun(run_id=spec.run_id, name=name, keep=spec.keep)
         created: list[Kind] = []
+        unsure: list[Kind] = []
         policy = manifests.network_policy(spec, self.config, name, api.namespace, proxy_url)
         start_id = uuid.uuid4().hex
         policy["metadata"].setdefault("annotations", {})[START_ANNOTATION] = start_id
@@ -300,11 +301,19 @@ class KubernetesBackend(Backend):
         def create(kind: Kind, body: Mapping[str, Any]) -> dict[str, Any]:
             try:
                 made = api.create(kind, body)
-            except KubeError as e:
-                # The answer can be lost after the object was made. A name that already holds an object
-                # of this run is this run's own, so that object is removed too.
-                if e.status != 409 and (created or self._made(kind, name, start_id)):
+            except BaseException as e:
+                # The answer can be lost after the object was made, to a Ctrl+C too. A name that already
+                # holds an object of this run is this run's own, so that object is removed too.
+                answer = e.status if isinstance(e, KubeError) else None
+                if created and answer != 409:
                     created.append(kind)
+                elif answer != 409 and answer not in REFUSED:
+                    unsure.append(kind)
+                    made_here = self._made(kind, name, start_id)
+                    if made_here is not None:
+                        unsure.clear()
+                    if made_here:
+                        created.append(kind)
                 raise
             created.append(kind)
             return made
@@ -325,8 +334,18 @@ class KubernetesBackend(Backend):
             ]
             for kind in owned:
                 api.patch(kind, name, {"metadata": {"ownerReferences": owner}})
-        except KubeError as e:
-            self._remove(handle, created)
+        except BaseException as e:
+            try:
+                self._remove(handle, created)
+            finally:
+                for kind in unsure:
+                    logger.error(
+                        f"The {kind} {name} may still be in the cluster, or belong to another run of that name. "
+                        "If it is not another run's, delete it with "
+                        f"`kubectl {self._context_option()}delete -n {api.namespace} {kind}/{name}`"
+                    )
+            if not isinstance(e, KubeError):
+                raise
             reason = f"the name {name} is taken by another run" if e.status == 409 else str(e)
             raise BackendError(f"Could not start the run {spec.run_id}: {reason}") from e
         logger.info(f"Started the job {name} in namespace {api.namespace}")
@@ -335,15 +354,19 @@ class KubernetesBackend(Backend):
         handle.forwarder.start()
         return handle
 
-    def _made(self, kind: Kind, name: str, start_id: str) -> bool:
-        """Whether the object is there and the `start` with this ID made it, and not another run of the same name."""
+    def _made(self, kind: Kind, name: str, start_id: str) -> bool | None:
+        """Whether the object is there and the `start` with this ID made it, and not another run of the same name.
+
+        None if the cluster does not say.
+        """
         try:
             # The Role grants `patch` on these objects but not `get`; an empty patch changes nothing and returns one.
             metadata = self._retry(lambda: self.api.patch(kind, name, {}))["metadata"]
         except KubeError as e:
-            if e.status not in REFUSED:
-                logger.warning(f"Could not check whether the {kind} {name} was created: {e}")
-            return False
+            if e.status == 404:
+                return False
+            logger.warning(f"Could not check whether the {kind} {name} was created: {e}")
+            return None
         return (metadata.get("annotations") or {}).get(START_ANNOTATION) == start_id
 
     def _remove(self, handle: KubernetesRun, kinds: Collection[Kind] = RUN_KINDS) -> None:
@@ -375,7 +398,7 @@ class KubernetesBackend(Backend):
 
     def _context_option(self) -> str:
         """The option that makes a `kubectl` command in a message use this backend's cluster."""
-        return f"--context {self.config.context} " if self.config.context else ""
+        return f"--context {shlex.quote(self.config.context)} " if self.config.context else ""
 
     def _pod(self, handle: KubernetesRun) -> dict[str, Any] | None:
         """The run's newest pod, or None while the Job has none."""
@@ -629,7 +652,13 @@ class KubernetesBackend(Backend):
     @override
     def cleanup(self, handle: RunHandle) -> None:
         assert isinstance(handle, KubernetesRun)
-        self._join_forwarder(handle)
+        try:
+            self._join_forwarder(handle)
+        finally:  # a Ctrl+C during this wait must not leave the run without a word
+            self._remove_or_leave(handle)
+
+    def _remove_or_leave(self, handle: KubernetesRun) -> None:
+        """Delete the run's objects, or say why they stay and how to remove them."""
         if handle.unread:
             logger.warning(
                 f"Left the job {handle.name} in the cluster, because this host does not have all of its results. Until its "
