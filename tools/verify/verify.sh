@@ -166,27 +166,35 @@ build_base_image() { make -C images/base-images "$@" SSEBENCH_REGISTRY="$SSEBENC
 
 # Run the commands of the lines on stdin, "name<TAB>command", with at most $1 at a time, each logging to its own file.
 bounded() {
-	local limit=$(($1 > 0 ? $1 : 1)) name cmd failed=0 pids=() names=() i
+	local limit=$(($1 > 0 ? $1 : 1)) name cmd failed=0 pids=() names=() i line lines=() reported=0
+	# The whole list before the first command starts, which could otherwise read the rest of it.
+	mapfile -t lines
 	# The signal reaches the whole process group. Wait for the commands to stop their containers, since the part
 	# cleans up when this returns.
 	trap 'wait; exit 143' TERM INT HUP
-	while IFS=$'\t' read -r name cmd; do
-		[ -n "$name" ] || continue
+	for line in "${lines[@]}"; do
+		IFS=$'\t' read -r name cmd <<<"$line"
 		while [ "$(jobs -rp | wc -l)" -ge "$limit" ]; do wait -n || true; done
 		echo "==> $name: $cmd"
-		(trap 'exit 143' TERM INT HUP; eval "$cmd") >"$LOGDIR/$PART.$name.log" 2>&1 &
+		(trap 'exit 143' TERM INT HUP; eval "$cmd") </dev/null >"$LOGDIR/$PART.$name.log" 2>&1 &
 		pids+=("$!")
 		names+=("$name")
 	done
 	for i in "${!pids[@]}"; do
+		reported=$((reported + 1))
 		if ! wait "${pids[$i]}"; then
 			echo "FAILED: ${names[$i]}; log: $LOGDIR/$PART.${names[$i]}.log" >&2
-			tail -n 25 "$LOGDIR/$PART.${names[$i]}.log" >&2
+			# Not fatal: the part must not clean up while other commands run.
+			tail -n 25 "$LOGDIR/$PART.${names[$i]}.log" >&2 || true
 			failed=1
 		else
 			echo "ok: ${names[$i]}"
 		fi
 	done
+	if [ "$reported" -ne "${#lines[@]}" ]; then
+		echo "FAILED: only $reported of ${#lines[@]} commands ran" >&2
+		failed=1
+	fi
 	return "$failed"
 }
 
