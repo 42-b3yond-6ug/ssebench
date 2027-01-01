@@ -59,7 +59,7 @@ def test_the_outputs_of_checks_that_fail_together_do_not_mix(stub: Stub) -> None
 
 # Kills the shells above a tool, as far up as the one that runs the check.
 KILL_RUNNER = """pid=$PPID
-while ps -o args= -p "$pid" | grep -q '^[^ ]*bash .*--one'; do
+while ps -ww -o args= -p "$pid" | grep -q '^[^ ]*bash .*--one'; do
     shells+=" $pid"
     pid=$(ps -o ppid= -p "$pid" | tr -d ' ')
 done
