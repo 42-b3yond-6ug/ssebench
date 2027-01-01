@@ -50,7 +50,7 @@ The difficulty level (`SSE_DIFFICULTY`) controls which checks the agent's
 bench/                 ssebench CLI (Python package in bench/src/ssebench): agents, models, tasks, image pipeline, runner
 runtime/entrypoint/    container entrypoint (Go): library in pkg/entrypoint, binary in cmd/ssebench-entrypoint
 runtime/evaluator/     final grading (Python)
-runtime/mcp/           MCP server exposing test_patch (Python)
+runtime/mcp/           MCP server (Python): test_patch (repair), test_exploit (exploit, and detect when the task declares exploit), check_finding (detect)
 runtime/plugins/       plugins and plugins.yaml (hooks around agent and grading)
 sdk/daemon/            ssebench-daemon (Rust, actix-web)
 sdk/python/            ssebench-sdk, import name `sse` (Python)
@@ -60,7 +60,7 @@ models/                LiteLLM model definitions, one YAML file per provider
 catalog/               task catalog service (Go)
 webui/                 web UI: Vite + React client, Bun/Hono server, pty-proxy (Go)
 datasets/pilot/        the pilot dataset, one folder per task, with dataset.yaml, the generated manifest.json and images.lock.json (digests of the published case images)
-datasets/schema/       JSON Schemas of the task config and the manifest, exported from bench/src/ssebench/tasks/
+datasets/schema/       JSON Schemas of the task config, dataset.yaml, the manifest and the images lock, exported from bench/src/ssebench/tasks/
 tools/bear/            compile_commands.json generation for C tasks
 tools/dataset/         third_party.py: generates datasets/pilot/THIRD_PARTY.md from third_party.json and the task configs, or checks it with --check
 tools/docs/            reference.py: regenerates the generated parts of docs/reference/, or checks them with --check
@@ -102,11 +102,11 @@ Every recipe runs without prompts, except the fzf pickers that `just run` and
 | `just run --task <id> --agent <agent> --model <model>` | Run an agent × model × task on the pilot dataset; other options go to `ssebench run`. Without arguments it opens the fzf pickers (`just pick`). |
 | `just run-all --agent <agent> --model <model>` | Run one agent × model on every pilot task, one after the other. Costs real money with a real agent. |
 | `just launch` / `just stop` | Start (rebuilding when `models/` changed) or stop the LiteLLM proxy. |
-| `just report [preset] [runs]` | Build the PDF report from `results/` (needs Typst). It counts the latest run of each task, model and agent, or every run with `all`; reference runs are left out of the scores. |
+| `just report [preset] [runs]` | Build the PDF report from `results/` (needs Typst). It counts the latest run of each task, model, agent, task kind, hint level, difficulty level and grader, or every run with `all`; reference runs are left out of the scores. |
 | `just test [components]` | Unit tests: pytest, `cargo test`, `go test`, `bun test` in webui. |
 | `just lint [components]` | ruff, basedpyright, cargo fmt and clippy, gofmt and go vet, webui Prettier check, typecheck and eslint. |
 | `just fmt [components]` | ruff, cargo fmt, gofmt, prettier. |
-| `just images` | Build the base images and the runtime, LiteLLM and catalog images (`just base-images`, `just runtime-images`); `just case-build [tasks]` and `just case-clean` build and remove case images. |
+| `just images` | Build the base images and the runtime, sidecar agent, LiteLLM and catalog images (`just base-images`, `just runtime-images`); `just case-build [tasks]` and `just case-clean` build and remove case images. |
 | `just dataset-verify [tasks]` | Grade tasks with the reference agent (every check must pass) and the dummy agent (the PoCs must still trigger), as the Dataset workflow does; `--changed-since origin/main` picks the tasks a branch changed. |
 | `just verify [parts]` | The heavy checks that pull requests skip in CI, run locally, in parallel and isolated from other Docker work: `e2e`, `sdk`, `kind`, `nix`, `agents`, `images`, `binaries` and `dataset` (the tasks changed since `--since`, `origin/main` by default). Logs go to `.verify/`; it ends with a per-part summary. `just verify-clean` removes its images. See `docs/contributing/testing.md`. |
 | `just docs [build]` | Serve or build the documentation site; the build fails on a broken link between pages. |
@@ -290,7 +290,7 @@ and report unrelated problems you find instead of fixing them in passing.
   | `SSE_BASE_URL`, `SSE_API_KEY`, `SSE_MODEL_NAME` | LiteLLM proxy endpoint, key and model name for the agent |
   | `SSE_DIFFICULTY` | difficulty level, 0 to 4 |
   | `SSE_TASK_KIND` | task kind: `repair` (default), `exploit` or `detect` |
-  | `judge-settings.json` in `SSE_RESULTS` | `detect` runs: the judge's model, key and budget, read and deleted by the entrypoint before anything starts, for the root evaluator only |
+  | `judge-settings.json` in `SSE_RESULTS` | `detect` runs graded by the judge (`--detect-grader judge`): the judge's model, key and budget, read and deleted by the entrypoint before anything starts, for the root evaluator only |
   | `SSE_HINT_LEVEL` | hint level, 0 to 5 (default 5): what the prompt reveals about the bug |
   | `SSE_ARCHIVE` | the agent's writable archive directory inside the container |
   | `SSE_RESULTS` | root-only results directory (grade, graded patch, logs) |
