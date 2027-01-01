@@ -75,6 +75,11 @@ interface UseOpenCodeSessionResult {
   retryNotice: string | null
 }
 
+/** The ID of a part, which the kinds of an older OpenCode lack */
+function partId(part: MessagePart): string | undefined {
+  return "id" in part ? part.id : undefined
+}
+
 /**
  * Hook to manage OpenCode session
  */
@@ -158,16 +163,6 @@ export function useOpenCodeSession({
 
     // Clear pending user message after refresh
     setPendingUserMessage(null)
-
-    // Check if we should reset streaming state
-    // If there are no streaming messages left, we're done streaming
-    setStreamingMessages((prev) => {
-      if (prev.size === 0) {
-        setIsStreaming(false)
-        setStreamingMessageId(null)
-      }
-      return prev
-    })
   }, [])
 
   const refreshMessagesInternal = useCallback(
@@ -211,58 +206,27 @@ export function useOpenCodeSession({
       // Add to messages list immediately for instant feedback
       setMessages((prev) => [...prev, optimisticUserMessage])
 
+      // The request lasts as long as the turn; the events show its progress.
+      // workingDir tells the server which directory the session belongs to.
       try {
-        // Send message asynchronously - don't wait for completion
-        // Real-time updates will come via WebSocket streaming
-        // Pass workingDir so the server knows which directory context to use
-        client
-          .sendMessage(sid, message, workingDir)
-          .then((response) => {
-            console.log("[OpenCode] Message sent, response:", response)
-
-            // The response contains the complete assistant message
-            // This means AI has finished generating - reset streaming state
-            setIsStreaming(false)
-            setStreamingMessageId(null)
-            setStreamingMessages(new Map())
-            setToolExecutions(new Map()) // Clear tool executions after completion
-            setReasoningContent(new Map()) // Clear reasoning after completion
-            setPendingUserMessage(null)
-
-            // Refresh messages to get the final state with real IDs
-            refreshMessagesInternal(sid)
-          })
-          .catch((err) => {
-            console.error("[OpenCode] Async send failed:", err)
-            // Reset streaming state on error too
-            setIsStreaming(false)
-            setStreamingMessageId(null)
-            setStreamingMessages(new Map())
-            setToolExecutions(new Map()) // Clear tool executions on error
-            setReasoningContent(new Map()) // Clear reasoning on error
-            setPendingUserMessage(null)
-
-            // Remove optimistic message on error
-            setMessages((prev) =>
-              prev.filter((m) => m.info.id !== optimisticUserMessage.info.id)
-            )
-            setError(
-              err instanceof Error ? err.message : "Failed to send message"
-            )
-          })
-
-        // Don't refresh immediately - keep the optimistic message visible
-        // The refresh will happen when the send completes
+        const response = await client.sendMessage(sid, message, workingDir)
+        console.log("[OpenCode] Message sent, response:", response)
+        // Read the messages before the streamed ones go, so the answer stays
+        await refreshMessagesInternal(sid).catch(() => {})
       } catch (err) {
+        console.error("[OpenCode] Send message failed:", err)
         // Remove optimistic message on error
         setMessages((prev) =>
           prev.filter((m) => m.info.id !== optimisticUserMessage.info.id)
         )
-
-        const errorMessage =
-          err instanceof Error ? err.message : "Failed to send message"
-        console.error("[OpenCode] Send message failed:", errorMessage)
         throw err
+      } finally {
+        setIsStreaming(false)
+        setStreamingMessageId(null)
+        setStreamingMessages(new Map())
+        setToolExecutions(new Map())
+        setReasoningContent(new Map())
+        setPendingUserMessage(null)
       }
     },
     [client, workingDir, refreshMessagesInternal]
@@ -337,32 +301,22 @@ export function useOpenCodeSession({
     (messageId: string) => {
       console.log(`[OpenCode] Message complete: ${messageId}`)
 
-      // Clear streaming state for this message
-      setStreamingMessages((prev) => {
-        const updated = new Map(prev)
-        updated.delete(messageId)
+      // A turn can have more messages: the session's status says when it ends
+      setStreamingMessageId((current) =>
+        current === messageId ? null : current
+      )
 
-        // If no more streaming messages, reset streaming state
-        if (updated.size === 0) {
-          setIsStreaming(false)
-          setStreamingMessageId(null)
-        }
-
-        return updated
-      })
-
-      // Also check streamingMessageId directly
-      setStreamingMessageId((current) => {
-        if (current === messageId) {
-          setIsStreaming(false)
-          return null
-        }
-        return current
-      })
-
-      // Refresh messages to get final state
+      // The streamed text stays until the stored message is there
       if (sessionId) {
-        refreshMessagesInternal(sessionId)
+        refreshMessagesInternal(sessionId).then(
+          () =>
+            setStreamingMessages((prev) => {
+              const updated = new Map(prev)
+              updated.delete(messageId)
+              return updated
+            }),
+          () => {}
+        )
       }
     },
     [sessionId, refreshMessagesInternal]
@@ -703,44 +657,26 @@ export function useOpenCodeSession({
       }))
     }
 
-    // First, update existing messages with streaming content and tools
+    const liveParts = (messageId: string): MessagePart[] => [
+      ...Array.from(streamingMessages.get(messageId) ?? [])
+        // Step markers and parts that have only begun have no text
+        .filter(([, text]) => text !== "")
+        .map(([id, text]) => ({ type: "text" as const, id, text })),
+      ...createToolParts(toolsByMessage.get(messageId) ?? []),
+    ]
+
+    // First, update existing messages with streaming content and tools. A
+    // message read in the middle of a turn holds some of its parts already.
     const updatedMessages = messages.map((msg) => {
-      const streamingParts = streamingMessages.get(msg.info.id)
-      const messageTools = toolsByMessage.get(msg.info.id)
-
-      let updatedParts = [...msg.parts]
-
-      // Add streaming text if present
-      if (streamingParts && streamingParts.size > 0) {
-        const streamingText = Array.from(streamingParts.values()).join("")
-        const hasTextPart = updatedParts.some((p) => p.type === "text")
-        if (hasTextPart) {
-          updatedParts = updatedParts.map((part) => {
-            if (part.type === "text") {
-              return { ...part, text: streamingText }
-            }
-            return part
-          })
-        } else {
-          updatedParts.push({ type: "text" as const, text: streamingText })
-        }
-      }
-
-      // Add tool parts if present (and not already in the message)
-      if (messageTools && messageTools.length > 0) {
-        const existingToolIds = new Set(
-          updatedParts.filter((p) => p.type === "tool").map((p) => p.id)
-        )
-        const newToolParts = createToolParts(
-          messageTools.filter((t) => !existingToolIds.has(t.id))
-        )
-        updatedParts = [...updatedParts, ...newToolParts]
-      }
-
-      if (updatedParts !== msg.parts) {
-        return { ...msg, parts: updatedParts }
-      }
-      return msg
+      const live = liveParts(msg.info.id)
+      if (live.length === 0) return msg
+      const byId = new Map(live.map((part) => [partId(part), part]))
+      const parts = msg.parts.map((part) => {
+        const newer = byId.get(partId(part))
+        byId.delete(partId(part))
+        return newer ?? part
+      })
+      return { ...msg, parts: [...parts, ...byId.values()] }
     })
 
     // Check if there are streaming messages that don't exist in our messages array
@@ -761,32 +697,20 @@ export function useOpenCodeSession({
     })
 
     syntheticMessageIds.forEach((messageId) => {
-      const streamingParts = streamingMessages.get(messageId)
-      const messageTools = toolsByMessage.get(messageId)
+      const parts = liveParts(messageId)
 
-      const parts: MessagePart[] = []
-
-      // Add text part if present
-      if (streamingParts && streamingParts.size > 0) {
-        const streamingText = Array.from(streamingParts.values()).join("")
-
-        // Skip if this looks like the user's pending message
-        if (
-          pendingUserMessage &&
-          streamingText.trim() === pendingUserMessage.trim()
-        ) {
-          console.log(
-            "[OpenCode] Skipping synthetic message - matches pending user message"
-          )
-          return
-        }
-
-        parts.push({ type: "text" as const, text: streamingText })
-      }
-
-      // Add tool parts if present
-      if (messageTools && messageTools.length > 0) {
-        parts.push(...createToolParts(messageTools))
+      // Skip if this looks like the user's pending message
+      const streamingText = parts
+        .map((part) => (part.type === "text" ? part.text : ""))
+        .join("")
+      if (
+        pendingUserMessage &&
+        streamingText.trim() === pendingUserMessage.trim()
+      ) {
+        console.log(
+          "[OpenCode] Skipping synthetic message - matches pending user message"
+        )
+        return
       }
 
       if (parts.length > 0) {
