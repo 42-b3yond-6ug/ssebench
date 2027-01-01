@@ -214,6 +214,7 @@ def test_runs_that_no_longer_need_the_proxy_are_not_waited_for(tmp_path: Path, r
 def test_up_needs_the_secrets(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     docker = Docker(None)
     monkeypatch.setattr(subprocess, "run", docker)
+    _ = (home / ".env").write_text("LITELLM_MASTER_KEY=\nPOSTGRES_PASSWORD=\n")  # as .env.example has them
 
     with pytest.raises(stack.settings.SettingError, match="just setup"):
         stack.up()
