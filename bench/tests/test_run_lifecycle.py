@@ -207,8 +207,10 @@ def signal_when_started(tmp_path: Path, signum: signal.Signals, times: int = 1) 
     return thread
 
 
-@pytest.mark.parametrize("times", [1, 3])
-@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
+@pytest.mark.parametrize(
+    ("signum", "times"),
+    [(signal.SIGINT, 1), (signal.SIGTERM, 1), (signal.SIGTERM, 3), (signal.SIGHUP, 1), (signal.SIGHUP, 3)],
+)
 def test_a_signal_stops_the_container_and_the_summary_is_still_written(
     signum: signal.Signals,
     times: int,
@@ -241,12 +243,25 @@ def test_a_signal_stops_the_container_and_the_summary_is_still_written(
     assert summary["spend"] == 0
 
 
-def test_a_signal_after_the_first_second_ends_the_process(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(RunGuard, "REPEAT_SECONDS", 0)
-
+def test_a_second_ctrl_c_ends_the_process_at_once() -> None:
     with RunGuard(), pytest.raises(KeyboardInterrupt):
         os.kill(os.getpid(), signal.SIGINT)
         os.kill(os.getpid(), signal.SIGINT)
+
+
+def test_another_signal_ends_the_process_after_the_first_second(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(RunGuard, "REPEAT_SECONDS", 0)
+
+    def ended(_signum: int, _frame: object) -> None:
+        raise InterruptedError
+
+    before = signal.signal(signal.SIGTERM, ended)
+    try:
+        with RunGuard(), pytest.raises(InterruptedError):
+            os.kill(os.getpid(), signal.SIGTERM)
+            os.kill(os.getpid(), signal.SIGTERM)
+    finally:
+        _ = signal.signal(signal.SIGTERM, before)
 
 
 def test_a_run_under_nohup_goes_on_when_the_terminal_closes() -> None:
