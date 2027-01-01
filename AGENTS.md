@@ -66,10 +66,11 @@ tools/dataset/         third_party.py: generates datasets/pilot/THIRD_PARTY.md f
 tools/docs/            reference.py: regenerates the generated parts of docs/reference/, or checks them with --check
 tools/release/         bump.py: sets the version everywhere, or checks for drift with --check
 tools/report/          Typst report from results/
-tests/                 end-to-end smoke run (e2e/), integrity bypass suite (integrity/), offline test of every agent (agents/), fixture datasets (datasets/)
+tests/                 end-to-end smoke run (e2e/), integrity bypass suite (integrity/), offline test of every agent (agents/), chart smoke test (helm/), fixture datasets (datasets/)
 docs/                  VitePress documentation site
 deploy/compose/        Docker Compose stack (LiteLLM proxy and Postgres); demo.yaml adds the catalog and the web UI for `just demo`
-deploy/helm/           Helm chart (planned)
+deploy/helm/           Helm chart (proxy, catalog, web UI); `just verify kind` installs it on a kind cluster
+deploy/k8s/            the kind cluster config and the RBAC manifest of the Kubernetes backend
 pyproject.toml         uv workspace root (every Python project above is a member); uv.lock pins them all
 Cargo.toml, go.work    Cargo workspace (sdk/daemon) and Go workspace (catalog, runtime/entrypoint, webui/pty-proxy)
 package.json           Bun workspace (webui, docs)
@@ -125,15 +126,20 @@ uv sync
 uv run ruff format && uv run ruff check
 uv run basedpyright
 uv run pytest
+uv run pytest bench/tests/test_version.py -k <name>    # one file or test
+uv run python script.py                                # your own scripts too: plain python3 has no PyYAML
 
 # Rust: Cargo workspace at the root (sdk/daemon), toolchain in rust-toolchain.toml
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
+cargo test -p ssebench --lib <filter>                  # some tests; the package is named ssebench
 
 # Go: go.work at the root (runtime/entrypoint, catalog, webui/pty-proxy)
 gofmt -l runtime/entrypoint catalog webui/pty-proxy
+export CGO_ENABLED=0                                   # as the recipes do; without it Go needs a C compiler
 go vet work && go test work
+go test ./catalog/... -run <TestName>                  # one module or test
 
 # Web UI and docs: Bun workspace at the root (webui, docs)
 bun install
@@ -150,6 +156,8 @@ uv run tools/docs/reference.py            # or --check
 uv run ssebench dataset validate
 uv run ssebench dataset manifest --check
 uv run ssebench dataset schema --check
+# Another dataset: validate, manifest and lock take its folder as an argument, verify takes --dir
+uv run ssebench dataset validate tests/datasets/example
 # Grade tasks end to end with the reference and dummy agents (needs Docker and the base images)
 uv run ssebench dataset verify <task-id> ...
 
@@ -299,11 +307,11 @@ and report unrelated problems you find instead of fixing them in passing.
   | `$SSE_ARCHIVE/finding.json`, MCP tool `check_finding` | the `detect` deliverable, and its format check |
   | `/reference/finding.json` | `detect` runs: the finding made from the reference finding, for the `reference` agent only |
 
-- **The extension API is stable.** Other packages register tool layers and
-  CLI commands under the `ssebench.tool_layers` and `ssebench.commands`
-  entry-point groups and import from `ssebench.extensions`, and Go programs
-  add container modes through `runtime/entrypoint/pkg/entrypoint`; keep all
-  of them backward compatible.
+- **The extension API is stable.** Other packages register tool layers,
+  backends and CLI commands under the `ssebench.tool_layers`,
+  `ssebench.backends` and `ssebench.commands` entry-point groups and import
+  from `ssebench.extensions`, and Go programs add container modes through
+  `runtime/entrypoint/pkg/entrypoint`; keep all of them backward compatible.
 - **Dataset licensing.** Task material is CC BY 4.0; upstream code in a task
   keeps its own license and license files. Only add publicly disclosed
   vulnerabilities with an upstream fix, and record them in
