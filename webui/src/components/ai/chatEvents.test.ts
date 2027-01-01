@@ -121,6 +121,68 @@ describe("an answer", () => {
   })
 })
 
+/** A tool call that the assistant makes in message msg_2 */
+const toolPart = (status: string, output?: string) => ({
+  type: "tool",
+  id: "prt_t",
+  messageID: "msg_2",
+  callID: "call_1",
+  tool: "bash",
+  state: { status, input: { command: "ls" }, output },
+})
+
+describe("reading the messages again", () => {
+  test("does not bring back what a later read replaced", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await send("Question")
+    assistant.messages.ses_a = [stored("msg_1", "user", "Question")]
+    assistant.holdsReads = true
+    await completed("msg_1")
+    assistant.holdsReads = false
+
+    assistant.messages.ses_a = [
+      stored("msg_1", "user", "Question"),
+      stored("msg_2", "assistant", "Answer"),
+    ]
+    await assistant.finishTurn()
+    expect(count("Answer")).toBe(1)
+    await act(async () => assistant.heldReads.shift()!())
+    expect(count("Answer")).toBe(1)
+  })
+
+  test("shows a tool as done when its last event was missed", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await assistant.emit("message.part.updated", {
+      sessionID: "ses_a",
+      part: toolPart("running"),
+    })
+    assistant.messages.ses_a = [
+      {
+        ...stored("msg_2", "assistant", ""),
+        parts: [toolPart("completed", "listing")],
+      } as unknown as OpenCodeMessage,
+    ]
+    await completed("msg_2")
+    expect(text()).toContain("listing")
+  })
+})
+
+describe("a new conversation", () => {
+  test("keeps the first question the user's", async () => {
+    await render(
+      assistantContext(createElement(AIView, { containerId: "run-a" }))
+    )
+    await send("First question")
+    await part("prt_u", "text", "First question", "msg_1")
+    expect(assistant.calls[1]).toContain("First question")
+    expect(count("First question")).toBe(1)
+    const authors = [...document.querySelectorAll("span")].filter(
+      (e) => e.textContent === "You"
+    )
+    expect(authors.length).toBe(1)
+  })
+})
+
 describe("the input", () => {
   test("waits until the assistant has answered", async () => {
     await render(chat({ sessionId: "ses_a" }))
@@ -133,6 +195,34 @@ describe("the input", () => {
 })
 
 describe("a permission request", () => {
+  const ask = () =>
+    assistant.emit("permission.asked", {
+      id: "per_1",
+      sessionID: "ses_a",
+      permission: "bash",
+      patterns: ["ls"],
+    })
+
+  test("comes back when the answer does not get through", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await send("Question")
+    await ask()
+    assistant.refusesReplies = true
+    const allow = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Allow"
+    )
+    await act(async () => allow!.click())
+    expect(dialogOpen()).toBe(true)
+  })
+
+  test("closes with its turn", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await send("Question")
+    await ask()
+    await assistant.finishTurn()
+    expect(dialogOpen()).toBe(false)
+  })
+
   test("closes when it is answered elsewhere", async () => {
     await render(chat({ sessionId: "ses_a" }))
     await assistant.emit("permission.asked", {

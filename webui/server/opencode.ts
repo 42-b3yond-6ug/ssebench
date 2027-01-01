@@ -908,6 +908,34 @@ export async function replyToPermission(
 }
 
 /**
+ * The permission requests that wait for an answer, as `permission.asked` events
+ *
+ * OpenCode sends that event once, so a client that connects later, or again,
+ * would never learn of them while the turn waits.
+ */
+async function openPermissionRequests(
+  containerId: string,
+  directory?: string
+): Promise<Event[]> {
+  try {
+    const url = new URL("/permission", (await getOpenCodeUrl(containerId))!)
+    if (directory) url.searchParams.set("directory", directory)
+    const response = await fetch(url, { signal: AbortSignal.timeout(5000) })
+    const requests = (await response.json()) as unknown[]
+    return requests.map(
+      (properties) =>
+        ({ type: "permission.asked", properties }) as unknown as Event
+    )
+  } catch (error) {
+    console.warn(
+      `[OpenCode:${containerId.substring(0, 12)}] Cannot list the open permission requests:`,
+      error
+    )
+    return []
+  }
+}
+
+/**
  * Stream OpenCode session events via SSE
  *
  * Subscribes to OpenCode event stream and yields events.
@@ -954,10 +982,20 @@ export async function streamSessionEvents(
 
     console.log(`${logPrefix} Event stream created successfully`)
 
+    async function* withOpenRequests() {
+      for await (const event of result.stream) {
+        yield event
+        // Only now does the stream deliver, so no request falls in between
+        if ((event as { type: string }).type === "server.connected") {
+          yield* await openPermissionRequests(containerId, directory)
+        }
+      }
+    }
+
     // Create a filtered async generator if sessionId is provided
     async function* filteredStream() {
       try {
-        for await (const event of result.stream) {
+        for await (const event of withOpenRequests()) {
           // Filter by sessionId if provided
           if (sessionId) {
             // Not every event type carries a session

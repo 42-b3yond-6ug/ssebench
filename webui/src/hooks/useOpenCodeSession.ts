@@ -4,7 +4,7 @@
  * Manages OpenCode chat session state and operations with real-time streaming
  */
 
-import { useState, useEffect, useCallback, useMemo } from "react"
+import { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import { OpenCodeClient, transformToDialogEntries } from "../lib/opencodeClient"
 import type {
   OpenCodeMessage,
@@ -22,6 +22,14 @@ import { describeOpenCodeError, isReportable } from "../lib/opencodeErrors"
 /** The ID of a part, which the kinds of an older OpenCode lack */
 function partId(part: MessagePart): string | undefined {
   return "id" in part ? part.id : undefined
+}
+
+/** Whether a stored part is a tool that is done, which no event changes */
+function isFinishedTool(part: MessagePart): boolean {
+  return (
+    part.type === "tool" &&
+    (part.state.status === "completed" || part.state.status === "error")
+  )
 }
 
 interface UseOpenCodeSessionOptions {
@@ -165,14 +173,27 @@ export function useOpenCodeSession({
     setPendingUserMessage(null)
   }, [])
 
+  // Reads can overlap and finish out of order: an older one changes nothing
+  const readsRef = useRef({ started: 0, applied: 0 })
+
   const refreshMessagesInternal = useCallback(
-    (sid: string): Promise<void> =>
-      client.getMessages(sid).then(applyMessages, (err: unknown) => {
-        const errorMessage =
-          err instanceof Error ? err.message : "Failed to refresh messages"
-        console.error("[OpenCode] Refresh messages failed:", errorMessage)
-        throw err
-      }),
+    (sid: string): Promise<void> => {
+      const reads = readsRef.current
+      const read = ++reads.started
+      return client.getMessages(sid).then(
+        (msgs) => {
+          if (read < reads.applied) return
+          reads.applied = read
+          applyMessages(msgs)
+        },
+        (err: unknown) => {
+          const errorMessage =
+            err instanceof Error ? err.message : "Failed to refresh messages"
+          console.error("[OpenCode] Refresh messages failed:", errorMessage)
+          throw err
+        }
+      )
+    },
     [client, applyMessages]
   )
 
@@ -227,10 +248,15 @@ export function useOpenCodeSession({
         setToolExecutions(new Map())
         setReasoningContent(new Map())
         setPendingUserMessage(null)
+        // No request outlives its turn
+        setPendingPermissions([])
       }
     },
     [client, workingDir, refreshMessagesInternal]
   )
+
+  // The session made here, which has nothing to load
+  const createdSessionRef = useRef<string | null>(null)
 
   const createSessionInternal = useCallback(async () => {
     if (!hasApiKey && !proxyModel) {
@@ -249,6 +275,7 @@ export function useOpenCodeSession({
         anthropicApiKey || undefined
       )
       console.log("[OpenCode] Session created:", session.id)
+      createdSessionRef.current = session.id
       setSessionId(session.id)
 
       // Send initial message if provided
@@ -485,6 +512,9 @@ export function useOpenCodeSession({
 
   // Load messages for existing session
   useEffect(() => {
+    // A read of a new session would come back without the first question and
+    // take it off the screen
+    if (existingSessionId === createdSessionRef.current) return
     if (existingSessionId && isHealthy) {
       console.log("[OpenCode] Loading existing session:", existingSessionId)
 
@@ -599,8 +629,12 @@ export function useOpenCodeSession({
       // Send reply to server
       try {
         await client.replyToPermission(sessionId, id, allow)
+        setError(null)
       } catch (err) {
         console.error("[OpenCode] Failed to reply to permission:", err)
+        // OpenCode goes on waiting, so ask again
+        const unanswered = pendingPermissions.filter((p) => p.id === id)
+        setPendingPermissions((prev) => [...unanswered, ...prev])
         setError(
           err instanceof Error ? err.message : "Failed to reply to permission"
         )
@@ -674,7 +708,7 @@ export function useOpenCodeSession({
       const parts = msg.parts.map((part) => {
         const newer = byId.get(partId(part))
         byId.delete(partId(part))
-        return newer ?? part
+        return newer && !isFinishedTool(part) ? newer : part
       })
       return { ...msg, parts: [...parts, ...byId.values()] }
     })
