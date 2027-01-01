@@ -16,6 +16,7 @@ import pytest
 
 from ssebench.agents import Agent
 from ssebench.backends import (
+    PAIR_LABEL,
     RESULTS_LABEL,
     RUN_ID_LABEL,
     Backend,
@@ -488,6 +489,66 @@ def test_a_found_run_is_stopped_and_removed_by_container(docker: FakeDocker) -> 
     backend.cleanup(handle)
 
     assert docker.commands == [["docker", "stop", "--time", "5", "abc"], ["docker", "rm", "--force", "abc"]]
+
+
+class PairDaemon:
+    """A Docker daemon with the containers and volumes of sidecar runs, for the commands that find and end a run."""
+
+    def __init__(self, *pairs: str) -> None:
+        self.containers: dict[str, dict[str, str]] = {}
+        self.volumes: dict[str, dict[str, str]] = {}
+        self.stopped: list[str] = []
+        for pair in pairs:
+            label = {PAIR_LABEL: pair}
+            self.containers[f"env-{pair}"] = {**label, RUN_ID_LABEL: f"run-{pair}"}
+            self.containers[f"agent-{pair}"] = label
+            self.volumes |= {f"source-{pair}": label, f"sockets-{pair}": label}
+
+    def run(self, cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        wanted = [cmd[i + 1].removeprefix("label=").split("=", 1) for i, word in enumerate(cmd) if word == "--filter"]
+        out = ""
+        match cmd[1:3]:
+            case ["ps", _]:
+                out = "\n".join(self._find(self.containers, wanted))
+            case ["volume", "ls"]:
+                out = "\n".join(self._find(self.volumes, wanted))
+            case ["volume", "rm"]:
+                for name in cmd[3:]:
+                    del self.volumes[name]
+            case ["rm", "--force"]:
+                for name in cmd[3:]:
+                    del self.containers[name]
+            case ["stop", "--time"]:
+                self.stopped += cmd[4:]
+            case ["inspect", *_]:
+                out = inspect_output(
+                    *(
+                        {"Id": n, "Config": {"Labels": self.containers[n]}, "State": {"Status": "running"}}
+                        for n in cmd[2:]
+                    )
+                )
+            case _:
+                raise AssertionError(cmd)
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+    @staticmethod
+    def _find(objects: dict[str, dict[str, str]], wanted: list[list[str]]) -> list[str]:
+        return [name for name, labels in objects.items() if all(labels.get(key) == value for key, value in wanted)]
+
+
+def test_a_found_sidecar_run_is_stopped_and_removed_with_its_agent(monkeypatch: pytest.MonkeyPatch) -> None:
+    daemon = PairDaemon("p1", "p2")
+    monkeypatch.setattr(subprocess, "run", daemon.run)
+    backend = DockerBackend()
+    found = backend.inspect_run("run-p1")
+    assert found is not None
+
+    backend.stop(found.handle)
+    assert daemon.stopped == ["agent-p1", "env-p1"]
+
+    backend.cleanup(found.handle)
+    assert list(daemon.containers) == ["env-p2", "agent-p2"]
+    assert list(daemon.volumes) == ["source-p2", "sockets-p2"]
 
 
 def test_a_kept_pair_is_left_in_place(task: LocalTask, docker: FakeDocker, caplog: pytest.LogCaptureFixture) -> None:
