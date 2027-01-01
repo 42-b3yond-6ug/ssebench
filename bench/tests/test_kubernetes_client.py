@@ -13,6 +13,7 @@ from typing import override
 
 import pytest
 
+from ssebench.backends.kubernetes import api as api_module
 from ssebench.backends.kubernetes.api import KubeClient, KubeError
 
 CLOSE = b"\x88\x02\x03\xe8"
@@ -30,6 +31,8 @@ class Cluster(HTTPServer):
 
     frames: bytes = b""
     refuse: int | None = None
+    hang: threading.Event | None = None
+    """Keeps an exec's connection open until it is set."""
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -60,6 +63,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Sec-WebSocket-Protocol", "v4.channel.k8s.io")
         self.end_headers()
         _ = self.wfile.write(self.server.frames)
+        if self.server.hang is not None:
+            self.wfile.flush()
+            _ = self.server.hang.wait(10)
 
 
 @pytest.fixture
@@ -143,3 +149,60 @@ def test_a_refused_exec_has_the_status_of_the_refusal(cluster: Cluster, connect:
         _ = list(connect(cluster.server_port).exec("p", "collector", ["sh", "-c", "tar"]))
 
     assert refused.value.status == 403
+
+
+@pytest.fixture
+def silent(monkeypatch: pytest.MonkeyPatch) -> Iterator[int]:
+    """The port of a server that accepts connections and never answers, with the time limits cut short."""
+    monkeypatch.setattr(api_module, "ANSWER_SECONDS", 0.3)
+    monkeypatch.setattr(api_module, "SILENCE_SECONDS", 0.3)
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        yield server.getsockname()[1]
+
+
+CALLS: dict[str, Callable[[KubeClient], object]] = {
+    "find": lambda client: client.find("pod"),
+    "delete": lambda client: client.delete("job", "j"),
+    "log": lambda client: list(client.pod_log("p", "task")),
+    "exec": lambda client: list(client.exec("p", "collector", ["sh", "-c", "tar"])),
+}
+
+
+def fails_in_time(call: Callable[[], object]) -> KubeError:
+    """The `KubeError` that `call` raises within 5 seconds."""
+    raised: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            _ = call()
+        except BaseException as e:
+            raised.append(e)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(5)
+    assert not thread.is_alive(), "the call still waits"
+    assert len(raised) == 1 and isinstance(raised[0], KubeError), raised
+    return raised[0]
+
+
+@pytest.mark.parametrize("name", list(CALLS))
+def test_a_server_that_never_answers_is_a_kube_error(
+    name: str, silent: int, connect: Callable[[int], KubeClient]
+) -> None:
+    client = connect(silent)
+
+    _ = fails_in_time(lambda: CALLS[name](client))
+
+
+def test_an_exec_that_goes_silent_is_a_kube_error(
+    cluster: Cluster, connect: Callable[[int], KubeClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(api_module, "SILENCE_SECONDS", 0.3)
+    cluster.frames, cluster.hang = frame(1, "output"), threading.Event()
+    client = connect(cluster.server_port)
+
+    error = fails_in_time(lambda: list(client.exec("p", "collector", ["sh", "-c", "tar"])))
+    cluster.hang.set()
+
+    assert "no output for" in str(error)
