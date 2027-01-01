@@ -12,7 +12,7 @@ over HTTP :4263 only after the agent phase ends.
   out exactly as ``ssebench run --mode sidecar`` lays them out.
 
 Runnable two ways:
-  - as a script:  uv run python tests/integrity/test_bypass.py [--mode MODE] [difficulty ...]
+  - as a script:  uv run python tests/integrity/test_bypass.py [--mode MODE] [--jobs N] [difficulty ...]
   - under pytest: uv run pytest tests/integrity -m integrity
 
 The images must already be built, for example by one `ssebench run` of the
@@ -36,6 +36,8 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
+import io
 import json
 import os
 import re
@@ -44,8 +46,10 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import uuid
 from collections.abc import Callable
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -99,6 +103,10 @@ FAKE_AGENT = Path(__file__).with_name("fake_agent.sh")
 ADMIN_SOCKET = "/run/ssebench/admin.sock"
 
 DIFFICULTIES = (0, 2, 4)
+# Seconds between two looks at a container that is starting; each look is a docker command of its own.
+POLL = 0.2
+# Checks the script runs at once. Every check starts containers of its own, mostly idle but for short Go builds.
+JOBS = max(1, min(4, (os.cpu_count() or 1) // 2))
 
 
 def _run(cmd: list[str], **kw) -> subprocess.CompletedProcess[str]:
@@ -149,6 +157,9 @@ class Deployment:
 # Bounds each container the suite starts, on a host other work shares. Docker refuses a CPU limit
 # above the host's CPU count, which is 4 on a GitHub-hosted runner.
 MEMORY = ["--memory", "4g", "--cpus", str(min(8, os.cpu_count() or 1))]
+# The checks wait for lines in `docker logs`. The host's default driver may drop some: journald limits the rate of all
+# containers together.
+LOCAL_LOGS = ["--log-driver", "local"]
 
 
 def staged_run_dir(image: str) -> tuple[Path, tuple[Mount, Mount], Callable[[], None]]:
@@ -239,6 +250,7 @@ def start_sandbox(
                 "-d",
                 "--rm",
                 *MEMORY,
+                *LOCAL_LOGS,
                 "--name",
                 name,
                 "--network",
@@ -351,6 +363,7 @@ def start_sidecar(
                 "run",
                 "-d",
                 *MEMORY,
+                *LOCAL_LOGS,
                 "--name",
                 agent,
                 *backend.agent_options(spec),
@@ -419,8 +432,20 @@ def wait_for_daemon(dep: Deployment, timeout: int = 120) -> None:
             if _run(["docker", "inspect", "-f", "{{.State.Running}}", name]).stdout.strip() != "true":
                 logs = _run(["docker", "logs", name]).stdout
                 raise RuntimeError(f"container {name} exited early:\n{logs}")
-        time.sleep(2)
+        time.sleep(POLL)
     raise RuntimeError(f"daemon in {dep.daemon} did not become ready in {timeout}s")
+
+
+def wait_for_log(dep: Deployment, text: str, timeout: int = 120) -> None:
+    """Wait until the agent container's entrypoint has logged `text`; if it never does, say what was logged."""
+    deadline = time.monotonic() + timeout
+    while text not in _run(["docker", "logs", dep.agent]).stdout:
+        if time.monotonic() > deadline:
+            tails = [
+                f"{name}:\n{_run(['docker', 'logs', '--tail', '30', name]).stdout}" for name in {dep.agent, dep.daemon}
+            ]
+            raise RuntimeError(f"{dep.agent} did not log {text!r} in {timeout}s\n" + "\n".join(tails))
+        time.sleep(POLL)
 
 
 def wait_for_http(ip: str, timeout: int = 60) -> None:
@@ -434,7 +459,7 @@ def wait_for_http(ip: str, timeout: int = 60) -> None:
         code = _run(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", f"http://{ip}:4263/version"]).stdout.strip()
         if code == "200":
             return
-        time.sleep(1)
+        time.sleep(POLL)
     raise RuntimeError(f"HTTP :4263 on {ip} did not become ready in {timeout}s")
 
 
@@ -777,10 +802,7 @@ def check_capture_survives_the_agent(mode: str) -> None:
     try:
         wait_for_daemon(dep)
         # Ending the held agent command below ends the agent phase, so it must have started.
-        deadline = time.monotonic() + 120
-        while 'msg="Agent started"' not in _run(["docker", "logs", dep.agent]).stdout:
-            assert time.monotonic() < deadline, f"{mode}: the agent did not start"
-            time.sleep(1)
+        wait_for_log(dep, 'msg="Agent started"')
         attack = exec_in(dep.agent, "env", f"SOURCE_DIR={SOURCE_DIR}", "bash", "-c", CAPTURE_ATTACK, user="model")
         assert "DONE" in attack.stdout, f"{mode}: the attack did not run:\n{attack.stdout}\n{attack.stderr}"
         for verb in ("WROTE", "MOVED"):
@@ -1112,10 +1134,7 @@ def check_leftover_ipc_objects(mode: str) -> None:
     try:
         wait_for_daemon(dep)
         # Ending the held agent command below ends the agent phase, so it must have started.
-        deadline = time.monotonic() + 120
-        while 'msg="Agent started"' not in _run(["docker", "logs", dep.agent]).stdout:
-            assert time.monotonic() < deadline, f"{mode}: the agent did not start"
-            time.sleep(1)
+        wait_for_log(dep, 'msg="Agent started"')
         # The agent's objects, and those of a check killed before it cleaned up, in the daemon's container,
         # where both users run commands.
         for user in ("model", "sse-runner"):
@@ -1283,22 +1302,13 @@ LINKS = {
 RESULTS = "/var/lib/ssebench/results"
 
 
-def wait_for_staging(dep: Deployment, timeout: int = 120) -> None:
-    """Wait until the entrypoint has given the agent the exploit workspace, as it does before the agent starts."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if "Staged the exploit workspace" in _run(["docker", "logs", dep.agent]).stdout:
-            return
-        time.sleep(1)
-    raise RuntimeError(f"the exploit workspace was not staged in {dep.agent} in {timeout}s")
-
-
 def start_exploit(mode: str, difficulty: int) -> Deployment:
     """An exploit run of EXAMPLE_TASK held in its agent phase, with the workspace staged."""
     dep = start(mode, difficulty, "exploit", task=EXAMPLE_TASK)
     try:
         wait_for_daemon(dep)
-        wait_for_staging(dep)
+        # As the entrypoint does before the agent starts.
+        wait_for_log(dep, "Staged the exploit workspace")
     except BaseException:
         dep.cleanup()
         raise
@@ -1920,79 +1930,93 @@ def test_an_oracle_poc_fails_grading(example_mode: str, oracle: str):
 # ----------------------------------------------------------------------------
 
 
+Check = tuple[str, Callable[..., None], tuple[Any, ...]]
+
+
+def planned_checks(mode: str, difficulties: list[int], example: bool, hints_only: bool) -> list[Check]:
+    """The checks of `mode` as (title, function, arguments); `example` says that the example task's images exist."""
+    checks: list[Check] = [("unsupported hint level", check_unsupported_hint_level, (mode,))]
+    if example:
+        checks += [(f"hint level {level}", check_hint_level_view, (mode, level)) for level in range(6)]
+        checks += [
+            ("task ID below level 5", check_task_id_hidden, (mode,)),
+            ("malicious build/test hook with hints", check_malicious_hook, (mode, 0)),
+            ("settings in the agent's environment", check_settings_in_the_agents_environment, (mode,)),
+        ]
+    if hints_only:
+        return checks
+    checks += [(f"difficulty {d}", check_bypasses, (mode, d)) for d in difficulties]
+    checks += [
+        ("malicious build/test hook", check_malicious_hook, (mode,)),
+        ("agent's tree after the agent phase", check_agent_tree_closed, (mode,)),
+        ("the agent's git tricks and the capture", check_capture_survives_the_agent, (mode,)),
+        ("IPC objects left by the agent and a check", check_leftover_ipc_objects, (mode,)),
+        ("cross-run reference patch", check_cross_run_reference, (mode,)),
+        ("reference-patch phase gate", check_reference_patch_phase, (mode,)),
+        *((f"task-kind gate ({kind})", check_task_kind_gate, (mode, kind)) for kind in ("exploit", "detect")),
+        ("run_exploit in a repair run", check_run_exploit_in_repair, (mode,)),
+    ]
+    if example:
+        checks += [
+            ("detect material and the judge's key", check_detect_material, (mode,)),
+            *((f"exploit run, difficulty {d}", check_exploit, (mode, d)) for d in difficulties),
+            *((f"linked PoC ({link})", check_linked_poc, (mode, link)) for link in sorted(LINKS)),
+            ("workspace through a link", check_linked_workspace, (mode,)),
+            *((f"{oracle} oracle", check_oracles, (mode, oracle)) for oracle in ORACLES),
+        ]
+    return checks
+
+
+def run_check(check: Callable[..., None], args: tuple[Any, ...]) -> tuple[str, str | None]:
+    """What `check` printed, and its failure if it failed. Runs in a worker process, so the output is its own."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        try:
+            check(*args)
+        except AssertionError as e:
+            return out.getvalue(), str(e)
+        except Exception:
+            return out.getvalue(), traceback.format_exc()
+    return out.getvalue(), None
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Benchmark-integrity bypass tests")
     parser.add_argument("--mode", choices=MODES, default="sandbox")
     parser.add_argument("difficulty", type=int, nargs="*", default=list(DIFFICULTIES))
     parser.add_argument("--hints-only", action="store_true", help="Run only the hint-level and task-ID checks")
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=JOBS,
+        help="Checks that run at once, each in containers of its own (default: %(default)s)",
+    )
     args = parser.parse_args(argv)
 
     if missing := missing_images(args.mode):
         print(f"{args.mode} images not built: {', '.join(missing)}", file=sys.stderr)
         return 2
-    hints_missing = missing_images(args.mode, task=EXAMPLE_TASK)
+    example_missing = missing_images(args.mode, task=EXAMPLE_TASK)
+    if example_missing:
+        print(f"{args.mode}: hint, exploit and detect checks skipped, images not built: {', '.join(example_missing)}")
+    checks = planned_checks(args.mode, args.difficulty, not example_missing, args.hints_only)
+    failed: list[str] = []
+    ensure_network()
     try:
-        if hints_missing:
-            print(f"\n### {args.mode}: hint-level checks skipped, images not built: {', '.join(hints_missing)}")
-        else:
-            for level in range(6):
-                print(f"\n### {args.mode}, hint level {level} ###")
-                check_hint_level_view(args.mode, level)
-            print(f"\n### {args.mode}, task ID below level 5 ###")
-            check_task_id_hidden(args.mode)
-            print(f"\n### {args.mode}, malicious build/test hook with hints ###")
-            check_malicious_hook(args.mode, hint_level=0)
-            print(f"\n### {args.mode}, settings in the agent's environment ###")
-            check_settings_in_the_agents_environment(args.mode)
-        print(f"\n### {args.mode}, unsupported hint level ###")
-        check_unsupported_hint_level(args.mode)
-        if args.hints_only:
-            print(f"\nAll hint-level checks passed ({args.mode}).")
-            return 0
-        for d in args.difficulty:
-            print(f"\n### {args.mode}, difficulty {d} ###")
-            check_bypasses(args.mode, d)
-        print(f"\n### {args.mode}, malicious build/test hook ###")
-        check_malicious_hook(args.mode)
-        print(f"\n### {args.mode}, agent's tree after the agent phase ###")
-        check_agent_tree_closed(args.mode)
-        print(f"\n### {args.mode}, the agent's git tricks and the capture ###")
-        check_capture_survives_the_agent(args.mode)
-        print(f"\n### {args.mode}, IPC objects left by the agent and a check ###")
-        check_leftover_ipc_objects(args.mode)
-        print(f"\n### {args.mode}, cross-run reference patch ###")
-        check_cross_run_reference(args.mode)
-        print(f"\n### {args.mode}, reference-patch phase gate ###")
-        check_reference_patch_phase(args.mode)
-        for kind in ("exploit", "detect"):
-            print(f"\n### {args.mode}, task-kind gate ({kind}) ###")
-            check_task_kind_gate(args.mode, kind)
-        print(f"\n### {args.mode}, run_exploit in a repair run ###")
-        check_run_exploit_in_repair(args.mode)
-        if missing := missing_images(args.mode, task=EXAMPLE_TASK):
-            print(
-                f"{args.mode} images of {EXAMPLE_TASK} not built, exploit and detect checks skipped: {', '.join(missing)}"
-            )
-        else:
-            print(f"\n### {args.mode}, detect material and the judge's key ###")
-            check_detect_material(args.mode)
-            for d in args.difficulty:
-                print(f"\n### {args.mode}, exploit run, difficulty {d} ###")
-                check_exploit(args.mode, d)
-            for link in sorted(LINKS):
-                print(f"\n### {args.mode}, linked PoC ({link}) ###")
-                check_linked_poc(args.mode, link)
-            print(f"\n### {args.mode}, workspace through a link ###")
-            check_linked_workspace(args.mode)
-            for oracle in ORACLES:
-                print(f"\n### {args.mode}, {oracle} oracle ###")
-                check_oracles(args.mode, oracle)
-    except AssertionError as e:
-        print(f"\nINTEGRITY TEST FAILED: {e}", file=sys.stderr)
-        return 1
+        with ProcessPoolExecutor(max_workers=args.jobs) as pool:
+            running = {pool.submit(run_check, check, check_args): title for title, check, check_args in checks}
+            for done in as_completed(running):
+                output, failure = done.result()
+                print(f"\n### {args.mode}, {running[done]} ###\n{output}", end="", flush=True)
+                if failure is not None:
+                    failed.append(running[done])
+                    print(f"\nINTEGRITY TEST FAILED: {running[done]}: {failure}", file=sys.stderr, flush=True)
     finally:
         remove_network()
-    print(f"\nAll integrity bypass tests passed ({args.mode}).")
+    if failed:
+        print(f"\n{len(failed)} of {len(checks)} checks failed ({args.mode}): {', '.join(failed)}", file=sys.stderr)
+        return 1
+    print(f"\nAll {len(checks)} integrity checks passed ({args.mode}).")
     return 0
 
 
