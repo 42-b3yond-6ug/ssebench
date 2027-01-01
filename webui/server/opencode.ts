@@ -36,6 +36,7 @@ import {
  */
 interface OpenCodeProcess {
   containerId: string
+  port: number
   process: ReturnType<typeof spawn>
   startedAt: Date
 }
@@ -113,15 +114,11 @@ async function isOpenCodeRunning(containerId: string): Promise<boolean> {
     const openCodeUrl = await getOpenCodeUrl(containerId)
     if (!openCodeUrl) return false
 
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), 2000) // 2s timeout
-
+    // The limit covers the body, too
     const response = await fetch(`${openCodeUrl}/session`, {
       method: "GET",
-      signal: controller.signal,
+      signal: AbortSignal.timeout(2000),
     })
-
-    clearTimeout(timeoutId)
 
     // Must be 200 OK
     if (!response.ok) return false
@@ -289,6 +286,7 @@ async function startOpenCode(containerId: string): Promise<boolean> {
     // Store process info
     const processInfo: OpenCodeProcess = {
       containerId,
+      port,
       process: proc,
       startedAt: new Date(),
     }
@@ -303,7 +301,10 @@ async function startOpenCode(containerId: string): Promise<boolean> {
     // Handle process exit
     proc.exited.then((code) => {
       console.log(`${logPrefix} Process exited with code ${code}`)
-      openCodeProcesses.delete(containerId)
+      // A server on another port may have taken its place
+      if (openCodeProcesses.get(containerId) === processInfo) {
+        openCodeProcesses.delete(containerId)
+      }
     })
 
     console.log(`${logPrefix} Process spawned (PID: ${proc.pid})`)
@@ -379,10 +380,15 @@ async function checkOrStart(containerId: string): Promise<boolean> {
     return true
   }
 
-  // The one started here is alive, so it is busy: its answer comes late, and a
-  // second server could not have its port
-  if (openCodeProcesses.has(containerId)) {
-    return true
+  const own = openCodeProcesses.get(containerId)
+  if (own) {
+    // The one started here is alive, so it is busy: its answer comes late, and
+    // a second server could not have its port
+    const { port } = await assistantTarget(containerId)
+    if (own.port === port) return true
+    // It was started without the proxy, which the assistant can use now
+    openCodeProcesses.delete(containerId)
+    own.process.kill()
   }
 
   // Not running - attempt to start
