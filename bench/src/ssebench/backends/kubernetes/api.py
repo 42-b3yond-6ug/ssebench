@@ -95,8 +95,11 @@ class KubeClient:
             raise KubeError(INSTALL_HINT) from e
         try:
             config.load_kube_config(context=context)
-            _, active = config.list_kube_config_contexts()
-            configured = ((active or {}).get("context") or {}).get("namespace", "")
+            listed: Any = config.list_kube_config_contexts()
+            contexts, used = listed
+            if context is not None:
+                used = next((entry for entry in contexts if entry["name"] == context), None)
+            configured = ((used or {}).get("context") or {}).get("namespace", "")
         except config.ConfigException:
             try:
                 config.load_incluster_config()
