@@ -52,6 +52,7 @@ join by default. See [Integrity and egress](/deployment/integrity-and-egress).
 | `ssebench proxy build` | Only build the image, if it is missing or out of date. |
 | `ssebench proxy down`, `just stop` | Stop the stack and remove its containers and networks. The database volume is kept. |
 | `--rebuild` | With `up` or `build`: rebuild the image even if it is current. |
+| `--force` | With `up`: restart a proxy whose configuration changed without waiting for the runs in progress. |
 
 You rarely need these: `ssebench run` runs the equivalent of `proxy up` before
 every run. `ssebench doctor` checks whether the proxy answers.
@@ -89,6 +90,12 @@ carries the same label, computed from the files it was built from, so a pulled
 image that matches your `models/` is used as it is. Provider keys are not
 part of the image: after changing them in `.env`, run `just launch` so the
 proxy restarts with them.
+
+A restart makes the model calls of every agent at work fail. So when `models/`
+or `.env` changed while runs are in progress, `proxy up` and `ssebench run` name
+those runs and wait until they end; new runs wait too. Kept containers that have
+their grade do not count. To restart the proxy at once, and lose those runs, run
+`ssebench proxy up --force`.
 
 The `model_info` costs are what the proxy charges each run's key, so keep them
 in line with the provider's prices. To add a model, see
