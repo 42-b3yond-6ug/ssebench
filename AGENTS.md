@@ -62,6 +62,7 @@ webui/                 web UI: Vite + React client, Bun/Hono server, pty-proxy (
 datasets/pilot/        the pilot dataset, one folder per task, with dataset.yaml, the generated manifest.json and images.lock.json (digests of the published case images)
 datasets/schema/       JSON Schemas of the task config, dataset.yaml, the manifest and the images lock, exported from bench/src/ssebench/tasks/
 tools/bear/            compile_commands.json generation for C tasks
+tools/check/           check.sh: runs the light checks side by side for `just check`, `just test` and `just lint`
 tools/dataset/         third_party.py: generates datasets/pilot/THIRD_PARTY.md from third_party.json and the task configs, or checks it with --check
 tools/docs/            reference.py: regenerates the generated parts of docs/reference/, or checks them with --check
 tools/release/         bump.py: sets the version everywhere, or checks for drift with --check
@@ -105,6 +106,7 @@ Every recipe runs without prompts, except the fzf pickers that `just run` and
 | `just report [preset] [runs]` | Build the PDF report from `results/` (needs Typst). It counts the latest run of each task, model, agent, task kind, hint level, difficulty level and grader, or every run with `all`; reference runs are left out of the scores. |
 | `just test [components]` | Unit tests: pytest, `cargo test`, `go test`, `bun test` in webui. |
 | `just lint [components]` | ruff, basedpyright, cargo fmt and clippy, gofmt and go vet, webui Prettier check, typecheck and eslint. |
+| `just check [components]` | What the light CI gate runs except the chart and the secret scan, side by side: the two rows above, the web UI and docs builds, the generated docs, the dataset files and the versions. One line for a check that passes, the whole output of one that fails. Also takes `docs`, `dataset` and `versions`. |
 | `just fmt [components]` | ruff, cargo fmt, gofmt, prettier. |
 | `just images` | Build the base images and the runtime, sidecar agent, LiteLLM and catalog images (`just base-images`, `just runtime-images`); `just case-build [tasks]` and `just case-clean` build and remove case images. |
 | `just dataset-verify [tasks]` | Grade tasks with the reference agent (every check must pass) and the dummy agent (the PoCs must still trigger), as the Dataset workflow does; `--changed-since origin/main` picks the tasks a branch changed. |
@@ -115,7 +117,7 @@ Every recipe runs without prompts, except the fzf pickers that `just run` and
 | `just release <version>` | Set the version of every component and update the lockfiles. |
 
 Components are `python`, `rust`, `go` and `webui`; without arguments a recipe
-covers all of them.
+covers all of them. `CHECK_JOBS` limits how many checks run at the same time.
 
 Per component:
 
@@ -235,13 +237,11 @@ checks, `ci-ok`). The heavy checks run on your machine, not in CI, so run them
 yourself and state the result on the pull request's "Verified locally" line:
 `just verify` for a change to the runtime, the images, the chart, the daemon
 or the build, or only the parts that cover your change (`just verify e2e kind`).
-Run what CI runs for the parts you touched: `just lint`, `just test` and
-`just docs-check`; `bun run docs:build` when you changed `docs/`;
-`uv run ssebench dataset validate`, `uv run ssebench dataset manifest --check`
-and `just dataset-verify <task-id>` (or `just verify dataset`) when you changed
-a task, which no pull request check grades; and an end-to-end
-run with the `dummy` or `reference` agent when you changed the runtime or an
-image. Keep each change focused,
+Run what CI runs for code and docs: `just check`, or `just check <components>`
+for the parts you touched; `just dataset-verify <task-id>` (or `just verify
+dataset`) when you changed a task, which no pull request check grades; and an
+end-to-end run with the `dummy` or `reference` agent when you changed the
+runtime or an image. Keep each change focused,
 and report unrelated problems you find instead of fixing them in passing.
 
 ## Invariants to preserve

@@ -669,13 +669,22 @@ mod tests {
 
     #[test]
     fn gives_the_copy_to_the_owner() {
-        // Without root, the only owner that chown accepts is ourselves.
+        // Without root, chown accepts only our own uid and groups. A
+        // supplementary group differs from what a new file gets anyway.
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("src");
         fs::create_dir_all(src.join("d")).unwrap();
         fs::write(src.join("d/f"), "x").unwrap();
         let me = fs::metadata(tmp.path()).unwrap();
-        let owner = (me.uid(), me.gid());
+        let mut groups = [0; 64];
+        // SAFETY: the buffer holds the 64 groups that the call is given.
+        let n = unsafe { libc::getgroups(64, groups.as_mut_ptr()) };
+        let gid = groups[..usize::try_from(n).unwrap_or(0)]
+            .iter()
+            .copied()
+            .find(|&g| g != me.gid())
+            .unwrap_or(me.gid());
+        let owner = (me.uid(), gid);
 
         let dst = tmp.path().join("dst");
         copy_tree(&src, &dst, Some(owner)).unwrap();

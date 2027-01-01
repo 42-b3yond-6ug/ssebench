@@ -323,18 +323,23 @@ mod tests {
 
     #[test]
     fn stdin_is_closed() {
-        let out = run_captured(sh("cat; echo done"), None).unwrap();
-        assert_eq!(out.stdout, "done\n");
+        let mut cmd = sh("readlink /proc/$$/fd/0");
+        // A test's own stdin can be /dev/null, which a child would inherit.
+        cmd.stdin(Stdio::piped());
+        let out = run_captured(cmd, None).unwrap();
+        assert_eq!(out.stdout, "/dev/null\n");
     }
 
     #[test]
     fn background_processes_in_the_group_are_killed() {
-        // Without the kill, the background sleep would hold stdout open and
-        // collecting the output would wait for it.
-        let started = Instant::now();
-        let out = run_captured(sh("sleep 30 & echo started"), None).unwrap();
-        assert_eq!(out.stdout, "started\n");
-        assert!(started.elapsed() < Duration::from_secs(20));
+        let out = run_captured(sh("sleep 60 & echo $!"), None).unwrap();
+        let stat = format!("/proc/{}/stat", out.stdout.trim());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        // A zombie has exited; init has not collected it yet.
+        while std::fs::read_to_string(&stat).is_ok_and(|s| !s.contains(") Z ")) {
+            assert!(Instant::now() < deadline, "the background sleep survived");
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]

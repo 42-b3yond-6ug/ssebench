@@ -41,6 +41,7 @@ class DialogWriter:
         self.seq: int = 0
         self.start_time: float = time.time()
         self.turns: int = 0
+        self.counted_messages: set[str] = set()  # IDs of the model's responses
         self.total_input_tokens: int = 0
         self.total_output_tokens: int = 0
         self.pending_tools: dict[str, dict[str, str]] = {}  # tool_id -> entry data
@@ -90,22 +91,17 @@ class DialogWriter:
             }
         )
 
-    def write_message(
-        self, content: str, input_tokens: int = 0, output_tokens: int = 0
-    ):
+    def write_message(self, content: str):
         """Write assistant message entry."""
-        entry: dict[str, Any] = {
-            "seq": self._next_seq(),
-            "ts": self._now(),
-            "type": "message",
-            "role": "assistant",
-            "content": content,
-        }
-        if input_tokens > 0 or output_tokens > 0:
-            entry["tokens"] = {"in": input_tokens, "out": output_tokens}
-            self.total_input_tokens += input_tokens
-            self.total_output_tokens += output_tokens
-        self._write_entry(entry)
+        self._write_entry(
+            {
+                "seq": self._next_seq(),
+                "ts": self._now(),
+                "type": "message",
+                "role": "assistant",
+                "content": content,
+            }
+        )
 
     def write_thinking(self, content: str):
         """Write thinking/reasoning entry."""
@@ -177,6 +173,53 @@ class DialogWriter:
             entry["message"] = message
         self._write_entry(entry)
 
+    def count_response(self, event: dict[str, Any]):
+        """
+        Count the model response that an assistant event belongs to, once.
+
+        Claude Code sends one event per content block, and each repeats the ID
+        and usage of the whole response. The output tokens in it are a
+        placeholder from before the response was written, so they are left out;
+        the result event has the real number.
+        """
+        message = event.get("message", {})
+        message_id = message.get("id")
+        if message_id in self.counted_messages:
+            return
+        if message_id:
+            self.counted_messages.add(message_id)
+        # The responses in a subagent cost tokens but are not turns of the agent.
+        if not event.get("parent_tool_use_id"):
+            self.turns += 1
+        usage = message.get("usage") or {}
+        self.total_input_tokens += sum(
+            usage.get(key) or 0
+            for key in (
+                "input_tokens",
+                "cache_read_input_tokens",
+                "cache_creation_input_tokens",
+            )
+        )
+
+    def take_totals(self, event: dict[str, Any]):
+        """Take the session's token totals, subagents included, from its result event.
+
+        After a crash they can be missing or zero; what was counted so far stays.
+        """
+        models = (event.get("modelUsage") or {}).values()
+        tokens_in = sum(
+            usage.get(key) or 0
+            for usage in models
+            for key in (
+                "inputTokens",
+                "cacheReadInputTokens",
+                "cacheCreationInputTokens",
+            )
+        )
+        if tokens_in:
+            self.total_input_tokens = tokens_in
+            self.total_output_tokens = sum(u.get("outputTokens") or 0 for u in models)
+
     def process_claude_event(self, event: dict[str, Any]):
         """
         Process a single Claude Code stream-json event and convert to dialog format.
@@ -190,15 +233,9 @@ class DialogWriter:
         event_type = event.get("type", "")
 
         if event_type == "assistant":
-            self.turns += 1
+            self.count_response(event)
             message = event.get("message", {})
             content_blocks = message.get("content", [])
-
-            # Extract per-turn token usage
-            usage = message.get("usage", {})
-            input_tokens = usage.get("input_tokens", 0)
-            output_tokens = usage.get("output_tokens", 0)
-            tokens_attributed = False
 
             for block in content_blocks:
                 block_type = block.get("type", "")
@@ -206,11 +243,7 @@ class DialogWriter:
                 if block_type == "text":
                     text = block.get("text", "")
                     if text:
-                        if not tokens_attributed:
-                            self.write_message(text, input_tokens, output_tokens)
-                            tokens_attributed = True
-                        else:
-                            self.write_message(text)
+                        self.write_message(text)
 
                 elif block_type == "thinking":
                     thinking = block.get("thinking", "")
@@ -222,11 +255,6 @@ class DialogWriter:
                     tool_name = block.get("name", "unknown")
                     tool_input = block.get("input", {})
                     self.write_tool_start(tool_id, tool_name, tool_input)
-
-            # If no message was written, still track token usage globally
-            if not tokens_attributed:
-                self.total_input_tokens += input_tokens
-                self.total_output_tokens += output_tokens
 
         elif event_type == "user":
             message = event.get("message", {})
@@ -256,6 +284,7 @@ class DialogWriter:
                         self.write_tool_result(tool_id, result=content)
 
         elif event_type == "result":
+            self.take_totals(event)
             # Session ended. `result` holds the final text; `subtype` says how it ended.
             subtype = event.get("subtype", "")
             if subtype == "success" and not event.get("is_error", False):
@@ -284,6 +313,18 @@ class DialogWriter:
 # =============================================================================
 
 
+def record_dialog(dialog: DialogWriter, line: str):
+    """Feed one line of stream-json to the dialog; never raises."""
+    try:
+        event = json.loads(line)
+        if isinstance(event, dict):
+            dialog.process_claude_event(event)
+    except json.JSONDecodeError:
+        pass  # Not JSON, skip
+    except Exception as e:
+        print(f"[claude] dialog: skipped a line: {e}", file=sys.stderr, flush=True)
+
+
 async def stream_output_with_dialog(
     stream: StreamReader, prefix: str = "", dialog: DialogWriter | None = None
 ):
@@ -294,33 +335,22 @@ async def stream_output_with_dialog(
     buf = b""
 
     while True:
-        try:
-            chunk = await stream.read(4096)
-            buf += chunk
-            line_sep = b"\n"
-            while line_sep in buf:
-                first_line, buf = buf.split(line_sep, maxsplit=1)
-                line_str = first_line.decode().strip()
-                print(f"{prefix} {line_str}", flush=True)
+        chunk = await stream.read(4096)
+        buf += chunk
+        line_sep = b"\n"
+        while line_sep in buf:
+            first_line, buf = buf.split(line_sep, maxsplit=1)
+            line_str = first_line.decode(errors="replace").strip()
+            print(f"{prefix} {line_str}", flush=True)
+            if dialog and line_str:
+                record_dialog(dialog, line_str)
 
-                # Try to parse as JSON for dialog processing
-                if dialog and prefix == "[STDOUT]" and line_str:
-                    try:
-                        event: dict[str, Any] = json.loads(line_str)
-                        dialog.process_claude_event(event)
-                    except json.JSONDecodeError:
-                        pass  # Not JSON, skip
-
-            if len(chunk) == 0:
-                # EOF, prints whatever we have in buf
-                remaining = buf.decode().strip()
-                if remaining:
-                    print(f"{prefix} {remaining}", flush=True)
-                break
-
-        except Exception as e:
-            print(f"Error reading stream {prefix}: {e}", file=sys.stderr)
-            continue
+        if len(chunk) == 0:
+            # EOF, prints whatever we have in buf
+            remaining = buf.decode(errors="replace").strip()
+            if remaining:
+                print(f"{prefix} {remaining}", flush=True)
+            break
 
 
 async def run_claude(dialog: DialogWriter) -> int | None:
