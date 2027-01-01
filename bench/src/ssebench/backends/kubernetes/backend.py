@@ -9,6 +9,7 @@ needs a storage class or a shared file system, and the runner may be outside the
 
 import base64
 import binascii
+import contextlib
 import logging
 import shlex
 import signal
@@ -17,12 +18,13 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections import Counter, deque
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib.util import find_spec
 from pathlib import Path, PurePosixPath
-from typing import IO, Any, override
+from typing import IO, Any, ClassVar, override
 
 from ssebench.backends.base import (
     RUN_ID_LABEL,
@@ -83,7 +85,7 @@ class KubernetesRun(RunHandle):
     stop_again: int | None = None
     """The grace period of a `stop` that did not reach the cluster; `wait` makes it again."""
     unread: bool = False
-    """Whether the cluster was lost before all results were read, so they may still be in the pod."""
+    """Whether results that this host does not have may still be in the pod."""
     forwarder: threading.Thread | None = field(default=None, repr=False)
     finished: threading.Event = field(default_factory=threading.Event, repr=False)
     """Set when the run no longer needs its log forwarded."""
@@ -120,6 +122,42 @@ def _describe_pod(pod: Mapping[str, Any]) -> str:
     if status.get("reason"):
         reasons.append(f"{status['reason']}: {status.get('message', '')}".rstrip(": "))
     return "; ".join(reasons) or "no reason reported"
+
+
+class _Written:
+    """The lines of a container's log that were written, to go on after them when a new stream repeats some.
+
+    A timestamp does not tell whether a line was written: CRI-O gives all the lines it reads at once the same one,
+    and a line of stderr can carry an earlier one than the line of stdout before it.
+    """
+
+    OVERLAP: ClassVar[timedelta] = timedelta(seconds=60)
+    """How much of the output is kept to recognize in a resumed stream, which starts about a second back."""
+
+    def __init__(self) -> None:
+        self.newest: datetime | None = None
+        self._recent: deque[tuple[datetime, str]] = deque()
+        self._dropped_before: datetime | None = None
+
+    def rest(self, lines: Iterable[str]) -> Iterator[str | None]:
+        """The lines of a new stream without their timestamps, and None for each that was written before."""
+        repeated = Counter(raw for _, raw in self._recent)
+        horizon = self._dropped_before
+        for raw in lines:
+            stamp, _, line = raw.partition(" ")
+            moment = _timestamp(stamp)
+            # When this clock is ahead of the node's, the stream starts before what is kept.
+            if repeated[raw] > 0 or (horizon is not None and moment is not None and moment < horizon):
+                repeated[raw] -= 1
+                yield None
+                continue
+            if moment is not None:
+                self.newest = max(self.newest or moment, moment)
+                self._recent.append((moment, raw))
+                while self._recent[0][0] < self.newest - self.OVERLAP:
+                    self._dropped_before = self.newest - self.OVERLAP
+                    _ = self._recent.popleft()
+            yield line
 
 
 def _timestamp(text: str) -> datetime | None:
@@ -351,33 +389,43 @@ class KubernetesBackend(Backend):
     def _forward_logs(self, handle: KubernetesRun) -> None:
         """Copy the task container's output to this process's stdout as it is written, until it exits.
 
-        A stream that ends before the container does is resumed from the last line written.
+        A stream that ends before the container does is resumed after the last line written, also when it ends
+        because the cluster does not answer for a while.
         """
-        last: datetime | None = None
-        try:
-            while not handle.finished.is_set():
+        written = _Written()
+        failures = 0
+        while True:
+            # The container can exit while the stream is down; then what it wrote last is still to come.
+            ending = handle.finished.is_set()
+            try:
                 pod = self._pod(handle)
-                if pod is None or not self._started(pod):
-                    _ = handle.finished.wait(POLL_SECONDS)
-                    continue
-                since = max(1, int((datetime.now(UTC) - last).total_seconds()) + 1) if last else None
-                for raw in self.api.pod_log(
-                    handle.pod, manifests.TASK_CONTAINER, follow=True, timestamps=True, since_seconds=since
-                ):
-                    stamp, _, line = raw.partition(" ")
-                    moment = _timestamp(stamp)
-                    if moment is not None:
-                        if last is not None and moment <= last:
-                            continue
-                        last = moment
-                    _ = sys.stdout.write(line + "\n")
-                    sys.stdout.flush()
-                pod = self._pod(handle)
-                if pod is not None and _state(_status(pod, manifests.TASK_CONTAINER))[0] == "terminated":
+                if pod is not None and self._started(pod):
+                    last = written.newest
+                    since = max(1, int((datetime.now(UTC) - last).total_seconds()) + 1) if last else None
+                    stream = self.api.pod_log(
+                        handle.pod,
+                        manifests.TASK_CONTAINER,
+                        follow=not ending,
+                        timestamps=True,
+                        since_seconds=since,
+                    )
+                    for line in written.rest(stream):
+                        failures = 0
+                        if line is not None:
+                            _ = sys.stdout.write(line + "\n")
+                            sys.stdout.flush()
+                    pod = self._pod(handle)
+                    if pod is not None and _state(_status(pod, manifests.TASK_CONTAINER))[0] == "terminated":
+                        return
+                failures = 0
+            except KubeError as e:
+                failures += 1
+                if failures >= MAX_API_FAILURES:
+                    logger.warning(f"Stopped forwarding the output of {handle.name}: {e}")
                     return
-                _ = handle.finished.wait(POLL_SECONDS)
-        except (KubeError, BackendError) as e:
-            logger.warning(f"Stopped forwarding the output of {handle.name}: {e}")
+            if ending:
+                return
+            _ = handle.finished.wait(POLL_SECONDS)
 
     @staticmethod
     def _started(pod: Mapping[str, Any]) -> bool:
@@ -476,9 +524,12 @@ class KubernetesBackend(Backend):
     def collect_results(self, handle: RunHandle, dest: Path) -> None:
         assert isinstance(handle, KubernetesRun)
         what = "results"
+        # Whatever ends this early, a full disk here too, leaves the only copy in the pod.
+        handle.unread = True
         try:
             pod = self._retry(lambda: self._pod(handle))
             if pod is None or _state(_status(pod, manifests.COLLECTOR_CONTAINER))[0] != "running":
+                handle.unread = False
                 if handle.stopped:
                     logger.warning(f"The run {handle.run_id} was stopped before its results could be read")
                     return
@@ -488,8 +539,17 @@ class KubernetesBackend(Backend):
             what = "agent's archive"
             self._retry(lambda: self._fetch(handle, manifests.COLLECTOR_ARCHIVE, dest / "archive"))
         except KubeError as e:
-            handle.unread = e.status != 404  # without a pod, nothing is left to read
+            if e.status == 404:
+                # A node can answer so for a pod that is still there; only the pod's absence means nothing is left.
+                with contextlib.suppress(KubeError):
+                    handle.unread = self._pod(handle) is not None
             raise BackendError(f"Could not read the {what} of {handle.name}: {e}") from e
+        except archive.UnsafeArchiveError as e:
+            handle.unread = False  # a second copy would be refused as well
+            raise BackendError(f"Cannot unpack the {what} of {handle.name}: {e}") from e
+        except OSError as e:
+            raise BackendError(f"Could not store the {what} of {handle.name} on this host: {e}") from e
+        handle.unread = False
         self._release_collector(handle)
 
     @staticmethod
@@ -519,8 +579,8 @@ class KubernetesBackend(Backend):
             _ = stream.seek(0)
             try:
                 count = archive.unpack(stream, dest)
-            except (archive.UnsafeArchiveError, OSError) as e:
-                raise BackendError(f"Cannot unpack the results of {handle.name}: {e}") from e
+            except (archive.UnsafeArchiveError, OSError):
+                raise
             except Exception as e:  # tarfile.TarError: a truncated or damaged stream
                 raise BackendError(f"The results of {handle.name} are not a valid archive: {e}") from e
         logger.info(f"Collected {count} files from {directory} of {handle.name}")
@@ -572,7 +632,7 @@ class KubernetesBackend(Backend):
         self._join_forwarder(handle)
         if handle.unread:
             logger.warning(
-                f"Left the job {handle.name} in the cluster, because not all of its results could be read. Until its "
+                f"Left the job {handle.name} in the cluster, because this host does not have all of its results. Until its "
                 "time limit passes, copy them once the run has ended with "
                 f"`kubectl {self._context_option()}exec -n {self.api.namespace} job/{handle.name} "
                 f"-c {manifests.COLLECTOR_CONTAINER} -- "

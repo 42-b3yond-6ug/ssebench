@@ -1,12 +1,14 @@
 """The Kubernetes backend, against an in-memory cluster: the objects it creates, how it follows a run and reads its results."""
 
 import base64
+import errno
 import io
+import os
 import tarfile
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
-from typing import Any
+from typing import IO, Any
 
 import pytest
 import yaml
@@ -25,7 +27,7 @@ from ssebench.backends import (
     RunSpec,
     SidecarPair,
 )
-from ssebench.backends.kubernetes import KubernetesBackend, KubernetesConfig, KubernetesRun, manifests
+from ssebench.backends.kubernetes import KubernetesBackend, KubernetesConfig, KubernetesRun, archive, manifests
 from ssebench.backends.kubernetes import backend as backend_module
 from ssebench.backends.kubernetes.api import Kind, KubeClient, KubeError
 from ssebench.errors import UserError
@@ -603,6 +605,91 @@ def test_lost_api_calls_are_retried_and_then_reported(
         _ = backend.wait(handle)
 
 
+STAMP = "2026-01-01T00:00:00.123456789Z"
+
+
+@pytest.mark.parametrize(
+    "streams",
+    [
+        # CRI-O gives all the lines it reads at once one timestamp, and stderr can be behind stdout.
+        [[f"{STAMP} a", f"{STAMP} b", "2026-01-01T00:00:00.100000000Z c", f"{STAMP} c"]],
+        # A stream that is cut off is resumed from about a second back, here within lines of one timestamp.
+        [
+            [f"{STAMP} a", f"{STAMP} b", KubeError("connection reset")],
+            KubeError("connection refused"),
+            [f"{STAMP} a", f"{STAMP} b", "2026-01-01T00:00:00.100000000Z c", f"{STAMP} c"],
+        ],
+        # Cuts while the agent is quiet do not add up, however many there are.
+        [
+            [f"{STAMP} a"],
+            *[[f"{STAMP} a", KubeError("idle")]] * 15,
+            [f"{STAMP} a", f"{STAMP} b", f"{STAMP} c", f"{STAMP} c"],
+        ],
+        # With this clock ahead of the node's, a resumed stream starts long before the last line.
+        [
+            ["2026-01-01T00:00:00Z a", "2026-01-01T00:04:00Z b"],
+            ["2026-01-01T00:00:00Z a", "2026-01-01T00:04:00Z b", "2026-01-01T00:04:01Z c", "2026-01-01T00:04:01Z c"],
+        ],
+        # The same text in the same instant was printed twice.
+        [[f"{STAMP} a"], [f"{STAMP} a", f"{STAMP} b", f"{STAMP} c", f"{STAMP} c"]],
+    ],
+    ids=["one-stream", "outage", "quiet-cuts", "clock-ahead", "repeated-line"],
+)
+def test_every_line_is_forwarded_once(
+    streams: list[list[str | KubeError] | KubeError],
+    tmp_path: Path,
+    backend: KubernetesBackend,
+    kube: FakeKube,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    kube.task = running()
+    left = iter(streams)
+
+    def pod_log(*args: object, **options: object) -> Iterator[str]:
+        stream = next(left)
+        for line in [stream] if isinstance(stream, KubeError) else stream:
+            if isinstance(line, KubeError):
+                raise line
+            yield line
+        if stream is streams[-1]:
+            kube.task = terminated(0)
+
+    monkeypatch.setattr(kube, "pod_log", pod_log)
+    handle = backend.start(make_spec(tmp_path))
+
+    assert backend.wait(handle, timeout=3) == 0
+
+    assert capsys.readouterr().out.split() == ["a", "b", "c", "c"]
+
+
+def test_output_that_is_still_to_come_when_the_container_exits_is_forwarded(
+    tmp_path: Path,
+    backend: KubernetesBackend,
+    kube: FakeKube,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    handle = backend.start(make_spec(tmp_path))
+    assert isinstance(handle, KubernetesRun)
+
+    def pod_log(*args: object, follow: bool, **options: object) -> Iterator[str]:
+        yield f"{STAMP} a"
+        if follow:
+            # The stream is cut, the container exits, and `wait` sees that before the stream is resumed.
+            kube.task = terminated(0)
+            _ = handle.finished.wait(3)
+            raise KubeError("connection reset")
+        yield f"{STAMP} b"
+
+    monkeypatch.setattr(kube, "pod_log", pod_log)
+    kube.task = running()
+
+    assert backend.wait(handle, timeout=3) == 0
+
+    assert capsys.readouterr().out.split() == ["a", "b"]
+
+
 def test_logs_are_the_task_containers_lines(tmp_path: Path, backend: KubernetesBackend, kube: FakeKube) -> None:
     kube.task = terminated(0)
     handle = backend.start(make_spec(tmp_path))
@@ -763,9 +850,10 @@ def test_a_grade_that_was_read_is_kept_when_only_the_archive_could_not_be(
     assert ("job", handle.name) in kube.objects
 
 
-@pytest.mark.parametrize("status", [401, 403, 404])
+@pytest.mark.parametrize(("status", "pod_gone"), [(401, False), (403, False), (404, False), (404, True)])
 def test_a_refused_transfer_is_not_tried_again(
     status: int,
+    pod_gone: bool,
     tmp_path: Path,
     backend: KubernetesBackend,
     kube: FakeKube,
@@ -778,6 +866,8 @@ def test_a_refused_transfer_is_not_tried_again(
 
     def refuse(pod: str, container: str, command: list[str]) -> Iterator[str]:
         transfers.append(command[-1])
+        if pod_gone:
+            del kube.objects[("pod", pod)]
         raise KubeError("no", status)
 
     monkeypatch.setattr(kube, "exec", refuse)
@@ -788,7 +878,60 @@ def test_a_refused_transfer_is_not_tried_again(
 
     assert len(transfers) == 1
     # Without a pod there is nothing left to read, so nothing to leave.
-    assert (("job", handle.name) in kube.objects) is (status != 404)
+    assert (("job", handle.name) in kube.objects) is not pod_gone
+
+
+@pytest.mark.parametrize("full", ["buffer", "results", "archive"])
+def test_a_full_disk_here_leaves_the_results_in_the_cluster(
+    full: str,
+    tmp_path: Path,
+    backend: KubernetesBackend,
+    kube: FakeKube,
+    run_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    kube.task = terminated(0)
+    kube.volumes["/results"] = {"result.json": GRADE}
+    kube.volumes["/archive"] = {"dialog.jsonl": b"{}\n"}
+    handle = backend.start(make_spec(tmp_path))
+    unpack = archive.unpack
+
+    def no_space(*_: object) -> int:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    def unpack_until_full(source: IO[bytes], dest: Path) -> int:
+        return no_space() if (dest.name == "archive") is (full == "archive") else unpack(source, dest)
+
+    if full == "buffer":
+        monkeypatch.setattr(backend_module, "_decode", no_space)
+    else:
+        monkeypatch.setattr(archive, "unpack", unpack_until_full)
+
+    with pytest.raises(BackendError, match="Could not store the .* on this host: .*No space left on device"):
+        backend.collect_results(handle, run_dir)
+    backend.cleanup(handle)
+
+    assert ("job", handle.name) in kube.objects and not kube.released
+    assert f"kubectl exec -n runs job/{handle.name} -c collector" in caplog.text
+
+
+def test_an_interrupted_transfer_leaves_the_results_in_the_cluster(
+    tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, run_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kube.task = terminated(0)
+    handle = backend.start(make_spec(tmp_path))
+
+    def interrupt(*_: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(backend_module, "_decode", interrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        backend.collect_results(handle, run_dir)
+    backend.cleanup(handle)
+
+    assert ("job", handle.name) in kube.objects
 
 
 def test_cleanup_leaves_a_run_that_was_lost_from_sight(

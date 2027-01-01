@@ -56,10 +56,6 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// settle gives a process that would write to a stream time to do so, before a
-// test checks that the stream stayed empty.
-func settle() { time.Sleep(300 * time.Millisecond) }
-
 func TestRunWritesTheLogToTheDestinationOfTheMode(t *testing.T) {
 	for _, tc := range []struct {
 		name                           string
@@ -232,7 +228,6 @@ func TestDaemonLogIsRelayedToTheLogDestination(t *testing.T) {
 					case tc.wantStderr:
 						waitFor(t, "the daemon's output on stderr", func() bool { return strings.Contains(stderr(), "daemon-output") })
 					}
-					settle()
 					return 0
 				},
 			})

@@ -392,6 +392,7 @@ def past_run(summary_path: Path) -> dict[str, Any] | None:
     """A finished run from its summary, or None if the file does not parse as one."""
     try:
         if summary_path.stat().st_size > MAX_SUMMARY_BYTES:
+            print(f"Skipping {summary_path}: larger than {MAX_SUMMARY_BYTES // 1024**2} MiB", file=sys.stderr)
             return None
         summary = json.loads(summary_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):

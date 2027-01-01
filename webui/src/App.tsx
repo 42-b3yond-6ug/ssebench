@@ -24,7 +24,12 @@ import { LaunchProvider } from "./context/LaunchContext"
 import { useLaunchAutoAttach } from "./hooks/useLaunchAutoAttach"
 import { useLaunchContext } from "./context/useLaunchContext"
 import { NewPanelContext, SettingsPanelContext } from "./context/usePanels"
-import { Dock, DockProvider, useDock } from "./components/dock"
+import {
+  Dock,
+  DockProvider,
+  useActivePanelId,
+  useDock,
+} from "./components/dock"
 import { useResizableRight, useResizableTop } from "./hooks/useResizable"
 import { useReview } from "./hooks/useReview"
 import { useNarrow } from "./hooks/useNarrow"
@@ -205,6 +210,17 @@ function useAutoSwitchToLogs() {
   }, [hasActiveLaunches, setActivePanel])
 }
 
+/**
+ * The assistant of a run, mounted when its tab is first shown: listing its
+ * conversations can start an OpenCode server in the run's container.
+ */
+function AIPanel({ containerId }: { containerId: string }) {
+  const isShown = useActivePanelId("center") === "ai"
+  const [wasShown, setWasShown] = useState(isShown)
+  if (isShown && !wasShown) setWasShown(true)
+  return wasShown && <AIView containerId={containerId} />
+}
+
 // =============================================================================
 // Container Layout - uses the Dock system
 // =============================================================================
@@ -318,7 +334,7 @@ function ContainerLayout({ containerId }: { containerId: string }) {
             {assistantEnabled && (
               <Dock.Panel id="ai" name="AI" icon={<AIIcon />}>
                 {/* A run has conversations of its own */}
-                <AIView key={containerId} containerId={containerId} />
+                <AIPanel key={containerId} containerId={containerId} />
               </Dock.Panel>
             )}
             {terminalEnabled && (
