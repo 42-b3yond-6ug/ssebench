@@ -223,7 +223,14 @@ function ContainerLayout({ containerId }: { containerId: string }) {
   // off, and a finished run that has no container has neither
   const serverInfo = useServerInfo()
   const { activeContainer } = useContainers()
-  const hasContainer = activeContainer?.source !== "results"
+  // One that loses its container while it is open keeps both, with what the
+  // user has on the screen
+  const [openedWithContainer, setOpenedWithContainer] = useState("")
+  const hasContainerNow = activeContainer?.source !== "results"
+  if (hasContainerNow && openedWithContainer !== containerId) {
+    setOpenedWithContainer(containerId)
+  }
+  const hasContainer = hasContainerNow || openedWithContainer === containerId
   const terminalEnabled = serverInfo.terminal && hasContainer
   const assistantEnabled = serverInfo.assistant && hasContainer
 

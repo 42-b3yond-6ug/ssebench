@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  jest,
+  spyOn,
+  test,
+} from "bun:test"
 import { act, createElement } from "react"
 import App from "./App"
 import { FakeWebSocket, installDom, render } from "./testing/dom"
@@ -19,11 +27,14 @@ const run = (id: string) => ({
 const requested: string[] = []
 /** What the server lists */
 let listing: { containers: unknown[]; runnerError?: string }
+/** Set to make the server take its time over the list */
+let held: Promise<void> | undefined
 let fetchSpy: { mockRestore: () => void }
 
 beforeEach(() => {
   requested.length = 0
   listing = { containers: [run("run-a"), run("run-b")] }
+  held = undefined
   const answer = async (input: unknown) => {
     const path = String(input)
     requested.push(path)
@@ -31,6 +42,7 @@ beforeEach(() => {
       return Response.json({ status: "ok", terminal: false, assistant: true })
     }
     if (path === "/api/containers") {
+      await held
       return Response.json(listing)
     }
     const [, id, rest] =
@@ -135,4 +147,69 @@ test("an open run stays while its container is gone and its results are not ther
   } finally {
     clock.mockRestore()
   }
+})
+
+describe("the list of runs", () => {
+  beforeEach(() => void jest.useFakeTimers())
+  afterEach(() => void jest.useRealTimers())
+
+  const pass = (seconds: number) =>
+    act(async () => void jest.advanceTimersByTime(seconds * 1000))
+  const listings = () => requested.filter((p) => p === "/api/containers").length
+  const over = (id: string, grade?: string) => ({
+    ...run(id),
+    status: "exited",
+    source: "results",
+    grade,
+  })
+
+  test("says how a run ended while the page stays open", async () => {
+    await render(createElement(App))
+    await openRun("run-a")
+    expect(text()).toContain("model of run-bRunning")
+    listing = { containers: [over("run-a"), over("run-b", "passed")] }
+    await pass(20)
+    expect(text()).toContain("model of run-bPassed")
+    // The grade can come after the end
+    listing = { containers: [over("run-a", "failed"), over("run-b", "passed")] }
+    await pass(20)
+    expect(text()).toContain("model of run-aFailed")
+  })
+
+  test("is not asked for once every run is over", async () => {
+    listing = { containers: [over("run-a", "passed")] }
+    await render(createElement(App))
+    await pass(600)
+    const before = listings()
+    await pass(3600)
+    expect(listings()).toBe(before)
+    // Until the user comes back to the page, when it may be out of date
+    await act(
+      async () =>
+        void document.dispatchEvent(new window.Event("visibilitychange"))
+    )
+    expect(listings()).toBe(before + 1)
+  })
+
+  test("is not asked for again before the last answer came", async () => {
+    await render(createElement(App))
+    let answer = () => {}
+    held = new Promise((resolve) => (answer = resolve))
+    const before = listings()
+    await pass(60)
+    expect(listings()).toBe(before + 1)
+    await act(async () => answer())
+    await pass(20)
+    expect(listings()).toBe(before + 2)
+  })
+
+  test("leaves the assistant open when the run ends under it", async () => {
+    await render(createElement(App))
+    await openRun("run-a")
+    await click("Chat in run-a")
+    listing = { containers: [over("run-a", "passed")] }
+    await pass(20)
+    expect(text()).toContain("model of run-aPassed")
+    expect(text()).toContain("Question in run-a")
+  })
 })
