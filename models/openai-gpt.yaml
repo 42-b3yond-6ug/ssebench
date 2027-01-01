@@ -5,6 +5,8 @@
   model_info:
     input_cost_per_token: 1.0e-05
     cache_creation_input_token_cost: 1.25e-05
+    # From LiteLLM 1.116 a cache write above 272,000 tokens costs LiteLLM's own price unless it is set here.
+    cache_creation_input_token_cost_above_272k_tokens: 1.25e-05
     cache_read_input_token_cost: 1.0e-06
     output_cost_per_token: 5.0e-05
 - model_name: gpt-6.1-sol
@@ -14,6 +16,7 @@
   model_info:
     input_cost_per_token: 2.0e-06
     cache_creation_input_token_cost: 2.5e-06
+    cache_creation_input_token_cost_above_272k_tokens: 2.5e-06
     cache_read_input_token_cost: 1.0e-07
     output_cost_per_token: 1.0e-05
 - model_name: gpt-6-luna
@@ -23,6 +26,7 @@
   model_info:
     input_cost_per_token: 1.0e-07
     cache_creation_input_token_cost: 1.25e-07
+    cache_creation_input_token_cost_above_272k_tokens: 1.25e-07
     cache_read_input_token_cost: 1.0e-08
     output_cost_per_token: 5.0e-07
 - model_name: gpt-5.6-sol
@@ -32,6 +36,7 @@
   model_info:
     input_cost_per_token: 4.0e-06
     cache_creation_input_token_cost: 5.0e-06
+    cache_creation_input_token_cost_above_272k_tokens: 5.0e-06
     cache_read_input_token_cost: 4.0e-07
     output_cost_per_token: 2.0e-05
 - model_name: gpt-5.5
