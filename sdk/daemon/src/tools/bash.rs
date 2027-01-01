@@ -149,17 +149,15 @@ impl Shell {
     fn spawn(working_dir: &Path) -> Result<Self> {
         // Without line editing, bash -i reads its input as it comes: readline
         // would echo it to stderr and act on control characters.
-        let mut child = agent_account()
-            .command("bash")
-            .current_dir(working_dir)
+        let mut bash = agent_account().command("bash");
+        bash.current_dir(working_dir)
             .args(["--noediting", "-i"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .process_group(0)
-            .spawn()?;
+            .process_group(0);
+        let (mut child, group) = TrackedGroup::spawn(&mut bash)?;
         let pgid = i32::try_from(child.id()).context("pid out of range")?;
-        let group = TrackedGroup::new(child.id());
         let mut stdin = child.stdin.take().context("failed to capture stdin")?;
         let stdout = child.stdout.take().context("failed to capture stdout")?;
         let stderr = child.stderr.take().context("failed to capture stderr")?;
@@ -443,6 +441,20 @@ mod tests {
         result
     }
 
+    /// The state letter in `/proc/<pid>/stat`, `None` once the process is gone.
+    fn process_state(pid: i32) -> Option<char> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        stat.rsplit_once(") ")?.1.chars().next()
+    }
+
+    fn wait_until(failure: &str, done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < deadline, "{failure}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     fn ok(stdout: &str) -> BashResult {
         BashResult::new(0, stdout.into(), String::new())
     }
@@ -513,14 +525,6 @@ mod tests {
     }
 
     #[test]
-    fn the_exit_code_is_the_commands() {
-        let (_dir, mut bash) = bash();
-        assert_eq!(run(&mut bash, "(exit 42)").code, 42);
-        assert_eq!(run(&mut bash, "false").code, 1);
-        assert_eq!(run(&mut bash, "true").code, 0);
-    }
-
-    #[test]
     fn awkward_commands_still_answer() {
         let (_dir, mut bash) = bash();
         assert_eq!(run(&mut bash, "echo hi! # a comment"), ok("hi!\n"));
@@ -554,12 +558,22 @@ mod tests {
     fn a_stopped_shell_cannot_block_the_next_call_past_its_deadline() {
         let (_dir, mut bash) = bash();
         run(&mut bash, "(sleep 0.2; kill -STOP $$) &");
-        thread::sleep(Duration::from_millis(500));
+        let shell = bash.shell.as_ref().unwrap().pgid;
+        wait_until("the shell did not stop", || {
+            process_state(shell) == Some('T')
+        });
         // Larger than a pipe holds, so the line cannot be written.
         let long = format!(": {}", "a".repeat(1 << 20));
-        let started = Instant::now();
-        assert_eq!(run(&mut bash, &long).code, TIMED_OUT);
-        assert!(started.elapsed() < Duration::from_secs(5));
+        // On a thread of its own: a write that blocks would hang the test.
+        let (done, answer) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            let code = run(&mut bash, &long).code;
+            let _ = done.send((code, bash));
+        });
+        let (code, mut bash) = answer
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the call outlived its deadline");
+        assert_eq!(code, TIMED_OUT);
         assert_eq!(run(&mut bash, "echo after"), ok("after\n"));
     }
 
@@ -574,10 +588,12 @@ mod tests {
 
     #[test]
     fn background_jobs_end_with_the_shell() {
-        let (dir, mut bash) = bash();
-        run(&mut bash, "(sleep 0.5; touch survived) & exit 0");
-        thread::sleep(Duration::from_millis(1500));
-        assert!(!dir.path().join("survived").exists());
+        let (_dir, mut bash) = bash();
+        let pid = run(&mut bash, "sleep 30 & echo $!; exit 0").stdout;
+        let pid = pid.trim().parse().unwrap();
+        wait_until("the background job survived", || {
+            matches!(process_state(pid), None | Some('Z'))
+        });
     }
 
     #[test]

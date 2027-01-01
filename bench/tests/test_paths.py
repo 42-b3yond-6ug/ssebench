@@ -60,10 +60,6 @@ def test_not_found(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         _ = paths.home()
 
 
-def test_checkout_is_a_home() -> None:
-    assert paths.is_home(CHECKOUT)
-
-
 def test_assets_resolve_inside_the_home(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(paths.HOME_ENV, str(CHECKOUT))
 

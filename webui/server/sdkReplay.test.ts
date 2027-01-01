@@ -37,7 +37,7 @@ function client() {
 test("a client that comes back learns that the patch is empty", async () => {
   const dir = join(fakes.dir, "results", "run-replay")
   mkdirSync(dir, { recursive: true })
-  writeFileSync(join(dir, "patch.diff"), "")
+  writeFileSync(join(dir, "final.patch"), "")
   setState(fakes, {
     runs: [runJson("run-replay", { state: "exited", results_dir: dir })],
   })
@@ -52,4 +52,26 @@ test("a client that comes back learns that the patch is empty", async () => {
   // It may still show the patch from before its connection dropped
   expect(second.sent).toContainEqual({ type: "files", files: [] })
   expect(second.sent).toContainEqual({ type: "diff", diff: "" })
+})
+
+test("a run that was not there is looked up again for the next client", async () => {
+  setState(fakes, { runs: [] })
+  refreshRuns()
+  const first = client()
+  await startSDKConnection("run-late", first.ws)
+  expect(first.sent.at(-1)).toMatchObject({ error: "Run not found" })
+
+  const dir = join(fakes.dir, "results", "run-late")
+  mkdirSync(dir, { recursive: true })
+  setState(fakes, {
+    runs: [runJson("run-late", { state: "exited", results_dir: dir })],
+  })
+  refreshRuns()
+  const second = client()
+  await startSDKConnection("run-late", second.ws)
+  stopSDKConnection("run-late", first.ws)
+  stopSDKConnection("run-late", second.ws)
+  for (const { sent } of [first, second]) {
+    expect(sent).toContainEqual({ type: "status", status: "ready" })
+  }
 })

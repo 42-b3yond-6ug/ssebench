@@ -133,6 +133,8 @@ export interface RunnerList {
 const LIST_TTL_MS = 1500
 
 let listing: { at: number; result: Promise<RunnerList> } | null = null
+/** The last listing that is complete, unless it failed */
+let lastList: RunnerList | null = null
 
 async function fetchList(): Promise<RunnerList> {
   const result = await runCli(["runs", "list", "--json"])
@@ -151,10 +153,14 @@ export function listRuns(): Promise<RunnerList> {
   if (!listing || Date.now() - listing.at > LIST_TTL_MS) {
     const result = fetchList()
     listing = { at: Date.now(), result }
-    // A failure is not worth remembering
-    result.catch(() => {
-      if (listing?.result === result) listing = null
-    })
+    const settle = (list: RunnerList | null) => {
+      // A later listing, or a request to forget this one, came in between
+      if (listing?.result !== result) return
+      lastList = list
+      // A failure is not worth remembering
+      if (!list) listing = null
+    }
+    result.then(settle, () => settle(null))
   }
   return listing.result
 }
@@ -162,6 +168,7 @@ export function listRuns(): Promise<RunnerList> {
 /** Forget the last listing, so the next one asks the backend */
 export function refreshRuns(): void {
   listing = null
+  lastList = null
 }
 
 /** Forget the listing and a run's remembered URLs, after a change to the run */
@@ -227,14 +234,20 @@ function labelNumber(value: string | undefined): number | undefined {
 
 /**
  * Whether the runner can list runs at all, and what it can do: the backend's
- * name and whether it runs commands in a run.
+ * name and whether it runs commands in a run. With `cached`, the answer comes
+ * from the last listing, if there is one, while a new one is under way.
  */
-export async function checkRunnerAccess(): Promise<
+export async function checkRunnerAccess(
+  cached = false
+): Promise<
   | { ok: true; backend: string; supportsExec: boolean }
   | { ok: false; error: string }
 > {
   try {
-    const { backend, supports_exec } = await listRuns()
+    const next = listRuns()
+    // Nobody waits for it when the cached answer is used
+    next.catch(() => {})
+    const { backend, supports_exec } = (cached && lastList) || (await next)
     return { ok: true, backend, supportsExec: supports_exec }
   } catch (error) {
     return {

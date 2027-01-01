@@ -6,27 +6,26 @@ import (
 )
 
 func TestParseArgsTakesTheCommandAfterDashes(t *testing.T) {
-	name, args, err := parseArgs([]string{"--", "ssebench", "runs", "exec", "--tty", "run-1", "--", "bash"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if name != "ssebench" {
-		t.Fatalf("name %q", name)
-	}
-	want := []string{"runs", "exec", "--tty", "run-1", "--", "bash"}
-	if !reflect.DeepEqual(args, want) {
-		t.Fatalf("got %q, want %q", args, want)
-	}
-}
-
-func TestParseArgsPassesArgumentsVerbatim(t *testing.T) {
 	payload := "'; touch /tmp/pwned; echo '"
-	name, args, err := parseArgs([]string{"prog", "--workdir", payload})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if name != "prog" || !reflect.DeepEqual(args, []string{"--workdir", payload}) {
-		t.Fatalf("got %q %q", name, args)
+	for _, tc := range []struct {
+		argv []string
+		name string
+		args []string
+	}{
+		{
+			[]string{"--", "ssebench", "runs", "exec", "--tty", "run-1", "--", "bash"},
+			"ssebench", []string{"runs", "exec", "--tty", "run-1", "--", "bash"},
+		},
+		// The dashes are optional, and no argument is read by a shell.
+		{[]string{"prog", "--workdir", payload}, "prog", []string{"--workdir", payload}},
+	} {
+		name, args, err := parseArgs(tc.argv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name != tc.name || !reflect.DeepEqual(args, tc.args) {
+			t.Errorf("got %q %q, want %q %q", name, args, tc.name, tc.args)
+		}
 	}
 }
 

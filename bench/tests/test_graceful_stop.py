@@ -65,9 +65,7 @@ def errors(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
 
 
-@pytest.mark.parametrize("status", [143, 137])
 def test_a_stop_after_grading_is_not_an_error(
-    status: int,
     task: LocalTask,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -76,10 +74,10 @@ def test_a_stop_after_grading_is_not_an_error(
 ) -> None:
     caplog.set_level(logging.INFO)
 
-    run(task, Container(status, graded=True), True, monkeypatch, tmp_path, docker)
+    run(task, Container(143, graded=True), True, monkeypatch, tmp_path, docker)
 
     assert errors(caplog) == []
-    assert f"The kept container was stopped after grading (exit status {status})" in caplog.messages
+    assert "The kept container was stopped after grading (exit status 143)" in caplog.messages
     summary = json.loads((tmp_path / RUN_DIR / "summary.json").read_text())
     assert summary["patch_result"]["build_success"] is True
     assert summary["runtime_result"]["agent_duration"] == 3

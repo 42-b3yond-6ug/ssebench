@@ -83,7 +83,7 @@ pub async fn run(main: Server, others: Vec<Server>) -> io::Result<()> {
     };
 
     // The children go first, so a request that waits for one finishes and the
-    // listeners do not wait for it.
+    // listeners do not wait for it. No tracked child starts after this.
     kill_live_groups();
     let stopped = timeout(STOP_WAIT, async {
         let stops: Vec<_> = handles
@@ -100,8 +100,6 @@ pub async fn run(main: Server, others: Vec<Server>) -> io::Result<()> {
         result
     })
     .await;
-    // A request may have started a child after the first kill.
-    kill_live_groups();
 
     match stopped {
         Ok(Ok(result)) => result,

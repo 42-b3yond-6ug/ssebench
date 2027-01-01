@@ -1,7 +1,8 @@
 # pi
 
-Runs the [pi coding agent](https://pi.dev) (`@earendil-works/pi-coding-agent`
-1.8.0) on a task, from the same blank configuration in every run.
+Runs the [pi coding agent](https://pi.dev) (`@earendil-works/pi-coding-agent`,
+pinned in `runtime/package.json`) on a task, from the same blank configuration
+in every run.
 
 ```sh
 uv run ssebench run --local datasets/pilot --task gjson-196-bf4efcb \

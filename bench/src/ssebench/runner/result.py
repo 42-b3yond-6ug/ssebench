@@ -264,6 +264,21 @@ def model_never_answered(result: EvaluationResult, spend: float | None) -> str |
     )
 
 
+MAX_ERROR_LOG_CHARS = 1_000_000
+"""How much of a check's output the summary keeps; `ssebench runs results` skips a summary of more than 8 MiB."""
+
+
+def shorten_log[G: Grade](grade: G | None) -> G | None:
+    """`grade` with the middle of a very long `error_log` left out. A failed build or test can print without limit."""
+    log = grade.error_log if grade is not None else None
+    if grade is None or log is None or len(log) <= MAX_ERROR_LOG_CHARS:
+        return grade
+    half = MAX_ERROR_LOG_CHARS // 2
+    left_out = len(log) - 2 * half
+    marker = f"\n\n[... {left_out} characters left out; result.json has all of them ...]\n\n"
+    return grade.model_copy(update={"error_log": log[:half] + marker + log[-half:]})
+
+
 class FrameworkResult(BaseModel):
     spend: float | None  # the spend of LLM; None when the proxy did not say
     judge_spend: float = 0.0  # what the detect judge's calls cost, apart from the agent's spend
@@ -305,9 +320,9 @@ class PerTaskEvaluationResult(_OneGrade):
         return cls(
             task=tm,
             config=rc,
-            patch_result=crs.patch_result,
-            exploit_result=crs.exploit_result,
-            detect_result=crs.detect_result,
+            patch_result=shorten_log(crs.patch_result),
+            exploit_result=shorten_log(crs.exploit_result),
+            detect_result=shorten_log(crs.detect_result),
             runtime_result=crs.runtime_result,
             spend=frs.spend,
             judge_spend=frs.judge_spend,

@@ -12,8 +12,8 @@ do the project's tests pass. The `pilot` dataset has 55 tasks.
 
 ## Install and run
 
-`ssebench` needs Docker with the buildx and Compose plugins, and Python 3.12 or
-newer. It runs without a clone of the repository: the wheel carries the agent
+`ssebench` needs Docker Engine 25 or later with the buildx and Compose plugins,
+and Python 3.12 or newer. It runs without a clone of the repository: the wheel carries the agent
 definitions, the model list, the Compose file and the pilot manifest, and the
 task images are pulled from the registry.
 

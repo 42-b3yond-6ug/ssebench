@@ -21,6 +21,7 @@ import type {
   DeliverableResponse,
   ReviewResponse,
 } from "../src/types/container"
+import { keepAlive } from "./keepAlive"
 import { readDeliverable, readReview } from "./pastRuns"
 import { gradeOf } from "./results"
 import { getDoctorReport } from "./doctor"
@@ -173,9 +174,10 @@ function respond(c: Context, { data, status }: RunResponse) {
   return c.json(data as never, status as never)
 }
 
-// Health check
+// Health check. The page paints nothing before it has an answer, so it asks for
+// a `cached` one, which does not wait for the runner.
 app.get("/api/health", async (c) => {
-  const runner = await checkRunnerAccess()
+  const runner = await checkRunnerAccess(c.req.query("cached") !== undefined)
   const canExec = runner.ok && runner.supportsExec
   // The terminal needs the pty-proxy helper and a backend that runs commands
   // in a run, as well as the switch
@@ -661,6 +663,7 @@ const PORT = process.env.PORT ? parseInt(process.env.PORT) : 3001
 
 // Store server reference for WebSocket upgrades
 let server: Server<WSData>
+const openSockets = keepAlive<WSData>()
 
 /** Run ID segment of WebSocket routes (see isRunId) */
 const WS_CONTAINER_ID = `(${RUN_ID_SOURCE})`
@@ -846,6 +849,10 @@ export default {
       return new Response("WebSocket upgrade failed", { status: 500 })
     }
 
+    // Starting the assistant can take longer than the 10 seconds that Bun
+    // leaves a request without an answer
+    if (url.pathname.includes("/opencode/")) srv.timeout(request, 60)
+
     // Handle all other routes with Hono
     return app.fetch(request, srv)
   },
@@ -859,6 +866,7 @@ export default {
     async open(ws: ServerWebSocket<WSData>) {
       const { containerId, type, initialMessage, sessionId, directory } =
         ws.data
+      openSockets.add(ws)
       console.log(
         `[WS] Connection opened for container: ${containerId}, type: ${type || "bash"}, hasMessage: ${!!initialMessage}`
       )
@@ -996,6 +1004,9 @@ export default {
                 console.error("[WS] Failed to send error event:", sendError)
               }
             }
+          } finally {
+            // No event comes any more: the client has to connect again
+            if (ws.readyState === 1) ws.close(1011, "No more events")
           }
         })
 
@@ -1049,9 +1060,12 @@ export default {
       handleMessage(ws, message)
     },
 
+    pong: openSockets.answered,
+
     // Called when the WebSocket connection is closed
     close(ws: ServerWebSocket<WSData>) {
       const { containerId, type } = ws.data
+      openSockets.remove(ws)
 
       // Handle unified launch unsubscribe
       if (type === "launch") {
@@ -1088,10 +1102,6 @@ export default {
     error(ws: ServerWebSocket<WSData>, error: Error) {
       console.error(`[WS] Error for container ${ws.data.containerId}:`, error)
     },
-
-    // A proxy drops a connection that is silent for a while, nginx after 60
-    // seconds. Bun pings before this limit (in seconds).
-    idleTimeout: 50,
   },
 }
 
@@ -1172,7 +1182,7 @@ async function handleShutdown(signal: string): Promise<void> {
   console.log(`\n[Server] Received ${signal}, shutting down gracefully...`)
 
   // Shutdown PTY sessions
-  shutdownAllSessions()
+  const terminals = shutdownAllSessions()
 
   // Shutdown container log streams
   shutdownAllLogStreams()
@@ -1181,7 +1191,7 @@ async function handleShutdown(signal: string): Promise<void> {
   shutdownAllSDKConnections()
 
   // Shutdown OpenCode processes
-  await shutdownOpenCode()
+  await Promise.all([terminals, shutdownOpenCode()])
 
   process.exit(0)
 }

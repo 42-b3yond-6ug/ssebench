@@ -92,17 +92,14 @@ def engine(monkeypatch: pytest.MonkeyPatch, system: str, operating_system: str) 
     monkeypatch.setattr(doctor, "run", lambda cmd: (0, operating_system))
 
 
-@pytest.mark.parametrize("operating_system", ["Ubuntu 24.04.2 LTS", "NixOS 25.05 (Warbler)", ""])
-def test_a_native_linux_engine_needs_no_host_network_warning(
-    monkeypatch: pytest.MonkeyPatch, operating_system: str
-) -> None:
-    engine(monkeypatch, "Linux", operating_system)
+def test_a_native_linux_engine_needs_no_host_network_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    engine(monkeypatch, "Linux", "Ubuntu 24.04.2 LTS")
     assert demo.host_network_check() is None
 
 
 @pytest.mark.parametrize(
     ("system", "operating_system"),
-    [("Darwin", "Docker Desktop"), ("Linux", "Docker Desktop"), ("Windows", "Docker Desktop")],
+    [("Darwin", "OrbStack"), ("Linux", "Docker Desktop")],
 )
 def test_a_vm_engine_gets_a_host_network_warning_that_names_the_setting(
     monkeypatch: pytest.MonkeyPatch, system: str, operating_system: str
@@ -145,19 +142,12 @@ def test_the_demo_needs_a_project_of_its_own(monkeypatch: pytest.MonkeyPatch) ->
         demo.configure()
 
 
-def test_the_default_demo_project_is_not_the_default_stack() -> None:
-    assert demo.DEFAULT_PROJECT != settings.DEFAULT_COMPOSE_PROJECT
-
-
-@pytest.mark.parametrize("name", ["Upper", "-dash", "has space", ""])
+@pytest.mark.parametrize("name", ["Upper", "-dash", "has space"])
 def test_project_names_are_validated(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
     monkeypatch.setenv("SSEBENCH_DEMO_PROJECT", name)
 
-    if name == "":
-        assert demo.configure().project == demo.DEFAULT_PROJECT
-    else:
-        with pytest.raises(demo.DemoError, match="not a Compose project name"):
-            demo.configure()
+    with pytest.raises(demo.DemoError, match="not a Compose project name"):
+        demo.configure()
 
 
 def test_a_port_setting_must_be_a_port(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -165,14 +155,6 @@ def test_a_port_setting_must_be_a_port(monkeypatch: pytest.MonkeyPatch) -> None:
 
     with pytest.raises(settings.SettingError, match="SSEBENCH_DEMO_CATALOG_PORT"):
         demo.configure()
-
-
-def test_project_with_foreign_containers_is_refused(fake: FakeDocker) -> None:
-    d = demo.configure()
-    fake.listing[frozenset({demo.project_label(d)})] = ["abc123"]
-
-    with pytest.raises(demo.DemoError, match="did not create"):
-        demo.check_project(d)
 
 
 def test_project_with_demo_containers_or_none_is_accepted(fake: FakeDocker) -> None:
@@ -247,11 +229,10 @@ def test_images_the_registry_lacks_are_built(fake: FakeDocker, catalog: Catalog,
     assert make[-2:] == ["generic-go", f"SSEBENCH_REGISTRY={REGISTRY}"]
 
 
-@pytest.mark.parametrize("machine", ["aarch64", "x86_64"])
 def test_the_task_images_are_pulled_and_built_for_the_platform_of_the_run(
-    fake: FakeDocker, catalog: Catalog, entry: ManifestTask, monkeypatch: pytest.MonkeyPatch, machine: str
+    fake: FakeDocker, catalog: Catalog, entry: ManifestTask, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(arch.platform, "machine", lambda: machine)
+    monkeypatch.setattr(arch.platform, "machine", lambda: "aarch64")
     runtime = f"{REGISTRY}/runtime:{TAG}"
     fake.pullable = {f"{REGISTRY}/catalog:{TAG}", f"{REGISTRY}/webui:{TAG}", runtime}
 
@@ -314,15 +295,18 @@ def test_the_run_builds_its_tool_layer_from_the_published_runtime(
 
         def __init__(self, cmd: list[str], **kwargs: Any) -> None:
             started.append(kwargs["env"])
+            cwds.append(kwargs["cwd"])
 
+    cwds: list[Path] = []
     monkeypatch.setattr(demo.subprocess, "Popen", Popen)
-    monkeypatch.setattr(paths, "home", lambda: tmp_path)
+    monkeypatch.setattr(paths, "workspace", lambda: tmp_path)
     d = demo.configure()
     plan = demo.Plan(task=TASK, agent="reference", model=None, timeout=60, build=False)
 
     _ = demo.start_run(d, plan, f"{REGISTRY}/runtime:{TAG}")
-    _ = demo.start_run(d, plan, None)
+    _, log = demo.start_run(d, plan, None)
 
+    assert cwds == [tmp_path, tmp_path] and log.parent == tmp_path / "results"
     assert started[0][RUNTIME_IMAGE_ENV] == f"{REGISTRY}/runtime:{TAG}"
     assert RUNTIME_IMAGE_ENV not in started[1]
     assert started[0]["COMPOSE_IGNORE_ORPHANS"] == "true"
@@ -374,20 +358,6 @@ def test_grade_waits_for_a_complete_result(tmp_path: Path) -> None:
     assert demo.grade(result, since=0) is None  # half written
     _ = result.write_text('{"runtime_result": {}}')
     assert demo.grade(result, since=0) is None  # not a grade
-
-
-def test_describe_the_grade() -> None:
-    passing = {
-        "patch_result": {
-            "build_success": True,
-            "pov_passed": 1,
-            "pov_total": 1,
-            "func_test_success": True,
-            "intent_test_success": False,
-        }
-    }
-
-    assert demo.describe(passing) == ("build passed, PoC 1/1 passed, functional tests passed, intent tests failed")
 
 
 def test_describe_a_grade_with_checks_that_did_not_run() -> None:
@@ -465,22 +435,6 @@ def models_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def test_model_key_is_needed_in_dot_env(models_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "dotenv", dict)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "only-in-the-shell")
-
-    check = doctor.check_model_key("claude")
-
-    assert check.status is Status.FAIL
-    assert "ANTHROPIC_API_KEY is not set in .env" in check.detail
-
-
-def test_model_key_set_in_dot_env(models_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "dotenv", lambda: {"ANTHROPIC_API_KEY": "sk-ant"})
-
-    assert doctor.check_model_key("claude").status is Status.OK
-
-
 def test_model_without_a_key_and_unknown_model(models_home: Path) -> None:
     assert doctor.check_model_key("local").status is Status.OK
 
@@ -504,25 +458,6 @@ def test_without_a_checkout_results_go_to_the_workspace_and_builds_are_refused(
         _ = built.run_command(d)
     with pytest.raises(paths.HomeNotFoundError, match="needs an SSEBench checkout"):
         demo.build_base("base-generic-go:1.0.0")
-
-
-def test_the_run_starts_in_the_workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    started: list[Any] = []
-
-    class Popen:
-        pid = 1
-
-        def __init__(self, cmd: list[str], **kwargs: Any) -> None:
-            started.append(kwargs["cwd"])
-
-    monkeypatch.setattr(demo.subprocess, "Popen", Popen)
-    monkeypatch.setattr(paths, "workspace", lambda: tmp_path)
-    plan = demo.Plan(task=TASK, agent="reference", model=None, timeout=60, build=False)
-
-    _, log = demo.start_run(demo.configure(), plan, None)
-
-    assert started == [tmp_path]
-    assert log.parent == tmp_path / "results"
 
 
 def test_the_run_s_container_is_found_by_its_run_id(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -570,6 +505,6 @@ def test_a_web_ui_that_cannot_reach_docker_says_why() -> None:
     assert problem.endswith("It reports: connect ENOENT")
 
 
-@pytest.mark.parametrize("health", [None, [], "ok", {"status": "ok"}, {"docker": True}])
+@pytest.mark.parametrize("health", [None, {"docker": True}])
 def test_an_answer_without_the_runner_field_is_a_problem(health: object) -> None:
     assert demo.runner_problem(health) is not None

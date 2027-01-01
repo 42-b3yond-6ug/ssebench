@@ -9,7 +9,6 @@ import argparse
 import json
 import os
 import sys
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Final
 
@@ -30,7 +29,7 @@ from ssebench.backends import (
 )
 from ssebench.errors import UserError
 from ssebench.extensions import ExtensionError, resolve_backend
-from ssebench.runner.layout import RESULTS_DIR, SUMMARY_FILE
+from ssebench.runner.layout import RESULTS_DIR, find_summaries
 from ssebench.runner.lifecycle import check_run_id
 from ssebench.runner.reference import REFERENCE_RUN_LABEL
 
@@ -371,15 +370,6 @@ def cmd_exec(args: argparse.Namespace) -> int:
 # ==================== finished runs ====================
 
 
-def _summaries(root: Path) -> Iterator[Path]:
-    """The `summary.json` of every run directory under `root`, at any depth: a model name can hold '/'."""
-    for directory, subdirectories, files in os.walk(root):
-        if SUMMARY_FILE in files:
-            # A run directory holds a container's output, not other runs.
-            subdirectories.clear()
-            yield Path(directory) / SUMMARY_FILE
-
-
 def _string(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
@@ -392,6 +382,7 @@ def past_run(summary_path: Path) -> dict[str, Any] | None:
     """A finished run from its summary, or None if the file does not parse as one."""
     try:
         if summary_path.stat().st_size > MAX_SUMMARY_BYTES:
+            print(f"Skipping {summary_path}: larger than {MAX_SUMMARY_BYTES // 1024**2} MiB", file=sys.stderr)
             return None
         summary = json.loads(summary_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -429,7 +420,7 @@ def past_run(summary_path: Path) -> dict[str, Any] | None:
 
 def cmd_results(args: argparse.Namespace) -> int:
     root = Path(args.dir)
-    runs = [run for path in _summaries(root) if (run := past_run(path)) is not None] if root.is_dir() else []
+    runs = [run for path in find_summaries(root) if (run := past_run(path)) is not None] if root.is_dir() else []
     runs.sort(key=lambda run: (run["started_at"] or "", run["run_id"]), reverse=True)
     if args.json:
         print(json.dumps({"runs": runs}, ensure_ascii=False))
