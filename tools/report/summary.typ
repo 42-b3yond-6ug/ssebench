@@ -1,4 +1,4 @@
-#import "kinds.typ": fmt-mean, fmt-percent, grade-of
+#import "kinds.typ": fmt-avg-spend, fmt-mean, fmt-percent, grade-of
 
 #let c-header = gray.lighten(40%)
 
@@ -123,7 +123,6 @@
 
   let count = results.len()
   let avg-time = results.map(r => r.runtime_result.agent_duration).sum() / count
-  let avg-spend = results.map(r => r.spend).sum() / count
   let passed = results.filter(r => grade-of(r).at("status", default: none) == "passed").len()
 
   let cells = if kind == "repair" {
@@ -139,7 +138,7 @@
     agent,
     str(hint-level),
     str(difficulty),
-    [\$#calc.round(decimal(avg-spend), digits: 2)],
+    fmt-avg-spend(results),
     [#calc.round(decimal(avg-time / 60), digits: 1) min],
     [*#fmt-percent(passed, count)*],
     ..cells,
