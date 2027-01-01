@@ -17,7 +17,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from importlib.util import find_spec
@@ -72,6 +72,8 @@ class KubernetesRun(RunHandle):
     pod: str = ""
     stopped: bool = False
     """Whether `stop` was called. A stopped run whose pod is gone ended by our own doing."""
+    unread: bool = False
+    """Whether the cluster was lost before the results were read, so they may still be in the pod."""
     forwarder: threading.Thread | None = field(default=None, repr=False)
     finished: threading.Event = field(default_factory=threading.Event, repr=False)
     """Set when the run no longer needs its log forwarded."""
@@ -334,6 +336,7 @@ class KubernetesBackend(Backend):
             except KubeError as e:
                 failures += 1
                 if failures >= MAX_API_FAILURES:
+                    handle.unread = not handle.stopped
                     raise BackendError(f"Lost the cluster while waiting for {handle.name}: {e}") from e
                 status = None
             if status is not None:
@@ -411,18 +414,30 @@ class KubernetesBackend(Backend):
     def collect_results(self, handle: RunHandle, dest: Path) -> None:
         assert isinstance(handle, KubernetesRun)
         try:
-            pod = self._pod(handle)
+            pod = self._retry(lambda: self._pod(handle))
             if pod is None or _state(_status(pod, manifests.COLLECTOR_CONTAINER))[0] != "running":
                 if handle.stopped:
                     logger.warning(f"The run {handle.run_id} was stopped before its results could be read")
                     return
                 why = _describe_pod(pod) if pod else "the pod is gone"
                 raise BackendError(f"The results of {handle.name} are no longer in the cluster: {why}")
-            self._fetch(handle, manifests.COLLECTOR_RESULTS, dest)
-            self._fetch(handle, manifests.COLLECTOR_ARCHIVE, dest / "archive")
+            self._retry(lambda: self._fetch(handle, manifests.COLLECTOR_RESULTS, dest))
+            self._retry(lambda: self._fetch(handle, manifests.COLLECTOR_ARCHIVE, dest / "archive"))
         except KubeError as e:
+            handle.unread = True
             raise BackendError(f"Could not read the results of {handle.name}: {e}") from e
         self._release_collector(handle)
+
+    @staticmethod
+    def _retry[T](call: Callable[[], T]) -> T:
+        """Make a call that reads from the cluster, again while it fails, as often as `wait` does."""
+        for _ in range(MAX_API_FAILURES - 1):
+            try:
+                return call()
+            except KubeError as e:
+                logger.debug(f"Trying again: {e}")
+                time.sleep(POLL_SECONDS)
+        return call()
 
     def _fetch(self, handle: KubernetesRun, directory: str, dest: Path) -> None:
         with tempfile.TemporaryFile() as stream:
@@ -486,6 +501,17 @@ class KubernetesBackend(Backend):
     def cleanup(self, handle: RunHandle) -> None:
         assert isinstance(handle, KubernetesRun)
         self._join_forwarder(handle)
+        if handle.unread:
+            context = f"--context {self.config.context} " if self.config.context else ""
+            logger.warning(
+                f"Left the job {handle.name} in the cluster, because its results could not be read. Until its time "
+                "limit passes, copy them once the run has ended with "
+                f"`kubectl {context}exec -n {self.api.namespace} job/{handle.name} "
+                f"-c {manifests.COLLECTOR_CONTAINER} -- "
+                f"tar -cf - {manifests.COLLECTOR_RESULTS} {manifests.COLLECTOR_ARCHIVE} > {handle.run_id}.tar`, "
+                f"then remove it with `ssebench runs remove {handle.run_id} --backend kubernetes`"
+            )
+            return
         if handle.keep:
             try:
                 pod = self._pod(handle)

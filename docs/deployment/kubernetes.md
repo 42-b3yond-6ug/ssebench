@@ -360,6 +360,13 @@ regular files and directories are unpacked, never through a link, never outside 
 directory, and no more than 2 GiB or 200 000 files. Anything else is skipped, and a
 stream that breaks these rules fails the collection.
 
+While the API does not answer, `ssebench` tries again, up to 10 times in a row, one
+second apart. If that fails, the run has no grade on the runner's host, and its Job stays
+in the cluster until its time limit: the log names the `kubectl exec` command that copies
+the results out of the collector, and `ssebench runs remove <id> --backend kubernetes`
+removes the Job. The agent wrote the archive in that copy, so unpack it as you would any
+untrusted file.
+
 A run whose pod is gone before the results are read, for example after the deadline
 or a node failure, has no results. The runner records it as it does any run without a
 grade.

@@ -612,6 +612,70 @@ def test_a_failing_exec_is_a_backend_error(
         backend.collect_results(handle, run_dir)
 
 
+def test_a_transfer_that_is_cut_off_is_made_again(
+    tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, run_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kube.task = terminated(0)
+    kube.volumes["/results"] = {"result.json": GRADE}
+    kube.volumes["/archive"] = {"dialog.jsonl": b"{}\n"}
+    handle = backend.start(make_spec(tmp_path))
+    answer, cut = kube.exec, [True, False, True, True, False, False]
+
+    def exec_(pod: str, container: str, command: list[str]) -> Iterator[str]:
+        chunks = answer(pod, container, command)
+        if cut.pop(0):
+            yield next(chunks)[:100]
+            raise KubeError("the connection ended")
+        yield from chunks
+
+    monkeypatch.setattr(kube, "exec", exec_)
+
+    backend.collect_results(handle, run_dir)
+    backend.cleanup(handle)
+
+    assert (run_dir / "result.json").read_bytes() == GRADE
+    assert (run_dir / "archive" / "dialog.jsonl").read_bytes() == b"{}\n"
+    assert kube.objects == {}
+
+
+@pytest.mark.parametrize("keep", [False, True])
+def test_cleanup_leaves_a_run_whose_results_could_not_be_read(
+    keep: bool, tmp_path: Path, kube: FakeKube, run_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    backend = KubernetesBackend(KubernetesConfig(context="lab"), api=kube)
+    kube.task = terminated(0)
+    handle = backend.start(make_spec(tmp_path, keep=keep))
+    kube.fail["exec pod"] = KubeError("connection refused")
+
+    with pytest.raises(BackendError, match="Could not read the results .*connection refused"):
+        backend.collect_results(handle, run_dir)
+    backend.cleanup(handle)
+
+    assert ("job", handle.name) in kube.objects and not kube.released
+    assert f"kubectl --context lab exec -n runs job/{handle.name} -c collector" in caplog.text
+    info = backend.inspect_run(RUN)
+    assert info is not None
+    backend.cleanup(info.handle)  # as `ssebench runs remove` does
+    assert kube.objects == {}
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_cleanup_leaves_a_run_that_was_lost_from_sight_unless_it_was_stopped(
+    stopped: bool, tmp_path: Path, backend: KubernetesBackend, kube: FakeKube
+) -> None:
+    kube.task = running()
+    handle = backend.start(make_spec(tmp_path))
+    kube.fail["find pod"] = KubeError("connection refused")
+    if stopped:
+        backend.stop(handle)
+
+    with pytest.raises(BackendError, match="Lost the cluster"):
+        _ = backend.wait(handle)
+    backend.cleanup(handle)
+
+    assert (("job", handle.name) in kube.objects) is not stopped
+
+
 # ==================== stopping and cleaning up ====================
 
 
