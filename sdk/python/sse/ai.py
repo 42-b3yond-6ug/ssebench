@@ -300,7 +300,13 @@ class OpenCodeAgent:
             RuntimeError: If the server process exits prematurely.
             TimeoutError: If the server does not become ready in time.
         """
-        env = {**os.environ, "OPENCODE_CONFIG_CONTENT": json.dumps(self.config)}
+        env = {
+            **os.environ,
+            "OPENCODE_CONFIG_CONTENT": json.dumps(self.config),
+            # Two servers that set up one database at once can end one of them
+            # with "database is locked", and the entrypoint starts one too.
+            "OPENCODE_DB": f"port-{self.port}.db",
+        }
         self._process = await asyncio.create_subprocess_exec(
             "opencode",
             "serve",

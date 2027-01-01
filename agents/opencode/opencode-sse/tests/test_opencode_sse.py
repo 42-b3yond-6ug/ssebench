@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import json
+import os
 import sys
 import time
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import IO
 
 import pytest
 
@@ -55,7 +57,7 @@ async def wait_on_a_server_that_ignores_its_first_request(
     client.client.base_url = f"http://127.0.0.1:{port}"
     start = time.monotonic()
     try:
-        ready = await client.wait_ready(timeout=30)
+        ready = await client.wait_ready(SimpleNamespace(returncode=None), timeout=30)
     finally:
         await client.client.aclose()
         for writer in held:
@@ -114,7 +116,7 @@ def test_a_server_that_never_starts_makes_the_wrapper_fail(
     monkeypatch.setattr(wrapper, "task_prompt", lambda: "Fix the bug.")
 
     async def a_server_that_never_listens(
-        cwd: str, config: dict[str, object]
+        cwd: str, config: dict[str, object], output: IO[bytes]
     ) -> asyncio.subprocess.Process:
         return await asyncio.create_subprocess_exec("sleep", "60")
 
@@ -124,7 +126,7 @@ def test_a_server_that_never_starts_makes_the_wrapper_fail(
     monkeypatch.setattr(
         wrapper.OpenCodeClient,
         "wait_ready",
-        lambda self, timeout: wait_ready(self, timeout=1),
+        lambda self, server, timeout: wait_ready(self, server, timeout=1),
     )
 
     assert asyncio.run(wrapper.main()) == 1
@@ -132,6 +134,34 @@ def test_a_server_that_never_starts_makes_the_wrapper_fail(
     assert complete["status"] == "error"
     assert complete["message"] == "Agent's OpenCode server did not start"
     assert complete["turns"] == 0
+
+
+def test_a_server_that_ends_at_once_is_noticed_and_its_output_shown(
+    monkeypatch: pytest.MonkeyPatch, run_env: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    opencode = run_env / "opencode"
+    _ = opencode.write_text(
+        '#!/bin/sh\necho "Error: Unexpected error" >&2\necho "$OPENCODE_DB is locked" >&2\nexit 3\n'
+    )
+    opencode.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{run_env}:{os.environ['PATH']}")
+    wrapper = load_wrapper(monkeypatch)
+    monkeypatch.setattr(
+        wrapper,
+        "project",
+        SimpleNamespace(source=run_env, metadata=SimpleNamespace(id="task")),
+        raising=False,
+    )
+    monkeypatch.setattr(wrapper, "task_prompt", lambda: "Fix the bug.")
+    monkeypatch.setattr(wrapper, "AGENT_URL", "http://127.0.0.1:1")
+    start = time.monotonic()
+
+    assert asyncio.run(wrapper.main()) == 1
+
+    assert time.monotonic() - start < 30
+    error = capfd.readouterr().err
+    assert "ended with code 3" in error
+    assert "agent.db is locked" in error
 
 
 @pytest.mark.parametrize(
