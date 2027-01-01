@@ -208,7 +208,11 @@ takes a few minutes for the images. Names come from these places:
 Without arguments, `just run` opens fzf pickers for the task, the model, the
 agent and the mode. `just run-all --agent <agent> --model <model>` runs every
 pilot task, one after the other; <kbd>Ctrl</kbd>+<kbd>C</kbd> stops the current run
-and skips the rest. [CLI](/reference/cli) lists every option.
+and skips the rest. At the end it counts the grades and names the tasks without a
+valid result, whose run did not start or ended in an error; its exit status is
+then 1. To leave it running after you close the terminal, start it in `tmux`, or
+on Linux with `setsid -f just run-all … > run-all.log 2>&1`; `nohup` does not
+protect a recipe. [CLI](/reference/cli) lists every option.
 Three optional settings change what a run asks of the agent:
 
 - `--task-kind` (`repair`, `exploit` or `detect`): what the agent produces; see

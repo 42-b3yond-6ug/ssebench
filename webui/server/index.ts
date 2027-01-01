@@ -1179,7 +1179,7 @@ async function handleShutdown(signal: string): Promise<void> {
   console.log(`\n[Server] Received ${signal}, shutting down gracefully...`)
 
   // Shutdown PTY sessions
-  shutdownAllSessions()
+  const terminals = shutdownAllSessions()
 
   // Shutdown container log streams
   shutdownAllLogStreams()
@@ -1188,7 +1188,7 @@ async function handleShutdown(signal: string): Promise<void> {
   shutdownAllSDKConnections()
 
   // Shutdown OpenCode processes
-  await shutdownOpenCode()
+  await Promise.all([terminals, shutdownOpenCode()])
 
   process.exit(0)
 }

@@ -212,8 +212,13 @@ def write_rewards(rewards: dict[str, float]) -> None:
 
 
 def keep_logs() -> None:
-    """The grade and the logs, for whoever reads the trial; the entrypoint has already deleted the judge's settings."""
-    if RESULTS.is_dir():
+    """The grade and the logs, for whoever reads the trial; the entrypoint has already deleted the judge's settings.
+
+    Best effort: they hold a copy of the source tree and can fill the disk, which must not cost a graded trial.
+    """
+    if not RESULTS.is_dir():
+        return
+    try:
         _ = shutil.copytree(
             RESULTS,
             LOGS / "ssebench",
@@ -221,6 +226,8 @@ def keep_logs() -> None:
             dirs_exist_ok=True,
             ignore=shutil.ignore_patterns("judge-settings.json"),
         )
+    except OSError as e:
+        print(f"ssebench: could not keep every log: {e}", file=sys.stderr)
 
 
 def grade() -> int:
@@ -267,12 +274,14 @@ def grade() -> int:
             stderr=subprocess.STDOUT,
             check=False,
         )
-    keep_logs()
-    result_file = RESULTS / "result.json"
-    if not result_file.is_file():
-        raise NotGraded(f"SSEBench wrote no result.json (entrypoint status {proc.returncode})")
-    rewards = rewards_of(json.loads(result_file.read_text()), task)
-    write_rewards(rewards)
+    try:
+        result_file = RESULTS / "result.json"
+        if not result_file.is_file():
+            raise NotGraded(f"SSEBench wrote no result.json (entrypoint status {proc.returncode})")
+        rewards = rewards_of(json.loads(result_file.read_text()), task)
+        write_rewards(rewards)
+    finally:
+        keep_logs()
     print(f"ssebench: {kind} graded; rewards {json.dumps(rewards)}")
     return 0
 
