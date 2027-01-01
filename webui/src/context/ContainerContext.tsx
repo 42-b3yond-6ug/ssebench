@@ -9,7 +9,7 @@
  * - Current view state (home, launch, or container)
  */
 
-import { useState, useCallback, useEffect, type ReactNode } from "react"
+import { useState, useCallback, useEffect, useRef, type ReactNode } from "react"
 import type { DockerContainer, ContainersResponse } from "../types/container"
 import { apiFetch } from "../lib/api"
 import { STATIC_SITE } from "../lib/staticSite"
@@ -23,6 +23,13 @@ interface RecentContainer {
 
 // LocalStorage key for recent containers
 const RECENT_CONTAINERS_KEY = "ssebench:recentContainers"
+
+/**
+ * How long an open run may be missing from the list before it counts as
+ * removed. The CLI removes a run's container first and writes its summary, by
+ * which the list finds it from then on, up to 30 seconds later.
+ */
+const MISSING_MS = 60_000
 
 // Load recent containers from localStorage
 function loadRecentContainers(): RecentContainer[] {
@@ -73,6 +80,9 @@ export function ContainerProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  // Since when each run that was listed once is missing from the list
+  const missingSinceRef = useRef(new Map<string, number | null>())
+
   // Derive active container from ID
   const activeContainer =
     attachedContainers.find((c) => c.id === activeContainerId) || null
@@ -93,27 +103,28 @@ export function ContainerProvider({ children }: { children: ReactNode }) {
       const data: ContainersResponse = await response.json()
       setContainers(data.containers)
 
+      const listed = new Map(data.containers.map((c) => [c.id, c]))
+      const removed = new Set<string>()
+      // Without its backend, the server does not know which runs are live
+      if (!data.runnerError) {
+        const missingSince = missingSinceRef.current
+        for (const id of listed.keys()) missingSince.set(id, null)
+        for (const [id, since] of missingSince) {
+          if (listed.has(id)) continue
+          if (since === null) missingSince.set(id, Date.now())
+          else if (Date.now() - since >= MISSING_MS) removed.add(id)
+        }
+      }
+
       // Update attached containers with fresh data (status might have changed)
       setAttachedContainers((prev) =>
         prev
-          .map((attached) => {
-            const fresh = data.containers.find((c) => c.id === attached.id)
-            return fresh || attached
-          })
-          .filter((attached) => {
-            // Remove attached containers that no longer exist
-            return data.containers.some((c) => c.id === attached.id)
-          })
+          .filter((attached) => !removed.has(attached.id))
+          .map((attached) => listed.get(attached.id) ?? attached)
       )
-
-      // If active container was removed, switch to last attached or null
-      setActiveContainerId((prevId) => {
-        if (prevId && !data.containers.some((c) => c.id === prevId)) {
-          // Active container no longer exists
-          return null
-        }
-        return prevId
-      })
+      setActiveContainerId((prevId) =>
+        prevId && removed.has(prevId) ? null : prevId
+      )
 
       return data.containers
     } catch (err) {

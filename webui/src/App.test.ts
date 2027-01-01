@@ -17,10 +17,13 @@ const run = (id: string) => ({
 })
 
 const requested: string[] = []
+/** What the server lists */
+let listing: { containers: unknown[]; runnerError?: string }
 let fetchSpy: { mockRestore: () => void }
 
 beforeEach(() => {
   requested.length = 0
+  listing = { containers: [run("run-a"), run("run-b")] }
   const answer = async (input: unknown) => {
     const path = String(input)
     requested.push(path)
@@ -28,7 +31,7 @@ beforeEach(() => {
       return Response.json({ status: "ok", terminal: false, assistant: true })
     }
     if (path === "/api/containers") {
-      return Response.json({ containers: [run("run-a"), run("run-b")] })
+      return Response.json(listing)
     }
     const [, id, rest] =
       /^\/api\/containers\/([^/]+)\/opencode\/([^?]+)/.exec(path) ?? []
@@ -63,6 +66,13 @@ async function click(label: string) {
   await act(async () => target!.click())
 }
 
+async function showTab(name: string) {
+  const tab = [...document.querySelectorAll<HTMLElement>("button")].find(
+    (e) => (e.title || e.textContent) === name
+  )
+  await act(async () => tab!.click())
+}
+
 async function openRun(id: string) {
   await click(`model of ${id}`)
   await act(async () => {
@@ -76,9 +86,31 @@ async function openRun(id: string) {
   })
 }
 
+test("a run's assistant waits until the AI tab is shown", async () => {
+  const assistantAsked = (id: string) =>
+    requested.some((path) => path.startsWith(`/api/containers/${id}/opencode`))
+
+  await render(createElement(App))
+  await openRun("run-a")
+  expect(assistantAsked("run-a")).toBe(false)
+
+  await showTab("AI")
+  expect(assistantAsked("run-a")).toBe(true)
+  await showTab("Changes")
+  expect(text()).toContain("Chat in run-a")
+
+  await openRun("run-b")
+  expect(assistantAsked("run-b")).toBe(false)
+
+  requested.length = 0
+  await openRun("run-a")
+  expect(assistantAsked("run-a")).toBe(false)
+})
+
 test("the AI tab shows no conversation of the run that was open before", async () => {
   await render(createElement(App))
   await openRun("run-a")
+  await showTab("AI")
   await click("Chat in run-a")
   expect(text()).toContain("Question in run-a")
 
@@ -88,4 +120,48 @@ test("the AI tab shows no conversation of the run that was open before", async (
   expect(requested).not.toContain(
     "/api/containers/run-b/opencode/sessions/ses_run-a/messages"
   )
+})
+
+/** The home page reads the list of runs when it opens */
+async function readTheListAgain() {
+  await openRun("run-b")
+  await click("Home")
+}
+
+test("open runs stay when the backend cannot be listed", async () => {
+  await render(createElement(App))
+  listing = { containers: [], runnerError: "the backend does not answer" }
+  await readTheListAgain()
+  expect(text()).toContain("model of run-a")
+  expect(text()).toContain("model of run-b")
+})
+
+test("an open run stays while its container is gone and its results are not there", async () => {
+  const start = Date.now()
+  const clock = spyOn(Date, "now").mockReturnValue(start)
+  try {
+    await render(createElement(App))
+    listing = { containers: [run("run-b")] }
+    await readTheListAgain()
+    expect(text()).toContain("model of run-a")
+
+    listing = {
+      containers: [
+        { ...run("run-a"), status: "exited", source: "results" },
+        run("run-b"),
+      ],
+    }
+    await readTheListAgain()
+    expect(text()).toContain("model of run-a")
+
+    // One that stays away was removed
+    listing = { containers: [run("run-b")] }
+    await readTheListAgain()
+    clock.mockReturnValue(start + 61_000)
+    await readTheListAgain()
+    expect(text()).not.toContain("model of run-a")
+    expect(text()).toContain("model of run-b")
+  } finally {
+    clock.mockRestore()
+  }
 })
