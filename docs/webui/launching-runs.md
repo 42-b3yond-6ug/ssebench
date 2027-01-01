@@ -11,10 +11,12 @@ model, an execution mode and a few run options, then runs
 run does is what [`ssebench run`](/reference/cli#ssebench-run) does, so
 everything on that page applies.
 
-The wizard needs the web UI to run from a checkout, as in `just webui`. The
-[container image](/webui/#in-a-container) has no checkout, so it has no models,
-agents or local tasks to offer and can show runs but not launch them. A [hosted
-server](/webui/security#hosted-mode) refuses launches.
+To launch on the Docker backend, run the web UI from a checkout, as in `just
+webui`. The [container image](/webui/#in-a-container) carries the models and the
+agents but no local tasks. Launch from it only on the Kubernetes backend, where the
+[Helm chart](/deployment/kubernetes#install-with-helm) runs it, with the tasks of
+the catalog. A [hosted server](/webui/security#hosted-mode), which the chart
+installs by default, refuses launches.
 
 A launch runs on the runner backend that `SSEBENCH_BACKEND` names, like
 `ssebench run` on the command line. A backend that cannot build images needs
@@ -46,7 +48,8 @@ works. **Back**, the step tabs and the **Edit** links on the last step return to
 an earlier step. The wizard starts from the agent, model and mode of your last
 launch in this browser, and once every step before Review has an answer,
 **Skip to review** goes straight there. The footer lists the choices made so
-far, each a way back to its step, and says what the current step still needs.
+far, each a way back to its step. Hover a disabled **Next** to see what the step
+still needs.
 
 ![The task step of the launch wizard, with a local task selected](/images/webui/launch-task.png)
 
@@ -123,8 +126,9 @@ two, and is experimental; see [Sandbox and sidecar](/concepts/sandbox-and-sideca
 
 ### 6. Options
 
-Each option starts at the default of [`ssebench run`](/reference/cli#ssebench-run),
-and only a value you change is passed on:
+Each option starts at the default of [`ssebench run`](/reference/cli#ssebench-run).
+Only a value you change is passed on, except the network egress, which is always
+passed, so `SSEBENCH_EGRESS` does not apply to a launch from the wizard:
 
 | Option | Choices | Default |
 |---|---|---|
@@ -153,7 +157,8 @@ CLI in `SSEBENCH_CLI`.
 ![The review step, with the command the launch corresponds to](/images/webui/launch-review.png)
 
 The summary lists the choices, every option's value included, and the preview
-shows the command each task corresponds to, with the options you changed. A
+shows the command each task corresponds to, with the network egress and the
+options you changed. A
 missing provider key shows right above the buttons; **Change model** then
 leads, **Change judge** follows when the judge lacks its key, and the launch
 button reads **Launch anyway**. The Judge row warns when the
@@ -179,12 +184,12 @@ Each launched task runs
 
 ```sh
 ssebench run --model=<model> --agent=<agent> --task=<task> \
-    --mode=<mode> --run-id=<launch id> --keep-container --local=<directory>
+    --mode=<mode> --run-id=<launch id> --keep-container --local=<directory> \
+    --egress=<policy>
 ```
 
 with `--catalog=<location>` instead of `--local` for a catalog task, no `--model`
-for the `reference` agent, and `--difficulty`, `--timeout`, `--egress`,
-`--plugin`, `--task-kind`, `--hint-level`, `--detect-grader`, `--judge-model`,
+for the `reference` agent, and `--difficulty`, `--timeout`, `--plugin`, `--task-kind`, `--hint-level`, `--detect-grader`, `--judge-model`,
 `--judge-budget` and `--agent-setting` when you changed them. The command runs in `SSEBENCH_PATH` (the
 checkout, by default the directory above `webui/`) with the environment of the
 web UI server, so `COMPOSE_PROJECT_NAME`, `LITELLM_PORT` and `SSEBENCH_REGISTRY`
