@@ -489,10 +489,9 @@ The `Dockerfile` above shows the pattern for Python:
   with `uv run --offline --no-sync main.py`.
 
 An agent that runs on Node.js brings its own and keeps it off `PATH`, as the
-`codex` agent does: a stage `FROM node:<version>` installs the CLI with
-`npm install --global --prefix /opt/<agent>`, the final image copies that
-prefix with the `node` binary, and a script in `/usr/local/bin` starts the CLI
-with that `node`. Installing Node.js with apt or into `/usr/local` would
+`pi` agent does: a stage `FROM node:<version>` installs the CLI from a lockfile
+with `npm ci` in `/opt/<agent>`, the final image copies that directory with the
+`node` binary, and a script in it starts the CLI with that `node`. Installing Node.js with apt or into `/usr/local` would
 replace the Node.js of a Node task, which the agent's shell commands and the
 task's scripts must use, or be replaced by it.
 
