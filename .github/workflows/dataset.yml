@@ -157,11 +157,14 @@ jobs:
       BASE: ${{ matrix.task.base }}
     steps:
       - name: Free disk space
-        # The largest case images are 3.4 GB, and each run adds a tool layer
-        # and copies of the built project.
+        # Deleting takes about two minutes, so only when a runner comes with a
+        # small disk: a job writes up to 25 GB (case image, tool layers, copies
+        # of the built project), and the usual runner has 90 GB free.
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift
+          if [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -lt 50 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+              /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift
+          fi
           df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
