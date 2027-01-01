@@ -60,12 +60,14 @@ def table_rows(table: dict) -> list[list[str]]:
     return [texts[i : i + width] for i in range(0, len(texts), width)]
 
 
-def render(tmp_path: Path, preset: str, runs: Selection = "latest") -> list[list[list[str]]]:
+def render(
+    tmp_path: Path, preset: str, runs: Selection = "latest", results: Path = FIXTURE_RESULTS
+) -> list[list[list[str]]]:
     """Compile the report in a copy of tools/report and return its tables."""
     report = tmp_path / "report"
     shutil.copytree(REPORT_DIR, report, ignore=shutil.ignore_patterns("fixtures", "__pycache__", "*.py", "*.pdf"))
     # `just report` combines the summaries with tools/report/collect.py.
-    (report / "result.json").write_text(json.dumps(collect(FIXTURE_RESULTS, runs)))
+    (report / "result.json").write_text(json.dumps(collect(results, runs)))
 
     assert TYPST is not None
     args = ["--input", f"preset={preset}"]
@@ -220,3 +222,16 @@ def test_report_of_every_run_counts_each_trial_as_a_sample(tmp_path: Path):
         DETECT_TABLE,
         LOCATION_MATCH_TABLE,
     ]
+
+
+@needs_typst
+def test_a_run_whose_spend_is_unknown_is_left_out_of_the_average(tmp_path: Path):
+    results = tmp_path / "results"
+    shutil.copytree(FIXTURE_RESULTS, results)
+    for path in results.glob("bluemonday-524f142/claude-sonnet-4-6/claude-code/*/summary.json"):
+        path.write_text(json.dumps({**json.loads(path.read_text()), "spend": None}))
+
+    repair, _, _, tasks, *_ = render(tmp_path, "default", results=results)
+
+    assert repair[1][4] == "$0.42"
+    assert [row[1] for row in tasks] == ["Spend", "–", "$0.42", "$0.42"]

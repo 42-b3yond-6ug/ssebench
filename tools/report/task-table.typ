@@ -1,5 +1,5 @@
 #import "@preview/digestify:0.1.0": *
-#import "kinds.typ": fmt-mean, grade-of, grader-of
+#import "kinds.typ": fmt-avg-spend, fmt-mean, fmt-spend, grade-of, grader-of
 
 // --- Constants & Styling ---
 #let c-pass = rgb("e6ffe6") // Light Green
@@ -97,7 +97,6 @@
   // 1. Calculate Statistics for Footer
   let count = results.len()
   let avg-time = results.map(r => r.runtime_result.agent_duration).sum() / count
-  let avg-spend = results.map(r => r.spend).sum() / count
 
   let count-true(pred) = results.filter(pred).len()
 
@@ -125,7 +124,7 @@
 
   let footer = (
     [*Avg*],
-    [\$#calc.round(decimal(avg-spend), digits: 2)],
+    fmt-avg-spend(results),
     [#calc.round(decimal(avg-time / 60), digits: 1)\m],
     [*#fmt-percent(pct-build, count)*],
     [*#fmt-percent(pct-poc, count)*],
@@ -146,7 +145,7 @@
         let pr = grade-of(r)
         (
           cell-id(r, preset: preset),
-          [\$#calc.round(decimal(r.spend), digits: 2)],
+          fmt-spend(r.spend),
           cell-time(r),
           cell-status(pr.build_success),
           cell-pov(pr),
@@ -195,7 +194,6 @@
 
   let count = results.len()
   let avg-time = results.map(r => r.runtime_result.agent_duration).sum() / count
-  let avg-spend = results.map(r => r.spend).sum() / count
   let passed = results.filter(r => grade-of(r).at("status", default: none) == "passed").len()
   let all-headers = ("ID", "Spend", "Time", ..headers, "Grade")
 
@@ -206,7 +204,7 @@
     ..results
       .map(r => (
         cell-id(r, preset: preset),
-        [\$#calc.round(decimal(r.spend), digits: 2)],
+        fmt-spend(r.spend),
         cell-time(r),
         ..row(r),
         cell-grade(r),
@@ -214,7 +212,7 @@
       .flatten(),
     table.footer(..(
       [*Avg*],
-      [\$#calc.round(decimal(avg-spend), digits: 2)],
+      fmt-avg-spend(results),
       [#calc.round(decimal(avg-time / 60), digits: 1)\m],
       ..footer(results),
       [*#fmt-percent(passed, count)*],

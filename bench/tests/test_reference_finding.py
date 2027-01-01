@@ -266,6 +266,9 @@ def test_judge_spend_waits_for_every_call_the_evaluator_counted(monkeypatch: pyt
     calls = []
     judge.key = type("K", (), {"get_spend": lambda self: calls.append(1) or 0.0123454})()  # pyright: ignore[reportAttributeAccessIssue]
     assert judge.spend(0.012346) == 0.012346 and len(calls) == 1
+    # A proxy that does not answer leaves the evaluator's count.
+    judge.key = type("K", (), {"get_spend": lambda self: None})()  # pyright: ignore[reportAttributeAccessIssue]
+    assert judge.spend(0.012) == 0.012
 
 
 @pytest.mark.parametrize("budget", [0, -1, float("inf"), float("nan")])

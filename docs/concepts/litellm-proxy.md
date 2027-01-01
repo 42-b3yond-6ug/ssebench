@@ -107,7 +107,8 @@ Before each run, `ssebench run` uses the master key to:
 The key goes into the run container; the master key never does. After the run,
 the CLI reads the user's spend (`GET /user/info`) and records it as `spend` in
 the [run summary](/concepts/results#the-summary). Since every run has its own
-user, that is exactly what the run cost.
+user, that is exactly what the run cost. When the proxy does not report it, even
+after five tries two seconds apart, `spend` is `null`: unknown, not free.
 
 A `detect` run graded by the judge (`--detect-grader judge`) has a second
 user and key, for the judge. It may use only the judge model (`--judge-model`) and has its own
