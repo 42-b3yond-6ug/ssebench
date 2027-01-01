@@ -7,8 +7,6 @@
     cache_creation_input_token_cost: 1.25e-05
     cache_read_input_token_cost: 2.5e-07
     output_cost_per_token: 5.0e-05
-    # From LiteLLM 1.116 a web search costs LiteLLM's own price unless it is set here.
-    search_context_cost_per_query: {search_context_size_low: 0.0, search_context_size_medium: 0.0, search_context_size_high: 0.0}
 - model_name: claude-opus-5-5
   litellm_params:
     model: anthropic/claude-opus-5-5
@@ -18,7 +16,6 @@
     cache_creation_input_token_cost: 5.0e-06
     cache_read_input_token_cost: 2.0e-07
     output_cost_per_token: 2.0e-05
-    search_context_cost_per_query: {search_context_size_low: 0.0, search_context_size_medium: 0.0, search_context_size_high: 0.0}
 - model_name: claude-sonnet-5-5
   litellm_params:
     model: anthropic/claude-sonnet-5-5
@@ -28,7 +25,6 @@
     cache_creation_input_token_cost: 2.5e-06
     cache_read_input_token_cost: 2.0e-07
     output_cost_per_token: 1.0e-05
-    search_context_cost_per_query: {search_context_size_low: 0.0, search_context_size_medium: 0.0, search_context_size_high: 0.0}
 - model_name: claude-haiku-4-5
   litellm_params:
     model: anthropic/claude-haiku-4-5
@@ -38,7 +34,6 @@
     cache_creation_input_token_cost: 1.25e-06
     cache_read_input_token_cost: 1.0e-07
     output_cost_per_token: 5.0e-06
-    search_context_cost_per_query: {search_context_size_low: 0.0, search_context_size_medium: 0.0, search_context_size_high: 0.0}
 - model_name: claude-opus-5
   litellm_params:
     model: anthropic/claude-opus-5
@@ -48,7 +43,6 @@
     cache_creation_input_token_cost: 6.25e-06
     cache_read_input_token_cost: 5.0e-07
     output_cost_per_token: 2.5e-05
-    search_context_cost_per_query: {search_context_size_low: 0.0, search_context_size_medium: 0.0, search_context_size_high: 0.0}
 - model_name: claude-sonnet-5
   litellm_params:
     model: anthropic/claude-sonnet-5
@@ -58,7 +52,6 @@
     cache_creation_input_token_cost: 2.5e-06
     cache_read_input_token_cost: 2.0e-07
     output_cost_per_token: 1.0e-05
-    search_context_cost_per_query: {search_context_size_low: 0.0, search_context_size_medium: 0.0, search_context_size_high: 0.0}
 - model_name: claude-opus-4-8
   litellm_params:
     model: anthropic/claude-opus-4-8
@@ -68,7 +61,6 @@
     cache_creation_input_token_cost: 6.25e-06
     cache_read_input_token_cost: 5.0e-07
     output_cost_per_token: 2.5e-05
-    search_context_cost_per_query: {search_context_size_low: 0.0, search_context_size_medium: 0.0, search_context_size_high: 0.0}
 - model_name: claude-sonnet-4-6
   litellm_params:
     model: anthropic/claude-sonnet-4-6
@@ -78,4 +70,3 @@
     cache_creation_input_token_cost: 3.75e-06
     cache_read_input_token_cost: 3.0e-07
     output_cost_per_token: 1.5e-05
-    search_context_cost_per_query: {search_context_size_low: 0.0, search_context_size_medium: 0.0, search_context_size_high: 0.0}
