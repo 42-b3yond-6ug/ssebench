@@ -375,6 +375,12 @@ async def run_claude(dialog: DialogWriter) -> int | None:
     prompt = task_prompt()
     dialog.write_prompt(prompt)
 
+    permissions = {
+        "defaultMode": "bypassPermissions",
+        # A run measures what the agent does with the repository.
+        "deny": ["WebSearch", "WebFetch"],
+    }
+
     # Build Claude command arguments
     # --dangerously-skip-permissions requires non-root user (handled by entrypoint)
     command_args = [
@@ -391,7 +397,7 @@ async def run_claude(dialog: DialogWriter) -> int | None:
         # Passed here rather than written to the project's .claude/, which
         # would become part of the agent's patch.
         "--settings",
-        json.dumps({"permissions": {"defaultMode": "bypassPermissions"}}),
+        json.dumps({"permissions": permissions}),
     ]
 
     # Set up environment for Claude Code

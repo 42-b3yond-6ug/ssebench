@@ -19,10 +19,13 @@ search the source tree at SOURCE, read a file and write and edit NOTE in it. Eac
 request's log line holds the tool results it carries, so a test can tell what the
 agent's tools returned.
 
+With `--search`, the stub calls a web search once in each session, by the name that the
+agent's own search tool has, whether the request offers it or not.
+
 With `--refuse`, the stub rejects every model call with 401, as the proxy does for an
 invalid key, so the model never answers.
 
-    python stub_llm.py [PORT] [--tools SOURCE] [--refuse]   # default port 4000, the proxy's
+    python stub_llm.py [PORT] [--tools SOURCE] [--search] [--refuse]   # default port 4000
 
 Standard library only: it runs in a plain Python image on a network without
 internet access.
@@ -31,6 +34,7 @@ internet access.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -122,9 +126,47 @@ def tool_results(request: dict[str, Any]) -> list[str]:
     return results
 
 
+def listed_tools(request: dict[str, Any]) -> list[dict[str, Any]]:
+    """The tools of a request. For some models Codex lists them in an item of `input`, not in `tools`."""
+    items = request.get("input")
+    extra = [i for i in items if isinstance(i, dict) and i.get("type") == "additional_tools"] if items else []
+    return [t for source in (request, *extra) for t in source.get("tools") or [] if isinstance(t, dict)]
+
+
 def offered(request: dict[str, Any]) -> set[str]:
-    tools = [t for t in request.get("tools") or [] if isinstance(t, dict)]
-    return {str(t.get("name") or (t.get("function") or {}).get("name")) for t in tools}
+    """The names of the tools in a request; a tool that the provider runs can have a type only."""
+    return {str(t.get("name") or (t.get("function") or {}).get("name") or t.get("type")) for t in listed_tools(request)}
+
+
+def provider_side(request: dict[str, Any]) -> list[str]:
+    """What a request turns on at the provider: the types of tools the agent does not run, and search options."""
+    types = {str(t.get("type") or "custom") for t in listed_tools(request) if t.get("execution") != "client"}
+    return sorted(types - {"custom", "function", "namespace"}) + [
+        k for k in ("plugins", "web_search_options") if request.get(k)
+    ]
+
+
+def web_tools(request: dict[str, Any]) -> list[str]:
+    """The web tools named anywhere in a request: Claude Code names a tool in a message until the model loads it."""
+    return sorted(
+        set(re.findall(r"\b(?:web|code)_?(?:search|fetch)\b", json.dumps(request).replace("\\n", " "), re.IGNORECASE))
+    )
+
+
+# A search by the name that each agent's own tool has or would have, by a tool that tells the agent apart.
+# The first match counts: OpenCode offers `bash` as pi does.
+SEARCHES = {
+    "glob": ("websearch", {"query": "gjson"}),
+    "Bash": ("WebSearch", {"query": "gjson"}),
+    "exec_command": ("web_search", {"query": "gjson"}),
+    "bash": ("web_search", {"query": "gjson"}),
+}
+
+
+def search_call(request: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+    """A web search for the agent that sent `request`, until the request holds a tool result."""
+    names = offered(request)
+    return None if tool_results(request) else next((call for key, call in SEARCHES.items() if key in names), None)
 
 
 def next_call(request: dict[str, Any], source: str) -> tuple[str, dict[str, Any]] | None:
@@ -339,6 +381,7 @@ ROUTES = {
 }
 # The source tree of `--tools`; None answers every call with ANSWER.
 TOOLS_SOURCE: str | None = None
+SEARCH_WEB = False
 REFUSE = False
 
 
@@ -394,13 +437,23 @@ class Handler(BaseHTTPRequestHandler):
         stream = bool(request.get("stream"))
         bearer = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
         key = bearer or self.headers.get("x-api-key")
-        self.record(model=model, stream=stream, key=key, tools=sorted(offered(request)), results=tool_results(request))
+        self.record(
+            model=model,
+            stream=stream,
+            key=key,
+            tools=sorted(offered(request)),
+            provider_side=provider_side(request),
+            web_tools=web_tools(request),
+            results=tool_results(request),
+        )
         route = self.route()
         if REFUSE:
             body = {"error": {"message": "Authentication Error", "type": "auth_error", "code": "401"}}
             self.reply(401, "application/json", json.dumps(body).encode())
         elif route == "/messages/count_tokens":
             self.reply(200, "application/json", b'{"input_tokens": 1}')
+        elif SEARCH_WEB and route in ROUTES:
+            self.reply(200, *ROUTES[route](model, stream, search_call(request)))
         elif TOOLS_SOURCE is not None and route in ROUTES:
             self.reply(200, *ROUTES[route](model, stream, next_call(request, TOOLS_SOURCE)))
         elif route == "/chat/completions":
@@ -413,11 +466,14 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    global TOOLS_SOURCE, REFUSE
+    global TOOLS_SOURCE, SEARCH_WEB, REFUSE
     args = sys.argv[1:]
     if "--refuse" in args:
         REFUSE = True
         args.remove("--refuse")
+    if "--search" in args:
+        SEARCH_WEB = True
+        args.remove("--search")
     if "--tools" in args:
         at = args.index("--tools")
         TOOLS_SOURCE = args[at + 1]
