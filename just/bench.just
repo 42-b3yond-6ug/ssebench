@@ -57,6 +57,8 @@ run-all *args:
         echo "Skipping $skipped tasks that do not support task kind $kind at hint level $level" >&2
     fi
     failed=()
+    # Ctrl+C ends the run in progress, which still records its results and can exit with 0.
+    trap 'echo "Interrupted; the remaining tasks are not run" >&2; exit 130' INT TERM
     for task in "${tasks[@]}"; do
         echo ">>> $task"
         uv run ssebench run --local datasets/pilot --task "$task" "$@" || failed+=("$task")

@@ -97,9 +97,9 @@ those runs and wait until they end; new runs wait too. Kept containers that have
 their grade do not count. To restart the proxy at once, and lose those runs, run
 `ssebench proxy up --force`.
 
-The `model_info` costs are what the proxy charges each run's key, so keep them
-in line with the provider's prices. To add a model, see
-[Add a model](/guides/add-a-model).
+The `model_info` costs are what the proxy charges each run's key, even when the
+provider returns a cost of its own, so keep them in line with the provider's
+prices. To add a model, see [Add a model](/guides/add-a-model).
 
 ## One key per run
 

@@ -53,6 +53,8 @@ class FakeKube:
         self.released = False
         self.ignore_term = False
         self.fail: dict[str, KubeError] = {}
+        self.down = False
+        """Whether the cluster answers no call at all."""
         self.job_conditions: list[dict[str, Any]] = []
         self.used: set[tuple[str, str]] = set()
         """Every (action, kind) that the backend called."""
@@ -62,6 +64,8 @@ class FakeKube:
 
     def _check(self, action: str, kind: str) -> None:
         self.used.add((action, kind))
+        if self.down:
+            raise KubeError("connection refused")
         error = self.fail.get(f"{action} {kind}")
         if error is not None:
             raise error

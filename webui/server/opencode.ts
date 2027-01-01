@@ -36,9 +36,9 @@ import {
  */
 interface OpenCodeProcess {
   containerId: string
+  port: number
   process: ReturnType<typeof spawn>
   startedAt: Date
-  isStarting: boolean // prevent concurrent start attempts
 }
 
 /** The port of the OpenCode server that the entrypoint starts */
@@ -114,15 +114,11 @@ async function isOpenCodeRunning(containerId: string): Promise<boolean> {
     const openCodeUrl = await getOpenCodeUrl(containerId)
     if (!openCodeUrl) return false
 
-    const controller = new AbortController()
-    const timeoutId = setTimeout(() => controller.abort(), 2000) // 2s timeout
-
+    // The limit covers the body, too
     const response = await fetch(`${openCodeUrl}/session`, {
       method: "GET",
-      signal: controller.signal,
+      signal: AbortSignal.timeout(2000),
     })
-
-    clearTimeout(timeoutId)
 
     // Must be 200 OK
     if (!response.ok) return false
@@ -160,8 +156,8 @@ async function isOpenCodeRunning(containerId: string): Promise<boolean> {
     return false
   }
 
-  // Process exists and is still alive, might be starting up
-  return processInfo.isStarting
+  // Alive, but not answering (yet)
+  return false
 }
 
 /**
@@ -206,13 +202,6 @@ async function streamOutput(
  */
 async function startOpenCode(containerId: string): Promise<boolean> {
   const logPrefix = `[OpenCode:${containerId.substring(0, 12)}]`
-
-  // Check if already starting
-  const existing = openCodeProcesses.get(containerId)
-  if (existing?.isStarting) {
-    console.log(`${logPrefix} Already starting, waiting...`)
-    return false
-  }
 
   // Check if OpenCode is already running in container (orphaned process)
   try {
@@ -297,9 +286,9 @@ async function startOpenCode(containerId: string): Promise<boolean> {
     // Store process info
     const processInfo: OpenCodeProcess = {
       containerId,
+      port,
       process: proc,
       startedAt: new Date(),
-      isStarting: true,
     }
     openCodeProcesses.set(containerId, processInfo)
 
@@ -312,13 +301,16 @@ async function startOpenCode(containerId: string): Promise<boolean> {
     // Handle process exit
     proc.exited.then((code) => {
       console.log(`${logPrefix} Process exited with code ${code}`)
-      openCodeProcesses.delete(containerId)
+      // A server on another port may have taken its place
+      if (openCodeProcesses.get(containerId) === processInfo) {
+        openCodeProcesses.delete(containerId)
+      }
     })
 
     console.log(`${logPrefix} Process spawned (PID: ${proc.pid})`)
 
     // Poll for readiness - OpenCode needs time to initialize
-    const maxWait = 10000 // 10 seconds max
+    const maxWait = 30000 // 30 seconds max, for a busy host
     const pollInterval = 1000 // Check every 1 second
     const startTime = Date.now()
 
@@ -332,14 +324,12 @@ async function startOpenCode(containerId: string): Promise<boolean> {
         console.log(
           `${logPrefix} OpenCode server started successfully (ready after ${elapsed}s)`
         )
-        processInfo.isStarting = false
         return true
       }
 
       // Check if process died during startup
       if (proc.killed || proc.exitCode !== null) {
         console.error(`${logPrefix} Process died during startup`)
-        processInfo.isStarting = false
         openCodeProcesses.delete(containerId)
         return false
       }
@@ -349,7 +339,6 @@ async function startOpenCode(containerId: string): Promise<boolean> {
     console.warn(
       `${logPrefix} Process started but not responding after ${maxWait / 1000}s`
     )
-    processInfo.isStarting = false
     openCodeProcesses.delete(containerId) // Clean up non-responsive process
     proc.kill() // Kill the unresponsive process
     return false
@@ -360,6 +349,19 @@ async function startOpenCode(containerId: string): Promise<boolean> {
   }
 }
 
+/** The checks and starts that are under way, by container */
+const starts = new Map<string, Promise<boolean>>()
+
+/** As checkOrStart, with one check and start at a time per container */
+function ensureOpenCodeRunning(containerId: string): Promise<boolean> {
+  let start = starts.get(containerId)
+  if (!start) {
+    start = checkOrStart(containerId).finally(() => starts.delete(containerId))
+    starts.set(containerId, start)
+  }
+  return start
+}
+
 /**
  * Ensure OpenCode server is running in container, starting it if necessary
  *
@@ -368,7 +370,7 @@ async function startOpenCode(containerId: string): Promise<boolean> {
  * @param containerId Container ID
  * @returns true if OpenCode is running, false if failed to start
  */
-async function ensureOpenCodeRunning(containerId: string): Promise<boolean> {
+async function checkOrStart(containerId: string): Promise<boolean> {
   const logPrefix = `[OpenCode:${containerId.substring(0, 12)}]`
 
   // Check if already running
@@ -378,13 +380,15 @@ async function ensureOpenCodeRunning(containerId: string): Promise<boolean> {
     return true
   }
 
-  // Check if currently starting (prevent duplicate starts)
-  const processInfo = openCodeProcesses.get(containerId)
-  if (processInfo?.isStarting) {
-    console.log(`${logPrefix} Already starting, waiting...`)
-    // Wait a bit and return current state
-    await new Promise((resolve) => setTimeout(resolve, 1000))
-    return isOpenCodeRunning(containerId)
+  const own = openCodeProcesses.get(containerId)
+  if (own) {
+    // The one started here is alive, so it is busy: its answer comes late, and
+    // a second server could not have its port
+    const { port } = await assistantTarget(containerId)
+    if (own.port === port) return true
+    // It was started without the proxy, which the assistant can use now
+    openCodeProcesses.delete(containerId)
+    own.process.kill()
   }
 
   // Not running - attempt to start
