@@ -22,5 +22,7 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["src"]
+  "include": ["src"],
+  // The tests run on Bun and have its types: tsconfig.test.json
+  "exclude": ["src/testing", "src/**/*.test.ts", "src/**/*.test.tsx"]
 }
