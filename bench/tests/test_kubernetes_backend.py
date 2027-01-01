@@ -515,6 +515,91 @@ def test_lost_api_calls_are_retried_and_then_reported(
         _ = backend.wait(handle)
 
 
+STAMP = "2026-01-01T00:00:00.123456789Z"
+
+
+@pytest.mark.parametrize(
+    "streams",
+    [
+        # CRI-O gives all the lines it reads at once one timestamp, and stderr can be behind stdout.
+        [[f"{STAMP} a", f"{STAMP} b", "2026-01-01T00:00:00.100000000Z c", f"{STAMP} c"]],
+        # A stream that is cut off is resumed from about a second back, here within lines of one timestamp.
+        [
+            [f"{STAMP} a", f"{STAMP} b", KubeError("connection reset")],
+            KubeError("connection refused"),
+            [f"{STAMP} a", f"{STAMP} b", "2026-01-01T00:00:00.100000000Z c", f"{STAMP} c"],
+        ],
+        # Cuts while the agent is quiet do not add up, however many there are.
+        [
+            [f"{STAMP} a"],
+            *[[f"{STAMP} a", KubeError("idle")]] * 15,
+            [f"{STAMP} a", f"{STAMP} b", f"{STAMP} c", f"{STAMP} c"],
+        ],
+        # With this clock ahead of the node's, a resumed stream starts long before the last line.
+        [
+            ["2026-01-01T00:00:00Z a", "2026-01-01T00:04:00Z b"],
+            ["2026-01-01T00:00:00Z a", "2026-01-01T00:04:00Z b", "2026-01-01T00:04:01Z c", "2026-01-01T00:04:01Z c"],
+        ],
+        # The same text in the same instant was printed twice.
+        [[f"{STAMP} a"], [f"{STAMP} a", f"{STAMP} b", f"{STAMP} c", f"{STAMP} c"]],
+    ],
+    ids=["one-stream", "outage", "quiet-cuts", "clock-ahead", "repeated-line"],
+)
+def test_every_line_is_forwarded_once(
+    streams: list[list[str | KubeError] | KubeError],
+    tmp_path: Path,
+    backend: KubernetesBackend,
+    kube: FakeKube,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    kube.task = running()
+    left = iter(streams)
+
+    def pod_log(*args: object, **options: object) -> Iterator[str]:
+        stream = next(left)
+        for line in [stream] if isinstance(stream, KubeError) else stream:
+            if isinstance(line, KubeError):
+                raise line
+            yield line
+        if stream is streams[-1]:
+            kube.task = terminated(0)
+
+    monkeypatch.setattr(kube, "pod_log", pod_log)
+    handle = backend.start(make_spec(tmp_path))
+
+    assert backend.wait(handle, timeout=3) == 0
+
+    assert capsys.readouterr().out.split() == ["a", "b", "c", "c"]
+
+
+def test_output_that_is_still_to_come_when_the_container_exits_is_forwarded(
+    tmp_path: Path,
+    backend: KubernetesBackend,
+    kube: FakeKube,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    handle = backend.start(make_spec(tmp_path))
+    assert isinstance(handle, KubernetesRun)
+
+    def pod_log(*args: object, follow: bool, **options: object) -> Iterator[str]:
+        yield f"{STAMP} a"
+        if follow:
+            # The stream is cut, the container exits, and `wait` sees that before the stream is resumed.
+            kube.task = terminated(0)
+            _ = handle.finished.wait(3)
+            raise KubeError("connection reset")
+        yield f"{STAMP} b"
+
+    monkeypatch.setattr(kube, "pod_log", pod_log)
+    kube.task = running()
+
+    assert backend.wait(handle, timeout=3) == 0
+
+    assert capsys.readouterr().out.split() == ["a", "b"]
+
+
 def test_logs_are_the_task_containers_lines(tmp_path: Path, backend: KubernetesBackend, kube: FakeKube) -> None:
     kube.task = terminated(0)
     handle = backend.start(make_spec(tmp_path))
