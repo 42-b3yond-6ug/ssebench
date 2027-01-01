@@ -27,6 +27,7 @@ import type { AgentSetting, RunOptions } from "../src/types/launch"
 import { settingAccepts } from "../src/lib/agentSettings"
 import { loadCatalogTasks, resolveCatalog, type CatalogTask } from "./catalog"
 import { ssebenchPath } from "./config"
+import { readLines } from "./lines"
 import {
   listRuns,
   refreshRuns,
@@ -976,48 +977,19 @@ export async function launchTask(config: LaunchConfig): Promise<LaunchStatus> {
       broadcastLog(launch_id, line)
     }
 
-    // Stream stdout
-    const stdout = proc.stdout
-    if (stdout && typeof stdout !== "number") {
-      const reader = stdout.getReader()
-      ;(async () => {
-        try {
-          while (true) {
-            const { done, value } = await reader.read()
-            if (done) break
-            const text = new TextDecoder().decode(value)
-            const lines = text.split("\n").filter((l) => l.trim())
-            for (const line of lines) {
-              console.log(`[launch:${launch_id}:stdout] ${line}`)
-              addLog(line)
-            }
-          }
-        } catch {
-          // Stream closed
-        }
-      })()
+    const follow = async (
+      name: string,
+      stream: ReadableStream<Uint8Array>
+    ): Promise<void> => {
+      for await (const line of readLines(stream)) {
+        console.log(`[launch:${launch_id}:${name}] ${line}`)
+        addLog(line)
+      }
     }
-
-    // Stream stderr
-    const stderr = proc.stderr
-    if (stderr && typeof stderr !== "number") {
-      const reader = stderr.getReader()
-      ;(async () => {
-        try {
-          while (true) {
-            const { done, value } = await reader.read()
-            if (done) break
-            const text = new TextDecoder().decode(value)
-            const lines = text.split("\n").filter((l) => l.trim())
-            for (const line of lines) {
-              console.log(`[launch:${launch_id}:stderr] ${line}`)
-              addLog(line)
-            }
-          }
-        } catch {
-          // Stream closed
-        }
-      })()
+    for (const name of ["stdout", "stderr"] as const) {
+      follow(name, proc[name]).catch((error: unknown) => {
+        console.error(`[launch:${launch_id}] ${name} stream error:`, error)
+      })
     }
 
     // Monitor process exit
