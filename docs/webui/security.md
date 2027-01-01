@@ -179,7 +179,8 @@ and that budget, and it is separate from the run's own key, so its spending is n
 part of the run's recorded spend. Without a model in the container, without the
 master key, or when the proxy cannot be reached or refuses to make the key, the
 assistant falls back to your key. On
-[Kubernetes](/deployment/kubernetes#limits) it cannot use the run's model.
+[Kubernetes](/deployment/kubernetes#limits), a server that can make the proxy key
+cannot start the assistant at all; one that cannot make it uses your key.
 
 ![The Settings dialog, with the field for the API key](/images/webui/settings.png)
 

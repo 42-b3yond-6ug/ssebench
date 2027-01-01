@@ -109,7 +109,9 @@ installs the parts of a cluster deployment and connects them:
 
 The runs' Jobs are not part of the release: the web UI or `ssebench run` creates
 one when a run starts. `ssebench run` removes it when the run ends, unless you pass
-`--keep-container`, as the web UI does; a kept run stays until you remove it.
+`--keep-container`, as the web UI does. A kept run's objects stay until you remove
+them, but its pod is deleted at the run's [deadline](#stopping-and-cleaning-up), with any
+results not yet copied: stop the run before then.
 
 ### Install
 
@@ -486,8 +488,8 @@ the Job's creation time as `created_at`.
   `--workdir` by `cd`. It cannot pass `--env` variables, since `kubectl exec` has no way
   to take a value from the environment without showing it in the process list; a
   command that asks for them fails. The web UI's terminal works; its assistant, which
-  passes the configuration for the run's model that way, cannot use that model on this
-  backend yet.
+  passes the configuration for the run's model that way, cannot use that model; see
+  [Limits](#limits).
 
 ## Stopping and cleaning up
 
@@ -498,7 +500,8 @@ the Job's creation time as `created_at`.
   A second signal ends `ssebench` at once and leaves the Job to its deadline and time
   to live.
 - `--keep-container` keeps the Job, the pod, the Secret and the policy, and the task
-  container keeps running after grading. End it, and so the run, with
+  container keeps running after grading, until the run's deadline: `--timeout` plus 30
+  minutes (`SSEBENCH_K8S_DEADLINE_SLACK`). End it, and so the run, with
   `kubectl exec -n <ns> <pod> -c task -- sh -c 'kill -TERM 1'`, and remove the objects with
   `kubectl delete job,secret,networkpolicy -n <ns> -l ssebench.run-id=<id>`.
 - A run that never starts fails: `ssebench` reports the reason from the pod (an image
@@ -511,7 +514,10 @@ the Job's creation time as `created_at`.
 - The backend does not choose a node by architecture. Every `pilot` task is `amd64` only,
   so run them on amd64 nodes.
 - `emptyDir` volumes are node-local, so a run that outlives its node loses its results.
-- `runs endpoint` and `runs exec` need `kubectl`. The web UI's assistant cannot use the run's model, since that needs `runs exec --env`.
+- `runs endpoint` and `runs exec` need `kubectl`. The web UI's assistant cannot use
+  the run's model, since that needs `runs exec --env`: a server that can make a key at the
+  LiteLLM proxy cannot start the assistant at all, and one that cannot make it uses the
+  user's own key.
 
 ## Next steps
 

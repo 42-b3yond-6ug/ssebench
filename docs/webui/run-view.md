@@ -215,8 +215,10 @@ summary, which the CLI writes when the container stops.
 Below that, a card shows the agent's exit code when the grade records one that is
 not zero, a `TIMEOUT` mark if the agent hit its time limit, and the evaluator's
 error message, with the error log behind **Show log**. How long the agent ran is
-on the session card above, when it was a second or more. `–` marks a check that did not run for
-the task.
+on the session card above, when it was a second or more. The agent's dialog brings
+that card, so a run whose dialog has no end shows no duration: a `dummy` run, which
+writes no dialog, or one whose Claude Code or Codex agent was killed at its time
+limit. `–` marks a check that did not run for the task.
 
 On a [reference run](/reference/cli#reference-runs) the card carries a note that
 the grade checks the task, not a model.
