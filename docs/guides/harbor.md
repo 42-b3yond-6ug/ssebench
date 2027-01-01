@@ -78,7 +78,7 @@ harbor-pilot/
     ├── environment/
     │   ├── Dockerfile           # the agent's container
     │   └── docker-compose.yaml  # adds the grader beside it
-    ├── tests/                   # the verifier: Dockerfile, test.sh, grade.py, task.json
+    ├── tests/                   # the verifier: Dockerfile, docker-compose.yaml, test.sh, grade.py, task.json
     └── solution/                # solve.sh and the reference: patch, PoC or finding
 ```
 

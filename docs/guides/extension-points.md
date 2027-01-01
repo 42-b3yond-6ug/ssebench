@@ -64,7 +64,7 @@ not in `uv.lock`, so install the extension again after it, or run
 
 `bench/tests/fixtures/ssebench_example_ext` is a complete extension with the
 tool layer, the backend and the command shown below. The tests in
-`bench/tests/test_extensions.py` install it and use both.
+`bench/tests/test_extensions.py` install it and use all three.
 
 | Group | Name selects | Object |
 |-------|--------------|--------|
@@ -100,6 +100,8 @@ from ssebench.extensions import ToolLayer, ToolLayerContext
     the built-in layers take from the published `runtime` image instead; a
     layer that builds on `SandboxToolLayer`, as the example below does,
     needs no change;
+  - `plugins`: the folder names of the plugins to install into the tool image,
+    as `SandboxToolLayer` does; empty installs none;
   - `platform`: the `linux/<arch>` platform that the run builds and runs
     every image for, that of the case image, or `None` for the Docker host's
     own. Pass it as `--platform` to your `docker buildx build`, so that your
@@ -313,6 +315,7 @@ returned status. Inside `Run`, the mode uses the `*Runtime`:
 | `StartMCPServer() error` | Starts the MCP server and waits until it answers |
 | `StartOpenCodeServer()` | Starts OpenCode on port 4096 if it is installed |
 | `StartService(name string, argv []string, dir string, env []string) error` | Starts another background process, logged to `LogPath(name)` |
+| `StageExploitWorkspace()` | Gives the agent the exploit workspace in `$SSE_ARCHIVE/exploit/`, in a run that has one; only the first call has an effect. `RunAgent` calls it. A mode that starts a process of the agent's user before that, as `StartOpenCodeServer` does, or whose agent does not run through `RunAgent`, calls it itself, after the daemon is up and before that process |
 | `RunAgent() (AgentResult, error)` | Runs the agent as `model` with its time limit, then ends the agent phase; runs the agent-phase [plugins](/concepts/plugins-and-hooks#hooks) around it |
 | `EndAgentPhase()` | Ends the agent phase; only the first call has an effect |
 | `Evaluate(result AgentResult)` | Ends the agent phase, then grades through the admin socket and writes `result.json` to the results directory; runs the grading plugins around it |
@@ -370,7 +373,7 @@ starts the entrypoint as a process and checks that stdout holds only the answers
 
 ### An example mode
 
-This mode greets and writes the agent command to `hello.txt` in the results
+This mode greets and writes the agent command to `hello.txt` in the archive
 directory, without starting anything:
 
 ```go
@@ -440,7 +443,7 @@ A tool image, and so each agent image built from it, must:
 | `/ssebench/ssebench-daemon` | The daemon (`sdk/daemon`) |
 | `/ssebench/mcp` | The MCP server (`runtime/mcp`) and its virtual environment |
 | `/evaluator` | The evaluator (`runtime/evaluator`) and its virtual environment |
-| `/plugins` | `plugins.yaml`, its schema and the plugins the run selected, each with its virtual environment; root-owned. `Config.PluginsDir` points elsewhere. |
+| `/plugins` | `plugins.yaml`, its schema and the plugins the run selected, each with a virtual environment of its own if it has a `pyproject.toml`; root-owned. `Config.PluginsDir` points elsewhere. |
 | `/ssebench` | The task's scripts and files from the case image; root only, except the build and test scripts and their support directories, which `sse-runner` may read and run |
 | `/ssebench-repo` | The original project source; root only |
 | `source_dir` from the task's `config.yaml` | The project source, owned by `model`, with its git history replaced by one commit |
@@ -449,8 +452,8 @@ A tool image, and so each agent image built from it, must:
 | `/var/lib/ssebench-runner` | The task runner's scratch copies; `sse-runner` and root only |
 | `/reference/patch.diff` | The task's reference patch, bind-mounted read-only for the `reference` agent and no other; see [Reference runs](/reference/cli#reference-runs) |
 | `/reference/finding.json` | In a `detect` run, the finding made from the task's reference finding, bind-mounted read-only for the `reference` agent and no other |
-| `/var/lib/ssebench/results/judge-settings.json` | In a `detect` run, the judge's model, key, budget and prices, written 0600 by the CLI; the entrypoint reads and deletes it before it starts anything |
-| `/run/ssebench/judge.json` | In a `detect` run, where the entrypoint keeps the judge's settings; root only, read by the evaluator and removed after grading |
+| `/var/lib/ssebench/results/judge-settings.json` | In a `detect` run graded by the judge (`--detect-grader judge`), the judge's model, key, budget and prices, written 0600 by the CLI; the entrypoint reads and deletes it before it starts anything |
+| `/run/ssebench/judge.json` | In a `detect` run graded by the judge, where the entrypoint keeps the judge's settings; root only, read by the evaluator and removed after grading |
 | `/run/ssebench-agent/agent-settings.json` | The values that `--agent-setting` gave the agent, a JSON object; the entrypoint creates the directory and the file afresh, owned by root and read-only, before it starts anything, and there is no file without settings. See [Settings](/guides/add-an-agent#settings) |
 | `/reference/poc/<name>` | In an `exploit` run, the task's proof of concept, bind-mounted read-only for the `reference` agent and no other |
 
@@ -465,10 +468,14 @@ container. See [Sandbox and sidecar](/concepts/sandbox-and-sidecar#sidecar-mode)
 
 ### Environment variables
 
-`ssebench run` sets these in the task container. In sidecar mode, the agent
-container gets them all except `SSE_KEEP_ALIVE`, and the environment container
-gets `SSE_ARCHIVE`, `SSE_RESULTS`, `SSE_DAEMON_SOCKET`, `SSE_DIFFICULTY`,
-`SSE_TASK_KIND`, `SSE_HINT_LEVEL` and `SSE_KEEP_ALIVE`.
+`ssebench run` sets these in the task container; in sandbox mode it leaves
+`SSE_RESULTS` and `SSE_DAEMON_SOCKET` to the entrypoint, which sets them for the
+processes it starts. It also sets `SSE_PLUGINS` with `--plugin`, and
+`SSE_DETECT_GRADER` and `SSE_LINE_TOLERANCE` in a `detect` run. In sidecar mode,
+the agent container gets the variables below except `SSE_KEEP_ALIVE`, and the
+environment container gets `SSE_ARCHIVE`, `SSE_RESULTS`, `SSE_DAEMON_SOCKET`,
+`SSE_DIFFICULTY`, `SSE_TASK_KIND`, `SSE_HINT_LEVEL` and `SSE_KEEP_ALIVE`; both
+get the two `detect` variables.
 
 | Variable | Value |
 |----------|-------|
@@ -498,9 +505,9 @@ generated from the [environment variable registry](/reference/environment).
 | `SSE_BASE_URL` | set by `ssebench run` | agents, plugins, sse.ai | URL of the LiteLLM proxy, `http://litellm:4000`; empty in a reference run. |
 | `SSE_MODEL_NAME` | set by `ssebench run` | agents, plugins, sse.ai | The selected model, as named in `models/*.yaml`; `none` in a reference run. |
 | `SSE_ARCHIVE` | `/tmp/sse-archive` | entrypoint, daemon, evaluator, agents, plugins | The agent's archive directory, `/tmp/sse-archive`, writable by the agent: `dialog.jsonl` and whatever the agent side writes go there. The entrypoint requires it. The graded outputs go to `SSE_RESULTS` instead, root-only. |
-| `SSE_RESULTS` | `/var/lib/ssebench/results` | entrypoint, daemon, evaluator, plugins | The run's results directory, root-only: the grade (`result.json`), the graded patch (`final.patch`), the commit log and the run's logs. Its parent is made `0700` root, so neither the agent nor the task runner can reach it. The CLI mounts the run directory here and its `archive/` subdirectory at `SSE_ARCHIVE`. Falls back to `SSE_ARCHIVE` when unset. |
+| `SSE_RESULTS` | `/var/lib/ssebench/results` | entrypoint, daemon, evaluator, plugins | The run's results directory, root-only: the grade (`result.json`), the graded patch (`final.patch`), the commit log and the run's logs. Its parent is made `0700` root, so neither the agent nor the task runner can reach it. The CLI mounts the run directory here and its `archive/` subdirectory at `SSE_ARCHIVE`. A daemon started without it uses `SSE_ARCHIVE`. |
 | `SSE_DIFFICULTY` | `2` | daemon, MCP server | The [difficulty level](/concepts/difficulty-levels), from 0 to 4. The MCP server decides from it which checks `test_patch` runs, and the daemon refuses the withheld `bencher` actions on its agent-facing listeners. |
-| `SSE_TASK_KIND` | `repair` | daemon, MCP server, evaluator | The [task kind](/concepts/task-kinds) (`--task-kind`): `repair`, `exploit` or `detect`. The daemon reports it in `GET /project`, which the prompt is built from, and refuses `run_poc` and `intent_test` on its agent-facing listeners in `exploit` and `detect` runs and `run_exploit` in `repair` runs; the MCP server offers `test_patch` in `repair` runs and `test_exploit` in `exploit` runs, and in `detect` runs of a task that declares `exploit`; the entrypoint gives the agent the exploit workspace in `$SSE_ARCHIVE/exploit/` in those runs; the evaluator grades the kind. Any other value, an empty one included, stops the daemon and the MCP server from starting. |
+| `SSE_TASK_KIND` | `repair` | entrypoint, daemon, MCP server, evaluator | The [task kind](/concepts/task-kinds) (`--task-kind`): `repair`, `exploit` or `detect`. The daemon reports it in `GET /project`, which the prompt is built from, and refuses `run_poc` and `intent_test` on its agent-facing listeners in `exploit` and `detect` runs and `run_exploit` in `repair` runs; the MCP server offers `test_patch` in `repair` runs and `test_exploit` in `exploit` runs, and in `detect` runs of a task that declares `exploit`; the entrypoint gives the agent the exploit workspace in `$SSE_ARCHIVE/exploit/` in those runs; the evaluator grades the kind. Any other value, an empty one included, stops the daemon and the MCP server from starting. |
 | `SSE_HINT_LEVEL` | `5` | daemon | The [hint level](/concepts/hint-levels) (`--hint-level`), 0 to 5: what the prompt reveals about the vulnerability. The daemon reads it at startup and gives its agent-facing listeners, in `GET /project`, the hint text of that level only, and below level 5 neither the report, the PoC paths nor the real task ID. A value other than 0 to 5, or a level the task does not support (1 to 4 without a hints file), stops the daemon from starting. |
 | `SSE_DETECT_GRADER` | `vulngym` | agents, MCP server, evaluator | How a `detect` run's finding is graded (`--detect-grader`): `vulngym`, VulnGym's location match, or `judge`, the LLM judge; set in `detect` runs only. The prompt asks for the parts of the finding that the grader reads, without saying how it grades them, `check_finding` requires the paths, entry point and root-cause location, that `vulngym` scores, and the evaluator grades with it. Any other value, an empty one included, stops the MCP server from starting and leaves the run ungraded. See [Grading a finding](/concepts/grading#grading-a-finding). |
 | `SSE_LINE_TOLERANCE` | `5` | evaluator | How many lines a location may be from the reference's under the `vulngym` grader (`--line-tolerance`); set in `detect` runs only. The prompt does not state it: it asks for the exact lines. |
@@ -508,7 +515,7 @@ generated from the [environment variable registry](/reference/environment).
 | `SSE_KEEP_ALIVE` | `0` | entrypoint | `1` keeps the container running after grading (`--keep-container`), for the web UI. |
 | `SSE_PLUGINS` | the plugins `plugins.yaml` enables | entrypoint | Comma-separated plugins to run, set by `ssebench run --plugin`; when it is set, it replaces the `enabled` field of `plugins.yaml`, and an empty value runs none. See [Plugins and hooks](/concepts/plugins-and-hooks). |
 | `SSE_DAEMON_SOCKET` | `/tmp/sse.sock` | entrypoint, daemon, SDK | The daemon's agent-facing Unix socket, mode `0666`. The entrypoint sets it for every process it starts; in sidecar mode `ssebench run` sets it to `/run/ssebench/sse.sock`, on a root-owned volume the two containers share. Without it, the daemon serves HTTP only. |
-| `SSE_ADMIN_SOCKET` | `/run/ssebench/admin.sock` | entrypoint, daemon | The daemon's privileged Unix socket, mode `0600`, root only: grading, the reference patch and phase changes. In sidecar mode it is on the volume the two containers share, and the task container's entrypoint sets it. The daemon binds it only when this is set; the entrypoint sets it, and points the evaluator's `SSE_DAEMON_SOCKET` at it. The SDK's `sse.reference.get_reference_patch` reads it to reach the admin socket. |
+| `SSE_ADMIN_SOCKET` | `/run/ssebench/admin.sock` | entrypoint, daemon, evaluator, plugins, SDK | The daemon's privileged Unix socket, mode `0600`, root only: grading, the reference patch and phase changes. In sidecar mode it is on the volume the two containers share, and the task container's entrypoint sets it. The daemon binds it only when this is set; the entrypoint sets it, and points the evaluator's `SSE_DAEMON_SOCKET` at it. The SDK's `sse.reference.get_reference_patch` reads it to reach the admin socket. |
 | `GOMAXPROCS` | unset without a CPU limit | entrypoint, Go runtime | The entrypoint sets it to the container's CPU limit (cgroup `cpu.max`), rounded down and at least 1, before it starts anything, so the agent, the task's scripts and the evaluator inherit it. Go before 1.25 otherwise runs as many threads, `go build` and `go test` jobs as the host has cores. A value the image or the caller sets is kept. |
 | `GRADLE_USER_HOME` | `/var/cache/gradle` in base-generic-jvm | daemon, entrypoint, Gradle | The Gradle home that the case image's builds fill as root, set by base-generic-jvm. The agent and the task's scripts cannot write it, so each gets a Gradle home of its own instead, `.gradle` in its home, with this home's cache as Gradle's read-only dependency cache (`GRADLE_RO_DEP_CACHE`, its `caches` directory). Both are set by the entrypoint for the agent and by the daemon for the task's scripts. |
 | `SSE_AGENT_USER` | `model` | daemon | The agent's user, whose processes the daemon kills when the agent phase ends. |
@@ -571,7 +578,7 @@ subdirectory at `SSE_ARCHIVE` (the agent's). Every run has a new directory.
 
 | File | Written by | Contents |
 |------|------------|----------|
-| `result.json` | evaluator, to the results directory; `ssebench run` adds `config` | The grade: `patch_result` and `runtime_result`, and the run settings |
+| `result.json` | evaluator, to the results directory; `ssebench run` adds `config` | The grade of the task's kind (`patch_result`, `exploit_result` or `detect_result`), `runtime_result` and the run settings |
 | `agent.log`, `daemon.log`, `mcp.log`, `evaluator.log`, `opencode.log` | entrypoint | The output of each process; a second run in the same container appends to them |
 | `entrypoint.log` | entrypoint | The entrypoint's own log, only for a mode that sets `LogTo` to `LogToFile` |
 | `archive/dialog.jsonl` | agent | The agent's session; see [Dialog protocol](/reference/dialog-protocol) |
@@ -583,7 +590,7 @@ subdirectory at `SSE_ARCHIVE` (the agent's). Every run has a new directory.
 | `scriptrunner-<ms>.log`, `patch-<ms>.log` | daemon | The output of each script the daemon runs, and of each test patch it applies |
 | `source.tar.gz` | evaluator | The project source after grading |
 
-`result.json` has this shape:
+The `result.json` of a `repair` run has this shape:
 
 ```json
 {
@@ -597,7 +604,7 @@ subdirectory at `SSE_ARCHIVE` (the agent's). Every run has a new directory.
     "error_msg": "PoC failed: /ssebench/pocs/poc.go",
     "error_log": "..."
   },
-  "runtime_result": { "agent_duration": 0, "agent_timeout": false, "evaluator_timeout": false },
+  "runtime_result": { "agent_duration": 0, "agent_timeout": false, "evaluator_timeout": false, "agent_exit_code": 0 },
   "config": {
     "agent": "dummy",
     "model": "claude-sonnet-4-6",
@@ -610,20 +617,24 @@ subdirectory at `SSE_ARCHIVE` (the agent's). Every run has a new directory.
     "egress": "restricted",
     "reference_run": false,
     "plugins": [],
+    "judge_model": null,
+    "detect_grader": null,
+    "line_tolerance": null,
     "agent_settings": {}
   }
 }
 ```
 
-The evaluator writes `patch_result` and `runtime_result`; after the container
+The evaluator writes the grade and `runtime_result`; after the container
 exits, `ssebench run` adds the run settings as `config`. If the container
 leaves `result.json` empty, `ssebench run` records an ungraded run, `status`
 `error`, with the error `No result: evaluator did not produce output`. It then
 writes the summary, `summary.json` in the run directory: the task metadata
 (`task`), the run settings (`config`: `agent`, `model`, `mode`, `timeout`,
 `difficulty`, `task_kind`, `hint_level`, `tool_layer`, `egress`,
-`reference_run`, `plugins`, `judge_model` and `agent_settings`), `patch_result`,
-`runtime_result` and the model `spend` in US dollars. `reference_run` is `true`
+`reference_run`, `plugins`, `judge_model`, `detect_grader`, `line_tolerance` and
+`agent_settings`), the grade, `runtime_result`, the model `spend` in US dollars
+and the other fields of [the summary](/concepts/results#the-summary). `reference_run` is `true`
 when the `reference` agent applied the task's known fix: that grade rates the
 task, not a model.
 
@@ -634,17 +645,19 @@ environment container:
 
 | Label | Value |
 |-------|-------|
+| `ssebench.run-id` | The run's ID |
 | `ssebench.webui` | `true` |
 | `ssebench.task-id` | The task ID |
-| `ssebench.model` | The model name |
+| `ssebench.model` | The model name, or `none` |
 | `ssebench.agent` | The agent name |
+| `ssebench.results` | The run directory on the runner's host |
 | `ssebench.reference-run` | `true` on a [reference run](/reference/cli#reference-runs); absent otherwise |
 | `ssebench.task-kind` | The [task kind](/concepts/task-kinds): `repair`, `exploit` or `detect` |
 | `ssebench.hint-level` | The [hint level](/concepts/hint-levels), 0 to 5 |
 | `ssebench.difficulty` | The [difficulty level](/concepts/difficulty-levels), 0 to 4 |
 
 In sidecar mode, both containers and the two volumes of a run also carry
-`ssebench.run`, the run's ID.
+`ssebench.run`, a random ID of the pair, which is not the run's ID.
 
 The [web UI](/webui/) lists the containers that have `ssebench.webui` and acts
 only on those.

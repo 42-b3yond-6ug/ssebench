@@ -164,8 +164,9 @@ runs under emulation. See [Architectures](/deployment/host#architectures).
 which applies the task's reference patch, the known upstream fix, instead of
 asking a model for one; in an `exploit` run it submits the task's own proof of
 concept instead. It checks the task and the grader rather than a model: on a
-sound task, every check passes. It makes no model calls, so it needs no
-provider key.
+sound task, every check passes. The agent makes no model calls, so it needs no
+provider key; only the judge of a `detect` run with `--detect-grader judge`
+calls a model.
 
 ```sh
 uv run ssebench run --local datasets/pilot --task gjson-196-bf4efcb --agent reference
@@ -173,8 +174,8 @@ uv run ssebench run --local datasets/pilot --task gjson-196-bf4efcb --agent refe
 
 A reference run differs from other runs in these ways:
 
-- `--model` is optional. The run's model is `none`: no proxy key is created,
-  the spend is 0, and the results go to
+- `--model` is optional. The run's model is `none`: the agent gets no proxy
+  key, its spend is 0, and the results go to
   `results/<task>/none/reference/<run-id>/`. Any other `--model` is ignored,
   with a warning. The LiteLLM proxy still starts, as the container joins its
   network.
@@ -193,7 +194,9 @@ A reference run differs from other runs in these ways:
   from the task's reference finding instead: `run` copies `detect.reference`
   out of the case image, turns it into a finding whose root-cause location is
   the critical operation, and mounts it read-only at `/reference/finding.json`.
-  The run still needs `--judge-model`; on a sound task the judge passes it.
+  Like any `detect` run, it needs no judge with the default `vulngym` grader,
+  and needs `--judge-model` or `SSEBENCH_JUDGE_MODEL` with `--detect-grader
+  judge`; on a sound task it passes.
 
 ## `ssebench tasks list`
 
@@ -497,8 +500,9 @@ uv run ssebench dataset manifest --check
 ### `ssebench dataset validate`
 
 Checks every task folder: the config against the schema, the ID against the
-folder name, the Dockerfile's base image, and that every path in the config is
-a file the Dockerfile copies into the image. Lists every problem, per task.
+folder name, the Dockerfile's base image, and that every path in the config,
+other than `source`, is a file (`exploit.workspace`: a directory) that the
+Dockerfile copies into the image. Lists every problem, per task.
 
 <!-- generated: cli dataset validate -->
 
@@ -534,8 +538,10 @@ ssebench dataset manifest [-h] [-o FILE] [--check] [--generated-from COMMIT] [DI
 
 ### `ssebench dataset schema`
 
-Writes the JSON Schemas of the task config, `dataset.yaml`, the manifest and the images lock,
-which [Configuration files](/reference/configuration) describes.
+Writes the JSON Schemas of the task config, `dataset.yaml`, the manifest and the images lock.
+[Configuration files](/reference/configuration) describes the first two, and
+[Dataset manifest](/dataset/manifest) the [manifest](/dataset/manifest#manifest)
+and the [images lock](/dataset/manifest#images-lock).
 
 <!-- generated: cli dataset schema -->
 
@@ -610,13 +616,20 @@ ssebench dataset publish [-h] [--dir DIR] [-o OUTPUT] --registry PREFIX
 
 ### `ssebench dataset verify`
 
-Grades tasks end to end, each with two `ssebench run`s: the `reference` agent,
-whose upstream fix must pass every check the task has, and the `dummy` agent,
-whose unmodified project must build and pass its functional tests while every
-proof of concept still triggers the bug. The dummy's intent tests should fail
-too; when they pass, the summary warns that they do not check the fix. It
-starts the [LiteLLM proxy](/concepts/litellm-proxy) once, like `ssebench run`,
-and needs the base images of the tasks (`make -C images/base-images <name>`).
+Grades tasks end to end with `ssebench run`. A `repair` task runs twice: with
+the `reference` agent, whose upstream fix must pass every check the task has, and
+with the `dummy` agent, whose unmodified project must build and pass its
+functional tests while every proof of concept still triggers the bug. The dummy's
+intent tests should fail too; when they pass, the summary warns that they do not
+check the fix.
+
+A task that declares `detect` also gets a `dummy` detect run, a `reference`
+detect run (with `--detect-grader vulngym`, the default, or with
+`--judge-model`) and a check of its reference finding against the case image.
+One that declares `exploit` gets three `exploit` runs.
+
+The command starts the [LiteLLM proxy](/concepts/litellm-proxy) once, like
+`ssebench run`, and needs the base images of the tasks (`make -C images/base-images <name>`).
 
 ```sh
 uv run ssebench dataset verify gjson-196-bf4efcb
@@ -714,7 +727,7 @@ uv run ssebench proxy up
 <!-- generated: cli proxy -->
 
 ```sh
-ssebench proxy [-h] [--volumes] [--rebuild] ACTION
+ssebench proxy [-h] [--volumes] [--rebuild] [--force] ACTION
 ```
 
 | Option | Default | Description |
@@ -722,6 +735,7 @@ ssebench proxy [-h] [--volumes] [--rebuild] ACTION
 | `ACTION` | *(required)* | up: build the proxy image if it is missing or older than `models/`, start the stack and wait until the proxy is healthy; build: only build the image, if it is missing or older than `models/`; down: stop the stack and keep its database volume |
 | `--volumes` | off | With down, also remove the database volume: the next start creates a new database with the `POSTGRES_PASSWORD` of .env, and the proxy's stored keys and spend records are gone |
 | `--rebuild` | off | With up or build, rebuild the proxy image even if it is current |
+| `--force` | off | With up, restart a proxy whose configuration changed at once; without it, up waits for the runs in progress, whose model calls would fail |
 
 <!-- end generated -->
 
@@ -862,10 +876,12 @@ port, and which provider keys that `models/*.yaml` refers to are set. It exits
 with status 1 when a required check fails; warnings do not change the exit
 status.
 
-Doctor contacts no provider unless you pass `--verify-keys`, which sends each key that
-`.env` sets for Anthropic, OpenAI or Google to the provider's model-list
-endpoint (`GET /v1/models`, or `/v1beta/models` for Google), which lists the
-models the key may use and is not billed. A provider that rejects the key is a
+Doctor contacts no provider unless you pass `--verify-keys`, which sends each
+Anthropic, OpenAI, Google, OpenRouter or xAI key that `.env` sets and a model in
+`models/` uses to an endpoint that is not billed, at its provider or at the API
+base that `.env` sets for it: the model list (`GET /v1/models`, or
+`/v1beta/models` for Google), or the key's information at OpenRouter
+(`GET /api/v1/key`). A provider that rejects the key is a
 warning: every model call with that key fails, and the run ends with status
 `error` instead of a grade.
 
@@ -893,10 +909,9 @@ the environment take precedence over it. Paths you pass, such as `--local`,
 `--catalog` and `--benchmarks`, are relative to the working directory, and so
 is `results/`.
 
-The *workspace* holds what you edit and what runs produce: `.env`, `models/`
-and `results/`. In a checkout it is the SSEBench home. Without a clone it is
-the working directory, so run `ssebench` from the directory that
-`ssebench init` set up.
+The *workspace* holds what you edit: `.env` and `models/`. In a checkout it is
+the SSEBench home. Without a clone it is the working directory, so run
+`ssebench` from the directory that `ssebench init` set up.
 
 ## Without a clone
 

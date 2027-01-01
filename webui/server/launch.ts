@@ -11,7 +11,7 @@
  */
 
 import { spawn, type ServerWebSocket, type Subprocess } from "bun"
-import { readdirSync, readFileSync, existsSync } from "fs"
+import { closeSync, readdirSync, readFileSync, existsSync } from "fs"
 import { join } from "path"
 import {
   DEFAULT_HINT_LEVEL,
@@ -27,6 +27,7 @@ import type { AgentSetting, RunOptions } from "../src/types/launch"
 import { settingAccepts } from "../src/lib/agentSettings"
 import { loadCatalogTasks, resolveCatalog, type CatalogTask } from "./catalog"
 import { ssebenchPath } from "./config"
+import { followOutput, openOutput, readLines } from "./lines"
 import {
   listRuns,
   refreshRuns,
@@ -210,7 +211,7 @@ function startContainerCheck(launchId: string): void {
       return
     }
 
-    await findRunContainer(launchId)
+    await findRunContainer(launchId, false)
   }, 2000)
 }
 
@@ -218,14 +219,19 @@ function startContainerCheck(launchId: string): void {
  * Look for the container of a launch by the run ID it passed to the CLI and
  * mark the launch running when it exists. Task IDs do not identify a run:
  * other launches, other users and other Compose projects share them.
+ *
+ * The list is shared for a moment, and a run that has just started may not be
+ * in it yet. `fresh` asks the backend again; a check that repeats does not need
+ * it, and without it all pending launches share one CLI command.
  */
-export async function findRunContainer(launchId: string): Promise<boolean> {
+export async function findRunContainer(
+  launchId: string,
+  fresh = true
+): Promise<boolean> {
   const entry = launches.get(launchId)
   if (!entry || entry.status.status !== "launching") return false
   try {
-    // The list is shared for a moment, and a run that has just started may
-    // not be in it yet
-    refreshRuns()
+    if (fresh) refreshRuns()
     const { runs } = await listRuns()
     const match = runs.find((run) => run.run_id === launchId)
     if (!match) return false
@@ -867,9 +873,17 @@ export function clearAllLaunches(): void {
 // WebSocket Subscription
 // =============================================================================
 
-/** Subscribe a WebSocket client to launch updates */
+/**
+ * Subscribe a WebSocket client to launch updates. It first gets the launches
+ * there are, so that a client that reconnects can drop what it had, then the
+ * status and the logs of each.
+ * Message format: { type: "snapshot", launch_ids: string[] }
+ */
 export function subscribeToLaunch(ws: ServerWebSocket<unknown>): void {
   launchSubscribers.add(ws)
+  ws.send(
+    JSON.stringify({ type: "snapshot", launch_ids: [...launches.keys()] })
+  )
 
   // Send current state for all active launches
   for (const [launchId, entry] of launches) {
@@ -895,13 +909,6 @@ export function subscribeToLaunch(ws: ServerWebSocket<unknown>): void {
       }
     } catch (error) {
       console.error("Failed to send initial state to subscriber:", error)
-    }
-  }
-
-  // Start container check for any active launches
-  for (const [launchId, entry] of launches) {
-    if (entry.status.status === "launching") {
-      startContainerCheck(launchId)
     }
   }
 }
@@ -945,83 +952,52 @@ export async function launchTask(config: LaunchConfig): Promise<LaunchStatus> {
   launches.set(launch_id, entry)
   broadcastStatus(launch_id)
 
-  // Start container check if there are subscribers
-  if (launchSubscribers.size > 0) {
-    startContainerCheck(launch_id)
-  }
+  // Also when no page watches: clearing a launch stops its CLI unless the
+  // launch is known to have its container
+  startContainerCheck(launch_id)
 
   console.log(`[launch:${launch_id}] Starting: ${command}`)
   console.log(`[launch:${launch_id}] Working directory: ${SSEBENCH_PATH}`)
 
   try {
-    const proc = spawn({
-      cmd: [...runnerCommand(), ...args],
-      cwd: SSEBENCH_PATH,
-      stdout: "pipe",
-      stderr: "pipe",
-      env: runnerEnv(),
-    })
+    // The run goes on when this server stops. It and the `docker run` under it
+    // would die of a broken pipe, and lose the grade, so they write to a file.
+    const output = openOutput()
+    let proc: Subprocess
+    try {
+      proc = spawn({
+        cmd: [...runnerCommand(), ...args],
+        cwd: SSEBENCH_PATH,
+        stdout: output,
+        stderr: output,
+        env: runnerEnv(),
+      })
+    } catch (error) {
+      closeSync(output)
+      throw error
+    }
 
     entry.process = proc
 
-    // Helper to add and broadcast a log line. A detached run keeps writing
-    // to its pipes, which are read to the end so it never blocks on them,
-    // but its lines belong to no launch any more.
-    const addLog = (line: string) => {
-      if (launches.get(launch_id) !== entry) return
-      entry.output.push(line)
-      if (entry.output.length > MAX_LAUNCH_OUTPUT_LINES) {
-        entry.output.shift()
+    let exited = false
+    ;(async () => {
+      for await (const line of readLines(followOutput(output, () => exited))) {
+        console.log(`[launch:${launch_id}] ${line}`)
+        // The lines of a cleared launch belong to no launch any more
+        if (launches.get(launch_id) !== entry) continue
+        entry.output.push(line)
+        if (entry.output.length > MAX_LAUNCH_OUTPUT_LINES) {
+          entry.output.shift()
+        }
+        broadcastLog(launch_id, line)
       }
-      broadcastLog(launch_id, line)
-    }
-
-    // Stream stdout
-    const stdout = proc.stdout
-    if (stdout && typeof stdout !== "number") {
-      const reader = stdout.getReader()
-      ;(async () => {
-        try {
-          while (true) {
-            const { done, value } = await reader.read()
-            if (done) break
-            const text = new TextDecoder().decode(value)
-            const lines = text.split("\n").filter((l) => l.trim())
-            for (const line of lines) {
-              console.log(`[launch:${launch_id}:stdout] ${line}`)
-              addLog(line)
-            }
-          }
-        } catch {
-          // Stream closed
-        }
-      })()
-    }
-
-    // Stream stderr
-    const stderr = proc.stderr
-    if (stderr && typeof stderr !== "number") {
-      const reader = stderr.getReader()
-      ;(async () => {
-        try {
-          while (true) {
-            const { done, value } = await reader.read()
-            if (done) break
-            const text = new TextDecoder().decode(value)
-            const lines = text.split("\n").filter((l) => l.trim())
-            for (const line of lines) {
-              console.log(`[launch:${launch_id}:stderr] ${line}`)
-              addLog(line)
-            }
-          }
-        } catch {
-          // Stream closed
-        }
-      })()
-    }
+    })().catch((error: unknown) => {
+      console.error(`[launch:${launch_id}] Cannot read the output:`, error)
+    })
 
     // Monitor process exit
     proc.exited.then(async (exitCode) => {
+      exited = true
       console.log(`[launch:${launch_id}] Process exited with code: ${exitCode}`)
 
       const e = launches.get(launch_id)

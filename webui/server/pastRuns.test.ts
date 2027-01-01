@@ -35,7 +35,14 @@ import {
 import { gradeOf } from "./results"
 import { startSDKConnection, stopSDKConnection } from "./sdkWebSocket"
 import { refreshRuns } from "./runner"
-import { createFakes, pastJson, runJson, setState, type Fakes } from "./testing"
+import {
+  createFakes,
+  invocations,
+  pastJson,
+  runJson,
+  setState,
+  type Fakes,
+} from "./testing"
 
 let root: string
 let fakes: Fakes
@@ -545,6 +552,53 @@ describe("a finished detect run in the run view", () => {
     stopSDKConnection("late-spend", ws)
 
     expect(results.at(-1)?.judge_spend).toBe(0.004)
+  }, 10000)
+})
+
+describe("a live run in the run view", () => {
+  test("gets its grade without the CLI being asked again on every poll", async () => {
+    const dir = runDir("live-poll")
+    const daemon = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => Response.json({}),
+    })
+    setState(fakes, {
+      endpoints: { "4263": `http://127.0.0.1:${daemon.port}` },
+      runs: [
+        runJson("live-poll", {
+          labels: { "ssebench.run-id": "live-poll", "ssebench.results": dir },
+        }),
+      ],
+    })
+    refreshRuns()
+    const graded = Promise.withResolvers<void>()
+    const ws = {
+      send: (message: string) => {
+        const { type, result } = JSON.parse(message) as {
+          type: string
+          result?: { available?: boolean }
+        }
+        if (type === "result" && result?.available) graded.resolve()
+      },
+    } as never
+
+    await startSDKConnection("live-poll", ws)
+    writeFileSync(fakes.callsLog, "")
+    // Longer than a listing is shared, so that a lookup would start the CLI
+    await Bun.sleep(1600)
+    writeFileSync(
+      join(dir, "result.json"),
+      JSON.stringify({
+        patch_result: { status: "passed" },
+        runtime_result: { agent_duration: 1 },
+      })
+    )
+    await graded.promise
+    stopSDKConnection("live-poll", ws)
+    await daemon.stop(true)
+
+    expect(await invocations(fakes.callsLog)).toEqual([])
   }, 10000)
 })
 

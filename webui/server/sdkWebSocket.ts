@@ -8,6 +8,8 @@
  * - Single connection per container serving multiple clients
  */
 
+import { existsSync } from "node:fs"
+import { join } from "node:path"
 import type { ServerWebSocket } from "bun"
 import { getSDKUrl, checkSDKHealth } from "./runner"
 import { resolveRun, type ResolvedRun } from "./runs"
@@ -20,7 +22,7 @@ import {
   readGrade as readRunGrade,
   readProject,
 } from "./pastRuns"
-import { gradeOf } from "./results"
+import { gradeOf, resultsDir } from "./results"
 import type {
   ProjectInfo,
   ChangedFile,
@@ -42,12 +44,13 @@ const IDLE_THRESHOLD = 60000 // 60s to consider idle
 const SILENT_POLLS_BEFORE_CHECK = 3
 
 /**
- * How often, and how many times, the run directory of a finished detect run
- * is read again for the judge's spend: the CLI writes the summary that holds
- * it after waiting up to 30 seconds for the proxy to book the judge's calls.
+ * How often, and how many times, the directory of a run that is over is read
+ * again until the CLI has written its summary, which comes last. On Kubernetes
+ * the CLI copies the files only after the container has exited, and for a
+ * detect run it waits up to 30 seconds for the proxy to book the judge's calls.
  */
-const JUDGE_SPEND_RECHECK_MS = 2000
-const JUDGE_SPEND_RECHECKS = 30
+const FILES_RECHECK_MS = 2000
+const FILES_RECHECKS = 30
 
 /** SDK readiness check configuration */
 const SDK_READY_MAX_WAIT_MS = 25 * 60 * 1000 // 25 minutes max wait time
@@ -66,6 +69,8 @@ interface SDKConnection {
   clients: Set<ServerWebSocket<unknown>>
   status: "connecting" | "ready" | "error"
   sdkUrl: string | null
+  /** The run's results directory, which its labels name for good */
+  resultsDir: string | null
   errorMessage: string | null
 
   // Cached data (for change detection)
@@ -82,8 +87,8 @@ interface SDKConnection {
   isPolling: boolean
   /** Polls in a row that got nothing from the daemon */
   silentPolls: number
-  /** Times the run directory was read again for the judge's spend */
-  judgeSpendRechecks: number
+  /** Times the directory of the run that is over was read again */
+  filesRechecks: number
 }
 
 /** WebSocket message types sent to clients */
@@ -113,6 +118,11 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+/** Send a message, compressed when it is large, as a long dialog or a diff is */
+function sendJson(client: ServerWebSocket<unknown>, json: string): void {
+  client.send(json, json.length > 1024)
+}
+
 function broadcastToClients(
   conn: SDKConnection,
   message: SDKWebSocketMessage
@@ -120,7 +130,7 @@ function broadcastToClients(
   const json = JSON.stringify(message)
   for (const client of conn.clients) {
     try {
-      client.send(json)
+      sendJson(client, json)
     } catch (error) {
       console.error(
         `[SDK-WS] Failed to send to client for ${conn.containerId}:`,
@@ -169,6 +179,13 @@ async function waitForSDKReady(conn: SDKConnection): Promise<boolean> {
         )
         return true
       }
+    }
+
+    // A run can end before its daemon ever answers, and then has only files
+    const run = await resolveRun(conn.containerId)
+    if (run && !usesDaemon(run)) {
+      syncFromFiles(conn, run, true)
+      return false
     }
 
     attempt++
@@ -313,7 +330,8 @@ async function pollSDK(conn: SDKConnection): Promise<void> {
         (await fetchSDKData(
           conn.sdkUrl,
           "/result"
-        )) as EvaluationResultResponse | null
+        )) as EvaluationResultResponse | null,
+        conn.resultsDir
       )
 
       if (resultData) {
@@ -371,7 +389,11 @@ async function fetchInitialData(conn: SDKConnection): Promise<void> {
         entries?: DialogEntry[]
       } | null>,
       fetchSDKData(conn.sdkUrl, "/result").then((result) =>
-        gradeOf(conn.containerId, result as EvaluationResultResponse | null)
+        gradeOf(
+          conn.containerId,
+          result as EvaluationResultResponse | null,
+          conn.resultsDir
+        )
       ),
       fetchSDKData(conn.sdkUrl, "/version") as Promise<{
         version?: string
@@ -440,7 +462,7 @@ async function fetchInitialData(conn: SDKConnection): Promise<void> {
 /**
  * Send what the run directory of a run that is over has and the clients do
  * not: everything on `initial`, else only what changed since the last poll of
- * the daemon. The run needs no polling afterwards.
+ * the daemon. The run needs no polling once its summary is there.
  */
 function syncFromFiles(
   conn: SDKConnection,
@@ -487,13 +509,13 @@ function syncFromFiles(
 
   // The connection's timer, so that the last client leaving stops it
   if (
-    awaitsJudgeSpend(conn.result) &&
-    conn.judgeSpendRechecks < JUDGE_SPEND_RECHECKS
+    (!existsSync(join(dir, "summary.json")) || awaitsJudgeSpend(conn.result)) &&
+    conn.filesRechecks < FILES_RECHECKS
   ) {
-    conn.judgeSpendRechecks++
+    conn.filesRechecks++
     conn.pollTimeout = setTimeout(
       () => syncFromFiles(conn, run),
-      JUDGE_SPEND_RECHECK_MS
+      FILES_RECHECK_MS
     )
   }
 }
@@ -513,30 +535,40 @@ export async function startSDKConnection(
 
   // Check if connection already exists for this container
   let conn = connections.get(containerId)
+  // An error is what the last look found. Look again for a client that joins.
+  const failed = conn?.status === "error" ? conn : undefined
 
-  if (conn) {
+  if (conn && !failed) {
     // Add client to existing connection
     conn.clients.add(ws)
     console.log(
       `[SDK-WS] Added client to existing connection (${conn.clients.size} clients)`
     )
 
+    // The state below leaves out an empty patch, and a client that comes back
+    // may still show an older one
+    if (conn.status === "ready" && !conn.diff) {
+      ws.send(JSON.stringify({ type: "files", files: conn.files }))
+      ws.send(JSON.stringify({ type: "diff", diff: "" }))
+    }
+
     // Send current state to new client
     if (conn.status === "ready") {
-      ws.send(JSON.stringify({ type: "status", status: "ready" }))
+      sendJson(ws, JSON.stringify({ type: "status", status: "ready" }))
 
       // Send cached data
       if (conn.project) {
-        ws.send(JSON.stringify({ type: "project", data: conn.project }))
+        sendJson(ws, JSON.stringify({ type: "project", data: conn.project }))
       }
       if (conn.files.length > 0) {
-        ws.send(JSON.stringify({ type: "files", files: conn.files }))
+        sendJson(ws, JSON.stringify({ type: "files", files: conn.files }))
       }
       if (conn.diff) {
-        ws.send(JSON.stringify({ type: "diff", diff: conn.diff }))
+        sendJson(ws, JSON.stringify({ type: "diff", diff: conn.diff }))
       }
       if (conn.dialogEntries.length > 0) {
-        ws.send(
+        sendJson(
+          ws,
           JSON.stringify({
             type: "dialog",
             entries: conn.dialogEntries,
@@ -545,18 +577,10 @@ export async function startSDKConnection(
         )
       }
       if (conn.result) {
-        ws.send(JSON.stringify({ type: "result", result: conn.result }))
+        sendJson(ws, JSON.stringify({ type: "result", result: conn.result }))
       }
     } else if (conn.status === "connecting") {
-      ws.send(JSON.stringify({ type: "status", status: "connecting" }))
-    } else if (conn.status === "error") {
-      ws.send(
-        JSON.stringify({
-          type: "status",
-          status: "error",
-          error: conn.errorMessage,
-        })
-      )
+      sendJson(ws, JSON.stringify({ type: "status", status: "connecting" }))
     }
 
     return
@@ -565,9 +589,10 @@ export async function startSDKConnection(
   // Create new connection
   conn = {
     containerId,
-    clients: new Set([ws]),
+    clients: new Set([...(failed?.clients ?? []), ws]),
     status: "connecting",
     sdkUrl: null,
+    resultsDir: null,
     errorMessage: null,
     project: null,
     files: [],
@@ -579,7 +604,7 @@ export async function startSDKConnection(
     lastActivity: Date.now(),
     isPolling: false,
     silentPolls: 0,
-    judgeSpendRechecks: 0,
+    filesRechecks: 0,
   }
   connections.set(containerId, conn)
 
@@ -602,6 +627,7 @@ export async function startSDKConnection(
     syncFromFiles(conn, run, true)
     return
   }
+  conn.resultsDir = resultsDir(run.labels)
 
   // Wait for SDK to be ready
   const ready = await waitForSDKReady(conn)

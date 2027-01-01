@@ -697,6 +697,7 @@ export function AgentDialogContent() {
   // Get all data from unified SDK context (WebSocket-based)
   const {
     isInitializing: sdkInitializing,
+    isReconnecting,
     dialogEntries: entries,
     isComplete,
     resultAvailable,
@@ -854,6 +855,11 @@ export function AgentDialogContent() {
             <span className="flex items-center gap-2">
               <span className="bg-gruvbox-aqua h-2 w-2 animate-pulse rounded-full" />
               SDK initializing...
+            </span>
+          ) : isReconnecting ? (
+            <span className="flex items-center gap-2">
+              <span className="bg-gruvbox-yellow h-2 w-2 animate-pulse rounded-full" />
+              Connection lost, reconnecting...
             </span>
           ) : entries.length > 0 ? (
             <span className="flex items-center gap-2">

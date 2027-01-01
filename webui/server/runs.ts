@@ -8,6 +8,8 @@
  * it up once the container has stopped.
  */
 
+import { existsSync } from "fs"
+import { join } from "path"
 import type { DockerContainer } from "../src/types/container"
 import {
   gradeStatus,
@@ -53,18 +55,34 @@ function fromPast(run: PastRun): ResolvedRun {
 }
 
 /**
+ * The finished runs that a listing of both places found in results/ only. Such
+ * a run changes only if its ID is used again, so it need not wait for the CLI,
+ * which takes most of a second to answer. Live runs are never in here.
+ */
+const finished = new Map<string, PastRun>()
+
+/**
  * The run with this ID: on the backend, else in results/. Null for a
- * malformed ID and for a run neither has.
+ * malformed ID and for a run neither has. A known finished run is answered at
+ * once and looked up again behind the answer, for an ID that is used again.
  */
 export async function resolveRun(id: string): Promise<ResolvedRun | null> {
   if (!isRunId(id)) return null
-  let live: RunnerRun | undefined
-  try {
-    live = (await listRuns()).runs.find((run) => run.run_id === id)
-  } catch {
-    // A host without a working backend can still show finished runs
+  const known = finished.get(id)
+  if (known && existsSync(join(known.dir, "summary.json"))) {
+    lookUpRun(id).catch((error: unknown) => {
+      console.error(`Could not look run ${id} up again:`, error)
+    })
+    return fromPast(known)
   }
+  return lookUpRun(id)
+}
+
+async function lookUpRun(id: string): Promise<ResolvedRun | null> {
+  const list = await listRuns().catch(() => null)
+  const live = list?.runs.find((run) => run.run_id === id)
   if (live) {
+    finished.delete(id)
     const run = fromLive(live)
     if (!run.resultsDir) {
       // The backend does not say where the run wrote, but results/ may know
@@ -76,7 +94,11 @@ export async function resolveRun(id: string): Promise<ResolvedRun | null> {
     }
     return run
   }
+  // A host without a working backend can still show finished runs, but cannot
+  // tell whether a container has the run too
   const past = (await pastRuns()).find((p) => p.run_id === id)
+  if (past && list) finished.set(id, past)
+  else finished.delete(id)
   return past ? fromPast(past) : null
 }
 
@@ -112,7 +134,9 @@ export async function listContainers(): Promise<RunListing> {
   const seen = new Set<string>()
   const pastById = new Map(past.map((run) => [run.run_id, run]))
   if ("list" in live) {
+    for (const run of past) finished.set(run.run_id, run)
     for (const run of live.list.runs) {
+      finished.delete(run.run_id)
       if (!run.run_id || seen.has(run.run_id)) continue
       seen.add(run.run_id)
       const container = toContainer(run)

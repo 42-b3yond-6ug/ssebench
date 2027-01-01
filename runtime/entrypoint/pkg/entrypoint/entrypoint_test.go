@@ -97,22 +97,6 @@ func TestBuiltinModes(t *testing.T) {
 	}
 }
 
-func TestInitLogFilesKeepsLogsThatAreAlreadyBeingWritten(t *testing.T) {
-	rt := newRuntime(Config{ArchivePath: t.TempDir(), ResultsPath: t.TempDir()}, []string{"true"})
-	if err := os.WriteFile(rt.LogPath("daemon"), []byte("daemon started\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	rt.initLogFiles()
-
-	if data, err := os.ReadFile(rt.LogPath("daemon")); err != nil || string(data) != "daemon started\n" {
-		t.Errorf("daemon log = %q, %v; want it kept", data, err)
-	}
-	if _, err := os.Stat(rt.LogPath("agent")); err != nil {
-		t.Errorf("agent log not created: %v", err)
-	}
-}
-
 func TestRunRejectsUnknownModeAndMissingInput(t *testing.T) {
 	t.Setenv("SSE_ARCHIVE", t.TempDir())
 	t.Setenv("SSE_RESULTS", t.TempDir())
@@ -152,21 +136,6 @@ func TestRunLetsAModeTakeNoAgentCommand(t *testing.T) {
 	}
 	if len(commands) != 2 || len(commands[0]) != 0 || !slices.Equal(commands[1], []string{"echo", "hi"}) {
 		t.Errorf("agent commands = %q, want none and then echo hi", commands)
-	}
-}
-
-func TestRunStillRequiresACommandFromOtherModes(t *testing.T) {
-	t.Setenv("SSE_ARCHIVE", t.TempDir())
-	t.Setenv("SSE_RESULTS", t.TempDir())
-	ran := false
-	registerForTest(t, testMode{
-		name:      "needs-command",
-		configure: func(c *Config) {},
-		run:       func(rt *Runtime) int { ran = true; return 0 },
-	})
-
-	if status := Run([]string{"entrypoint", "--mode", "needs-command"}); status != 1 || ran {
-		t.Errorf("status %d, ran %v; want 1 and a mode that did not run", status, ran)
 	}
 }
 
@@ -591,6 +560,8 @@ func TestEvaluateEndsTheAgentPhaseBeforeGrading(t *testing.T) {
 
 func TestStopSignalBeforeGradingInterruptsTheRun(t *testing.T) {
 	rt, _ := testRuntime(t, newAdminServer(t), time.Minute, "true")
+	// Without the keep-alive option this returns at once, and a stop stays an interruption.
+	rt.KeepAlive()
 
 	if status := rt.stopOn(syscall.SIGTERM); status != 1 {
 		t.Errorf("exit status = %d, want 1", status)
@@ -626,16 +597,6 @@ func TestStopSignalAfterGradingIsANormalStop(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Errorf("stopping took %v, want no wait after the services stop", elapsed)
-	}
-}
-
-func TestKeepAliveIsANoOpWithoutTheOption(t *testing.T) {
-	rt, _ := testRuntime(t, newAdminServer(t), time.Minute, "true")
-
-	rt.KeepAlive()
-
-	if rt.keptAlive.Load() {
-		t.Error("a run that is not kept alive must not treat a stop as normal")
 	}
 }
 

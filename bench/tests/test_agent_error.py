@@ -5,6 +5,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 from ssebench.models import Model
@@ -34,9 +35,20 @@ def grade(exit_code: int | None, patch: dict[str, object] | None = None) -> Eval
 
 @pytest.mark.parametrize(
     ("exit_code", "spend", "is_error"),
-    [(1, 0.0, True), (124, 0.0, True), (1, 0.02, False), (0, 0.0, False), (None, 0.0, False)],
+    [
+        (1, 0.0, True),
+        (124, 0.0, True),
+        (1, 0.02, False),
+        (0, 0.0, False),
+        (None, 0.0, False),
+        (1, None, True),
+        (0, None, False),
+        (None, None, False),
+    ],
 )
-def test_only_a_failed_agent_without_spend_is_an_error(exit_code: int | None, spend: float, is_error: bool) -> None:
+def test_only_a_failed_agent_without_known_spend_is_an_error(
+    exit_code: int | None, spend: float | None, is_error: bool
+) -> None:
     assert (model_never_answered(grade(exit_code), spend) is not None) is is_error
 
 
@@ -44,8 +56,8 @@ def record(
     task: LocalTask,
     tmp_path: Path,
     result: EvaluationResult,
-    spend: float,
-    settled: Callable[[], float] | None,
+    spend: float | None,
+    settled: Callable[[], float | None] | None,
     kind: TaskKind = "repair",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     evaluator_file = tmp_path / "result.json"
@@ -112,6 +124,13 @@ def test_spend_that_the_proxy_books_late_keeps_the_grade(task: LocalTask, tmp_pa
     assert summary["spend"] == 0.4
 
 
+def test_a_proxy_that_goes_silent_before_it_books_spend_makes_the_run_an_error(task: LocalTask, tmp_path: Path) -> None:
+    result, summary = record(task, tmp_path, grade(1), 0.0, lambda: None)
+
+    assert result["patch_result"]["status"] == "error"
+    assert summary["spend"] is None
+
+
 @pytest.mark.parametrize("settled", [None, lambda: pytest.fail("no spend to wait for")])
 def test_a_run_that_uses_no_model_or_whose_agent_succeeded_keeps_its_grade(
     task: LocalTask, tmp_path: Path, settled: Callable[[], float] | None
@@ -141,3 +160,66 @@ def test_the_wait_for_spend_ends(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert proxy.settled_spend(5) == 0.0
     assert now[0] == 5
+
+
+def proxy_model(answer: Callable[[httpx.Request], httpx.Response]) -> Model:
+    """A model whose run has ended, on a proxy that gives `answer`."""
+    model = Model.__new__(Model)
+    model.host_url, model.user_id = "http://proxy.test", "user"
+    model.client = httpx.Client(transport=httpx.MockTransport(answer))
+    return model
+
+
+def refuse(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("connection refused", request=request)
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "status"),
+    [
+        # The proxy may have been down for the agent too: not the model's failure.
+        (1, "error"),
+        # The agent finished, so the grade is the model's.
+        (0, "failed"),
+    ],
+    ids=["agent-failed", "agent-finished"],
+)
+@pytest.mark.parametrize(
+    "answer",
+    [refuse, lambda _: httpx.Response(500, text="database down"), lambda _: httpx.Response(200, text="<html>")],
+    ids=["down", "error", "not-the-proxy"],
+)
+def test_a_run_is_recorded_when_the_proxy_does_not_give_its_spend(
+    answer: Callable[[httpx.Request], httpx.Response],
+    exit_code: int,
+    status: str,
+    task: LocalTask,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(model_module.time, "sleep", lambda seconds: None)
+    model = proxy_model(answer)
+
+    result, summary = record(task, tmp_path, grade(exit_code), model.get_spend(), model.settled_spend)
+
+    assert summary["spend"] is None
+    for record_ in (result, summary):
+        assert record_["patch_result"]["status"] == status
+        assert ("did not report the run's spend" in (record_["patch_result"]["error_msg"] or "")) is (status == "error")
+    assert "The spend is unknown" in caplog.text
+
+
+def test_the_spend_is_asked_for_again_when_the_proxy_restarts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(model_module.time, "sleep", lambda seconds: None)
+    # A restart takes about half a minute, which is 15 attempts two seconds apart.
+    answers = iter(
+        [
+            *(httpx.Response(502, text="bad gateway") for _ in range(20)),
+            # The status decides, also when the body reads like a spend.
+            httpx.Response(503, json={"user_id": "user", "user_info": {"spend": 0.0}}),
+            httpx.Response(200, json={"user_id": "user", "user_info": {"spend": 0.7}}),
+        ]
+    )
+
+    assert proxy_model(lambda _: next(answers)).get_spend() == 0.7

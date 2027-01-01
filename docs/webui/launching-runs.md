@@ -11,10 +11,12 @@ model, an execution mode and a few run options, then runs
 run does is what [`ssebench run`](/reference/cli#ssebench-run) does, so
 everything on that page applies.
 
-The wizard needs the web UI to run from a checkout, as in `just webui`. The
-[container image](/webui/#in-a-container) has no checkout, so it has no models,
-agents or local tasks to offer and can show runs but not launch them. A [hosted
-server](/webui/security#hosted-mode) refuses launches.
+To launch on the Docker backend, run the web UI from a checkout, as in `just
+webui`. The [container image](/webui/#in-a-container) carries the models and the
+agents but no local tasks. Launch from it only on the Kubernetes backend, where the
+[Helm chart](/deployment/kubernetes#install-with-helm) runs it, with the tasks of
+the catalog. A [hosted server](/webui/security#hosted-mode), which the chart
+installs by default, refuses launches.
 
 A launch runs on the runner backend that `SSEBENCH_BACKEND` names, like
 `ssebench run` on the command line. A backend that cannot build images needs
@@ -46,7 +48,8 @@ works. **Back**, the step tabs and the **Edit** links on the last step return to
 an earlier step. The wizard starts from the agent, model and mode of your last
 launch in this browser, and once every step before Review has an answer,
 **Skip to review** goes straight there. The footer lists the choices made so
-far, each a way back to its step, and says what the current step still needs.
+far, each a way back to its step. Hover a disabled **Next** to see what the step
+still needs.
 
 ![The task step of the launch wizard, with a local task selected](/images/webui/launch-task.png)
 
@@ -123,8 +126,9 @@ two, and is experimental; see [Sandbox and sidecar](/concepts/sandbox-and-sideca
 
 ### 6. Options
 
-Each option starts at the default of [`ssebench run`](/reference/cli#ssebench-run),
-and only a value you change is passed on:
+Each option starts at the default of [`ssebench run`](/reference/cli#ssebench-run).
+Only a value you change is passed on, except the network egress, which is always
+passed, so `SSEBENCH_EGRESS` does not apply to a launch from the wizard:
 
 | Option | Choices | Default |
 |---|---|---|
@@ -153,7 +157,8 @@ CLI in `SSEBENCH_CLI`.
 ![The review step, with the command the launch corresponds to](/images/webui/launch-review.png)
 
 The summary lists the choices, every option's value included, and the preview
-shows the command each task corresponds to, with the options you changed. A
+shows the command each task corresponds to, with the network egress and the
+options you changed. A
 missing provider key shows right above the buttons; **Change model** then
 leads, **Change judge** follows when the judge lacks its key, and the launch
 button reads **Launch anyway**. The Judge row warns when the
@@ -163,6 +168,12 @@ or **Launch N Tasks** when you selected several.
 Launching several tasks starts all their `ssebench run` processes at once, with
 no limit. Each builds images and starts a container, so a large selection can
 exhaust the host's CPU, memory or disk.
+
+When a launch is refused, for example because its task no longer exists, the
+wizard stays open, names the task and the reason, and keeps only the refused
+tasks selected. The others have started. A task whose launch got no answer, for
+example because the connection dropped, may have started too: the wizard says so
+and deselects it. Check the sidebar before you launch it again.
 
 Each launch has an ID, which the web UI passes to `ssebench run --run-id`, and
 the run writes `results/<task>/<model>/<agent>/<id>/`. Launching a task twice
@@ -179,12 +190,12 @@ Each launched task runs
 
 ```sh
 ssebench run --model=<model> --agent=<agent> --task=<task> \
-    --mode=<mode> --run-id=<launch id> --keep-container --local=<directory>
+    --mode=<mode> --run-id=<launch id> --keep-container --local=<directory> \
+    --egress=<policy>
 ```
 
 with `--catalog=<location>` instead of `--local` for a catalog task, no `--model`
-for the `reference` agent, and `--difficulty`, `--timeout`, `--egress`,
-`--plugin`, `--task-kind`, `--hint-level`, `--detect-grader`, `--judge-model`,
+for the `reference` agent, and `--difficulty`, `--timeout`, `--plugin`, `--task-kind`, `--hint-level`, `--detect-grader`, `--judge-model`,
 `--judge-budget` and `--agent-setting` when you changed them. The command runs in `SSEBENCH_PATH` (the
 checkout, by default the directory above `webui/`) with the environment of the
 web UI server, so `COMPOSE_PROJECT_NAME`, `LITELLM_PORT` and `SSEBENCH_REGISTRY`
@@ -248,16 +259,29 @@ Sending SIGTERM to the `ssebench run` process (`kill <pid>`) stops the container
 too, and the CLI still writes the summary, from whatever the run had produced.
 A kept container serves its API for as long as it runs.
 
-If the web UI server itself stops while a launched run is in progress, the run
-loses its output pipe and may not finish cleanly; restart the server only between
-runs.
+A launched run goes on when the web UI server stops, and still writes its
+summary. After a restart, the run is in the list as soon as its container exists;
+its launch card and the launch output are gone. A launch that is still building
+its images goes on too: it starts its container later and then spends, and until
+then the page neither shows it nor can cancel it.
+
+Some ways to stop the server reach the `ssebench run` processes as well:
+
+- <kbd>Ctrl</kbd>+<kbd>C</kbd> in the server's terminal stops their containers,
+  and the runs are recorded with what they had produced.
+- Closing that terminal ends the processes; do not count on a summary.
+- Stopping the container or the pod that the server runs in ends the processes,
+  while the runs themselves go on and keep spending. These runs get no summary.
+  After the restart you can stop them from the list.
+
+To keep the runs, stop the server with `kill <pid>` instead.
 
 ### Sidecar runs
 
 A sidecar run with `--keep-container` keeps two containers and two volumes, all
 labelled `ssebench.run`. The web UI tracks the task container, which holds the
-daemon. The agent container has no web UI label and is not listed. Remove both
-containers and both volumes yourself when you are done.
+daemon. The agent container has no web UI label and is not listed. Stopping the
+run stops both containers, and removing it removes both and their volumes.
 
 The evaluator of a sidecar run runs in the agent container, and writes the grade to
 the results directory that both containers mount. The **Evaluation Result** card

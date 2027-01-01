@@ -425,6 +425,7 @@ impl TaskRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::isolation::account::effective_uid;
 
     #[test]
     fn workspaces_and_sessions() {
@@ -636,7 +637,17 @@ mod tests {
             gid: 0,
             home: PathBuf::from("/root"),
         };
-        let files = TaskFiles::empty(tmp.path());
-        assert!(TaskRunner::privileged(root, tmp.path(), files).is_err());
+        let own = Account {
+            name: "daemon".into(),
+            uid: effective_uid(),
+            ..root.clone()
+        };
+        for account in [root, own] {
+            let files = TaskFiles::empty(tmp.path());
+            let err = TaskRunner::privileged(account, tmp.path(), files)
+                .err()
+                .expect("the account is refused");
+            assert!(err.to_string().contains("unprivileged user"), "{err}");
+        }
     }
 }
