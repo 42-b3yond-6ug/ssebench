@@ -4,7 +4,8 @@
 #   check.sh test|lint|check [component ...]
 #
 # `test` and `lint` take python, rust, go and webui; `check` also takes docs, dataset and versions. Without
-# components, all of them run. A check that passes prints one line; a check that fails prints its whole output.
+# components, all of them run. A check prints one line when it ends; the whole output of those that failed follows
+# when all have ended.
 # CHECK_JOBS limits how many run at the same time (default: the CPU count).
 #
 # Bash 3.2, which macOS ships, has to run this: no `wait -n` and no associative arrays.
@@ -92,16 +93,15 @@ rust_images_check() {
 
 run_one() {
 	local name=${1%%$'\t'*} command=${1#*$'\t'} log start rc=0
-	log=$(mktemp "$CHECK_TMP/XXXXXX")
+	log=$(mktemp "$CHECK_TMP/log.XXXXXX")
 	start=$SECONDS
 	(eval "$command") >"$log" 2>&1 </dev/null || rc=$?
 	printf '%s\n' "$name" >>"$CHECK_TMP/finished"
-	# One write per check, so that checks which end together do not mix their lines.
 	if [ "$rc" = 0 ]; then
 		printf 'ok    %-17s %3ds  %s\n' "$name" $((SECONDS - start)) "$(result_line "$log")"
 	else
-		printf '%s\n' "$name" >>"$CHECK_TMP/failed"
-		printf 'FAIL  %-17s %3ds  %s\n%s\n' "$name" $((SECONDS - start)) "$command" "$(cat "$log")"
+		printf '%s\t%s\t%s\n' "$name" "$log" "$command" >>"$CHECK_TMP/failed"
+		printf 'FAIL  %-17s %3ds\n' "$name" $((SECONDS - start))
 		# Not the check's own status: xargs starts nothing more after a 255.
 		return 1
 	fi
@@ -140,25 +140,45 @@ for component; do
 done
 
 # CI installs with --locked; without this, uv would rewrite a stale uv.lock and the check would pass.
-[ "$mode" != check ] || export UV_LOCKED=1
+# uv refuses UV_FROZEN beside it.
+[ "$mode" != check ] || { unset UV_FROZEN; export UV_LOCKED=1; }
 
 CHECK_TMP=$(mktemp -d)
 export CHECK_TMP
 trap 'rm -rf "$CHECK_TMP"' EXIT
 
 # A new worktree has no node_modules, and a pulled change can need new ones. uv and cargo do this by themselves.
-if [ -n "$uses_bun" ]; then
-	bun install --frozen-lockfile >"$CHECK_TMP/install" 2>&1 || {
-		cat "$CHECK_TMP/install" >&2
-		exit 1
-	}
+skipped=''
+if [ -n "$uses_bun" ] && ! "$SELF" --one $'bun install\tbun install --frozen-lockfile' >"$CHECK_TMP/install"; then
+	cat "$CHECK_TMP/install"
+	skipped=$(printf %s "$list" | grep $'[\t ]bun ' | cut -f1)
+	list=$(printf %s "$list" | grep -v $'[\t ]bun ')
+	[ -z "$list" ] || list+=$'\n'
 fi
 
-printf %s "$list" | tr '\n' '\0' |
-	xargs -0 -n 1 -P "${CHECK_JOBS:-$(getconf _NPROCESSORS_ONLN)}" "$SELF" --one
+# In a process group of its own, so that a signal to this script alone ends the checks too. Bash runs a trap only
+# between commands, or during `wait`.
+printf %s "$list" | tr '\n' '\0' >"$CHECK_TMP/list"
+set -m
+xargs -0 -n 1 -P "${CHECK_JOBS:-$(getconf _NPROCESSORS_ONLN)}" "$SELF" --one <"$CHECK_TMP/list" &
+checks=$!
+set +m
+trap 'kill -TERM -- "-$checks" 2>/dev/null; exit 130' INT
+trap 'kill -TERM -- "-$checks" 2>/dev/null; exit 143' TERM HUP
+wait "$checks"
 status=$?
+
 if [ -s "$CHECK_TMP/failed" ]; then
-	echo "Failed: $(paste -sd, "$CHECK_TMP/failed" | sed 's/,/, /g')" >&2
+	# Here and not as each check ends, so that the outputs of checks which end together do not mix.
+	while IFS=$'\t' read -r name log command; do
+		printf '\n--- %s: %s\n' "$name" "$command"
+		cat "$log"
+	done <"$CHECK_TMP/failed"
+	printf '\nFailed: %s\n' "$(cut -f1 "$CHECK_TMP/failed" | paste -sd, - | sed 's/,/, /g')" >&2
+	status=1
+fi
+if [ -n "$skipped" ]; then
+	echo "Not run without bun's packages: $(paste -sd, - <<<"$skipped" | sed 's/,/, /g')" >&2
 fi
 # A check that was killed, or never started, reported nothing.
 touch "$CHECK_TMP/finished"
