@@ -14,29 +14,19 @@ import { readLogText } from "./pastRuns"
 import { runnerCommand, runnerEnv } from "./runner"
 import { resolveRun } from "./runs"
 import { ssebenchPath } from "./config"
+import { readLines } from "./lines"
 
 // Track active log streams per WebSocket connection
 const activeStreams: Map<ServerWebSocket<unknown>, Subprocess> = new Map()
 
-/** Send each line of the stream that is not empty to the client */
+/** Send each line of the stream to the client */
 async function sendLines(
   stream: ReadableStream<Uint8Array>,
   ws: ServerWebSocket<unknown>
 ): Promise<void> {
-  const send = (line: string) => {
-    if (line.trim()) ws.send(JSON.stringify({ type: "log", data: line }))
+  for await (const data of readLines(stream)) {
+    ws.send(JSON.stringify({ type: "log", data }))
   }
-  // A chunk can end inside a line, or inside a character
-  const decoder = new TextDecoder()
-  let unfinished = ""
-  for await (const chunk of stream) {
-    const lines = (unfinished + decoder.decode(chunk, { stream: true })).split(
-      "\n"
-    )
-    unfinished = lines.pop()!
-    lines.forEach(send)
-  }
-  send(unfinished + decoder.decode())
 }
 
 /**

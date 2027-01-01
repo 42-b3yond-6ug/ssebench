@@ -26,6 +26,7 @@ const {
   findRunContainer,
   forgetRunOptions,
   getAgentSettings,
+  getLaunchOutput,
   getLaunchStatus,
   getLocalTasks,
   getPlugins,
@@ -431,6 +432,18 @@ describe("launch tracking", () => {
       status: "failed",
       error: "Process exited with code 3",
     })
+  })
+
+  test("a line of the CLI's output stays whole, however it arrives", async () => {
+    writeFileSync(mode, "pieces")
+    const launch = await launchTask(request)
+    await sleep(800)
+
+    expect(getLaunchOutput(launch.launch_id)).toEqual([
+      "hello world",
+      "size \u2500 ok",
+      "last",
+    ])
   })
 
   test("the recorded arguments were the fake's", () => {
