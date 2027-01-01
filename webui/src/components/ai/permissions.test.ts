@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import { act } from "react"
 import { chat, FakeAssistant } from "../../testing/assistant"
-import { installDom, render } from "../../testing/dom"
+import { FakeWebSocket, installDom, render } from "../../testing/dom"
 
 installDom()
 
@@ -12,10 +12,10 @@ beforeEach(() => {
 afterEach(() => assistant.stop())
 
 /** OpenCode asks to run a tool, as its `permission.asked` event does */
-const ask = (id: string, permission = "bash") =>
+const ask = (id: string, permission = "bash", sessionID = "ses_a") =>
   assistant.emit("permission.asked", {
     id,
-    sessionID: "ses_a",
+    sessionID,
     permission,
     patterns: [`command of ${id}`],
     metadata: {},
@@ -35,6 +35,17 @@ async function press(target: Element, key: string) {
   const { KeyboardEvent } = window as unknown as typeof globalThis
   await act(async () => {
     target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }))
+  })
+}
+
+/** What a browser sends for the second click of a double click */
+async function secondClick(label: string) {
+  const button = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === label
+  )
+  const { MouseEvent } = window as unknown as typeof globalThis
+  await act(async () => {
+    button?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }))
   })
 }
 
@@ -66,6 +77,17 @@ describe("Always Allow", () => {
     expect(dialog()?.textContent).toContain("command of per_3")
   })
 
+  test("covers one conversation, not the next", async () => {
+    const { rerender } = await render(chat({ sessionId: "ses_a" }))
+    await ask("per_1")
+    await answer("Always Allow")
+
+    await rerender(chat({ sessionId: "ses_b" }))
+    await ask("per_2", "bash", "ses_b")
+    expect(dialog()?.textContent).toContain("command of per_2")
+    expect(assistant.calls).toEqual([allowed("per_1")])
+  })
+
   test("asks after all when the automatic answer does not get through", async () => {
     await render(chat({ sessionId: "ses_a" }))
     await ask("per_1")
@@ -75,6 +97,37 @@ describe("Always Allow", () => {
     await ask("per_2")
     expect(dialog()?.textContent).toContain("command of per_2")
   })
+})
+
+describe("the dialog", () => {
+  test("does not take a double click for two answers", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await ask("per_1")
+    await ask("per_2", "edit")
+    await answer("Allow")
+    await secondClick("Allow")
+    expect(assistant.calls).toEqual([allowed("per_1")])
+    expect(dialog()?.textContent).toContain("command of per_2")
+  })
+
+  test("still opens after the assistant reported an error", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await assistant.emit("session.error", {
+      sessionID: "ses_a",
+      error: { name: "APIError", data: { message: "provider down" } },
+    })
+    expect(document.body.textContent).toContain("provider down")
+    await ask("per_1")
+    expect(dialog()?.textContent).toContain("command of per_1")
+  })
+})
+
+test("leaving a conversation closes a socket that is still connecting", async () => {
+  const { rerender } = await render(chat({ sessionId: "ses_a" }))
+  await rerender(chat({ sessionId: "ses_b" }))
+  expect(FakeWebSocket.live.map((ws) => ws.url.includes("ses_b"))).toEqual([
+    true,
+  ])
 })
 
 describe("Escape", () => {
