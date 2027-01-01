@@ -48,6 +48,18 @@ def fake_claude(tmp_path: Path, output: str, code: int) -> Path:
     return claude
 
 
+class ChunkedOutput:
+    """A process's output stream that ends after `data`; reading on after the end fails the test."""
+
+    def __init__(self, data: bytes) -> None:
+        self.chunks: list[bytes] = [data, b""]
+
+    async def read(self, size: int) -> bytes:
+        if not self.chunks:
+            pytest.fail("the wrapper read on after the end of the output")
+        return self.chunks.pop(0)
+
+
 @pytest.mark.parametrize(
     ("output", "code", "status", "exit_status"),
     [
@@ -87,6 +99,27 @@ def test_the_wrapper_exits_non_zero_when_claude_code_fails(
     assert asyncio.run(wrapper.main()) == exit_status
     complete = json.loads((tmp_path / "dialog.jsonl").read_text().splitlines()[-1])
     assert (complete["type"], complete["status"]) == ("complete", status)
+
+
+def test_output_that_ends_inside_a_character_ends_the_wrapper(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    wrapper = load_wrapper(monkeypatch, tmp_path)
+    dialog = wrapper.DialogWriter(str(tmp_path / "dialog.jsonl"))
+    bad_line = b'{"type": "assistant", "message": null}\n'
+    line = json.dumps(
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "hi"}]}}
+    )
+    # The last line stops after two of the three bytes of a euro sign.
+    output = ChunkedOutput(bad_line + line.encode() + b"\n" + b"cut \xe2\x82")
+
+    asyncio.run(wrapper.stream_output_with_dialog(output, "[STDOUT]", dialog))
+
+    assert "[STDOUT] cut \N{REPLACEMENT CHARACTER}" in capsys.readouterr().out
+    entries = (tmp_path / "dialog.jsonl").read_text().splitlines()
+    assert [json.loads(entry)["type"] for entry in entries] == ["message"]
 
 
 def test_a_claude_code_that_cannot_be_run_makes_the_wrapper_fail(

@@ -284,6 +284,18 @@ class DialogWriter:
 # =============================================================================
 
 
+def record_dialog(dialog: DialogWriter, line: str):
+    """Feed one line of stream-json to the dialog; never raises."""
+    try:
+        event = json.loads(line)
+        if isinstance(event, dict):
+            dialog.process_claude_event(event)
+    except json.JSONDecodeError:
+        pass  # Not JSON, skip
+    except Exception as e:
+        print(f"[claude] dialog: skipped a line: {e}", file=sys.stderr, flush=True)
+
+
 async def stream_output_with_dialog(
     stream: StreamReader, prefix: str = "", dialog: DialogWriter | None = None
 ):
@@ -294,33 +306,22 @@ async def stream_output_with_dialog(
     buf = b""
 
     while True:
-        try:
-            chunk = await stream.read(4096)
-            buf += chunk
-            line_sep = b"\n"
-            while line_sep in buf:
-                first_line, buf = buf.split(line_sep, maxsplit=1)
-                line_str = first_line.decode().strip()
-                print(f"{prefix} {line_str}", flush=True)
+        chunk = await stream.read(4096)
+        buf += chunk
+        line_sep = b"\n"
+        while line_sep in buf:
+            first_line, buf = buf.split(line_sep, maxsplit=1)
+            line_str = first_line.decode(errors="replace").strip()
+            print(f"{prefix} {line_str}", flush=True)
+            if dialog and line_str:
+                record_dialog(dialog, line_str)
 
-                # Try to parse as JSON for dialog processing
-                if dialog and prefix == "[STDOUT]" and line_str:
-                    try:
-                        event: dict[str, Any] = json.loads(line_str)
-                        dialog.process_claude_event(event)
-                    except json.JSONDecodeError:
-                        pass  # Not JSON, skip
-
-            if len(chunk) == 0:
-                # EOF, prints whatever we have in buf
-                remaining = buf.decode().strip()
-                if remaining:
-                    print(f"{prefix} {remaining}", flush=True)
-                break
-
-        except Exception as e:
-            print(f"Error reading stream {prefix}: {e}", file=sys.stderr)
-            continue
+        if len(chunk) == 0:
+            # EOF, prints whatever we have in buf
+            remaining = buf.decode(errors="replace").strip()
+            if remaining:
+                print(f"{prefix} {remaining}", flush=True)
+            break
 
 
 async def run_claude(dialog: DialogWriter) -> int | None:

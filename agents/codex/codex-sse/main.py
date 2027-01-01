@@ -48,27 +48,22 @@ async def stream_output(
     buf = b""
 
     while True:
-        try:
-            chunk = await stream.read(4096)
-            buf += chunk
-            line_sep = b"\n"
-            while line_sep in buf:
-                first_line, buf = buf.split(line_sep, maxsplit=1)
-                line = first_line.decode().strip()
-                print(f"{prefix} {line}", flush=True)
-                if dialog and line:
-                    record_dialog(dialog, line)
-            if len(chunk) == 0:
-                # EOF, prints whatever we have in buf
-                line = buf.decode().strip()
-                print(f"{prefix} {line}", flush=True)
-                if dialog and line:
-                    record_dialog(dialog, line)
-                break
-
-        except Exception as e:
-            print(f"Error reading stream {prefix}: {e}", file=sys.stderr)
-            continue
+        chunk = await stream.read(4096)
+        buf += chunk
+        line_sep = b"\n"
+        while line_sep in buf:
+            first_line, buf = buf.split(line_sep, maxsplit=1)
+            line = first_line.decode(errors="replace").strip()
+            print(f"{prefix} {line}", flush=True)
+            if dialog and line:
+                record_dialog(dialog, line)
+        if len(chunk) == 0:
+            # EOF, prints whatever we have in buf
+            line = buf.decode(errors="replace").strip()
+            print(f"{prefix} {line}", flush=True)
+            if dialog and line:
+                record_dialog(dialog, line)
+            break
 
 
 async def run_codex(dialog: DialogWriter, model_name: str):
