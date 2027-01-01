@@ -23,6 +23,10 @@ export class FakeAssistant {
   sessions: string[] = []
   /** Set to make the permission replies fail */
   refusesReplies = false
+  /** Set to make the reads of messages wait in `heldReads` */
+  holdsReads = false
+  /** Each lets one read go on, with what was stored when it was asked for */
+  readonly heldReads: (() => void)[] = []
   private readonly turns: (() => void)[] = []
 
   constructor() {
@@ -41,9 +45,14 @@ export class FakeAssistant {
       }
       const [session, rest] = path.slice(SESSIONS.length + 1).split("/")
       if (init?.method !== "POST") {
-        return Response.json(this.messages[session] ?? [])
+        const response = Response.json(this.messages[session] ?? [])
+        if (this.holdsReads) {
+          await new Promise<void>((resolve) => this.heldReads.push(resolve))
+        }
+        return response
       }
       this.calls.push(`${path.slice(SESSIONS.length)} ${init.body}`)
+      if (!session) return Response.json({ id: "ses_a" })
       // OpenCode answers a prompt when its turn is over
       if (rest === "messages") {
         await new Promise<void>((resolve) => this.turns.push(resolve))
