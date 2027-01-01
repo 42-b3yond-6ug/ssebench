@@ -42,7 +42,7 @@ if (process.argv.includes("serve")) {
     process.env[key] = value
   }
   setState(fakes, {
-    runs: [runJson("run-a")],
+    runs: [runJson("run-start")],
     endpoints: { "4096": `http://127.0.0.1:${port}` },
   })
   refreshRuns()
@@ -61,8 +61,8 @@ const starts = () => readFileSync(started, "utf-8").trim().split("\n").length
 
 test("the assistant starts once, and is healthy when it answers", async () => {
   const [first, second] = await Promise.all([
-    checkHealth("run-a"),
-    checkHealth("run-a"),
+    checkHealth("run-start"),
+    checkHealth("run-start"),
   ])
   expect(first.healthy).toBe(true)
   expect(second.healthy).toBe(true)
@@ -71,6 +71,6 @@ test("the assistant starts once, and is healthy when it answers", async () => {
 
 test("a busy assistant is not started again", async () => {
   writeFileSync(busy, "")
-  expect((await checkHealth("run-a")).healthy).toBe(true)
+  expect((await checkHealth("run-start")).healthy).toBe(true)
   expect(starts()).toBe(1)
 }, 20_000)
