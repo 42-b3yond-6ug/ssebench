@@ -143,3 +143,20 @@ test("a prompt offers no tool that waits for an answer in a terminal", async () 
   await sendMessage("run-requests", "ses_a", "Hello", "/src")
   expect(prompt.tools).toEqual({ question: false })
 })
+
+test("a client whose event stream ends, or never starts, can connect again", async () => {
+  // Its server starts only when the file is the entry point
+  const { websocket } = (await import("./index")).default
+  const closed = (containerId: string) =>
+    new Promise((resolve) => {
+      void websocket.open({
+        data: { containerId, type: "opencode-events", sessionId: "ses_a" },
+        readyState: WebSocket.OPEN,
+        send: () => {},
+        close: resolve,
+      } as unknown as Parameters<typeof websocket.open>[0])
+    })
+  // The stand-in for OpenCode ends the stream after a few events
+  expect(await closed("run-requests")).toBe(1011)
+  expect(await closed("run-gone")).toBe(1011)
+})
