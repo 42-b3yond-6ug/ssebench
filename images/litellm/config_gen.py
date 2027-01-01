@@ -18,6 +18,10 @@ litellm_settings:
   json_logs: True
   modify_params: True
   drop_params: True
+  # Claude caches a prompt only where the request marks it, and pi and Codex mark
+  # nothing. The proxy then marks the system prompt and the last message, and
+  # leaves the requests of a client that sets marks of its own as they are.
+  enable_anthropic_prompt_caching: True
 """
 
 # Load the base template structure into a Python dictionary.

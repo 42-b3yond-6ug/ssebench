@@ -75,8 +75,9 @@ parameters for it:
 The list is **baked into the proxy image**. When the image is built,
 `images/litellm/config_gen.py` merges every `.yaml` and `.yml` file in `models/`
 into LiteLLM's configuration, `/litellm-config.yaml`, together with the master
-key and a few global settings (a 600-second request timeout, and dropping or
-adapting request parameters a provider does not support). So a change to
+key and a few global settings (a 600-second request timeout, dropping or
+adapting request parameters a provider does not support, and [prompt caching for
+Claude models](#prompt-caching)). So a change to
 `models/` takes effect only once the image is rebuilt.
 
 The CLI does that for you. It hashes `models/*.yaml`, `models/*.yml` and the
@@ -116,6 +117,24 @@ budget (`--judge-budget`, 0.50 US dollars by default). The agent never gets
 this key: the CLI hands it to the evaluator alone, through a root-only file
 (see [The judge's key](/concepts/integrity#the-judge-s-key)). Its cost is
 recorded apart from the run's, as `judge_spend`.
+
+## Prompt caching
+
+An agent sends its whole conversation with every model call. Providers charge
+much less for the part they have cached from an earlier call. Most cache on
+their own, but Claude models cache only up to the places that a request marks.
+
+Claude Code and OpenCode set these marks themselves, and the proxy leaves their
+requests as they are. pi, Codex and [the judge](/concepts/grading#the-judge) set
+none, so for the models in `models/anthropic-claude.yaml` the proxy marks the
+system prompt and the last message. The marks are not part of the prompt, so the
+model reads the same text.
+
+Writing to the cache costs 25% more than plain input, so a run of a single call
+gets more expensive, and so does a call that comes more than five minutes after
+the one before it, when the cached prompt has expired. The cache belongs to the
+provider key, so a run that starts right after another one on the same task can
+cost a little less.
 
 ## What the agent gets
 
