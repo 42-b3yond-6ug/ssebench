@@ -100,7 +100,7 @@ by their labels.
 | `logs(handle, follow=False)` | Yield the container's output, stdout and stderr together, one line at a time; with `follow`, until it exits. |
 | `collect_results(handle, dest)` | Put the run's results in `dest`, the run directory on the runner's host, once the container has exited. See [Results](#results). |
 | `stop(handle, grace)` | Ask the containers to stop and kill them after `grace` seconds. Safe to call at any time, also before the container has started. |
-| `cleanup(handle)` | Remove what the run left: containers, volumes, other objects. Best effort. Does nothing for a run started with `keep`. |
+| `cleanup(handle)` | Remove what the run left: containers, volumes, other objects. Best effort. Does nothing for a run started with `keep`, and may leave a run whose results could not be read: the Kubernetes backend does, after it [lost the cluster](/deployment/kubernetes#results). |
 | `list_runs(labels) -> list[RunInfo]` | The runs that carry every label in `labels`, running or not. |
 | `inspect_run(run_id) -> RunInfo \| None` | The run with that `ssebench.run-id` label. It has a default implementation on top of `list_runs`. |
 | `endpoint(handle, port) -> str` | `http://host:port`, at which the machine that calls this reaches `port` of the run's container. Optional; see [Reaching a run](#reaching-a-run). |
