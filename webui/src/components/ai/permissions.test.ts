@@ -93,7 +93,7 @@ describe("Always Allow", () => {
     await ask("per_1")
     await answer("Always Allow")
 
-    assistant.refusesReplies = true
+    assistant.replyStatus = 500
     await ask("per_2")
     expect(dialog()?.textContent).toContain("command of per_2")
   })

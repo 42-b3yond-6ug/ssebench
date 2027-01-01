@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf8"
 
 	"github.com/creack/pty"
@@ -20,6 +21,10 @@ const usage = "Usage: pty-proxy [--] command [arg...]"
 
 // version is set at build time: -ldflags "-X main.version=<version>".
 var version = "dev"
+
+// lastOutputWait limits the wait for the end of the output once the command has
+// exited: a process that it left behind can keep the terminal open.
+const lastOutputWait = 2 * time.Second
 
 // Message types - must match frontend/backend
 type ClientMessage struct {
@@ -100,7 +105,11 @@ func main() {
 	done := make(chan struct{})
 
 	// Stream PTY output to stdout (as JSON)
-	go streamPTYOutput(ptmx, done, sendOutput)
+	outputDone := make(chan struct{})
+	go func() {
+		streamPTYOutput(ptmx, done, sendOutput)
+		close(outputDone)
+	}()
 
 	// Read commands from stdin (JSON)
 	go handleStdinCommands(ptmx, done)
@@ -108,6 +117,11 @@ func main() {
 	// Wait for process to exit or signal
 	go func() {
 		cmd.Wait()
+		// The command's last output may still be on its way
+		select {
+		case <-outputDone:
+		case <-time.After(lastOutputWait):
+		}
 		exitCode := getExitCode(cmd)
 		log.Printf("Process exited with code: %d", exitCode)
 		sendExit(exitCode)
