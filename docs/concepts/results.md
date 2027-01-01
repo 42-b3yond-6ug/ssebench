@@ -174,7 +174,9 @@ While a container runs, the web UI reads the evaluator's document, without
 
 ## The summary
 
-When the container exits, the CLI writes `summary.json` in the run directory.
+When the container exits, the CLI writes `summary.json` in the run directory. A
+run with `--keep-container` gets it about 15 seconds after the grade, while its
+container still runs, and once more when the container stops.
 Its `patch_result` and `runtime_result` are copied from `result.json`; the rest
 comes from the CLI. For the dummy run (the task config shortened):
 
