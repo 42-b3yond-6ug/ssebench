@@ -28,8 +28,8 @@ your change touches, and `ci-ok` aggregates them. It is the one required check.
 `just verify` runs the heavy checks on your machine and mirrors the CI jobs that
 pull requests skip. It needs Docker with buildx, uv, Go and jq; the parts that
 need more say so, and a part whose tools are missing is skipped with a message
-rather than failing. `kind`, `kubectl`, `helm` and `jq` come from nixpkgs when
-you have Nix and they are not on your `PATH`.
+rather than failing. `kind`, `kubectl`, `helm`, `jq` and `go` come from nixpkgs
+when you have Nix and they are not on your `PATH`.
 
 ```sh
 just verify                  # every part, four at a time
@@ -106,7 +106,7 @@ A reviewer may ask for a part that your change touches and you skipped.
 
 ## What runs in CI besides the gate
 
-These workflows do not run for pull requests.
+Apart from the CI gate, none of these workflows runs for pull requests.
 
 | Workflow and job | Main push | Weekly | Release tag | Manual |
 |---|---|---|---|---|
