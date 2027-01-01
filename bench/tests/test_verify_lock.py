@@ -9,23 +9,29 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).parents[2] / "tools" / "verify" / "verify.sh"
+# A Nix build has no /usr/bin/env.
+BASH = shutil.which("bash") or "bash"
 
 # The first verification stays in its part until `go` exists. The part then ends, because no daemon answers.
-DOCKER = """\
-#!/usr/bin/env bash
+DOCKER = (
+    f"#!{BASH}\n"
+    + """\
 if [ "$VERIFY_ID" = first ]; then
     touch "$WAIT/started"
     until [ -e "$WAIT/go" ]; do sleep 0.05; done
 fi
 exit 1
 """
+)
 
 
 def test_two_verifications_in_one_checkout_need_two_ids(tmp_path: Path) -> None:
     script, docker = tmp_path / "tools" / "verify" / "verify.sh", tmp_path / "bin" / "docker"
     script.parent.mkdir(parents=True)
     docker.parent.mkdir()
-    _ = shutil.copy(SCRIPT, script)
+    # The script starts itself for each part.
+    _ = script.write_text(SCRIPT.read_text().replace("#!/usr/bin/env bash", f"#!{BASH}", 1))
+    script.chmod(0o755)
     _ = docker.write_text(DOCKER)
     docker.chmod(0o755)
     # Nothing to install: the directory holds no project.
