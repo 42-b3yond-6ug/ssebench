@@ -156,8 +156,11 @@ known fix: it needs no model, and every check passes.
 
 From a checkout, the demo pulls the images at the checkout's version, and builds
 those that the registry does not have, as before a release. `just demo --build`
-builds every image from the checkout and pulls nothing, which is what you want
-after you change the code: images that exist locally are not pulled or rebuilt.
+builds the web UI, catalog and task images and the runtime in the tool layer from
+the checkout instead of pulling them, which is what you want after you change the
+code: without it, the demo keeps the web UI, catalog and runtime images that
+exist locally. An existing base image is reused either way; after you change `images/base-images/`, rebuild it with
+`just base-images`.
 A build from the checkout takes 3 to 4 minutes on a large host, and leaves about
 11 GB of build cache (see [Build cache](/deployment/host#build-cache)).
 [Try SSEBench](/getting-started/try#run-the-demo) describes the demo, its
