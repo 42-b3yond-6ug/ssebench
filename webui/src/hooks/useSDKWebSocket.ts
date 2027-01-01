@@ -99,6 +99,8 @@ export function useSDKWebSocket(
   // Bumped to replace the socket with a new one
   const [generation, setGeneration] = useState(0)
   const reconnectAttemptRef = useRef(0)
+  // Whether this run was ever ready, and so has content to keep on the screen
+  const hasLoadedRef = useRef(false)
 
   const reconnect = useCallback(() => {
     reconnectAttemptRef.current = 0
@@ -109,6 +111,7 @@ export function useSDKWebSocket(
   // Retries count per run
   useEffect(() => {
     reconnectAttemptRef.current = 0
+    hasLoadedRef.current = false
   }, [containerId])
 
   useEffect(() => {
@@ -138,13 +141,15 @@ export function useSDKWebSocket(
                 ...s,
                 status: "connecting",
                 retryAttempt: msg.retryAttempt || 0,
-                isInitializing: true,
+                // After a reconnect, what has loaded stays readable
+                isInitializing: !hasLoadedRef.current,
                 sdkReady: false,
               }))
             } else if (msg.status === "ready") {
               // Not on open: a server that accepts and then fails would be
               // retried every second for good
               reconnectAttemptRef.current = 0
+              hasLoadedRef.current = true
               setState((s) => ({
                 ...s,
                 status: "ready",
@@ -155,6 +160,12 @@ export function useSDKWebSocket(
                 sdkVersion: msg.sdkVersion || s.sdkVersion,
                 error: null,
               }))
+            } else if (msg.status === "error" && hasLoadedRef.current) {
+              // The run was there, so the server cannot see it yet: one that
+              // comes back before its backend says "Run not found". It does
+              // not look again on this socket; the close event retries.
+              console.error("[useSDKWebSocket] Server error:", msg.error)
+              ws.close()
             } else if (msg.status === "error") {
               setState((s) => ({
                 ...s,

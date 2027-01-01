@@ -22,6 +22,7 @@ const entry = (seq: number) => ({
 /** The server's answer to a new client: the whole dialog so far */
 function replay(ws: FakeWebSocket, lastSeq: number) {
   ws.accept()
+  ws.receive({ type: "status", status: "connecting" })
   ws.receive({ type: "status", status: "ready" })
   ws.receive({
     type: "dialog",
@@ -70,8 +71,8 @@ describe("the live view of a run", () => {
     }
   )
 
-  test("the dialog stays readable while the server is away", async () => {
-    await render(
+  const panel = () =>
+    render(
       createElement(
         ContainerContext.Provider,
         { value: { activeContainer: null } as ContainerContextValue },
@@ -82,7 +83,10 @@ describe("the live view of a run", () => {
         )
       )
     )
-    const text = () => document.body.textContent
+  const text = () => document.body.textContent
+
+  test("the dialog stays readable while the server is away", async () => {
+    await panel()
     await act(async () => replay(FakeWebSocket.all[0], 1))
     expect(text()).toContain("Live")
 
@@ -98,9 +102,49 @@ describe("the live view of a run", () => {
     expect(text()).not.toContain("Live")
 
     await act(() => Bun.sleep(2100))
+    // The server is back, and looks for the run's daemon first
+    await act(async () => {
+      FakeWebSocket.live[0].accept()
+      FakeWebSocket.live[0].receive({ type: "status", status: "connecting" })
+    })
+    expect(text()).toContain("entry 1")
+    expect(text()).toContain("Connection lost, reconnecting...")
     await act(async () => replay(FakeWebSocket.live[0], 2))
     expect(text()).toContain("entry 2")
     expect(text()).toContain("Live")
+  })
+
+  test("a server that cannot find the run again is asked again", async () => {
+    await panel()
+    await act(async () => replay(FakeWebSocket.all[0], 1))
+    await act(async () => FakeWebSocket.all[0].finish(1000))
+    await act(() => Bun.sleep(1100))
+    const [ws] = FakeWebSocket.live
+    await act(async () => {
+      ws.accept()
+      ws.receive({ type: "status", status: "connecting" })
+      ws.receive({ type: "status", status: "error", error: "Run not found" })
+    })
+    expect(FakeWebSocket.live).toHaveLength(0)
+    expect(text()).toContain("entry 1")
+    expect(text()).not.toContain("Run not found")
+
+    await act(() => Bun.sleep(2100))
+    await act(async () => replay(FakeWebSocket.live[0], 2))
+    expect(text()).toContain("entry 2")
+    expect(text()).toContain("Live")
+  })
+
+  test("a run that was never found says so", async () => {
+    const hook = await renderHook(useSDKWebSocket, "run-a")
+    const [ws] = FakeWebSocket.live
+    await act(async () => {
+      ws.accept()
+      ws.receive({ type: "status", status: "connecting" })
+      ws.receive({ type: "status", status: "error", error: "Run not found" })
+    })
+    expect(hook.current().error).toBe("Run not found")
+    expect(FakeWebSocket.live).toEqual([ws])
   })
 
   test("a retry left over from one run does not reconnect the next", async () => {

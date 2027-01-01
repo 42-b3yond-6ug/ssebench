@@ -521,6 +521,13 @@ export async function startSDKConnection(
       `[SDK-WS] Added client to existing connection (${conn.clients.size} clients)`
     )
 
+    // The state below leaves out an empty patch, and a client that comes back
+    // may still show an older one
+    if (conn.status === "ready" && !conn.diff) {
+      ws.send(JSON.stringify({ type: "files", files: conn.files }))
+      ws.send(JSON.stringify({ type: "diff", diff: "" }))
+    }
+
     // Send current state to new client
     if (conn.status === "ready") {
       ws.send(JSON.stringify({ type: "status", status: "ready" }))

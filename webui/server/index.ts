@@ -1067,6 +1067,10 @@ export default {
     error(ws: ServerWebSocket<WSData>, error: Error) {
       console.error(`[WS] Error for container ${ws.data.containerId}:`, error)
     },
+
+    // A proxy drops a connection that is silent for a while, nginx after 60
+    // seconds. Bun pings before this limit (in seconds).
+    idleTimeout: 50,
   },
 }
 
