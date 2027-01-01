@@ -77,8 +77,9 @@ The list is **baked into the proxy image**. When the image is built,
 `images/litellm/config_gen.py` merges every `.yaml` and `.yml` file in `models/`
 into LiteLLM's configuration, `/litellm-config.yaml`, together with the master
 key and a few global settings (a 600-second request timeout, dropping or
-adapting request parameters a provider does not support, and [prompt caching for
-Claude models](#prompt-caching)). So a change to
+adapting request parameters a provider does not support, [retries of
+rate-limited calls](#rate-limits), and [prompt caching for Claude
+models](#prompt-caching)). So a change to
 `models/` takes effect only once the image is rebuilt.
 
 The CLI does that for you. It hashes `models/*.yaml`, `models/*.yml` and the
@@ -128,6 +129,21 @@ budget (`--judge-budget`, 0.50 US dollars by default). The agent never gets
 this key: the CLI hands it to the evaluator alone, through a root-only file
 (see [The judge's key](/concepts/integrity#the-judge-s-key)). Its cost is
 recorded apart from the run's, as `judge_spend`.
+
+## Rate limits
+
+A provider refuses calls with status 429 when your key sends too many requests
+or tokens in a minute. Runs that work at the same time share the key's limit, so
+this is likeliest when you start many at once.
+
+The proxy sends a refused call again, up to 12 times in about 80 seconds, or
+after the pause that the provider asks for, if that is at most a minute. The
+agent only sees a slow answer. If the limit lasts longer, the agent gets the 429.
+Claude Code, OpenCode and pi then try again themselves; Codex gives up and its
+run ends. The time spent waiting counts towards the agent's time limit.
+
+Some providers also answer 429 when the account has no credit left. Every call
+then takes those 80 seconds to fail.
 
 ## Prompt caching
 
