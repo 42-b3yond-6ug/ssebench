@@ -251,6 +251,12 @@ jobs:
           else
             echo "::error title=$TASK::The verification wrote no result; see the step logs."
           fi
+          # The end of each run's log, which outlives the artifact below. Lines
+          # in it must not act as workflow commands.
+          token=$(uuidgen)
+          echo "::stop-commands::$token"
+          tail -n 60 "$OUTPUT"/logs/*.log || true
+          echo "::$token::"
           df -h /
       - name: Upload the task result
         if: always()
@@ -270,7 +276,7 @@ jobs:
             ${{ env.OUTPUT }}/runs/results/**/*.log
             ${{ env.OUTPUT }}/runs/results/**/*.patch
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 30
 
   summary:
     name: Summary
