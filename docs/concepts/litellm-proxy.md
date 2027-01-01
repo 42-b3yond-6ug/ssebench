@@ -52,6 +52,7 @@ join by default. See [Integrity and egress](/deployment/integrity-and-egress).
 | `ssebench proxy build` | Only build the image, if it is missing or out of date. |
 | `ssebench proxy down`, `just stop` | Stop the stack and remove its containers and networks. The database volume is kept. |
 | `--rebuild` | With `up` or `build`: rebuild the image even if it is current. |
+| `--force` | With `up`: restart a proxy whose configuration changed without waiting for the runs in progress. |
 
 You rarely need these: `ssebench run` runs the equivalent of `proxy up` before
 every run. `ssebench doctor` checks whether the proxy answers.
@@ -91,6 +92,12 @@ image that matches your `models/` is used as it is. Provider keys are not
 part of the image: after changing them in `.env`, run `just launch` so the
 proxy restarts with them.
 
+A restart makes the model calls of every agent at work fail. So when `models/`
+or `.env` changed while runs are in progress, `proxy up` and `ssebench run` name
+those runs and wait until they end; new runs wait too. Kept containers that have
+their grade do not count. To restart the proxy at once, and lose those runs, run
+`ssebench proxy up --force`.
+
 The `model_info` costs are what the proxy charges each run's key, even when the
 provider returns a cost of its own, so keep them in line with the provider's
 prices. To add a model, see [Add a model](/guides/add-a-model).
@@ -108,8 +115,8 @@ Before each run, `ssebench run` uses the master key to:
 The key goes into the run container; the master key never does. After the run,
 the CLI reads the user's spend (`GET /user/info`) and records it as `spend` in
 the [run summary](/concepts/results#the-summary). Since every run has its own
-user, that is exactly what the run cost. When the proxy does not report it, even
-after five tries two seconds apart, `spend` is `null`: unknown, not free.
+user, that is exactly what the run cost. When the proxy does not report it for a
+minute and a half, `spend` is `null`: unknown, not free.
 
 The proxy books the cost of finished calls every few seconds. When a run is
 graded faster than that, `spend` can miss the calls of its last seconds. Before

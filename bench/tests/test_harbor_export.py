@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import itertools
 import json
 import math
@@ -725,6 +726,37 @@ def test_grading_replays_under_the_task_s_grader(
     assert (paths["RESULTS"] / "grader").read_text().strip() == ("" if grader is None else f"{grader} 4")
     judged = "judge-settings.json" in (paths["RESULTS"] / "listing").read_text()
     assert judged == (grader == "judge")
+
+
+def test_a_full_disk_under_the_logs_does_not_cost_the_reward(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for name in ("CAPTURE", "RESULTS", "REPLAY", "LOGS"):
+        (tmp_path / name).mkdir()
+        monkeypatch.setattr(grade, name, tmp_path / name)
+    monkeypatch.setattr(grade, "TASK", tmp_path / "task.json")
+    task = repair_task(["build"]) | {"hint_level": 3, "difficulty": 2, "source": "/src/x", "grading_timeout": 60}
+    _ = (tmp_path / "task.json").write_text(json.dumps(task))
+    _ = (tmp_path / "CAPTURE" / "capture.json").write_text(json.dumps({"kind": "repair", "file": None}))
+    result = {"patch_result": {"status": "passed", "build_success": True}, "runtime_result": {"agent_exit_code": 0}}
+    entrypoint = tmp_path / "entrypoint"
+    _ = entrypoint.write_text(f"#!/bin/sh\necho '{json.dumps(result)}' > \"$SSE_RESULTS/result.json\"\n")
+    entrypoint.chmod(0o755)
+    monkeypatch.setattr(grade, "ENTRYPOINT", str(entrypoint))
+    reward = tmp_path / "LOGS" / "reward.json"
+    written_first: list[bool] = []
+
+    def full(*_args: Any, **_kwargs: Any) -> None:
+        written_first.append(reward.exists())
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(grade.shutil, "copytree", full)
+
+    assert grade.main() == 0
+
+    assert written_first == [True]
+    assert json.loads(reward.read_text()) == {"reward": 1.0, "repair.build": 1.0}
+    assert "No space left on device" in capsys.readouterr().err
 
 
 def test_the_verifier_gets_the_task_s_settings(example: tuple[Path, dict[str, Any]]) -> None:
