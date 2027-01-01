@@ -92,12 +92,16 @@ export function ContainerProvider({ children }: { children: ReactNode }) {
 
   // Since when each run that was listed once is missing from the list
   const missingSinceRef = useRef(new Map<string, number | null>())
+  // Counts the requests for the list, and which one the page shows
+  const askedRef = useRef(0)
+  const shownRef = useRef(0)
 
   // Derive active container from ID
   const activeContainer =
     attachedContainers.find((c) => c.id === activeContainerId) || null
 
   const fetchContainers = useCallback(async (): Promise<DockerContainer[]> => {
+    const asked = ++askedRef.current
     const response = await apiFetch("/api/containers")
 
     if (!response.ok) {
@@ -105,6 +109,9 @@ export function ContainerProvider({ children }: { children: ReactNode }) {
     }
 
     const data: ContainersResponse = await response.json()
+    // The answer to a later request can come first
+    if (asked < shownRef.current) return data.containers
+    shownRef.current = asked
     setContainers((prev) => unlessSame(prev, data.containers))
 
     const listed = new Map(data.containers.map((c) => [c.id, c]))
@@ -157,7 +164,7 @@ export function ContainerProvider({ children }: { children: ReactNode }) {
   // The state of the runs changes without the page having a part in it. The
   // next look makes up for one that fails.
   const hasLiveRun = [...containers, ...attachedContainers].some(
-    (c) => c.status !== "exited"
+    (c) => c.status !== "exited" && !c.grade
   )
   useEffect(() => {
     if (STATIC_SITE) return

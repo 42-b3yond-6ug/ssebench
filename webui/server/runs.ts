@@ -17,6 +17,7 @@ import {
   pastLabels,
   plainDir,
   pastToContainer,
+  readGradeStatus,
   type PastRun,
 } from "./pastRuns"
 import { listRuns, toContainer, isRunId, type RunnerRun } from "./runner"
@@ -140,9 +141,15 @@ export async function listContainers(): Promise<RunListing> {
       if (!run.run_id || seen.has(run.run_id)) continue
       seen.add(run.run_id)
       const container = toContainer(run)
-      // A kept container's run is graded once its directory has a summary
-      const grade = gradeStatus(pastById.get(run.run_id)?.status ?? null)
-      if (grade && container.status !== "running") container.grade = grade
+      // A kept container runs on after the grading. The CLI writes the summary,
+      // by which a run is in the other listing, only when it stops, so a run
+      // found there now is an earlier one with the same ID.
+      const dir = plainDir(run.results_dir)
+      const grade =
+        container.status === "running"
+          ? dir && readGradeStatus(dir)
+          : gradeStatus(pastById.get(run.run_id)?.status ?? null)
+      if (grade) container.grade = grade
       containers.push(container)
     }
   }

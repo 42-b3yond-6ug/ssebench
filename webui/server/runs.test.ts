@@ -93,6 +93,32 @@ describe("listContainers", () => {
     ])
   })
 
+  test("gives a container that runs on after grading the grade it wrote", async () => {
+    const dir = (id: string) => {
+      const path = `${fakes.dir}/results/${id}`
+      mkdirSync(path, { recursive: true })
+      return path
+    }
+    writeFileSync(
+      `${dir("graded")}/result.json`,
+      JSON.stringify({ patch_result: { status: "failed" }, runtime_result: {} })
+    )
+    setState(fakes, {
+      runs: ["graded", "working"].map((id) =>
+        runJson(id, { state: "running", results_dir: dir(id) })
+      ),
+      // An earlier run with the same ID
+      past: [pastJson("working", "/r/earlier", { status: "passed" })],
+    })
+
+    const { containers } = await listContainers()
+
+    expect(containers.map((c) => [c.id, c.status, c.grade])).toEqual([
+      ["graded", "running", "failed"],
+      ["working", "running", undefined],
+    ])
+  })
+
   test("still lists the finished runs when the backend cannot be listed", async () => {
     setState(fakes, { past: [pastJson("gone", "/r/gone")] })
     const original = process.env.SSEBENCH_CLI

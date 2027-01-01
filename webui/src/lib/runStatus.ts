@@ -44,10 +44,10 @@ export function runOutcome(container: DockerContainer): {
   label: string
   tone: OutcomeTone
 } {
-  if (container.status === "running") return { label: "Running", tone: "live" }
   if (container.grade === "passed") return { label: "Passed", tone: "passed" }
   if (container.grade === "failed") return { label: "Failed", tone: "failed" }
   if (container.grade === "error") return { label: "Error", tone: "error" }
+  if (container.status === "running") return { label: "Running", tone: "live" }
   return { label: statusLabel(container, "Stopped"), tone: "neutral" }
 }
 
