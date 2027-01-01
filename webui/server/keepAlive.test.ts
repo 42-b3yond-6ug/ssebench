@@ -16,6 +16,7 @@ test("an open WebSocket that is silent gets pings", async () => {
       srv.upgrade(request) ? undefined : new Response(null, { status: 400 }),
     websocket: {
       open: sockets.add,
+      pong: sockets.answered,
       close: sockets.remove,
       message: () => {},
     },
@@ -48,19 +49,48 @@ test("an open WebSocket that is silent gets pings", async () => {
   expect(frames).toEqual([PING, PING])
 })
 
-test("a client may be silent for two minutes before its terminal ends", async () => {
+test("the server ends a client that answers no ping for over two minutes, and no other", async () => {
   // Bun starts the server only when its file is the entry point
   const script = `
+    console.log = console.error = () => {}
+    const { setInterval } = globalThis
+    globalThis.setInterval = (run, ms) => setInterval(run, ms / 1000)
     const { websocket } = (await import(${JSON.stringify(join(import.meta.dir, "index.ts"))})).default
-    // Bun's own default, in seconds
-    await Bun.write(Bun.stderr, String(websocket.idleTimeout ?? 120))
+    const client = (answers) => {
+      const ws = {
+        pings: 0,
+        isEnded: false,
+        data: { type: "container-logs" },
+        close() {},
+        ping() {
+          ws.pings++
+          if (answers) websocket.pong?.(ws, Buffer.alloc(0))
+        },
+        terminate() {
+          ws.isEnded = true
+          websocket.close(ws)
+        },
+      }
+      void websocket.open(ws)
+      return ws
+    }
+    const [gone, alive] = [client(false), client(true)]
+    while (alive.pings < 10) await Bun.sleep(5)
+    await Bun.write(Bun.stdout, JSON.stringify({ gone, alive }))
     process.exit(0)`
   const proc = Bun.spawn({
     cmd: [process.execPath, "-e", script],
-    env: { PATH: process.env.PATH },
-    stdout: "ignore",
-    stderr: "pipe",
+    env: { PATH: process.env.PATH, PTY_ENABLE_CLEANUP: "false" },
+    stdout: "pipe",
+    stderr: "inherit",
   })
-  const limit = await new Response(proc.stderr).text()
-  expect(Number(limit)).toBeGreaterThanOrEqual(120)
+  const { gone, alive } = (await new Response(proc.stdout).json()) as Record<
+    string,
+    { pings: number; isEnded: boolean }
+  >
+  expect(alive.isEnded).toBe(false)
+  expect(gone.isEnded).toBe(true)
+  // One ping every 45 seconds, and the first may come as soon as it is gone
+  expect(gone.pings * 45).toBeGreaterThan(120)
+  expect(gone.pings * 45).toBeLessThan(180)
 })
