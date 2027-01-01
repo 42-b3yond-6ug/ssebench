@@ -77,6 +77,7 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
       ? tabContainers
       : tabContainers.filter((c) => {
           return (
+            c.runId.toLowerCase().includes(searchLower) ||
             c.name.toLowerCase().includes(searchLower) ||
             c.taskId.toLowerCase().includes(searchLower) ||
             c.model.toLowerCase().includes(searchLower) ||
