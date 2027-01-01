@@ -532,8 +532,10 @@ export async function startSDKConnection(
 
   // Check if connection already exists for this container
   let conn = connections.get(containerId)
+  // An error is what the last look found. Look again for a client that joins.
+  const failed = conn?.status === "error" ? conn : undefined
 
-  if (conn) {
+  if (conn && !failed) {
     // Add client to existing connection
     conn.clients.add(ws)
     console.log(
@@ -576,15 +578,6 @@ export async function startSDKConnection(
       }
     } else if (conn.status === "connecting") {
       sendJson(ws, JSON.stringify({ type: "status", status: "connecting" }))
-    } else if (conn.status === "error") {
-      sendJson(
-        ws,
-        JSON.stringify({
-          type: "status",
-          status: "error",
-          error: conn.errorMessage,
-        })
-      )
     }
 
     return
@@ -593,7 +586,7 @@ export async function startSDKConnection(
   // Create new connection
   conn = {
     containerId,
-    clients: new Set([ws]),
+    clients: new Set([...(failed?.clients ?? []), ws]),
     status: "connecting",
     sdkUrl: null,
     resultsDir: null,
