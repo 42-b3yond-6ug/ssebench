@@ -41,7 +41,6 @@ export function ChatInterface({
     isStreaming,
     streamingMessageId,
     pendingPermissions,
-    allowedPermissions,
     reasoningContent,
     sendMessage,
     replyToPermission,
@@ -234,7 +233,6 @@ export function ChatInterface({
       <PermissionDialogContainer
         permissions={pendingPermissions}
         onReply={replyToPermission}
-        allowedPermissions={allowedPermissions}
       />
 
       {/* Connection status banner - fixed height */}

@@ -5,13 +5,18 @@
  * User can Allow, Deny, or Always Allow (for this session only).
  */
 
-import { useEffect, useRef, useCallback, type JSX } from "react"
+import {
+  useEffect,
+  useRef,
+  useCallback,
+  type JSX,
+  type KeyboardEvent,
+} from "react"
 import type { PendingPermission } from "../../types/opencode"
 
 interface PermissionDialogProps {
   permission: PendingPermission
   onReply: (id: string, allow: boolean, alwaysAllow?: boolean) => void
-  allowedPermissions: Set<string>
 }
 
 // Permission type descriptions and icons
@@ -150,35 +155,12 @@ const defaultPermissionInfo = {
 export function PermissionDialog({
   permission,
   onReply,
-  allowedPermissions,
 }: PermissionDialogProps) {
   const dialogRef = useRef<HTMLDivElement>(null)
 
-  // Auto-allow if permission type is in the allowed set
   useEffect(() => {
-    if (allowedPermissions.has(permission.permission)) {
-      console.log(
-        `[PermissionDialog] Auto-allowing ${permission.permission} (in allowedPermissions)`
-      )
-      onReply(permission.id, true, false)
-    }
-  }, [permission.id, permission.permission, allowedPermissions, onReply])
-
-  // Focus trap and escape key handling
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onReply(permission.id, false)
-      }
-    }
-
-    document.addEventListener("keydown", handleKeyDown)
     dialogRef.current?.focus()
-
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown)
-    }
-  }, [permission.id, onReply])
+  }, [permission.id])
 
   const handleAllow = useCallback(() => {
     onReply(permission.id, true, false)
@@ -192,9 +174,10 @@ export function PermissionDialog({
     onReply(permission.id, false)
   }, [permission.id, onReply])
 
-  // Don't render if auto-allowing
-  if (allowedPermissions.has(permission.permission)) {
-    return null
+  // On the dialog, not the document: the dock keeps the dialog mounted while
+  // another tab hides it, and Escape there must not deny the request
+  const handleKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape") handleDeny()
   }
 
   const info = permissionInfo[permission.permission] || defaultPermissionInfo
@@ -216,6 +199,7 @@ export function PermissionDialog({
       <div
         ref={dialogRef}
         tabIndex={-1}
+        onKeyDown={handleKeyDown}
         className={`bg-bg-1 w-full max-w-md rounded-lg border-2 shadow-2xl ${severityColors[info.severity]}`}
         role="alertdialog"
         aria-labelledby="permission-title"
@@ -332,27 +316,14 @@ export function PermissionDialog({
 interface PermissionDialogContainerProps {
   permissions: PendingPermission[]
   onReply: (id: string, allow: boolean, alwaysAllow?: boolean) => void
-  allowedPermissions: Set<string>
 }
 
 export function PermissionDialogContainer({
   permissions,
   onReply,
-  allowedPermissions,
 }: PermissionDialogContainerProps) {
-  // Filter out auto-allowed permissions
-  const pendingPermissions = permissions.filter(
-    (p) => !allowedPermissions.has(p.permission)
-  )
-
   // Show only the first pending permission
-  if (pendingPermissions.length === 0) return null
+  if (permissions.length === 0) return null
 
-  return (
-    <PermissionDialog
-      permission={pendingPermissions[0]}
-      onReply={onReply}
-      allowedPermissions={allowedPermissions}
-    />
-  )
+  return <PermissionDialog permission={permissions[0]} onReply={onReply} />
 }
