@@ -286,7 +286,7 @@ jobs:
         run: bun run --cwd webui build
       - name: bun test
         working-directory: webui
-        run: bun test
+        run: bun test --parallel=4
       - name: prettier
         run: bun run --cwd webui format:check
       - name: eslint
