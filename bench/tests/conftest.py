@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -10,6 +11,11 @@ import yaml
 from ssebench.runner import RunOutcome
 from ssebench.runner.result import PatchResult, PerTaskEvaluationResult
 from ssebench.tasks.catalog import IMAGES_LOCK_ENV
+
+# A test that builds a real cluster client by mistake must find no cluster, not the caller's. Set here and not in a
+# fixture: the kubernetes client reads KUBECONFIG once, when it is imported.
+os.environ["KUBECONFIG"] = os.devnull
+_ = os.environ.pop("KUBERNETES_SERVICE_HOST", None)
 
 DOCKERFILE = """\
 ARG SSEBENCH_REGISTRY=registry.test/ssebench
