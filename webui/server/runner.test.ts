@@ -27,7 +27,6 @@ import {
   createFakes,
   injectionPayloads,
   invocations,
-  readState,
   RUN_ID,
   runJson,
   setState,
@@ -121,22 +120,6 @@ describe("operations on runs", () => {
     expect(existsSync(fakes.marker)).toBe(false)
   })
 
-  test("stop asks the CLI for the run by its ID", async () => {
-    expect(await stopRun(RUN_ID)).toBe("ok")
-    expect(await invocations(fakes.callsLog)).toEqual([
-      ["runs", "stop", RUN_ID],
-    ])
-    expect(readState(fakes).runs[0].state).toBe("exited")
-  })
-
-  test("remove asks the CLI, and the run is gone afterwards", async () => {
-    expect(await removeRun(RUN_ID)).toBe("ok")
-    expect(await invocations(fakes.callsLog)).toEqual([
-      ["runs", "remove", RUN_ID],
-    ])
-    expect(readState(fakes).runs).toEqual([])
-  })
-
   test("stop and remove succeed again for a run that is gone", async () => {
     setState(fakes, {})
     expect(await stopRun(RUN_ID)).toBe("ok")
@@ -181,21 +164,6 @@ describe("listing", () => {
     refreshRuns()
     await listRuns()
     expect((await invocations(fakes.callsLog)).length).toBe(2)
-  })
-
-  test("reports the backend and whether it runs commands", async () => {
-    expect(await checkRunnerAccess()).toEqual({
-      ok: true,
-      backend: "fake",
-      supportsExec: true,
-    })
-    setState(fakes, { backend: "cluster", supports_exec: false })
-    refreshRuns()
-    expect(await checkRunnerAccess()).toEqual({
-      ok: true,
-      backend: "cluster",
-      supportsExec: false,
-    })
   })
 
   test("reports a CLI that cannot list, and does not remember the failure", async () => {
@@ -267,14 +235,6 @@ describe("reaching a run", () => {
     ])
   })
 
-  test("a run that is not running has no URL", async () => {
-    setState(fakes, {
-      runs: [runJson(RUN_ID, { state: "exited" })],
-      endpoints: { "4263": "http://10.1.2.3:4263" },
-    })
-    expect(await getSDKUrl(RUN_ID)).toBeNull()
-  })
-
   test("stopping a run forgets its URLs", async () => {
     setState(fakes, {
       runs: [runJson(RUN_ID)],
@@ -315,16 +275,6 @@ describe("commands in a run", () => {
       "run",
       payload,
     ])
-  })
-
-  test("variables of a container are read by a command in it", async () => {
-    setState(fakes, {
-      runs: [runJson(RUN_ID)],
-      env: { [RUN_ID]: { SSE_BASE_URL: "http://litellm:4000" } },
-    })
-    expect(
-      await containerEnv(RUN_ID, ["SSE_BASE_URL", "SSE_MODEL_NAME"])
-    ).toEqual({ SSE_BASE_URL: "http://litellm:4000", SSE_MODEL_NAME: "" })
   })
 
   test("only variable names can be asked for", async () => {

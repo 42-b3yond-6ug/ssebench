@@ -23,7 +23,7 @@ checks() {
 	test:python) printf '%s\t%s\n' pytest 'uv run pytest' ;;
 	test:rust) printf '%s\t%s\n' 'cargo test' 'cargo test --locked' ;;
 	test:go) printf '%s\t%s\n' 'go test' 'CGO_ENABLED=0 go test work' ;;
-	test:webui) printf '%s\t%s\n' 'bun test' 'cd webui && bun test' ;;
+	test:webui) printf '%s\t%s\n' 'bun test' 'cd webui && bun test --parallel=4' ;;
 	lint:python)
 		printf '%s\t%s\n' 'ruff format' 'uv run ruff format --check' \
 			'ruff check' 'uv run ruff check' \

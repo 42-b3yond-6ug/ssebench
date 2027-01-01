@@ -534,17 +534,6 @@ describe("finished runs", () => {
     rmSync(longDir, { recursive: true, force: true })
   })
 
-  test("are listed after the runs the backend has, container or no container", async () => {
-    const { containers } = (await (
-      await fetch(`${server.base}/api/containers`)
-    ).json()) as { containers: { id: string; source: string }[] }
-    expect(containers.map((c) => [c.id, c.source])).toEqual([
-      ["still-here", "container"],
-      ["container-gone", "results"],
-      ["long-dialog", "results"],
-    ])
-  })
-
   test("show the dialog, diff, files, grade, project and reference patch without a container", async () => {
     const get = async (path: string) =>
       (

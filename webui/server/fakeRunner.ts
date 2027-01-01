@@ -7,9 +7,11 @@
  *   state.json   { backend, supports_exec, runs, past, endpoints, logs, env }
  *   calls.log    one argument per line, `--` after each invocation
  *   run.mode     what `run` does: `exit:N` (default `exit:0`); `hang`, which
- *                waits for a file named `done` and notes SIGTERM in
- *                events.log; or `pieces`, which prints lines in pieces that
- *                end inside a word and inside a character
+ *                notes in events.log that it started, waits for a file named
+ *                `done`, and notes how it ended: `finished`, or `terminated` on
+ *                SIGTERM; or `pieces`, which prints lines in pieces that end
+ *                inside a word and inside a character
+ *   hold         while it exists, no `runs` command answers
  */
 
 import {
@@ -83,6 +85,7 @@ if (group === "run") {
       appendFileSync(join(dir, "events.log"), "terminated\n")
       process.exit(143)
     })
+    appendFileSync(join(dir, "events.log"), "started\n")
     while (!existsSync(join(dir, "done"))) await Bun.sleep(50)
     appendFileSync(join(dir, "events.log"), "finished\n")
     process.exit(0)
@@ -106,6 +109,8 @@ if (group !== "runs") {
   console.error(`unexpected command: ${argv.join(" ")}`)
   process.exit(2)
 }
+
+while (existsSync(join(dir, "hold"))) await Bun.sleep(10)
 
 const positional = rest.filter((arg) => !arg.startsWith("--"))
 
