@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -12,16 +13,12 @@ use std::time::{Duration, Instant};
 
 use common::{post_to, start};
 
-/// A read-only request may take this long, well under the tool call.
-const ANSWERS_WITHIN: Duration = Duration::from_millis(900);
-
-const TOOL_CALL: Duration = Duration::from_secs(5);
-
 fn get(socket: &Path, path: &str) -> String {
     let mut conn = UnixStream::connect(socket).unwrap();
-    // A daemon that does not answer fails the test instead of waiting for the
-    // tool call to end.
-    conn.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    // A daemon that does not answer fails the test while the tool call is
+    // still held.
+    conn.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
     write!(
         conn,
         "GET {path} HTTP/1.1\r\nHost: daemon\r\nConnection: close\r\n\r\n"
@@ -43,20 +40,22 @@ fn read_only_routes_answer_during_a_long_tool_call() {
     let daemon = start(Stdio::null(), &[("SSE_DAEMON_WORKERS", "1")], "true");
     let socket = daemon.agent_socket();
 
+    // The command runs until the test releases it, for a minute at most.
     let call = {
         let socket = socket.clone();
         thread::spawn(move || {
-            let started = Instant::now();
-            let response = post_to(
+            post_to(
                 &socket,
                 "/tool/bash?action=execute",
-                r#"{"command": "sleep 5; echo finished"}"#,
-            );
-            (response, started.elapsed())
+                r#"{"command": "touch ../started; for i in $(seq 1200); do [ -e ../release ] && break; sleep 0.05; done; echo finished"}"#,
+            )
         })
     };
-    // Let the command start and hold the tool lock.
-    thread::sleep(Duration::from_millis(500));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !daemon.dir.path().join("started").exists() {
+        assert!(Instant::now() < deadline, "the command did not start");
+        thread::sleep(Duration::from_millis(10));
+    }
 
     // The task's git is unusable, so /diff and /files answer with an error;
     // what matters is that they answer.
@@ -67,20 +66,19 @@ fn read_only_routes_answer_during_a_long_tool_call() {
         ("/diff", "500"),
         ("/files", "500"),
     ] {
-        let started = Instant::now();
         let response = get(&socket, path);
-        let took = started.elapsed();
         assert!(
             status(&response).contains(expected),
             "GET {path}: {response}"
         );
-        assert!(took < ANSWERS_WITHIN, "GET {path} took {took:?}");
     }
 
-    let (response, took) = call.join().unwrap();
+    assert!(!call.is_finished(), "the tool call ended too soon");
+    fs::write(daemon.dir.path().join("release"), "").unwrap();
+
+    let response = call.join().unwrap();
     assert!(status(&response).contains("200"), "{response}");
     assert!(response.contains("finished"), "{response}");
-    assert!(took >= TOOL_CALL - Duration::from_millis(100), "{took:?}");
 }
 
 #[test]
@@ -88,7 +86,6 @@ fn tool_calls_still_run_one_at_a_time() {
     let daemon = start(Stdio::null(), &[("SSE_DAEMON_WORKERS", "1")], "true");
     let socket = daemon.agent_socket();
 
-    let started = Instant::now();
     let calls: Vec<_> = (0..2)
         .map(|_| {
             let socket = socket.clone();
@@ -96,14 +93,17 @@ fn tool_calls_still_run_one_at_a_time() {
                 post_to(
                     &socket,
                     "/tool/bash?action=execute",
-                    r#"{"command": "sleep 1"}"#,
+                    r#"{"command": "mkdir ../lock || echo overlap; sleep 0.5; rmdir ../lock"}"#,
                 )
             })
         })
         .collect();
+    // Each call holds a directory while it runs, so a second one that runs
+    // beside it cannot make it.
     for call in calls {
-        assert!(status(&call.join().unwrap()).contains("200"));
+        let response = call.join().unwrap();
+        assert!(status(&response).contains("200"), "{response}");
+        assert!(response.contains(r#""code":0"#), "{response}");
+        assert!(!response.contains(r"overlap\n"), "{response}");
     }
-    // Two calls under one lock take the sum of their times.
-    assert!(started.elapsed() >= Duration::from_millis(1900));
 }

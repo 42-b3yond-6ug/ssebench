@@ -1,15 +1,15 @@
 name: Images
 
 # Pull requests do not build images: `just verify images` builds them on your
-# machine. A push to main builds and publishes the images whose inputs it
-# changed, for linux/amd64 and linux/arm64, to ghcr.io/<owner>/<repo>/<name>,
-# tagged with VERSION and sha-<commit>: the Compose files and the Helm chart
-# name the images of the version on main, so they must exist for a checkout of
-# main to start. A v* tag builds and publishes every image; release tags (v*
-# without a pre-release suffix) also move latest. The weekly run and a manual
-# run build every image without pushing anything. While the repository is
-# private, a push to main builds the changed images for linux/amd64 and pushes
-# nothing.
+# machine. A push to main builds and publishes the images whose inputs changed
+# since the last successful push run, for linux/amd64 and linux/arm64, to
+# ghcr.io/<owner>/<repo>/<name>, tagged with VERSION and sha-<commit>: the
+# Compose files and the Helm chart name the images of the version on main, so
+# they must exist for a checkout of main to start. A v* tag builds and
+# publishes every image; release tags (v* without a pre-release suffix) also
+# move latest. The weekly run and a manual run build every image without
+# pushing anything. While the repository is private, a push to main builds the
+# changed images for linux/amd64 and pushes nothing.
 
 on:
   push:
@@ -31,7 +31,8 @@ permissions:
   contents: read
 
 concurrency:
-  # Pushes to one ref queue rather than cancel, so the last push wins the tags.
+  # One run per ref at a time, so the last push wins the tags. GitHub keeps only
+  # the newest waiting run and cancels the others; the plan job makes up for it.
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
@@ -42,6 +43,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read # find the last successful run
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       publish: ${{ steps.plan.outputs.publish }}
@@ -59,11 +61,30 @@ jobs:
         id: litellm
         # `ssebench` rebuilds the proxy image unless its label carries this hash.
         run: echo "config=$(uv run --locked python -c 'from ssebench import stack; print(stack.config_hash())')" >> "$GITHUB_OUTPUT"
+      - name: Find the last commit whose images were published
+        id: base
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        # The previous push is not enough: its run may have failed, or been
+        # cancelled while it waited.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/images.yml/runs?branch=main&event=push&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // ""')
+          if [ -n "$base" ] && git merge-base --is-ancestor "$base" "$GITHUB_SHA"; then
+            echo "Comparing with $base, the last successful run."
+            echo "sha=$base" >> "$GITHUB_OUTPUT"
+          else
+            # No such run, or a re-run of an older push: paths-filter then
+            # compares with the commit before the push.
+            echo "No earlier successful run to compare with; using the commit before the push."
+          fi
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         # Only a push to main builds a subset.
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
+          base: ${{ steps.base.outputs.sha }}
           filters: |
             shared: &shared
               - .github/workflows/images.yml
