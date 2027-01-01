@@ -144,6 +144,7 @@ class FakeKube:
         follow: bool = False,
         timestamps: bool = False,
         since_seconds: int | None = None,
+        patient: bool = False,
     ) -> Iterator[str]:
         self._check("log", "pod")
         for index, line in enumerate(self.log_lines):

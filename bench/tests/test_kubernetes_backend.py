@@ -679,6 +679,23 @@ def test_logs_are_the_task_containers_lines(tmp_path: Path, backend: KubernetesB
 # ==================== results ====================
 
 
+def test_logs_that_are_followed_may_be_silent(
+    tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kube.task = running()
+    handle = backend.start(make_spec(tmp_path))
+    asked: list[object] = []
+
+    def pod_log(*args: object, patient: bool = False, **options: object) -> Iterator[str]:
+        asked.append(patient)
+        yield "line"
+
+    monkeypatch.setattr(kube, "pod_log", pod_log)
+
+    assert list(backend.logs(handle, follow=True)) == ["line"]
+    assert asked[-1] is True
+
+
 def test_results_come_from_the_results_volume_and_the_archive_from_the_archive_volume(
     tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, run_dir: Path
 ) -> None:
@@ -1105,6 +1122,26 @@ def test_copy_from_image_runs_a_pod_and_removes_it(
     assert dest.read_bytes() == content
     assert not kube.objects
     assert ("create", "pod", kube.calls[0][2]) == kube.calls[0]
+
+
+def test_copy_from_image_outlives_a_lost_answer(
+    tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read, lost = kube.read, [True]
+
+    def lose_one(kind: Kind, name: str) -> dict[str, Any] | None:
+        if lost:
+            lost.clear()
+            raise KubeError("connection reset")
+        return read(kind, name)
+
+    monkeypatch.setattr(kube, "read", lose_one)
+    kube.pod_phase = "Succeeded"
+    kube.log_lines = [base64.b64encode(b"patch").decode()]
+
+    backend.copy_from_image(IMAGE, PurePosixPath("/x"), tmp_path / "out")
+
+    assert (tmp_path / "out").read_bytes() == b"patch"
 
 
 def test_copy_from_image_reports_a_failed_pod(

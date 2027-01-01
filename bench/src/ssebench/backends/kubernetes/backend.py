@@ -252,7 +252,7 @@ class KubernetesBackend(Backend):
         """The phase in which the copy pod ended: `Succeeded`, or `Failed` with the reason logged."""
         started = time.monotonic()
         while True:
-            pod = self.api.read("pod", name)
+            pod = self._retry(lambda: self.api.read("pod", name))
             if pod is None:
                 raise RuntimeError(f"The pod {name} disappeared")
             phase = pod.get("status", {}).get("phase", "")
@@ -494,7 +494,7 @@ class KubernetesBackend(Backend):
             pod = self._pod(handle)
             if pod is None:
                 raise BackendError(f"The run {handle.run_id} has no pod")
-            yield from self.api.pod_log(handle.pod, manifests.TASK_CONTAINER, follow=follow)
+            yield from self.api.pod_log(handle.pod, manifests.TASK_CONTAINER, follow=follow, patient=True)
         except KubeError as e:
             raise BackendError(f"Could not read the logs of {handle.name}: {e}") from e
 
