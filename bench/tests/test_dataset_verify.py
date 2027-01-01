@@ -218,8 +218,8 @@ def verdict(task: str, dummy: PatchResult) -> verify.TaskVerdict:
     v.runs[verify.REFERENCE] = verify.judge(verify.REFERENCE, grade(), ALL_CHECKS, 1)
     v.runs[verify.DUMMY] = verify.judge(verify.DUMMY, dummy, ALL_CHECKS, 1)
     for run in v.runs.values():
-        run.seconds = 61
         run.log = f"logs/{task}.{run.agent}.log"
+    v.seconds = 122
     return v
 
 
@@ -500,6 +500,18 @@ def test_the_runs_of_one_task_share_the_jobs(
     assert runs.built == ["a-1"]
     assert list(result.runs) == [verify.REFERENCE, verify.DUMMY]
     assert verify.read_verdict(tmp_path / "out", "a-1") == result
+
+
+def test_the_time_of_a_task_is_how_long_it_took_and_not_the_sum_of_its_runs(
+    tmp_path: Path, make_task: MakeTask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = Runs(monkeypatch)
+    runs.company = 2
+    begin = time.monotonic()
+    [result] = verify_tasks(tmp_path, make_task, ["a-1"], jobs=2)
+
+    assert [run.seconds for run in result.runs.values()] == [1.0, 1.0]
+    assert result.seconds <= time.monotonic() - begin + 0.1
 
 
 def test_one_job_runs_one_at_a_time_and_builds_nothing_first(
