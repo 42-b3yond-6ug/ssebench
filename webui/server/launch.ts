@@ -11,7 +11,7 @@
  */
 
 import { spawn, type ServerWebSocket, type Subprocess } from "bun"
-import { readdirSync, readFileSync, existsSync } from "fs"
+import { closeSync, readdirSync, readFileSync, existsSync } from "fs"
 import { join } from "path"
 import {
   DEFAULT_HINT_LEVEL,
@@ -27,7 +27,7 @@ import type { AgentSetting, RunOptions } from "../src/types/launch"
 import { settingAccepts } from "../src/lib/agentSettings"
 import { loadCatalogTasks, resolveCatalog, type CatalogTask } from "./catalog"
 import { ssebenchPath } from "./config"
-import { readLines } from "./lines"
+import { followOutput, openOutput, readLines } from "./lines"
 import {
   listRuns,
   refreshRuns,
@@ -960,45 +960,44 @@ export async function launchTask(config: LaunchConfig): Promise<LaunchStatus> {
   console.log(`[launch:${launch_id}] Working directory: ${SSEBENCH_PATH}`)
 
   try {
-    const proc = spawn({
-      cmd: [...runnerCommand(), ...args],
-      cwd: SSEBENCH_PATH,
-      stdout: "pipe",
-      stderr: "pipe",
-      env: runnerEnv(),
-    })
+    // The run goes on when this server stops. It and the `docker run` under it
+    // would die of a broken pipe, and lose the grade, so they write to a file.
+    const output = openOutput()
+    let proc: Subprocess
+    try {
+      proc = spawn({
+        cmd: [...runnerCommand(), ...args],
+        cwd: SSEBENCH_PATH,
+        stdout: output,
+        stderr: output,
+        env: runnerEnv(),
+      })
+    } catch (error) {
+      closeSync(output)
+      throw error
+    }
 
     entry.process = proc
 
-    // Helper to add and broadcast a log line. A detached run keeps writing
-    // to its pipes, which are read to the end so it never blocks on them,
-    // but its lines belong to no launch any more.
-    const addLog = (line: string) => {
-      if (launches.get(launch_id) !== entry) return
-      entry.output.push(line)
-      if (entry.output.length > MAX_LAUNCH_OUTPUT_LINES) {
-        entry.output.shift()
+    let exited = false
+    ;(async () => {
+      for await (const line of readLines(followOutput(output, () => exited))) {
+        console.log(`[launch:${launch_id}] ${line}`)
+        // The lines of a cleared launch belong to no launch any more
+        if (launches.get(launch_id) !== entry) continue
+        entry.output.push(line)
+        if (entry.output.length > MAX_LAUNCH_OUTPUT_LINES) {
+          entry.output.shift()
+        }
+        broadcastLog(launch_id, line)
       }
-      broadcastLog(launch_id, line)
-    }
-
-    const follow = async (
-      name: string,
-      stream: ReadableStream<Uint8Array>
-    ): Promise<void> => {
-      for await (const line of readLines(stream)) {
-        console.log(`[launch:${launch_id}:${name}] ${line}`)
-        addLog(line)
-      }
-    }
-    for (const name of ["stdout", "stderr"] as const) {
-      follow(name, proc[name]).catch((error: unknown) => {
-        console.error(`[launch:${launch_id}] ${name} stream error:`, error)
-      })
-    }
+    })().catch((error: unknown) => {
+      console.error(`[launch:${launch_id}] Cannot read the output:`, error)
+    })
 
     // Monitor process exit
     proc.exited.then(async (exitCode) => {
+      exited = true
       console.log(`[launch:${launch_id}] Process exited with code: ${exitCode}`)
 
       const e = launches.get(launch_id)
