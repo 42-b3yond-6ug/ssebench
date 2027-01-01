@@ -57,6 +57,9 @@ IMAGE_PULL_PATIENCE = 90.0
 LOG_JOIN_SECONDS = 15.0
 """How long `wait` gives the log forwarder to write the container's last lines."""
 
+START_ANNOTATION = "ssebench.start-id"
+"""On a run's first object: which `start` made it."""
+
 RUN_KINDS: tuple[Kind, ...] = ("job", "secret", "networkpolicy")
 """The objects of a run, which share its name, in the order to delete them: the Job takes the pod with it."""
 
@@ -252,6 +255,9 @@ class KubernetesBackend(Backend):
         proxy_url = config.service_url(self.config, api.namespace)
         handle = KubernetesRun(run_id=spec.run_id, name=name, keep=spec.keep)
         created: list[Kind] = []
+        policy = manifests.network_policy(spec, self.config, name, api.namespace, proxy_url)
+        start_id = uuid.uuid4().hex
+        policy["metadata"].setdefault("annotations", {})[START_ANNOTATION] = start_id
 
         def create(kind: Kind, body: Mapping[str, Any]) -> dict[str, Any]:
             try:
@@ -259,14 +265,14 @@ class KubernetesBackend(Backend):
             except KubeError as e:
                 # The answer can be lost after the object was made. A name that already holds an object
                 # of this run is this run's own, so that object is removed too.
-                if created and e.status != 409:
+                if e.status != 409 and (created or self._made(kind, name, start_id)):
                     created.append(kind)
                 raise
             created.append(kind)
             return made
 
         try:
-            _ = create("networkpolicy", manifests.network_policy(spec, self.config, name, api.namespace, proxy_url))
+            _ = create("networkpolicy", policy)
             _ = create("secret", manifests.secret(spec, name, artifacts))
             job = create("job", manifests.job(spec, self.config, name, artifacts))
             owned: tuple[Kind, ...] = ("secret", "networkpolicy")
@@ -290,6 +296,17 @@ class KubernetesBackend(Backend):
         handle.forwarder = threading.Thread(target=self._forward_logs, args=(handle,), name=f"logs-{name}", daemon=True)
         handle.forwarder.start()
         return handle
+
+    def _made(self, kind: Kind, name: str, start_id: str) -> bool:
+        """Whether the object is there and the `start` with this ID made it, and not another run of the same name."""
+        try:
+            # The Role grants `patch` on these objects but not `get`; an empty patch changes nothing and returns one.
+            metadata = self._retry(lambda: self.api.patch(kind, name, {}))["metadata"]
+        except KubeError as e:
+            if e.status not in REFUSED:
+                logger.warning(f"Could not check whether the {kind} {name} was created: {e}")
+            return False
+        return (metadata.get("annotations") or {}).get(START_ANNOTATION) == start_id
 
     def _remove(self, handle: KubernetesRun, kinds: Collection[Kind] = RUN_KINDS) -> None:
         """Delete the objects of a run, or only those of `kinds`; what cannot be deleted is logged."""

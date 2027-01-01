@@ -43,8 +43,8 @@ class KubeApi(Protocol):
         """The objects that match `label_selector`, in the API's list order."""
         ...
 
-    def patch(self, kind: Kind, name: str, body: Mapping[str, Any]) -> None:
-        """Merge `body` into the object."""
+    def patch(self, kind: Kind, name: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Merge `body` into the object and return the object."""
         ...
 
     def delete(self, kind: Kind, name: str, *, grace_seconds: int | None = None) -> None:
@@ -168,8 +168,8 @@ class KubeClient:
         result = self._dict(self._call(kind, "list", self.namespace, label_selector=label_selector))
         return list(result.get("items") or [])
 
-    def patch(self, kind: Kind, name: str, body: Mapping[str, Any]) -> None:
-        _ = self._call(kind, "patch", name, self.namespace, dict(body))
+    def patch(self, kind: Kind, name: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        return self._dict(self._call(kind, "patch", name, self.namespace, dict(body)))
 
     def delete(self, kind: Kind, name: str, *, grace_seconds: int | None = None) -> None:
         options: dict[str, Any] = {"propagation_policy": "Background"}

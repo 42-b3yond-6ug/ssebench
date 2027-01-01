@@ -406,6 +406,27 @@ def test_a_start_that_an_outage_cuts_off_leaves_nothing(
     assert kube.objects == {}
 
 
+@pytest.mark.parametrize("taken", [False, True])
+def test_a_first_object_whose_answer_was_lost_is_removed_if_it_is_this_starts_own(
+    taken: bool, tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if taken:
+        _ = backend.start(make_spec(tmp_path))
+    before, create = dict(kube.objects), kube.create
+
+    def lose_the_answer(kind: Kind, body: Mapping[str, Any]) -> dict[str, Any]:
+        if not taken:
+            _ = create(kind, body)
+        raise KubeError("the connection was reset")
+
+    monkeypatch.setattr(kube, "create", lose_the_answer)
+
+    with pytest.raises(BackendError, match="the connection was reset"):
+        _ = backend.start(make_spec(tmp_path))
+
+    assert kube.objects == before
+
+
 def test_a_taken_name_is_reported_and_the_run_that_has_it_is_left_alone(
     tmp_path: Path, backend: KubernetesBackend, kube: FakeKube
 ) -> None:
