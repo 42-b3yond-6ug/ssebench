@@ -11,6 +11,7 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 from sse.grading import PatchResult as SDKPatchResult
+from sse.verdict import RESULT_KEYS, TaskKind
 
 
 def load_evaluator() -> ModuleType:
@@ -77,6 +78,15 @@ def test_the_grade_is_written_before_the_source_is_packed(tmp_path: Path, monkey
     assert written == [True]
 
 
+@pytest.mark.parametrize("status", ["passed", "failed", "error"])
+def test_status_is_written_to_result_json(status: str) -> None:
+    result = evaluator.EvaluationResult(
+        patch_result=evaluator.PatchResult(status=status),
+        runtime_result=evaluator.RuntimeResult(agent_duration=0, agent_timeout=False, evaluator_timeout=False),
+    )
+    assert f'"status":"{status}"' in result.to_json()
+
+
 def test_a_repair_result_has_only_the_patch_result() -> None:
     sdk = SDKPatchResult(build_success=True, pov_passed=1, pov_total=1)
     result, timed_out = asyncio.run(evaluator.run_grading(10, grade_with(sdk)))
@@ -95,7 +105,8 @@ def test_a_repair_result_has_only_the_patch_result() -> None:
     ]
 
 
-def test_a_timeout_of_another_kind_is_an_error_under_its_key() -> None:
+@pytest.mark.parametrize("kind", ["repair", "exploit", "detect"])
+def test_a_timeout_is_an_error_under_the_key_of_its_kind(kind: TaskKind) -> None:
     release = threading.Event()
 
     def grade() -> SDKPatchResult:
@@ -104,15 +115,16 @@ def test_a_timeout_of_another_kind_is_an_error_under_its_key() -> None:
 
     async def run():
         try:
-            return await evaluator.run_grading(0.05, grade, "exploit")
+            return await evaluator.run_grading(0.05, grade, kind)
         finally:
             release.set()
 
     result, timed_out = asyncio.run(run())
     assert timed_out and result.status == "error"
-    written = json.loads(evaluator.EvaluationResult.of("exploit", result, RUNTIME).to_json())
-    assert set(written) == {"exploit_result", "runtime_result"}
-    assert written["exploit_result"]["error_msg"] == "Timeout (0.05s)"
+    written = json.loads(evaluator.EvaluationResult.of(kind, result, RUNTIME).to_json())
+    assert set(written) == {RESULT_KEYS[kind], "runtime_result"}
+    graded = written[RESULT_KEYS[kind]]
+    assert (graded["status"], graded["error_msg"]) == ("error", "Timeout (0.05s)")
 
 
 @pytest.mark.parametrize(("value", "status"), [("0", 0), ("124", 124), ("x", None), (None, None)])

@@ -133,6 +133,7 @@ def test_the_rubric_matches_the_status_rule() -> None:
         ((4, 2, 4), 77.5, "close", False),  # the right place, without the mechanism
         ((3, 0, 0), 22.5, "miss", False),
         ((2, 2, 2), 50, "partial", False),
+        ((0, 0, 0), 0, "miss", False),
     ],
 )
 def test_the_score_band_and_pass_rule(levels: tuple[int, int, int], score: float, band: str, passed: bool) -> None:

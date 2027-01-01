@@ -128,6 +128,14 @@ def test_a_failed_build_at_level_0_skips_every_other_check() -> None:
     assert "Not available" not in text
 
 
+def test_a_failed_build_at_level_3() -> None:
+    text = str(result_at(3, build_success=False, logs={"build": "boom"}))
+    assert text.startswith("test_patch result: FAILED. The project failed to build.")
+    assert "Checks:\n- build: FAILED\n\n" in text
+    assert "Not available in this environment: PoCs, intent tests, functional tests." in text
+    assert text.endswith("Full log (build):\nboom")
+
+
 def test_a_poc_that_still_triggers_the_bug_reports_how_far_the_run_got() -> None:
     text = str(result_at(1, pov_total=3, pov_passed=1, logs={"PoCs": "AddressSanitizer: heap-buffer-overflow"}))
     assert text.startswith(
@@ -159,6 +167,13 @@ def test_the_headline_names_the_first_failure_in_the_documented_order() -> None:
 
 def test_a_failure_without_a_log_says_so() -> None:
     assert str(result_at(2, func_test_success=False)).endswith("Full log (functional tests):\nNo log available")
+
+
+def test_ok_is_true_when_every_check_that_ran_passed() -> None:
+    assert all(result_at(level).ok() for level in LEVELS)
+    assert not result_at(2, func_test_success=False).ok()
+    assert not result_at(3, build_success=False).ok()
+    assert not result_at(1, pov_total=2, pov_passed=1).ok()
 
 
 def test_a_long_log_is_truncated_and_saved(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

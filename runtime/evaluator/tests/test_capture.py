@@ -7,6 +7,7 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import pytest
+from sse.exploit import MAX_POC_BYTES
 
 
 def load_capture() -> ModuleType:
@@ -93,6 +94,27 @@ def test_a_symlinked_poc_is_refused_not_followed(
     _ = capture.capture(out, archive=archive, results=results)
 
     assert not (out / "exploit").exists()
+    got = record(out)
+    assert got["file"] is None and got["refused"]
+
+
+def test_an_oversized_poc_is_refused(dirs: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    out, archive, results = dirs
+    exploit_run(monkeypatch)
+    (archive / "exploit").mkdir()
+    _ = (archive / "exploit" / "poc.go").write_bytes(b"x" * (MAX_POC_BYTES + 1))
+
+    _ = capture.capture(out, archive=archive, results=results)
+
+    assert record(out)["file"] is None
+
+
+def test_a_missing_poc_is_recorded_not_an_error(dirs: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    out, archive, results = dirs
+    exploit_run(monkeypatch)
+
+    _ = capture.capture(out, archive=archive, results=results)
+
     got = record(out)
     assert got["file"] is None and got["refused"]
 

@@ -24,7 +24,7 @@ def test_unset_level_is_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
     assert test_config == config.TestConfig.from_difficulty(config.DifficultyLevel.NO_FUTURE_TEST)
 
 
-@pytest.mark.parametrize("level", [0, 4])
+@pytest.mark.parametrize("level", range(5))
 def test_levels_zero_to_four_are_accepted(monkeypatch: pytest.MonkeyPatch, level: int) -> None:
     monkeypatch.setenv("SSE_DIFFICULTY", str(level))
     test_config = config.load_mcp_config().test_config
