@@ -211,7 +211,7 @@ function startContainerCheck(launchId: string): void {
       return
     }
 
-    await findRunContainer(launchId)
+    await findRunContainer(launchId, false)
   }, 2000)
 }
 
@@ -219,14 +219,19 @@ function startContainerCheck(launchId: string): void {
  * Look for the container of a launch by the run ID it passed to the CLI and
  * mark the launch running when it exists. Task IDs do not identify a run:
  * other launches, other users and other Compose projects share them.
+ *
+ * The list is shared for a moment, and a run that has just started may not be
+ * in it yet. `fresh` asks the backend again; a check that repeats does not need
+ * it, and without it all pending launches share one CLI command.
  */
-export async function findRunContainer(launchId: string): Promise<boolean> {
+export async function findRunContainer(
+  launchId: string,
+  fresh = true
+): Promise<boolean> {
   const entry = launches.get(launchId)
   if (!entry || entry.status.status !== "launching") return false
   try {
-    // The list is shared for a moment, and a run that has just started may
-    // not be in it yet
-    refreshRuns()
+    if (fresh) refreshRuns()
     const { runs } = await listRuns()
     const match = runs.find((run) => run.run_id === launchId)
     if (!match) return false
@@ -868,9 +873,17 @@ export function clearAllLaunches(): void {
 // WebSocket Subscription
 // =============================================================================
 
-/** Subscribe a WebSocket client to launch updates */
+/**
+ * Subscribe a WebSocket client to launch updates. It first gets the launches
+ * there are, so that a client that reconnects can drop what it had, then the
+ * status and the logs of each.
+ * Message format: { type: "snapshot", launch_ids: string[] }
+ */
 export function subscribeToLaunch(ws: ServerWebSocket<unknown>): void {
   launchSubscribers.add(ws)
+  ws.send(
+    JSON.stringify({ type: "snapshot", launch_ids: [...launches.keys()] })
+  )
 
   // Send current state for all active launches
   for (const [launchId, entry] of launches) {
@@ -896,13 +909,6 @@ export function subscribeToLaunch(ws: ServerWebSocket<unknown>): void {
       }
     } catch (error) {
       console.error("Failed to send initial state to subscriber:", error)
-    }
-  }
-
-  // Start container check for any active launches
-  for (const [launchId, entry] of launches) {
-    if (entry.status.status === "launching") {
-      startContainerCheck(launchId)
     }
   }
 }
@@ -946,10 +952,9 @@ export async function launchTask(config: LaunchConfig): Promise<LaunchStatus> {
   launches.set(launch_id, entry)
   broadcastStatus(launch_id)
 
-  // Start container check if there are subscribers
-  if (launchSubscribers.size > 0) {
-    startContainerCheck(launch_id)
-  }
+  // Also when no page watches: clearing a launch stops its CLI unless the
+  // launch is known to have its container
+  startContainerCheck(launch_id)
 
   console.log(`[launch:${launch_id}] Starting: ${command}`)
   console.log(`[launch:${launch_id}] Working directory: ${SSEBENCH_PATH}`)

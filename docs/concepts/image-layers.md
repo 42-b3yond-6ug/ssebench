@@ -27,7 +27,7 @@ differently; see [below](#sidecar-mode).
 
 | Layer | Built from | Image name | Built by |
 |---|---|---|---|
-| Base | `images/base-images/generic-{c,go,rust,node,jvm}/Dockerfile` | `base-generic-<lang>:<version>` and `:latest` | `just base-images`, or `make -C images/base-images <name>` |
+| Base | `images/base-images/generic-{c,go,rust,node,jvm,dotnet,python}/Dockerfile` | `base-generic-<lang>:<version>` and `:latest` | `just base-images`, or `make -C images/base-images <name>` |
 | Case | the task's `Dockerfile` | `case/<dataset>/<task-id>`, lowercase, untagged when built from a dataset and tagged with the dataset version when it comes from a catalog | `ssebench run --local`, `ssebench build-case`; or [pulled](/dataset/pilot#prebuilt-images) from a catalog, or built with `ssebench run --build` |
 | Tool | `images/sandbox/Dockerfile` | `tool/<task-id>:<version>` | `ssebench run` |
 | Agent | `agents/<name>/Dockerfile` | `agent-<name>/<task-id>:<agent version>`, lowercase | `ssebench run` |
@@ -130,6 +130,7 @@ on top of the case image:
 | `/ssebench/ssebench-daemon` | The daemon (`sdk/daemon`, Rust): builds, PoCs and tests |
 | `/ssebench/mcp` | The [MCP server](/reference/mcp-server) (`runtime/mcp`) with its virtual environment |
 | `/evaluator` | The evaluator (`runtime/evaluator`) with its virtual environment |
+| `/plugins` | `plugins.yaml`, its schema and the folders of the selected [plugins](/concepts/plugins-and-hooks#installation-in-the-tool-image) |
 | `/usr/local/bin/opencode` | The OpenCode server, which the entrypoint starts when present |
 | `/usr/local/bin/rg` | ripgrep, which OpenCode's `grep` and `glob` tools run |
 | `/home/model/.config/opencode` | OpenCode's plugin SDK, owned by `model` |
@@ -191,8 +192,8 @@ files rebuilds only the layers above it. The first run of a task takes longest:
 it builds the case image and compiles the runtime.
 
 The tool and agent images carry the task ID in their names, so each task has
-its own. They are tagged with the SSEBench version, so images from different
-versions sit side by side.
+its own. Tool images are tagged with the SSEBench version and agent images with
+the agent's, so images from different versions sit side by side.
 
 ### Prebuilt images
 
