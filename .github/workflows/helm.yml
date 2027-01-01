@@ -44,9 +44,12 @@ jobs:
       CLUSTER: ssebench
     steps:
       - name: Free disk space
+        # Takes about two minutes and is rarely needed; see dataset.yml.
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift
+          if [ "$(df --output=avail -BG / | tail -1 | tr -dc 0-9)" -lt 50 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+              /opt/hostedtoolcache/CodeQL /usr/local/share/boost /usr/share/swift
+          fi
           df -h /
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

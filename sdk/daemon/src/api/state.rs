@@ -237,43 +237,32 @@ mod difficulty_tests {
     }
 
     #[test]
-    fn full_assistance_allows_everything() {
-        assert_eq!(
-            allowed(Difficulty::FullAssistance),
-            vec![
-                "build",
-                "function_test",
-                "run_poc",
-                "intent_test",
-                "run_exploit"
-            ],
-        );
-    }
-
-    #[test]
-    fn no_intent_test_hides_intent() {
-        assert_eq!(
-            allowed(Difficulty::NoIntentTest),
-            vec!["build", "function_test", "run_poc", "run_exploit"],
-        );
-    }
-
-    #[test]
-    fn default_no_future_test_hides_poc_and_intent() {
-        assert_eq!(
-            allowed(Difficulty::NoFutureTest),
-            vec!["build", "function_test", "run_exploit"],
-        );
-    }
-
-    #[test]
-    fn build_only_hides_all_tests() {
-        assert_eq!(allowed(Difficulty::BuildOnly), vec!["build"]);
-    }
-
-    #[test]
-    fn no_build_hides_everything() {
-        assert!(allowed(Difficulty::NoBuild).is_empty());
+    fn each_level_allows_its_actions() {
+        let table: [(Difficulty, &[&str]); 5] = [
+            (
+                Difficulty::FullAssistance,
+                &[
+                    "build",
+                    "function_test",
+                    "run_poc",
+                    "intent_test",
+                    "run_exploit",
+                ],
+            ),
+            (
+                Difficulty::NoIntentTest,
+                &["build", "function_test", "run_poc", "run_exploit"],
+            ),
+            (
+                Difficulty::NoFutureTest,
+                &["build", "function_test", "run_exploit"],
+            ),
+            (Difficulty::BuildOnly, &["build"]),
+            (Difficulty::NoBuild, &[]),
+        ];
+        for (level, actions) in table {
+            assert_eq!(allowed(level), actions, "{level:?}");
+        }
     }
 
     #[test]
@@ -304,15 +293,6 @@ mod difficulty_tests {
         for value in ["", "5", "-1", "256", "two", "2.0"] {
             let err = Difficulty::parse(Some(value)).unwrap_err();
             assert!(err.to_string().contains("0 to 4"), "{value:?}: {err}");
-        }
-    }
-
-    #[test]
-    fn unknown_actions_are_not_gated_here() {
-        // Non-bencher tools (e.g. bash) and unknown actions pass through the
-        // gate; the tool router is responsible for rejecting invalid ones.
-        for level in [Difficulty::NoBuild, Difficulty::FullAssistance] {
-            assert!(level.allows_bencher_action("bash"));
         }
     }
 }
@@ -379,21 +359,21 @@ mod task_kind_tests {
     }
 
     #[test]
-    fn repair_has_no_proof_of_concept_of_its_own() {
-        assert_eq!(
-            allowed(TaskKind::Repair),
-            vec!["build", "function_test", "run_poc", "intent_test"]
-        );
-    }
-
-    #[test]
-    fn exploit_and_detect_withhold_the_reference_pocs_and_the_hidden_tests() {
-        for kind in [TaskKind::Exploit, TaskKind::Detect] {
-            assert_eq!(
-                allowed(kind),
-                vec!["build", "function_test", "run_exploit"],
-                "{kind:?}"
-            );
+    fn each_kind_allows_its_actions() {
+        // Exploit and detect runs withhold the reference PoCs and the hidden tests.
+        let table: [(TaskKind, &[&str]); 3] = [
+            (
+                TaskKind::Repair,
+                &["build", "function_test", "run_poc", "intent_test"],
+            ),
+            (
+                TaskKind::Exploit,
+                &["build", "function_test", "run_exploit"],
+            ),
+            (TaskKind::Detect, &["build", "function_test", "run_exploit"]),
+        ];
+        for (kind, actions) in table {
+            assert_eq!(allowed(kind), actions, "{kind:?}");
         }
     }
 

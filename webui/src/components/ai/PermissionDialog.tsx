@@ -17,6 +17,8 @@ import type { PendingPermission } from "../../types/opencode"
 
 interface PermissionDialogProps {
   permission: PendingPermission
+  /** Whether a subagent asks, not the conversation's own agent */
+  isFromSubagent: boolean
   onReply: (id: string, allow: boolean, alwaysAllow?: boolean) => void
 }
 
@@ -155,6 +157,7 @@ const defaultPermissionInfo = {
 
 export function PermissionDialog({
   permission,
+  isFromSubagent,
   onReply,
 }: PermissionDialogProps) {
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -228,6 +231,12 @@ export function PermissionDialog({
               {permission.permission}
             </span>
           </div>
+
+          {isFromSubagent && (
+            <p className="text-fg-3 mb-3 text-sm">
+              Asked by a subagent. Always Allow covers this subagent only.
+            </p>
+          )}
 
           {/* Patterns/Commands */}
           {permission.patterns.length > 0 && (
@@ -322,16 +331,29 @@ export function PermissionDialog({
  * Shows only the first pending permission (queue-style)
  */
 interface PermissionDialogContainerProps {
+  /** The conversation on the screen */
+  sessionId: string | null
   permissions: PendingPermission[]
   onReply: (id: string, allow: boolean, alwaysAllow?: boolean) => void
 }
 
 export function PermissionDialogContainer({
+  sessionId,
   permissions,
   onReply,
 }: PermissionDialogContainerProps) {
   // Show only the first pending permission
   if (permissions.length === 0) return null
 
-  return <PermissionDialog permission={permissions[0]} onReply={onReply} />
+  const [permission] = permissions
+  return (
+    <PermissionDialog
+      // New buttons for each request: a click that is under way when the next
+      // one takes its place must not answer it
+      key={permission.id}
+      permission={permission}
+      isFromSubagent={permission.sessionID !== sessionId}
+      onReply={onReply}
+    />
+  )
 }

@@ -40,7 +40,7 @@ from ssebench.runner.lifecycle import RunGuard
 from ssebench.runner.reference import REFERENCE_AGENT
 from ssebench.tasks import LocalTask
 
-from .conftest import FakeDocker
+from .conftest import FakeDocker, FakePopen
 
 TASK = "demo-1"
 GRADE = {
@@ -312,6 +312,70 @@ def test_a_signal_stops_the_run_through_the_backend_and_the_summary_is_written(t
 
     assert backend.calls.count("stop") == 1
     assert (run_dir() / "summary.json").is_file()
+
+
+class LosesItsClient:
+    """`docker` for a container that goes on after its `docker run` has ended with 125."""
+
+    def __init__(self, answers: list[tuple[int, str, str]]) -> None:
+        self.answers = answers
+        self.asked: list[str] = []
+
+    def popen(self, cmd: list[str], **kwargs: object) -> FakePopen:
+        _ = Path(cmd[cmd.index("--cidfile") + 1]).write_text("container-1")
+        return FakePopen(125)
+
+    def run(self, cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert cmd[-1] == "container-1"
+        self.asked.append(cmd[1])
+        return subprocess.CompletedProcess(cmd, *self.answers.pop(0))
+
+
+RUNNING, EXITED = (0, "true\n", ""), (0, "false\n", "")
+NO_DAEMON = (1, "", "Cannot connect to the Docker daemon at unix:///var/run/docker.sock.")
+GONE = (1, "", "Error response from daemon: No such container: container-1")
+
+
+@pytest.mark.parametrize(
+    ("answers", "status"),
+    [
+        pytest.param([RUNNING, (0, "0\n", "")], 0, id="still runs"),
+        pytest.param([NO_DAEMON, NO_DAEMON, RUNNING, (0, "0\n", "")], 0, id="the daemon restarts"),
+        pytest.param([RUNNING, NO_DAEMON, RUNNING, (0, "3\n", "")], 3, id="the daemon restarts again"),
+        pytest.param([EXITED], 125, id="exited"),
+        pytest.param([GONE], 125, id="removed"),
+    ],
+)
+def test_a_container_that_outlives_docker_run_is_waited_for(
+    answers: list[tuple[int, str, str]], status: int, task: LocalTask, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docker = LosesItsClient(list(answers))
+    monkeypatch.setattr(subprocess, "Popen", docker.popen)
+    monkeypatch.setattr(subprocess, "run", docker.run)
+    monkeypatch.setattr(docker_module, "DAEMON_POLL_SECONDS", 0)
+    backend = DockerBackend(network="test")
+    runner = sandbox(task, backend)
+    runner.images = Images(agent="registry.test/image")
+    handle = backend.start(runner.run_spec(run_dir(), None))
+
+    assert backend.wait(handle) == status
+    assert docker.answers == []
+
+
+def test_the_wait_for_a_daemon_that_does_not_come_back_ends(
+    task: LocalTask, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    docker = LosesItsClient([NO_DAEMON])
+    monkeypatch.setattr(subprocess, "Popen", docker.popen)
+    monkeypatch.setattr(subprocess, "run", docker.run)
+    monkeypatch.setattr(docker_module, "DAEMON_RETURN_SECONDS", 0)
+    backend = DockerBackend(network="test")
+    runner = sandbox(task, backend)
+    runner.images = Images(agent="registry.test/image")
+    handle = backend.start(runner.run_spec(run_dir(), None))
+
+    assert backend.wait(handle) == 125
+    assert "does not say whether the container container-1 still runs" in caplog.text
 
 
 # ==================== images ====================

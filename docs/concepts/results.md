@@ -88,6 +88,7 @@ container exits, so the `artifact` plugin's manifest does not list them.
 | File | Written by | Contents |
 |---|---|---|
 | `result.json` | evaluator, then the CLI | The grade and the run settings; see [below](#result-json). |
+| `result.invalid.json` | the CLI | A `result.json` that the CLI could not read as a grade, for example because it was cut off; the run is then an `error`. |
 | `archive/dialog.jsonl` | the agent's wrapper | The agent's session, one JSON object per line, in the [dialog protocol](/reference/dialog-protocol) format. The web UI renders it. An agent without a wrapper, such as `dummy`, writes none. |
 | `archive/finding.json` | agent | `detect` runs: the agent's finding; see [The finding](/concepts/task-kinds#the-finding). |
 | `archive/exploit/` | entrypoint, then agent | `exploit` runs, and `detect` runs of a task that declares `exploit`: the task's exploit workspace without the reference PoCs, and what the agent adds to it, such as an `exploit` run's proof of concept; see [The deliverable](/concepts/task-kinds#the-deliverable). |
@@ -233,8 +234,8 @@ comes from the CLI. For the dummy run (the task config shortened):
 | `config.line_tolerance` | The line tolerance of the `vulngym` grader, `--line-tolerance`; `null` otherwise. |
 | `config.reference_run` | `true` when the `reference` agent applied the task's known fix; see [Reference runs](#reference-runs). |
 | `config.agent_settings` | The [agent's settings](/guides/add-an-agent#settings) that `--agent-setting` gave it, such as `{"PI_MAX_CALLS": 100}`; empty when none. |
-| `patch_result`, `runtime_result` | As in `result.json`. |
-| `spend` | What the run's model calls cost, in US dollars, as the [LiteLLM proxy](/concepts/litellm-proxy#one-key-per-run) recorded it. |
+| `patch_result`, `runtime_result` | As in `result.json`, except that the middle of an `error_log` of more than a million characters is left out. |
+| `spend` | What the run's model calls cost, in US dollars, as the [LiteLLM proxy](/concepts/litellm-proxy#one-key-per-run) recorded it; `null` when the proxy did not answer after the run. |
 | `judge_spend` | What the judge's calls cost, in US dollars, in a `detect` run; 0 in the other kinds. `spend` stays the agent's. |
 | `run_id` | The run's ID, the name of its directory. |
 | `started_at` | When the run's container was started, in UTC. It orders the runs of one task, model and agent; [the report](#reports) takes the latest. |
@@ -247,6 +248,11 @@ and `agent_duration` 0. When `result.json` has no `status`, as from an
 evaluator that predates the field, the CLI derives it from the checks in the
 same way.
 
+The run is recorded in the same way, with the reason in `error_msg`, when
+`result.json` is not a grade or is gone, for example because somebody removed
+`results/` while the run lasted. When the summary cannot be written, as on a full
+disk, the command fails and prints it, with the path to save it under.
+
 The CLI also sets `status` to `error`, keeping the checks as graded, when the
 agent exited non-zero (`runtime_result.agent_exit_code`) and the proxy booked no
 spend for the run: the model never answered, for example because the agent
@@ -254,7 +260,9 @@ never started or the provider key is invalid, and the grade is that of the
 unmodified project. `error_msg` says so. Because the proxy books spend in
 batches, the CLI waits up to 15 seconds for it before it decides. A model without prices in `models/` always
 shows a spend of 0, so give it `input_cost_per_token` and `output_cost_per_token`
-for this check to work.
+for this check to work. When the proxy does not report the spend (`null`), a run
+whose agent exited non-zero is an `error` too, because the proxy may have been
+down for the agent as well; a run whose agent exited with 0 keeps its grade.
 
 ## Results per task kind
 

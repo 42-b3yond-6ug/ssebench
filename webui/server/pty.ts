@@ -24,7 +24,7 @@ import type { ServerWebSocket } from "bun"
 import { existsSync } from "fs"
 import { join } from "path"
 import { ssebenchPath } from "./config"
-import { execCommand, listRuns, runnerEnv } from "./runner"
+import { execCommand, listRuns, runCli, runnerEnv } from "./runner"
 import { resolveRun } from "./runs"
 
 // =============================================================================
@@ -96,6 +96,9 @@ const sessions = new Map<string, PTYSession>()
 
 /** WebSocket to Session mapping - for cleanup on disconnect */
 const wsToSession = new Map<ServerWebSocket<unknown>, string>()
+
+/** What the clients of sessions that are still starting have sent */
+const earlyMessages = new Map<ServerWebSocket<unknown>, (string | Buffer)[]>()
 
 /** Session to WebSocket mapping - for orphan detection */
 const sessionToWs = new Map<string, ServerWebSocket<unknown>>()
@@ -170,6 +173,30 @@ export async function createPTYSession(
   command: string[] = [],
   workDir?: string
 ): Promise<PTYSession | null> {
+  // The client sends the size of its terminal as soon as it is connected
+  const early: (string | Buffer)[] = []
+  earlyMessages.set(ws, early)
+  const session = await startSession(
+    containerId,
+    ws,
+    cols,
+    rows,
+    command,
+    workDir
+  )
+  earlyMessages.delete(ws)
+  if (session) for (const message of early) handleMessage(ws, message)
+  return session
+}
+
+async function startSession(
+  containerId: string,
+  ws: ServerWebSocket<unknown>,
+  cols: number,
+  rows: number,
+  command: string[],
+  workDir?: string
+): Promise<PTYSession | null> {
   // Validate the run exists, has a container, and is running
   const run = await resolveRun(containerId)
   if (!run || run.source !== "container") {
@@ -206,6 +233,10 @@ export async function createPTYSession(
     return null
   }
 
+  // handleClose has run already if the client left in the meantime, so nothing
+  // would end the process
+  if (ws.readyState !== WebSocket.OPEN) return null
+
   const sessionId = generateSessionId()
   const now = new Date()
 
@@ -216,10 +247,15 @@ export async function createPTYSession(
     const args = [
       PTY_PROXY_BIN,
       "--",
-      ...execCommand(run.id, command.length > 0 ? command : ["bash"], {
-        tty: true,
-        workdir: workDir,
-      }),
+      ...execCommand(
+        run.id,
+        [
+          "env",
+          marker(sessionId),
+          ...(command.length > 0 ? command : ["bash"]),
+        ],
+        { tty: true, workdir: workDir }
+      ),
     ]
 
     const proc = Bun.spawn({
@@ -233,7 +269,7 @@ export async function createPTYSession(
 
     const session: PTYSession = {
       id: sessionId,
-      containerId,
+      containerId: run.id,
       process: proc,
       cols,
       rows,
@@ -260,15 +296,16 @@ export async function createPTYSession(
     }
 
     // Stream stdout to WebSocket (JSON messages from Go PTY proxy)
-    streamOutput(session, ws, proc.stdout)
+    const shellExit = streamOutput(session, ws, proc.stdout)
 
     // Log stderr for debugging (Go proxy logs, not JSON)
     streamStderrToConsole(session, proc.stderr)
 
     // Handle process exit
-    proc.exited.then((code) => {
+    proc.exited.then(async (code) => {
       console.log(`[PTY] Session ${sessionId} exited with code ${code}`)
-      sendMessage(ws, { type: "exit", code })
+      // The proxy reports the shell's exit itself, unless it was ended first
+      if (!(await shellExit)) sendMessage(ws, { type: "exit", code })
       cleanupSession(sessionId)
     })
 
@@ -288,15 +325,18 @@ export async function createPTYSession(
 
 /**
  * Stream output from Go PTY proxy subprocess (JSON lines) to WebSocket
+ *
+ * @returns Whether the shell's exit was among it
  */
 async function streamOutput(
   session: PTYSession,
   ws: ServerWebSocket<unknown>,
   stream: ReadableStream<Uint8Array>
-): Promise<void> {
+): Promise<boolean> {
   const reader = stream.getReader()
   const decoder = new TextDecoder()
   let buffer = ""
+  let exited = false
 
   try {
     while (true) {
@@ -320,6 +360,7 @@ async function streamOutput(
             updateActivity(session)
             // Forward to WebSocket
             sendMessage(ws, message)
+            exited ||= message.type === "exit"
           } catch {
             // This shouldn't happen if Go proxy is working correctly
             // Log but don't spam - this might be a malformed message
@@ -336,6 +377,7 @@ async function streamOutput(
       console.error(`[PTY] Stream error for session ${session.id}:`, error)
     }
   }
+  return exited
 }
 
 /**
@@ -384,6 +426,12 @@ export function handleMessage(
   ws: ServerWebSocket<unknown>,
   rawData: string | Buffer
 ): void {
+  const early = earlyMessages.get(ws)
+  if (early) {
+    early.push(rawData)
+    return
+  }
+
   const sessionId = wsToSession.get(ws)
   if (!sessionId) {
     console.warn("[PTY] Received message for unknown WebSocket")
@@ -448,6 +496,38 @@ function handleResize(session: PTYSession, cols: number, rows: number): void {
   }
 }
 
+const HANG_UP_TIMEOUT_MS = 5000
+
+/** Marks the processes of a terminal, which inherit it from the shell */
+function marker(sessionId: string): string {
+  return `SSEBENCH_TERMINAL_ID=${sessionId}`
+}
+
+/**
+ * Tell the shell of a terminal, and what runs in it, that the terminal is gone
+ *
+ * The client's end does not do that: a container keeps running a command whose
+ * client has left, also one with a terminal.
+ */
+async function hangUp(session: PTYSession): Promise<void> {
+  const script = `grep -lzxF -- "$1" /proc/[0-9]*/environ 2>/dev/null |
+    while IFS=/ read -r _ _ pid _; do kill -HUP "$pid"; done
+    exit 0`
+  try {
+    // The script always succeeds, so a failure is the CLI's
+    const { code, stderr } = await runCli(
+      [
+        ...["runs", "exec", session.containerId, "--"],
+        ...["sh", "-c", script, "sh", marker(session.id)],
+      ],
+      { timeoutMs: HANG_UP_TIMEOUT_MS }
+    )
+    if (code !== 0) throw new Error(stderr.trim() || `exit status ${code}`)
+  } catch (error) {
+    console.error(`[PTY] Failed to hang up session ${session.id}:`, error)
+  }
+}
+
 /**
  * Clean up a session and its associated process
  */
@@ -456,6 +536,8 @@ function cleanupSession(sessionId: string): void {
   if (!session) return
 
   const pid = session.process.pid
+
+  if (session.process.exitCode === null) void hangUp(session)
 
   // Kill the process if still running
   try {
@@ -590,10 +672,15 @@ startCleanupInterval()
 /**
  * Shutdown all PTY sessions gracefully
  *
- * Should be called on SIGINT/SIGTERM to prevent orphaned processes.
+ * Should be called on SIGINT/SIGTERM to prevent orphaned processes. Resolves
+ * once the shells in the containers have been told, too.
  */
-export function shutdownAllSessions(): void {
+export async function shutdownAllSessions(): Promise<void> {
   console.log(`[PTY] Shutting down ${sessions.size} active sessions...`)
+
+  const hangUps = [...sessions.values()].map(hangUp)
+  // First, or closing a WebSocket hangs up once more
+  sessions.clear()
 
   // Stop cleanup interval
   stopCleanupInterval()
@@ -624,10 +711,15 @@ export function shutdownAllSessions(): void {
   }
 
   // Clear all maps
-  sessions.clear()
   wsToSession.clear()
   sessionToWs.clear()
   trackedProcesses.clear()
+
+  // The CLI's own time limit does not end a child that holds its output open
+  const limit = new Promise((resolve) =>
+    setTimeout(resolve, HANG_UP_TIMEOUT_MS)
+  )
+  await Promise.race([Promise.all(hangUps), limit])
 
   console.log("[PTY] All sessions cleaned up")
 }

@@ -141,7 +141,11 @@ COPY --from=daemon-builder /ssebench-daemon /ssebench/ssebench-daemon
 COPY --from=entrypoint-builder /entrypoint /usr/local/bin/entrypoint
 
 
+# The agent's tree gets a git history of its own. Dropping the project's here keeps
+# it out of the layer that the copy below makes, where deleting it later would not.
 FROM case-image AS case-image-builder
+ARG SOURCE_DIR
+RUN find "${SOURCE_DIR}" -name .git -type d -prune -exec rm -rf {} +
 
 FROM case-image
 ARG SOURCE_DIR

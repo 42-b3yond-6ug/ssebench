@@ -57,12 +57,29 @@ run-all *args:
         echo "Skipping $skipped tasks that do not support task kind $kind at hint level $level" >&2
     fi
     failed=()
+    grades=
+    output=$(mktemp)
+    trap 'rm -f "$output"' EXIT
+    # Ctrl+C ends the run in progress, which still records its results and can exit with 0.
+    trap 'echo "Interrupted; the remaining tasks are not run" >&2; exit 130' INT TERM
     for task in "${tasks[@]}"; do
         echo ">>> $task"
-        uv run ssebench run --local datasets/pilot --task "$task" "$@" || failed+=("$task")
+        uv run ssebench run --local datasets/pilot --task "$task" "$@" | tee -i "$output"
+        status=${PIPESTATUS[0]}
+        # A run that was graded `error` says nothing about the model, yet the command exits with 0.
+        grade=$(sed -n 's/^Grade: \([a-z]*\).*/\1/p' "$output" | tail -n 1)
+        grade=${grade:-not recorded}
+        grades+="$grade"$'\n'
+        if [ "$status" -ne 0 ] || [ "$grade" = error ]; then failed+=("$task"); fi
     done
+    counts=
+    for grade in passed failed error "not recorded"; do
+        count=$(grep -cx "$grade" <<<"$grades")
+        if [ "$count" -gt 0 ]; then counts+=", $count $grade"; fi
+    done
+    echo "Ran ${#tasks[@]} tasks: ${counts#, }"
     if [ ${#failed[@]} -gt 0 ]; then
-        echo "Failed: ${failed[*]}" >&2
+        echo "No valid result: ${failed[*]}" >&2
         exit 1
     fi
 

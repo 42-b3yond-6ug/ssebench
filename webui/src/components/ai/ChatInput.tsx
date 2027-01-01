@@ -55,6 +55,10 @@ export function ChatInput({
   }
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // In an input method, Enter takes the word it suggests. Safari ends the
+    // composition before this event, which then has only the key code 229.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+
     // Enter to send (without Shift)
     // Shift+Enter for new line
     if (e.key === "Enter" && !e.shiftKey) {

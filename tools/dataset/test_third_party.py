@@ -192,14 +192,6 @@ def test_license_ref_rendering(tmp_path: Path) -> None:
     ) in text
 
 
-def test_spdx_only_dataset_has_no_license_ref_text(tmp_path: Path) -> None:
-    tasks, upstreams, errors = load(make_dataset(tmp_path, upstream("MIT")))
-    assert errors == []
-    text = render(tasks, upstreams, Dataset(name="t"))
-    assert "LicenseRef" not in text
-    assert "Terms outside the SPDX License List" not in text
-
-
 def test_pilot_declares_its_license() -> None:
     pilot = load_dataset(ROOT / "datasets" / "pilot")
     assert pilot == Dataset(name="pilot", license="CC-BY-4.0", license_file=True, security="../../SECURITY.md")
@@ -216,6 +208,8 @@ def test_a_dataset_without_a_license_has_no_license_section(tmp_path: Path) -> N
     assert "## How the dataset is licensed" not in text
     assert "CC BY" not in text and "pilot" not in text
     assert "Licenses are SPDX expressions" in text
+    assert "LicenseRef" not in text
+    assert "Terms outside the SPDX License List" not in text
     # Outside the repository, SECURITY.md is linked where it is published.
     assert f"[SECURITY.md]({third_party.SECURITY_URL})" in text
 
@@ -241,7 +235,7 @@ def test_dataset_name_and_license_must_be_strings(tmp_path: Path) -> None:
         _ = load_dataset(tmp_path)
 
 
-@pytest.mark.parametrize("null", sorted(third_party.YAML_NULLS))
+@pytest.mark.parametrize("null", ["null", "Null", "NULL", "~"])
 def test_a_null_name_or_license_is_absent(tmp_path: Path, null: str) -> None:
     folder = tmp_path / "unnamed"
     folder.mkdir()
