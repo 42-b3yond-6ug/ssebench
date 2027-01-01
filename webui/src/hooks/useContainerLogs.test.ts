@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
 import { act } from "react"
 import { FakeWebSocket, installDom, renderHook } from "../testing/dom"
 import { useContainerLogs } from "./useContainerLogs"
@@ -19,4 +19,72 @@ test("another run's logs start without those of the run before", async () => {
   })
   expect(hook.current().logs).toEqual(["line of run-b"])
   expect(FakeWebSocket.all.length).toBe(2)
+})
+
+const log = (ws: FakeWebSocket, ...lines: string[]) =>
+  act(async () => lines.forEach((data) => ws.receive({ type: "log", data })))
+
+/** Lets the time pass until the next connection */
+async function reconnected(): Promise<FakeWebSocket> {
+  await act(async () => void jest.advanceTimersByTime(30000))
+  const [ws] = FakeWebSocket.live
+  await act(async () => ws.accept())
+  return ws
+}
+
+describe("a connection that drops", () => {
+  beforeEach(() => void jest.useFakeTimers())
+  afterEach(() => void jest.useRealTimers())
+
+  test("comes back, and brings what was missed without a gap", async () => {
+    const hook = await renderHook(useContainerLogs, "run-a")
+    const [first] = FakeWebSocket.all
+    await act(async () => first.accept())
+    await log(first, "one", "two")
+    // The server stops: its own end of the stream, then the connection's
+    await act(async () => {
+      first.receive({ type: "end", data: { exitCode: 143 } })
+      first.finish(1006)
+    })
+    expect(hook.current().isConnected).toBe(false)
+
+    const second = await reconnected()
+    await log(second, "one")
+    expect(hook.current().logs).toEqual(["one", "two"])
+    await log(second, "two", "three")
+    expect(hook.current().logs).toEqual(["one", "two", "three"])
+    expect(hook.current().isConnected).toBe(true)
+  })
+
+  test("comes back when the new server does not know the run yet", async () => {
+    const hook = await renderHook(useContainerLogs, "run-a")
+    const [first] = FakeWebSocket.all
+    await act(async () => first.accept())
+    await log(first, "one")
+    await act(async () => first.finish(1006))
+    const second = await reconnected()
+    await act(async () =>
+      second.receive({ type: "error", data: { error: "Run not found" } })
+    )
+    const third = await reconnected()
+    expect(third).not.toBe(second)
+    await log(third, "one", "two")
+    expect(hook.current().logs).toEqual(["one", "two"])
+    expect(hook.current().error).toBeNull()
+  })
+
+  test("stays closed when the log is complete", async () => {
+    const hook = await renderHook(useContainerLogs, "run-a")
+    const [first] = FakeWebSocket.all
+    await act(async () => first.accept())
+    await log(first, "one")
+    await act(async () => {
+      first.receive({ type: "end", data: { exitCode: 0 } })
+      first.finish(1006)
+    })
+    await act(async () => void jest.advanceTimersByTime(60000))
+    expect(FakeWebSocket.all.length).toBe(1)
+    expect(hook.current().logs).toEqual(["one"])
+    expect(hook.current().isConnected).toBe(true)
+  })
 })
