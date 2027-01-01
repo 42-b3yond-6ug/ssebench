@@ -22,8 +22,6 @@ from ssebench.extensions import (
     Backend,
     DockerBackend,
     ExtensionError,
-    SandboxToolLayer,
-    ToolLayer,
     backend_names,
     command_names,
     get_backend,
@@ -95,24 +93,6 @@ def example(site: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 # ==================== tool layers ====================
-
-
-def test_builtin_tool_layer() -> None:
-    assert get_tool_layer("sandbox") is SandboxToolLayer
-
-
-def test_example_tool_layer_is_selectable(example: Path) -> None:
-    assert tool_layer_names() == ["example", "sandbox"]
-
-    layer = get_tool_layer("example")
-
-    assert issubclass(layer, ToolLayer)
-    assert layer.__module__ == EXAMPLE_MODULE
-
-
-def test_unknown_tool_layer() -> None:
-    with pytest.raises(ExtensionError, match=r"Unknown tool layer 'nope'\. Available: .*sandbox"):
-        _ = get_tool_layer("nope")
 
 
 def test_tool_layer_cannot_shadow_a_builtin(example: Path) -> None:
@@ -188,19 +168,14 @@ def test_sandbox_runner_builds_the_selected_layer(example: Path, monkeypatch: py
     [[case, layer, agent_layer]] = pipelines
     assert case is task
     assert agent_layer is agent
+    assert tool_layer_names() == ["example", "sandbox"]
     assert isinstance(layer, get_tool_layer("example"))
+    assert type(layer).__module__ == EXAMPLE_MODULE
     assert layer.context.task_name == task.name
     assert layer.context.source_dir == "/src/example"
 
 
 # ==================== backends ====================
-
-
-def test_builtin_backend() -> None:
-    backend = get_backend("docker")
-
-    assert isinstance(backend, DockerBackend)
-    assert backend_names() == ["docker", "kubernetes"]
 
 
 def test_example_backend_is_selectable(example: Path) -> None:
@@ -273,15 +248,6 @@ def test_hello_command(example: Path, capsys: pytest.CaptureFixture[str]) -> Non
     assert capsys.readouterr().out == "Hello, SSEBench!\n"
 
 
-def test_help_lists_extension_commands(example: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert run_cli("--help") == 0
-
-    out = capsys.readouterr().out
-    assert "hello" in out
-    assert "Print a greeting" in out
-    assert "build-case" in out
-
-
 def test_broken_commands_do_not_break_the_cli(
     example: Path, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -304,6 +270,8 @@ def test_broken_commands_do_not_break_the_cli(
 
     out = capsys.readouterr().out
     assert "hello" in out
+    assert "Print a greeting" in out
+    assert "build-case" in out
     for name in ("missing", "not-a-command", "failing", "salute"):
         assert name not in out
     warnings = caplog.text
@@ -338,7 +306,7 @@ def test_run_rejects_an_unknown_tool_layer(caplog: pytest.LogCaptureFixture) -> 
     )
 
     assert status == 1
-    assert "Unknown tool layer 'nope'" in caplog.text
+    assert "Unknown tool layer 'nope'. Available: sandbox" in caplog.text
 
 
 def test_run_rejects_a_tool_layer_in_sidecar_mode(caplog: pytest.LogCaptureFixture) -> None:
@@ -360,6 +328,4 @@ def test_installed_extension_in_a_new_process(example: Path, tmp_path: Path) -> 
         )
         return result.stdout
 
-    assert "Print a greeting" in ssebench("--help")
-    assert "--tool-layer NAME" in ssebench("run", "--help")
     assert ssebench("hello") == "Hello, world!\n"

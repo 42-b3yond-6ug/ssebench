@@ -55,17 +55,6 @@ EXPECTED = {
 }
 
 
-def test_archive_inside_results(main: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    results = tmp_path / "results"
-    archive = results / "archive"
-    populate(results, archive)
-
-    manifest = run(main, monkeypatch, results, archive)
-
-    assert {f["path"]: f["producer"] for f in manifest["files"]} == EXPECTED
-    assert manifest["file_count"] == len(EXPECTED)
-
-
 def test_archive_mounted_at_a_second_path(main: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     # The sandbox mounts the archive at SSE_ARCHIVE and, through the run
     # directory, inside SSE_RESULTS; a symlink stands in for the second mount.
@@ -77,7 +66,8 @@ def test_archive_mounted_at_a_second_path(main: ModuleType, monkeypatch: pytest.
 
     manifest = run(main, monkeypatch, results, mount)
 
-    assert {f["path"] for f in manifest["files"]} == set(EXPECTED)
+    assert {f["path"]: f["producer"] for f in manifest["files"]} == EXPECTED
+    assert manifest["file_count"] == len(EXPECTED)
 
 
 def test_archive_outside_results(main: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

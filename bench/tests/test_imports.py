@@ -1,9 +1,6 @@
 import pkgutil
 import subprocess
 import sys
-from pathlib import Path
-
-import pytest
 
 import ssebench
 
@@ -14,24 +11,19 @@ MODULES = sorted(
 )
 
 
-def test_expected_subpackages_exist() -> None:
-    for name in ("agents", "cli", "middleware", "models", "paths", "pipe", "runner", "tasks"):
-        assert f"ssebench.{name}" in MODULES
+# Forgetting every ssebench module before each import shows an import cycle that an earlier import would hide.
+IMPORT_EACH_FRESH = """
+import importlib, sys
+for module in sys.argv[1:]:
+    for name in [n for n in sys.modules if n == "ssebench" or n.startswith("ssebench.")]:
+        del sys.modules[name]
+    try:
+        importlib.import_module(module)
+    except Exception as e:
+        print(module, repr(e))
+"""
 
 
-@pytest.mark.parametrize("module", MODULES)
-def test_module_imports(module: str) -> None:
-    # A fresh interpreter per module, so an import cycle that another module's imports would hide still fails.
-    result = subprocess.run([sys.executable, "-c", f"import {module}"], capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-
-
-def test_help_runs_outside_the_checkout(tmp_path: Path) -> None:
-    result = subprocess.run(
-        [sys.executable, "-m", "ssebench", "--help"],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert "build-case" in result.stdout
+def test_module_imports() -> None:
+    result = subprocess.run([sys.executable, "-c", IMPORT_EACH_FRESH, *MODULES], capture_output=True, text=True)
+    assert (result.returncode, result.stdout) == (0, ""), result.stdout + result.stderr

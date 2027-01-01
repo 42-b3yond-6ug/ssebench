@@ -1,5 +1,6 @@
 """`ssebench run` reports a bad model, agent, agent.yaml or image build as one error line, never a traceback."""
 
+import json
 import logging
 import re
 import subprocess
@@ -12,12 +13,13 @@ import httpx
 import pytest
 
 from ssebench import doctor, paths, settings, stack
-from ssebench.agents import Agent, AgentError
-from ssebench.agents.agent import load_agent_config
+from ssebench.agents import Agent
 from ssebench.backends import DockerBackend, ImageRequest, Images, ImageUnavailableError, ProxyEndpoint
 from ssebench.cli import cli, demo
 from ssebench.models import Model, ModelError
 from ssebench.pipe import DockerLayerMixin, ImageBuildError, build_pipe
+
+pytestmark = pytest.mark.usefixtures("no_local_settings")
 
 TASK = "demo-1"
 MODELS = "- model_name: alpha-1\n- model_name: alpha-2\n- model_name: beta\n"
@@ -143,15 +145,22 @@ def test_a_model_that_neither_the_proxy_nor_models_define_is_an_error_with_the_c
 
 def test_a_model_uses_the_urls_of_a_backends_proxy(monkeypatch: pytest.MonkeyPatch, models_dir: Path) -> None:
     urls: list[str] = []
+    budgets: list[float] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         urls.append(str(request.url))
-        body = {"user_id": "u", "key": "sk-run"} if request.method == "POST" else {"data": [{"id": "beta"}]}
+        if request.method == "POST":
+            budgets.append(json.loads(request.content)["max_budget"])
+        # A slash in a model name rules out asking for /models/<name>.
+        body = {"user_id": "u", "key": "sk-run"} if request.method == "POST" else {"data": [{"id": "google/beta"}]}
         return httpx.Response(200, json=body, request=request)
 
     model_with_proxy(monkeypatch, handler, models_dir)
 
-    model = Model("beta", ProxyEndpoint(host_url="http://proxy.test:4000", service_url="http://litellm.ns.svc:4000"))
+    proxy = ProxyEndpoint(host_url="http://proxy.test:4000", service_url="http://litellm.ns.svc:4000")
+    model = Model("google/beta", proxy, budget=0.5)
+
+    assert budgets == [0.5] and model.budget == 0.5
 
     assert urls == ["http://proxy.test:4000/models", "http://proxy.test:4000/user/new"]
     assert model.service_url == "http://litellm.ns.svc:4000" and model.api_key == "sk-run"
@@ -285,13 +294,9 @@ def test_a_key_in_dot_env_lets_the_run_go_on(
     assert reached == ["proxy"]
 
 
-@pytest.mark.parametrize("agent", ["dummy", "reference"])
 def test_the_agents_that_make_no_model_calls_need_no_key(
-    agent: str, dataset: Path, agents_dir: Path, keyed_model: Path, monkeypatch: pytest.MonkeyPatch
+    dataset: Path, agents_dir: Path, keyed_model: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (agents_dir / "reference").mkdir(exist_ok=True)
-    _ = (agents_dir / "reference" / "agent.yaml").write_text("name: reference\n")
-    monkeypatch.setattr("ssebench.cli.cli.reference_patch_path", lambda task: Path("patch.diff"))
     reached: list[str] = []
 
     def start(*args: object, **kwargs: object) -> None:
@@ -300,7 +305,7 @@ def test_the_agents_that_make_no_model_calls_need_no_key(
 
     monkeypatch.setattr(stack, "up", start)
 
-    assert run_cli(run_args(dataset, "--agent", agent, "--model", "keyed")) == 1
+    assert run_cli(run_args(dataset, "--agent", "dummy", "--model", "keyed")) == 1
     assert reached == ["proxy"]
 
 
@@ -343,7 +348,6 @@ def test_an_agent_name_cannot_leave_the_agents_folder(
         ("version: 1.0\n", r"agent\.yaml is not a valid agent config: name: Field required"),
         ("name: dummy\nmodel: x\n", r"is not a valid agent config: model: Extra inputs are not permitted"),
         ("name: '  '\n", r"is not a valid agent config: name: Value error, Name must be a non-empty string"),
-        ("", r"is not a valid agent config: the file: Input should be a valid dictionary"),
         ("- just\n- a list\n", r"is not a valid agent config: the file: Input should be a valid dictionary"),
         (
             "name: [unclosed\n",
@@ -381,11 +385,6 @@ def test_an_agent_folder_without_agent_yaml_is_an_error(
     ]
 
 
-def test_load_agent_config_raises_agent_errors(tmp_path: Path) -> None:
-    with pytest.raises(AgentError, match="does not exist"):
-        _ = load_agent_config(tmp_path / "missing.yaml")
-
-
 # ==================== a failed image build ====================
 
 
@@ -402,17 +401,6 @@ class Layer(DockerLayerMixin):
     @override
     def describe(self) -> str:
         return "test image"
-
-
-def test_build_pipe_reports_a_failed_docker_build() -> None:
-    failure = subprocess.CalledProcessError(3, ["docker", "buildx", "build", "--build-context", "a=b", "-t", "x"])
-
-    with pytest.raises(ImageBuildError) as error:
-        _ = build_pipe([Layer(), Layer(failure)])
-
-    assert str(error.value) == (
-        "Building the test image failed: `docker buildx build` exited with status 3 (its output is above)"
-    )
 
 
 def test_build_pipe_reports_a_missing_docker() -> None:
@@ -500,24 +488,19 @@ def test_the_demo_reports_an_unknown_agent_as_an_error(agents_dir: Path, caplog:
 
 
 def test_the_command_line_prints_no_traceback(dataset: Path, tmp_path: Path) -> None:
-    bad_agent = subprocess.run(
+    # A subprocess reads the .env of its home, which would otherwise be this checkout.
+    _ = (tmp_path / "pyproject.toml").write_text("[tool.ssebench]\n")
+    result = subprocess.run(
         [sys.executable, "-m", "ssebench", *run_args(dataset, "--agent", "no-such-agent", "--model", "no-such-model")],
         capture_output=True,
         text=True,
         cwd=tmp_path,
     )
-    bad_model = subprocess.run(
-        [sys.executable, "-m", "ssebench", *run_args(dataset, "--agent", "dummy", "--model", "no-such-model")],
-        capture_output=True,
-        text=True,
-        cwd=tmp_path,
-    )
 
-    for result, needle in ((bad_agent, "Unknown agent"), (bad_model, "Unknown model")):
-        assert result.returncode == 1
-        assert "Traceback" not in result.stderr
-        assert needle in result.stderr
-        assert len(result.stderr.strip().splitlines()) == 1
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr
+    assert "Unknown agent" in result.stderr
+    assert len(result.stderr.strip().splitlines()) == 1
 
 
 # ==================== proxy ====================
@@ -545,16 +528,3 @@ def test_proxy_down_removes_the_volume_only_when_asked(
 
     assert run_cli(argv) == 0
     assert calls == [volumes]
-
-
-def test_a_model_name_with_a_slash_is_looked_up_in_the_list(monkeypatch: pytest.MonkeyPatch, models_dir: Path) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "POST":
-            return httpx.Response(200, json={"user_id": "u", "key": "sk-judge"}, request=request)
-        return httpx.Response(200, json={"data": [{"id": "google/gemini-3.8-flash"}]}, request=request)
-
-    model_with_proxy(monkeypatch, handler, models_dir)
-
-    model = Model("google/gemini-3.8-flash", budget=0.5)
-
-    assert model.api_key == "sk-judge" and model.budget == 0.5

@@ -72,7 +72,13 @@ def test_a_probe_the_server_never_answers_is_tried_again(
     monkeypatch.delenv("SSL_CERT_FILE", raising=False)
     monkeypatch.delenv("SSL_CERT_DIR", raising=False)
     wrapper = load_wrapper(monkeypatch)
-    monkeypatch.setattr(wrapper, "READY_PROBE_TIMEOUT", 0.5)
+    monkeypatch.setattr(wrapper, "READY_PROBE_TIMEOUT", 0.2)
+
+    # The pause between probes would only slow the test down.
+    async def no_wait(_: float) -> None:
+        return None
+
+    monkeypatch.setattr(wrapper, "asyncio", SimpleNamespace(sleep=no_wait))
     ready, elapsed, connections = asyncio.run(
         wait_on_a_server_that_ignores_its_first_request(wrapper)
     )

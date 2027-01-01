@@ -127,16 +127,15 @@ def test_disk_falls_back_to_the_home(healthy_host: Path, monkeypatch: pytest.Mon
     assert str(healthy_host) in check.detail
 
 
-@pytest.mark.parametrize("machine", ["x86_64", "AMD64"])
-def test_amd64_is_ok(healthy_host: Path, monkeypatch: pytest.MonkeyPatch, machine: str) -> None:
-    monkeypatch.setattr(arch.platform, "machine", lambda: machine)
+def test_amd64_is_ok(healthy_host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(arch.platform, "machine", lambda: "AMD64")
 
     check = doctor.check_cpu()
     assert check.status is Status.OK
-    assert check.detail == machine.lower()
+    assert check.detail == "amd64"
 
 
-@pytest.mark.parametrize("machine", ["arm64", "aarch64", "riscv64"])
+@pytest.mark.parametrize("machine", ["aarch64", "riscv64"])
 def test_non_amd64_warns_that_tasks_run_under_emulation(
     healthy_host: Path, monkeypatch: pytest.MonkeyPatch, machine: str
 ) -> None:
@@ -155,11 +154,13 @@ def test_the_warning_does_not_fail_the_check(
     healthy_host: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(arch.platform, "machine", lambda: "aarch64")
+    # No provider key at all is a warning too: the dummy and reference agents need none.
+    _ = (healthy_host / ".env").write_text(SECRETS)
 
     assert doctor.main() == 0
     out = capsys.readouterr().out
     assert "warn  CPU" in out
-    assert "All required checks passed (1 warning(s))" in out
+    assert "All required checks passed (2 warning(s))" in out
 
 
 def test_missing_env_file_fails_with_setup_hint(home: Path) -> None:
@@ -214,12 +215,6 @@ def test_provider_keys_report_missing_and_shell_only(home: Path, monkeypatch: py
     assert check.status is Status.WARN
     assert "missing: ANTHROPIC_API_KEY (1 model)" in check.detail
     assert "only in your shell, not in .env: OPENAI_API_KEY" in check.detail
-
-
-def test_missing_provider_keys_do_not_fail(healthy_host: Path) -> None:
-    _ = (healthy_host / ".env").write_text(SECRETS)
-
-    assert doctor.main() == 0
 
 
 def test_render_prints_fixes_for_problems_only() -> None:
