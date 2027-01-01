@@ -33,12 +33,11 @@ export function describeRefused(
   refused: RefusedLaunch[],
   total: number
 ): string {
-  const errors = new Map<string, string[]>()
+  if (total === 1) return refused[0].error
+  const tasks = new Map<string, string[]>()
   for (const { task, error } of refused) {
-    errors.set(error, [...(errors.get(error) ?? []), task])
+    tasks.set(error, [...(tasks.get(error) ?? []), task])
   }
-  const reasons = [...errors].map(
-    ([error, tasks]) => `${tasks.join(", ")}: ${error}`
-  )
+  const reasons = [...tasks].map(([error, ids]) => `${ids.join(", ")} (${error})`)
   return `Started ${total - refused.length} of ${total} tasks. Not started: ${reasons.join("; ")}`
 }
