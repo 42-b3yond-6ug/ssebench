@@ -97,7 +97,8 @@ the agent stops; the other kinds are graded as
 Each task's `run.sh` decides what "the vulnerability triggers" means for its
 project. The C tasks build with AddressSanitizer and fail when the output has a
 sanitizer report or a segmentation fault; the Go tasks run the proof of concept
-as a program and fail when it panics or exits non-zero; the Rust tasks build
+as a program and fail when it exits non-zero, for example on a panic, or, in one
+task, when its output shows the bug; the Rust tasks build
 and run a harness, kept in `/ssebench/harness`, that uses the project and
 fails when the bug shows.
 
