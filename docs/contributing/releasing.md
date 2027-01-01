@@ -159,9 +159,9 @@ gh workflow run release.yml --ref my-branch
 gh run watch
 ```
 
-A manual run never publishes or deploys, whatever the branch or tag it runs on,
-and the plan job then skips the checks of the tag. It still checks that every
-component carries `VERSION`; a `-dev` version builds fine. The results are
+A manual run never publishes or deploys, whatever the branch or tag it runs on.
+The plan job checks the tag only when the run is on one. It always checks that
+every component carries `VERSION`; on a branch, a `-dev` version builds fine. The results are
 kept as artifacts of the run, the binaries and the site for 7 days and the rest
 for 30:
 
@@ -458,9 +458,9 @@ an SBOM, provenance attestations, and OCI labels for their source, revision,
 version and license. `main` keeps publishing because the Compose files and the
 Helm chart name the images of the version on `main`, so a checkout of `main`
 needs them. Pull requests build nothing: `just verify images` builds every
-image for `linux/amd64` on your machine. A weekly run and a manual run build
-all of them, for both platforms unless a manual run says otherwise, and push
-nothing.
+image for `linux/amd64` on your machine. A weekly run builds
+all of them for both platforms, and a manual run builds all of them for
+`linux/amd64` unless you choose both; neither pushes anything.
 
 The tool layers and the agent images are not published: the CLI builds them
 itself for each task, on top of the task's case image, and never pulls them.

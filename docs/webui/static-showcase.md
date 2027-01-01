@@ -47,7 +47,8 @@ showcase/
 
 A run's file holds its task information, the changed files and the diff the
 grader applied, the agent's dialog, the evaluation result, the reference patch,
-the reviewer's note (`post-review.txt`) and the text of `agent.log` and
+the proof of concept or finding that an `exploit` or `detect` run handed in, the
+reviewer's note (`post-review.txt`) and the text of `agent.log` and
 `evaluator.log`.
 
 In this build the client reads those files instead of calling the API and opening
@@ -68,7 +69,7 @@ prompt. A request that would change something is answered with 403.
 
 ::: warning
 The export publishes the reference patch of every task, which is its answer, and
-the logs and the agent's dialog of every run. Anyone with the URL can read them.
+the logs, the agent's dialog and the proof of concept or finding of every run. Anyone with the URL can read them.
 Read a `results/` folder through for secrets, such as API keys that a log or a
 dialog printed, and for private code, before you publish it.
 :::
