@@ -78,6 +78,13 @@ async function click(label: string) {
   await act(async () => target!.click())
 }
 
+async function showTab(name: string) {
+  const tab = [...document.querySelectorAll<HTMLElement>("button")].find(
+    (e) => (e.title || e.textContent) === name
+  )
+  await act(async () => tab!.click())
+}
+
 async function openRun(id: string) {
   await click(`model of ${id}`)
   await act(async () => {
@@ -91,9 +98,31 @@ async function openRun(id: string) {
   })
 }
 
+test("a run's assistant waits until the AI tab is shown", async () => {
+  const assistantAsked = (id: string) =>
+    requested.some((path) => path.startsWith(`/api/containers/${id}/opencode`))
+
+  await render(createElement(App))
+  await openRun("run-a")
+  expect(assistantAsked("run-a")).toBe(false)
+
+  await showTab("AI")
+  expect(assistantAsked("run-a")).toBe(true)
+  await showTab("Changes")
+  expect(text()).toContain("Chat in run-a")
+
+  await openRun("run-b")
+  expect(assistantAsked("run-b")).toBe(false)
+
+  requested.length = 0
+  await openRun("run-a")
+  expect(assistantAsked("run-a")).toBe(false)
+})
+
 test("the AI tab shows no conversation of the run that was open before", async () => {
   await render(createElement(App))
   await openRun("run-a")
+  await showTab("AI")
   await click("Chat in run-a")
   expect(text()).toContain("Question in run-a")
 

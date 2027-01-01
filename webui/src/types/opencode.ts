@@ -70,6 +70,8 @@ export type MessagePart =
 
 interface TextPart {
   type: "text"
+  /** Absent on a message the server has not stored yet */
+  id?: string
   text: string
 }
 

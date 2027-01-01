@@ -8,6 +8,8 @@
  * - Single connection per container serving multiple clients
  */
 
+import { existsSync } from "node:fs"
+import { join } from "node:path"
 import type { ServerWebSocket } from "bun"
 import { getSDKUrl, checkSDKHealth } from "./runner"
 import { resolveRun, type ResolvedRun } from "./runs"
@@ -42,12 +44,13 @@ const IDLE_THRESHOLD = 60000 // 60s to consider idle
 const SILENT_POLLS_BEFORE_CHECK = 3
 
 /**
- * How often, and how many times, the run directory of a finished detect run
- * is read again for the judge's spend: the CLI writes the summary that holds
- * it after waiting up to 30 seconds for the proxy to book the judge's calls.
+ * How often, and how many times, the directory of a run that is over is read
+ * again until the CLI has written its summary, which comes last. On Kubernetes
+ * the CLI copies the files only after the container has exited, and for a
+ * detect run it waits up to 30 seconds for the proxy to book the judge's calls.
  */
-const JUDGE_SPEND_RECHECK_MS = 2000
-const JUDGE_SPEND_RECHECKS = 30
+const FILES_RECHECK_MS = 2000
+const FILES_RECHECKS = 30
 
 /** SDK readiness check configuration */
 const SDK_READY_MAX_WAIT_MS = 25 * 60 * 1000 // 25 minutes max wait time
@@ -84,8 +87,8 @@ interface SDKConnection {
   isPolling: boolean
   /** Polls in a row that got nothing from the daemon */
   silentPolls: number
-  /** Times the run directory was read again for the judge's spend */
-  judgeSpendRechecks: number
+  /** Times the directory of the run that is over was read again */
+  filesRechecks: number
 }
 
 /** WebSocket message types sent to clients */
@@ -459,7 +462,7 @@ async function fetchInitialData(conn: SDKConnection): Promise<void> {
 /**
  * Send what the run directory of a run that is over has and the clients do
  * not: everything on `initial`, else only what changed since the last poll of
- * the daemon. The run needs no polling afterwards.
+ * the daemon. The run needs no polling once its summary is there.
  */
 function syncFromFiles(
   conn: SDKConnection,
@@ -506,13 +509,13 @@ function syncFromFiles(
 
   // The connection's timer, so that the last client leaving stops it
   if (
-    awaitsJudgeSpend(conn.result) &&
-    conn.judgeSpendRechecks < JUDGE_SPEND_RECHECKS
+    (!existsSync(join(dir, "summary.json")) || awaitsJudgeSpend(conn.result)) &&
+    conn.filesRechecks < FILES_RECHECKS
   ) {
-    conn.judgeSpendRechecks++
+    conn.filesRechecks++
     conn.pollTimeout = setTimeout(
       () => syncFromFiles(conn, run),
-      JUDGE_SPEND_RECHECK_MS
+      FILES_RECHECK_MS
     )
   }
 }
@@ -532,8 +535,10 @@ export async function startSDKConnection(
 
   // Check if connection already exists for this container
   let conn = connections.get(containerId)
+  // An error is what the last look found. Look again for a client that joins.
+  const failed = conn?.status === "error" ? conn : undefined
 
-  if (conn) {
+  if (conn && !failed) {
     // Add client to existing connection
     conn.clients.add(ws)
     console.log(
@@ -576,15 +581,6 @@ export async function startSDKConnection(
       }
     } else if (conn.status === "connecting") {
       sendJson(ws, JSON.stringify({ type: "status", status: "connecting" }))
-    } else if (conn.status === "error") {
-      sendJson(
-        ws,
-        JSON.stringify({
-          type: "status",
-          status: "error",
-          error: conn.errorMessage,
-        })
-      )
     }
 
     return
@@ -593,7 +589,7 @@ export async function startSDKConnection(
   // Create new connection
   conn = {
     containerId,
-    clients: new Set([ws]),
+    clients: new Set([...(failed?.clients ?? []), ws]),
     status: "connecting",
     sdkUrl: null,
     resultsDir: null,
@@ -608,7 +604,7 @@ export async function startSDKConnection(
     lastActivity: Date.now(),
     isPolling: false,
     silentPolls: 0,
-    judgeSpendRechecks: 0,
+    filesRechecks: 0,
   }
   connections.set(containerId, conn)
 

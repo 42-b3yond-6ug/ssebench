@@ -17,12 +17,13 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections import Counter, deque
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from importlib.util import find_spec
 from pathlib import Path, PurePosixPath
-from typing import IO, Any, override
+from typing import IO, Any, ClassVar, override
 
 from ssebench.backends.base import (
     RUN_ID_LABEL,
@@ -117,6 +118,42 @@ def _describe_pod(pod: Mapping[str, Any]) -> str:
     if status.get("reason"):
         reasons.append(f"{status['reason']}: {status.get('message', '')}".rstrip(": "))
     return "; ".join(reasons) or "no reason reported"
+
+
+class _Written:
+    """The lines of a container's log that were written, to go on after them when a new stream repeats some.
+
+    A timestamp does not tell whether a line was written: CRI-O gives all the lines it reads at once the same one,
+    and a line of stderr can carry an earlier one than the line of stdout before it.
+    """
+
+    OVERLAP: ClassVar[timedelta] = timedelta(seconds=60)
+    """How much of the output is kept to recognize in a resumed stream, which starts about a second back."""
+
+    def __init__(self) -> None:
+        self.newest: datetime | None = None
+        self._recent: deque[tuple[datetime, str]] = deque()
+        self._dropped_before: datetime | None = None
+
+    def rest(self, lines: Iterable[str]) -> Iterator[str | None]:
+        """The lines of a new stream without their timestamps, and None for each that was written before."""
+        repeated = Counter(raw for _, raw in self._recent)
+        horizon = self._dropped_before
+        for raw in lines:
+            stamp, _, line = raw.partition(" ")
+            moment = _timestamp(stamp)
+            # When this clock is ahead of the node's, the stream starts before what is kept.
+            if repeated[raw] > 0 or (horizon is not None and moment is not None and moment < horizon):
+                repeated[raw] -= 1
+                yield None
+                continue
+            if moment is not None:
+                self.newest = max(self.newest or moment, moment)
+                self._recent.append((moment, raw))
+                while self._recent[0][0] < self.newest - self.OVERLAP:
+                    self._dropped_before = self.newest - self.OVERLAP
+                    _ = self._recent.popleft()
+            yield line
 
 
 def _timestamp(text: str) -> datetime | None:
@@ -331,33 +368,43 @@ class KubernetesBackend(Backend):
     def _forward_logs(self, handle: KubernetesRun) -> None:
         """Copy the task container's output to this process's stdout as it is written, until it exits.
 
-        A stream that ends before the container does is resumed from the last line written.
+        A stream that ends before the container does is resumed after the last line written, also when it ends
+        because the cluster does not answer for a while.
         """
-        last: datetime | None = None
-        try:
-            while not handle.finished.is_set():
+        written = _Written()
+        failures = 0
+        while True:
+            # The container can exit while the stream is down; then what it wrote last is still to come.
+            ending = handle.finished.is_set()
+            try:
                 pod = self._pod(handle)
-                if pod is None or not self._started(pod):
-                    _ = handle.finished.wait(POLL_SECONDS)
-                    continue
-                since = max(1, int((datetime.now(UTC) - last).total_seconds()) + 1) if last else None
-                for raw in self.api.pod_log(
-                    handle.pod, manifests.TASK_CONTAINER, follow=True, timestamps=True, since_seconds=since
-                ):
-                    stamp, _, line = raw.partition(" ")
-                    moment = _timestamp(stamp)
-                    if moment is not None:
-                        if last is not None and moment <= last:
-                            continue
-                        last = moment
-                    _ = sys.stdout.write(line + "\n")
-                    sys.stdout.flush()
-                pod = self._pod(handle)
-                if pod is not None and _state(_status(pod, manifests.TASK_CONTAINER))[0] == "terminated":
+                if pod is not None and self._started(pod):
+                    last = written.newest
+                    since = max(1, int((datetime.now(UTC) - last).total_seconds()) + 1) if last else None
+                    stream = self.api.pod_log(
+                        handle.pod,
+                        manifests.TASK_CONTAINER,
+                        follow=not ending,
+                        timestamps=True,
+                        since_seconds=since,
+                    )
+                    for line in written.rest(stream):
+                        failures = 0
+                        if line is not None:
+                            _ = sys.stdout.write(line + "\n")
+                            sys.stdout.flush()
+                    pod = self._pod(handle)
+                    if pod is not None and _state(_status(pod, manifests.TASK_CONTAINER))[0] == "terminated":
+                        return
+                failures = 0
+            except KubeError as e:
+                failures += 1
+                if failures >= MAX_API_FAILURES:
+                    logger.warning(f"Stopped forwarding the output of {handle.name}: {e}")
                     return
-                _ = handle.finished.wait(POLL_SECONDS)
-        except (KubeError, BackendError) as e:
-            logger.warning(f"Stopped forwarding the output of {handle.name}: {e}")
+            if ending:
+                return
+            _ = handle.finished.wait(POLL_SECONDS)
 
     @staticmethod
     def _started(pod: Mapping[str, Any]) -> bool:

@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf8"
 
 	"github.com/creack/pty"
@@ -20,6 +21,10 @@ const usage = "Usage: pty-proxy [--] command [arg...]"
 
 // version is set at build time: -ldflags "-X main.version=<version>".
 var version = "dev"
+
+// lastOutputWait limits the wait for the end of the output once the command has
+// exited: a process that it left behind can keep the terminal open.
+const lastOutputWait = 2 * time.Second
 
 // Message types - must match frontend/backend
 type ClientMessage struct {
@@ -100,14 +105,23 @@ func main() {
 	done := make(chan struct{})
 
 	// Stream PTY output to stdout (as JSON)
-	go streamPTYOutput(ptmx, done, sendOutput)
+	outputDone := make(chan struct{})
+	go func() {
+		streamPTYOutput(ptmx, done, sendOutput)
+		close(outputDone)
+	}()
 
 	// Read commands from stdin (JSON)
-	go handleStdinCommands(ptmx, done)
+	go handleStdinCommands(os.Stdin, ptmx, done)
 
 	// Wait for process to exit or signal
 	go func() {
 		cmd.Wait()
+		// The command's last output may still be on its way
+		select {
+		case <-outputDone:
+		case <-time.After(lastOutputWait):
+		}
 		exitCode := getExitCode(cmd)
 		log.Printf("Process exited with code: %d", exitCode)
 		sendExit(exitCode)
@@ -170,19 +184,26 @@ func streamPTYOutput(ptmx io.Reader, done chan struct{}, send func(string)) {
 	}
 }
 
-func handleStdinCommands(ptmx *os.File, done chan struct{}) {
-	scanner := bufio.NewScanner(os.Stdin)
-	scanner.Buffer(make([]byte, 64*1024), 1024*1024) // 64KB initial, 1MB max
+func handleStdinCommands(stdin io.Reader, ptmx *os.File, done chan struct{}) {
+	// Not a Scanner: it stops for good at a line over its limit, and a paste
+	// is one line of any length
+	lines := bufio.NewReader(stdin)
 
-	for scanner.Scan() {
+	for {
+		line, err := lines.ReadBytes('\n')
+		if err != nil {
+			if err != io.EOF {
+				log.Printf("Stdin read error: %v", err)
+			}
+			return
+		}
 		select {
 		case <-done:
 			return
 		default:
-			line := scanner.Text()
 			var msg ClientMessage
 
-			if err := json.Unmarshal([]byte(line), &msg); err != nil {
+			if err := json.Unmarshal(line, &msg); err != nil {
 				log.Printf("Failed to parse message: %v", err)
 				continue
 			}
@@ -212,10 +233,6 @@ func handleStdinCommands(ptmx *os.File, done chan struct{}) {
 				log.Printf("Unknown message type: %s", msg.Type)
 			}
 		}
-	}
-
-	if err := scanner.Err(); err != nil {
-		log.Printf("Stdin read error: %v", err)
 	}
 }
 
