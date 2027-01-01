@@ -108,6 +108,12 @@ the CLI reads the user's spend (`GET /user/info`) and records it as `spend` in
 the [run summary](/concepts/results#the-summary). Since every run has its own
 user, that is exactly what the run cost.
 
+The proxy books calls in batches, so a call shows up in the user's spend up to
+26 seconds after it was made. When a run with a model ends, its container
+therefore stays until 30 seconds after the agent, or the last plugin with
+`llm: true`, has ended. Grading counts towards that, and a run without a model
+does not wait. The container of an interrupted run stays for at most 10 seconds.
+
 A `detect` run graded by the judge (`--detect-grader judge`) has a second
 user and key, for the judge. It may use only the judge model (`--judge-model`) and has its own
 budget (`--judge-budget`, 0.50 US dollars by default). The agent never gets

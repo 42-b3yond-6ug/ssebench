@@ -329,6 +329,11 @@ ends it before grading at the latest. A mode whose agent does not run through
 the agent is done, and never before. The reference patch is served only on the
 admin socket, at any time.
 
+The container of a run with a model stays until `Config.CleanupWait` (30
+seconds) after the end of the agent phase, so that the
+[proxy has booked its calls](/concepts/litellm-proxy#one-key-per-run). In a mode
+that never ends the agent phase, the wait starts when the mode returns.
+
 ### Modes that own stdio or take no command
 
 By default the entrypoint writes its log to stdout, relays the daemon's and the

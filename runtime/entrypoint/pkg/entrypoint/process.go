@@ -22,13 +22,18 @@ type processInfo struct {
 	logStart int64
 }
 
-// isAlive reports whether the process is still running.
+// isAlive reports whether the process is still running. One that has exited
+// takes signals until it is waited for, so its state counts as well.
 func (p *processInfo) isAlive() bool {
 	if p.cmd == nil || p.cmd.Process == nil {
 		return false
 	}
 	// Signal 0 checks existence without killing.
-	return p.cmd.Process.Signal(syscall.Signal(0)) == nil
+	if p.cmd.Process.Signal(syscall.Signal(0)) != nil {
+		return false
+	}
+	status, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", p.cmd.Process.Pid))
+	return err != nil || !statusDead(string(status))
 }
 
 // recentLogs returns the last n lines this process wrote to its log file.
@@ -195,10 +200,6 @@ func (sm *serviceManager) cleanup() {
 		terminateProcess(p.cmd, sm.cfg.ShutdownTimeout)
 	}
 
-	if len(procs) > 0 {
-		logger.Info("Waiting for processes to finish...", "seconds", int(sm.cfg.CleanupWait.Seconds()))
-		time.Sleep(sm.cfg.CleanupWait)
-	}
 	logger.Info("Cleanup complete.")
 }
 
