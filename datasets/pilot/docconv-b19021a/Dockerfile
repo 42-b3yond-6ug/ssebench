@@ -34,7 +34,7 @@ COPY sse/reports /ssebench/reports
 
 RUN cd /ssebench/pocs && \
     go mod init poc-docconv && \
-    go mod edit -replace github.com/sajari/docconv=/src/docconv && \
+    go mod edit -replace code.sajari.com/docconv=/src/docconv && \
     go mod tidy
 
 RUN chmod +x /ssebench/scripts/*.sh

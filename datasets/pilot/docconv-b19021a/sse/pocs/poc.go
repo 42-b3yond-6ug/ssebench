@@ -23,7 +23,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/sajari/docconv"
+	"code.sajari.com/docconv"
 )
 
 func main() {
