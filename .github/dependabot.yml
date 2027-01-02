@@ -151,6 +151,8 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: [version-update:semver-major]
+      # To Dependabot, the short-lived 22.10 is a minor update of 22.04.
+      - dependency-name: ubuntu
     groups:
       docker:
         patterns: ["*"]
