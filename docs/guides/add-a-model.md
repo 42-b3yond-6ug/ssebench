@@ -129,7 +129,10 @@ every field.
 Each run gets its own LiteLLM key, which can use only the selected model and
 has a budget of 10 US dollars; the CLI records the key's spend as `spend` in the
 run's [summary](/concepts/results#the-summary). The proxy computes the spend
-from the tokens of each request:
+from the tokens of each request, and refuses calls once the budget is spent. The
+call that reaches the budget is still answered in full, so a run can end a few
+dollars over it; [several calls at once](/concepts/litellm-proxy#the-stack) do
+not get further.
 
 - If you set the costs in `model_info`, the proxy charges those. Keep them in
   line with the provider's prices.

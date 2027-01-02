@@ -34,6 +34,10 @@ services:
     # Every run in progress depends on the proxy, so it comes back after a crash. The limit ends a proxy
     # that cannot start, for example because the database does not answer.
     restart: on-failure:5
+    # So that requests cannot fill the host's memory. images/litellm/ssebench_proxy.py takes no more requests at a time
+    # than fit beside what LiteLLM itself needs.
+    mem_limit: 4g
+    memswap_limit: 4g
     depends_on:
       litellm_db:
         condition: service_healthy

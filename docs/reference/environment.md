@@ -317,7 +317,7 @@ echo "Difficulty: $SSE_DIFFICULTY"
 echo "Task kind: ${SSE_TASK_KIND:-repair}"
 
 # List the models this run's key can use
-curl -H "Authorization: Bearer $SSE_API_KEY" "$SSE_BASE_URL/models"
+curl -H "Authorization: Bearer $SSE_API_KEY" "$SSE_BASE_URL/v1/models"
 ```
 
 ## Troubleshooting

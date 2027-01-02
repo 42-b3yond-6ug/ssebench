@@ -21,15 +21,19 @@ agent's tools returned.
 
 With `--run COMMAND`, the stub has the agent run that one command in its shell in the same way.
 With `--search`, it calls a web search, by the name that the agent's own search tool has,
-whether the request offers it or not. With `--ask`, it asks the user a question in the same way.
+whether the request offers it or not. With both, it searches in a session that names a web
+tool and has every other one run COMMAND. With `--ask`, it asks the user a question in the same way.
+
+Like the proxy, the stub answers 403 to a model call with a field or a tool type that
+`refusal` in images/litellm/ssebench_proxy.py does not take, and logs it as `refused`.
 
 With `--refuse`, the stub rejects every model call with 401, as the proxy does for an
 invalid key, so the model never answers.
 
-    python stub_llm.py [PORT] [--tools SOURCE | --run COMMAND | --search | --ask] [--refuse]   # default port 4000
+    python stub_llm.py [PORT] [--tools SOURCE | --run COMMAND | --ask] [--search] [--refuse]   # default port 4000
 
-Standard library only: it runs in a plain Python image on a network without
-internet access.
+Standard library only, and ssebench_proxy.py beside it: it runs in a plain Python image
+on a network without internet access.
 """
 
 from __future__ import annotations
@@ -40,6 +44,8 @@ import sys
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
+
+from ssebench_proxy import refusal
 
 ANSWER = "I'm done."
 TOOL_CALL = "mcp__ssebench__test_patch"
@@ -400,6 +406,7 @@ ROUTES = {
 }
 # The tool calls of `--tools`, `--run`, `--search` or `--ask`; None answers every call with ANSWER.
 SCRIPTS: dict[str, list[tuple[str, dict[str, Any]]]] | None = None
+SEARCH_WEB = False
 REFUSE = False
 
 
@@ -455,6 +462,8 @@ class Handler(BaseHTTPRequestHandler):
         stream = bool(request.get("stream"))
         bearer = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
         key = bearer or self.headers.get("x-api-key")
+        route = self.route()
+        refused = refusal(route, request)
         self.record(
             model=model,
             stream=stream,
@@ -463,15 +472,18 @@ class Handler(BaseHTTPRequestHandler):
             provider_side=provider_side(request),
             web_tools=web_tools(request),
             results=tool_results(request),
+            refused=refused,
         )
-        route = self.route()
         if REFUSE:
             body = {"error": {"message": "Authentication Error", "type": "auth_error", "code": "401"}}
             self.reply(401, "application/json", json.dumps(body).encode())
+        elif refused is not None:
+            self.reply(403, "application/json", json.dumps({"error": {"message": refused}}).encode())
         elif route == "/messages/count_tokens":
             self.reply(200, "application/json", b'{"input_tokens": 1}')
-        elif SCRIPTS is not None and route in ROUTES:
-            self.reply(200, *ROUTES[route](model, stream, next_call(request, SCRIPTS)))
+        elif route in ROUTES and (SCRIPTS is not None or SEARCH_WEB):
+            search = SEARCH_WEB and (SCRIPTS is None or web_tools(request))
+            self.reply(200, *ROUTES[route](model, stream, next_call(request, SEARCHES if search else SCRIPTS or {})))
         elif route == "/chat/completions":
             call = (TOOL_CALL, {}) if wants_tool_call(request) else None
             self.reply(200, *chat_completions(model, stream, call, fill=call is not None))
@@ -482,13 +494,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    global SCRIPTS, REFUSE
+    global SCRIPTS, SEARCH_WEB, REFUSE
     args = sys.argv[1:]
     if "--refuse" in args:
         REFUSE = True
         args.remove("--refuse")
     if "--search" in args:
-        SCRIPTS = SEARCHES
+        SEARCH_WEB = True
         args.remove("--search")
     if "--ask" in args:
         SCRIPTS = QUESTIONS

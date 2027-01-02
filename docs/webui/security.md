@@ -177,8 +177,8 @@ model through the [LiteLLM proxy](/concepts/litellm-proxy), with a key that the
 web UI server makes for it with the proxy's master key from `.env` (or the
 environment) and a budget of 5 dollars. The server starts a second OpenCode server
 in the container, on port 4098, and hands it that key in its environment. Anyone
-with a shell in the container can read the key; it is limited to the run's model
-and that budget, and it is separate from the run's own key, so its spending is not
+with a shell in the container can read the key; it is limited to the run's model,
+that budget and the proxy's `/v1/chat/completions`, and it is separate from the run's own key, so its spending is not
 part of the run's recorded spend. Without a model in the container, without the
 master key, or when the proxy cannot be reached or refuses to make the key, the
 assistant falls back to your key. On
