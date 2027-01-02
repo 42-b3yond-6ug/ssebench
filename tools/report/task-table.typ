@@ -1,5 +1,5 @@
 #import "@preview/digestify:0.1.0": *
-#import "kinds.typ": fmt-avg-spend, fmt-mean, fmt-spend, grade-of, grader-of
+#import "kinds.typ": fmt-avg-spend, fmt-mean, grade-of, grader-of, run-spend
 
 // --- Constants & Styling ---
 #let c-pass = rgb("e6ffe6") // Light Green
@@ -145,7 +145,7 @@
         let pr = grade-of(r)
         (
           cell-id(r, preset: preset),
-          fmt-spend(r.spend),
+          run-spend(r),
           cell-time(r),
           cell-status(pr.build_success),
           cell-pov(pr),
@@ -204,7 +204,7 @@
     ..results
       .map(r => (
         cell-id(r, preset: preset),
-        fmt-spend(r.spend),
+        run-spend(r),
         cell-time(r),
         ..row(r),
         cell-grade(r),

@@ -55,7 +55,7 @@ from ssebench.backends.base import grading_timeout
 from ssebench.errors import UserError
 from ssebench.extensions import DEFAULT_BACKEND, DEFAULT_TOOL_LAYER, get_backend, get_tool_layer
 from ssebench.models import Model, NoModel
-from ssebench.models.model import SPEND_ATTEMPTS, SPEND_RETRY_SECONDS, SPEND_SETTLE_SECONDS
+from ssebench.models.model import MAX_BUDGET, SPEND_ATTEMPTS, SPEND_RETRY_SECONDS, SPEND_SETTLE_SECONDS
 from ssebench.runner.judge import Judge
 from ssebench.runner.layout import (
     LATEST,
@@ -407,6 +407,8 @@ def record_results(
         started_at=started_at,
         task_files_sha256=task_files_sha256,
     )
+    if per_task_result.over_budget:
+        logger.warning(f"The run spent ${spend:.2f}, clearly more than its budget of ${MAX_BUDGET}: look at its calls")
     per_task_result.plugin_results = read_plugin_report(evaluator_file.parent)
     summary_file, summary = evaluator_file.with_name(SUMMARY_FILE), per_task_result.model_dump_json()
     try:
