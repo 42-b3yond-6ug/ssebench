@@ -4,6 +4,9 @@ name: Dataset
 # upstream fix must pass every check, and the dummy agent's unmodified project
 # must build and pass its tests while every PoC still triggers the bug.
 #
+# On release/1.2 a tag does not start this workflow: a patch release keeps the
+# published case images and their lock.
+#
 # A release tag, the weekly run and a manual run verify every task, or the
 # tasks named by a manual run; the weekly run and a release tag are skipped
 # while the repository is private, to save minutes. Pull requests do not run
@@ -22,8 +25,6 @@ name: Dataset
 # request.
 
 on:
-  push:
-    tags: ["v*"]
   schedule:
     - cron: "23 4 * * 1"
   workflow_dispatch:

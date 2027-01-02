@@ -115,6 +115,12 @@ pre-release and is never the latest release, and its images do not move
 
 ## What a tag does
 
+The branch `release/1.2` makes the patch releases of 1.2. A tag there must be on
+`release/1.2` instead of `main`. It does not start the Dataset workflow, so the
+case images and their lock stay as they are, and it builds the docs without
+deploying them, because the site follows `main`. Push such a tag only while no
+later version is released: it moves `latest` of the images.
+
 Pushing a `v*` tag starts several workflows. The Images workflow publishes the
 [images](#images), and the Dataset workflow the [case images](#case-images) of
 the pilot tasks. The Verify and Helm workflows run the heavy checks (the
