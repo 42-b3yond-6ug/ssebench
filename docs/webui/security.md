@@ -189,6 +189,13 @@ of its own there, `sse-assistant`:
   container, whichever port that listens on.
 - It stops before the run is graded, and none can start until the grade is there.
   A container kept after the run can then have one again.
+- It gets the reference patch only when the run has its grade and nothing runs as
+  the agent or as the user of the task's scripts any more. The agent cannot read the
+  assistant's conversation, but it can see the arguments of every command the
+  assistant runs. The server checks this in the container for every message that
+  names the patch file or contains the whole patch, and refuses the message
+  otherwise. It hands the patch over as a file that only the assistant and root can
+  read.
 
 The server ends when the web UI does.
 
@@ -200,10 +207,8 @@ The server ends when the web UI does.
   `sse-assistant`, where it can read the key and the conversations. The assistant is
   told not to, but nothing stops it. The grade shows whether the build and the tests
   pass.
-- **The prompt that compares the fix with the ground truth** puts the reference
-  patch into the conversation. The agent cannot read the conversation, but it can see
-  the arguments of every command the assistant runs. Use this prompt only once the
-  agent has finished.
+- **Do not paste a part of the reference patch** into a conversation before the run
+  is graded. The server recognizes only the whole patch.
 - **Root in the container**, such as the [terminal](#terminal), can read the key
   and the conversations, which stay there until the container is removed.
 

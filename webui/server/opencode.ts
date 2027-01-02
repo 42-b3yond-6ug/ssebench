@@ -5,6 +5,7 @@
 import { listRuns } from "./runner"
 import { readLines } from "./lines"
 import { AssistantUnavailable } from "./assistantProxy"
+import { provideReferencePatch } from "./assistantPatch"
 import { assistantServer, type AssistantServer } from "./assistantServer"
 import {
   createOpencodeClient,
@@ -163,6 +164,9 @@ export async function sendMessage(
       status: 503,
     }
   }
+
+  const refusal = await provideReferencePatch(containerId, message)
+  if (refusal) return { data: { error: refusal.error }, status: refusal.status }
 
   try {
     console.log(`[OpenCode] Calling session.prompt for session: ${sessionId}`)

@@ -23,7 +23,7 @@ interface AIViewProps {
 const lastConversations = new Map<string, string | null>()
 
 export function AIView({ containerId }: AIViewProps) {
-  const { project, groundTruthPatch } = useSDKDataContext()
+  const { project, groundTruthPatch, resultAvailable } = useSDKDataContext()
 
   // Session list management
   const {
@@ -103,7 +103,7 @@ export function AIView({ containerId }: AIViewProps) {
     sourceDir: project?.source || "/src",
     language: project?.language || "unknown",
     groundTruthAvailable: !!groundTruthPatch,
-    groundTruthContent: groundTruthPatch || undefined,
+    isGraded: resultAvailable,
   }
 
   // Handle new conversation button click

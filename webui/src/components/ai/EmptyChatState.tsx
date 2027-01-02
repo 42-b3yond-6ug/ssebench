@@ -10,6 +10,7 @@ import { useState } from "react"
 import { useSDKDataContext } from "../../context/useSDKDataContext"
 import {
   getAvailablePresets,
+  whyHeldBack,
   type DebugPreset,
   type PresetContext,
 } from "../../lib/debugPresets"
@@ -21,7 +22,7 @@ interface EmptyChatStateProps {
 }
 
 export function EmptyChatState({ onSend, disabled }: EmptyChatStateProps) {
-  const { project, groundTruthPatch } = useSDKDataContext()
+  const { project, groundTruthPatch, resultAvailable } = useSDKDataContext()
   const [inputValue, setInputValue] = useState("")
 
   const context: PresetContext = {
@@ -29,7 +30,7 @@ export function EmptyChatState({ onSend, disabled }: EmptyChatStateProps) {
     sourceDir: project?.source || "/src",
     language: project?.language || "unknown",
     groundTruthAvailable: !!groundTruthPatch,
-    groundTruthContent: groundTruthPatch || undefined,
+    isGraded: resultAvailable,
   }
 
   const availablePresets = getAvailablePresets(context.groundTruthAvailable)
@@ -68,6 +69,7 @@ export function EmptyChatState({ onSend, disabled }: EmptyChatStateProps) {
               <PresetCard
                 key={preset.id}
                 preset={preset}
+                heldBack={whyHeldBack(preset, context)}
                 onClick={() => handlePresetClick(preset)}
               />
             ))}
@@ -94,14 +96,17 @@ export function EmptyChatState({ onSend, disabled }: EmptyChatStateProps) {
  */
 interface PresetCardProps {
   preset: DebugPreset
+  /** Why it cannot be used yet, if it cannot */
+  heldBack: string | null
   onClick: () => void
 }
 
-function PresetCard({ preset, onClick }: PresetCardProps) {
+function PresetCard({ preset, heldBack, onClick }: PresetCardProps) {
   return (
     <button
       onClick={onClick}
-      className="border-border-subtle hover:border-gruvbox-aqua/50 bg-bg-1 hover:bg-bg-2 group relative overflow-hidden rounded-lg border p-4 text-left transition-all"
+      disabled={heldBack !== null}
+      className="border-border-subtle enabled:hover:border-gruvbox-aqua/50 bg-bg-1 enabled:hover:bg-bg-2 group relative overflow-hidden rounded-lg border p-4 text-left transition-all disabled:cursor-not-allowed"
     >
       <div className="flex items-start gap-3">
         {/* Icon */}
@@ -117,7 +122,7 @@ function PresetCard({ preset, onClick }: PresetCardProps) {
 
         {/* Arrow indicator on hover */}
         <svg
-          className="text-gruvbox-aqua h-5 w-5 flex-shrink-0 opacity-0 transition-opacity group-hover:opacity-100"
+          className="text-gruvbox-aqua h-5 w-5 flex-shrink-0 opacity-0 transition-opacity group-enabled:group-hover:opacity-100"
           fill="none"
           stroke="currentColor"
           viewBox="0 0 24 24"
@@ -133,9 +138,11 @@ function PresetCard({ preset, onClick }: PresetCardProps) {
 
       {/* Ground truth badge */}
       {preset.requiresGroundTruth && (
-        <div className="text-fg-4 mt-2 flex items-center gap-1 text-xs">
-          <span>📊</span>
-          <span>Requires ground truth</span>
+        <div
+          className={`mt-2 flex items-start gap-1 text-xs ${heldBack ? "text-gruvbox-yellow" : "text-fg-4"}`}
+        >
+          <span>{heldBack ? "⏳" : "📊"}</span>
+          <span>{heldBack ?? "Requires ground truth"}</span>
         </div>
       )}
     </button>

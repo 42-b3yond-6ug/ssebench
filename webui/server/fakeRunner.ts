@@ -54,6 +54,8 @@ interface State {
   runHelp?: string
   /** Why no container has the assistant's user; every one has it when absent */
   assistantUser?: "hidden" | "missing"
+  /** The uid of the agent's user; one that no process has when absent */
+  agentUid?: number
   /** Left out of `runs list` when absent, as an older CLI does */
   supports_agent_settings?: boolean
 }
@@ -197,6 +199,22 @@ switch (command) {
         .replace("PATH=/usr/local/sbin", `PATH=${process.env.PATH}:/usr/sbin`)
       const child = Bun.spawn({
         cmd: ["/bin/sh", "-c", script],
+        env: { ...process.env, ...state.env[run.run_id] },
+        stdio: ["inherit", "inherit", "inherit"],
+      })
+      process.exit(await child.exited)
+    }
+    // A script of assistantPatch.ts, with this machine's stand-ins
+    if (words[0] === "/bin/sh") {
+      const unused = 4242424
+      const script = words[2]
+        .replace("PATH=/usr/bin:/bin", `PATH=${process.env.PATH}`)
+        .replace("id -u model", `echo ${state.agentUid ?? unused}`)
+        .replace("id -u sse-runner", `echo ${unused}`)
+      const home = (word: string) =>
+        word.replace("/home/sse-assistant", join(dir, "home"))
+      const child = Bun.spawn({
+        cmd: ["/bin/sh", "-c", script, ...words.slice(3).map(home)],
         env: { ...process.env, ...state.env[run.run_id] },
         stdio: ["inherit", "inherit", "inherit"],
       })

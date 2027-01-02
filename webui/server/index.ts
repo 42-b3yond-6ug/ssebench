@@ -451,7 +451,7 @@ app.post(
     const { message } = body as { message: string }
 
     const { data, status } = await sendOpenCodeMessage(id, sessionId, message)
-    return c.json(data, status as 200 | 400 | 404 | 500 | 503)
+    return c.json(data, status as 200 | 400 | 404 | 409 | 500 | 503)
   }
 )
 

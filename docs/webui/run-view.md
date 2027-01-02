@@ -288,7 +288,9 @@ the shell.
 
 The **AI** tab runs [OpenCode](https://opencode.ai/) in the container as a
 debugging assistant. It comes with prompts for comparing the agent's fix with the
-reference patch, for reviewing the changes, and for looking for problems.
+reference patch, for reviewing the changes, and for looking for problems. The first
+of them works only once the run is graded and
+[the agent has stopped for good](/webui/security#apart-from-the-agent).
 
 It uses the run's model through the run's LiteLLM proxy, which a container on the
 default `restricted` network can reach, and its key has a budget of 5 dollars that is

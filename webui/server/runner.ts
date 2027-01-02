@@ -66,13 +66,18 @@ export interface CliResult {
 /** Run the CLI with `args` and collect its output. Rejects if it cannot start or times out. */
 export async function runCli(
   args: string[],
-  options: { timeoutMs?: number; env?: Record<string, string | undefined> } = {}
+  options: {
+    timeoutMs?: number
+    env?: Record<string, string | undefined>
+    /** What it reads on standard input */
+    input?: string
+  } = {}
 ): Promise<CliResult> {
   const proc = Bun.spawn({
     cmd: [...runnerCommand(), ...args],
     cwd: ssebenchPath(),
     env: options.env ?? runnerEnv(),
-    stdin: "ignore",
+    stdin: options.input === undefined ? "ignore" : new Blob([options.input]),
     stdout: "pipe",
     stderr: "pipe",
   })
@@ -392,8 +397,15 @@ export function execCommand(
   command: string[],
   options: ExecOptions = {}
 ): string[] {
+  return [...runnerCommand(), ...execArguments(id, command, options)]
+}
+
+function execArguments(
+  id: string,
+  command: string[],
+  options: ExecOptions
+): string[] {
   return [
-    ...runnerCommand(),
     "runs",
     "exec",
     ...(options.user ? ["--user", options.user] : []),
@@ -410,11 +422,16 @@ const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/
 /** What a command in a run's container prints, or null when it fails or cannot run there */
 export async function containerOutput(
   id: string,
-  command: string[]
+  command: string[],
+  options: { user?: string; input?: string } = {}
 ): Promise<string | null> {
   if (!isRunId(id)) return null
+  const { user, input } = options
   try {
-    const result = await runCli(["runs", "exec", id, "--", ...command])
+    const result = await runCli(
+      execArguments(id, command, { user, stdin: input !== undefined }),
+      { input }
+    )
     return result.code === 0 ? result.stdout : null
   } catch {
     return null

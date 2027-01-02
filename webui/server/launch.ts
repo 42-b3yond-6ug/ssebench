@@ -26,7 +26,7 @@ import {
 import type { AgentSetting, RunOptions } from "../src/types/launch"
 import { settingAccepts } from "../src/lib/agentSettings"
 import { loadCatalogTasks, resolveCatalog, type CatalogTask } from "./catalog"
-import { ssebenchPath } from "./config"
+import { localTasksPath, ssebenchPath } from "./config"
 import { followOutput, openOutput, readLines } from "./lines"
 import {
   listRuns,
@@ -42,8 +42,7 @@ import {
 
 // Read once: the paths below do not change while the server runs.
 const SSEBENCH_PATH = ssebenchPath()
-export const LOCAL_TASKS_PATH =
-  process.env.SSEBENCH_LOCAL_TASKS || join(SSEBENCH_PATH, "datasets", "pilot")
+export const LOCAL_TASKS_PATH = localTasksPath()
 const MODELS_PATH = join(SSEBENCH_PATH, "models")
 const AGENTS_PATH = join(SSEBENCH_PATH, "agents")
 const PLUGINS_FILE = join(SSEBENCH_PATH, "runtime", "plugins", "plugins.yaml")
