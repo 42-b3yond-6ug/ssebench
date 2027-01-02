@@ -59,11 +59,12 @@ def record(
     spend: float | None,
     settled: Callable[[], float | None] | None,
     kind: TaskKind = "repair",
+    proxy_broke: Callable[[float], bool] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     evaluator_file = tmp_path / "result.json"
     _ = evaluator_file.write_text(result.model_dump_json())
     config = RunConfig(agent="claude-code", model="m", mode="sandbox", timeout=60, difficulty=2, task_kind=kind)
-    record_results(task, config, spend, evaluator_file, settled_spend=settled)
+    record_results(task, config, spend, evaluator_file, settled_spend=settled, proxy_broke=proxy_broke)
     return json.loads(evaluator_file.read_text()), json.loads((tmp_path / "summary.json").read_text())
 
 
@@ -221,3 +222,27 @@ def test_the_spend_is_asked_for_again_when_the_proxy_restarts(monkeypatch: pytes
     )
 
     assert proxy_model(lambda _: next(answers)).get_spend() == 0.7
+
+
+PASSED: dict[str, object] = {"status": "passed", "build_success": True, "pov_passed": 1, "pov_total": 1}
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "patch", "broke", "status"),
+    [
+        (1, None, True, "error"),
+        (1, None, False, "failed"),
+        (0, None, True, "failed"),
+        (1, PASSED, True, "passed"),
+    ],
+)
+def test_a_failed_run_whose_agent_failed_while_the_proxy_broke_is_an_error(
+    exit_code: int, patch: dict[str, object] | None, broke: bool, status: str, task: LocalTask, tmp_path: Path
+) -> None:
+    result, summary = record(
+        task, tmp_path, grade(exit_code, patch), 0.02, lambda: 0.02, proxy_broke=lambda graded_at: broke
+    )
+
+    for record_ in (result, summary):
+        assert record_["patch_result"]["status"] == status
+        assert ("the LiteLLM proxy restarted" in (record_["patch_result"]["error_msg"] or "")) is (status == "error")

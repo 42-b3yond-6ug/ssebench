@@ -179,7 +179,7 @@ later failures are recorded only in their fields. See
 |---|---|---|
 | `passed` | Grading ran, and every check that ran passed: the build succeeded, `pov_passed` equals `pov_total`, and the functional and intent tests passed. The patch fixes the task. | `[result] Patch success` |
 | `failed` | Grading ran, and a check failed or the patch did not apply. | `[result] Patch failed` |
-| `error` | The patch was not graded (no check ran), or the agent failed and the model answered no call. | `[result] Not graded: <error_msg>` |
+| `error` | The patch was not graded (no check ran), or the agent failed because the model answered no call or while the proxy restarted. | `[result] Not graded: <error_msg>` |
 
 A run is `error` when grading raised an exception (`error_msg` starts with
 `Exception:`), when it ran out of time (`Timeout (<seconds>s)`, with
@@ -195,6 +195,13 @@ or every model call failed, most often because the provider key is invalid or
 the proxy was down, and the agent gave up. The checks keep the values from
 grading the unmodified project, but the run does not show what the model can
 do.
+
+A run that fails is also an `error` when its agent exited with a non-zero status
+and the LiteLLM proxy crashed, restarted or was replaced before the run had its
+grade. The agent may have given up because of the proxy. A run that passed all
+the same stays `passed`, and so does every grade of an agent that exited with 0.
+The CLI compares the proxy's container from before the run with the one
+afterwards, so this covers the local proxy, not one in a Kubernetes cluster.
 See [Results format](/concepts/results#result-json).
 
 `just report` shows, for each agent and model, the share of runs that passed

@@ -189,7 +189,7 @@ export type GradeStatus = "passed" | "failed" | "error"
 
 /** Patch evaluation result */
 export interface PatchResult {
-  /** `error`: not graded, or the agent failed and the model answered no call. Absent from older results. */
+  /** `error`: not graded, or the agent failed without an answer or while the proxy restarted. Absent from older results. */
   status?: GradeStatus
   build_success: boolean | null
   pov_passed: number | null

@@ -18,7 +18,9 @@ import tempfile
 import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 import httpx
 
@@ -304,6 +306,16 @@ def is_healthy(timeout: float = 2.0) -> bool:
         return False
 
 
+class ProxyContainer(NamedTuple):
+    """The container of the proxy at one moment, with the times as Docker prints them."""
+
+    id: str
+    created: str
+    started_at: str
+    finished_at: str
+    status: str
+
+
 class ProxyError(TimeoutError):
     """The proxy did not become healthy: its container exited, or it did not answer in time.
 
@@ -340,6 +352,41 @@ def _service_container(service: str) -> tuple[str, str] | None:
     )
     line = out.splitlines()[0].split() if out else []
     return (line[0], line[1]) if len(line) == 2 else None
+
+
+def _docker_time(text: str) -> float:
+    return datetime.fromisoformat(text).timestamp()
+
+
+def _inspect_proxy(container: str) -> ProxyContainer | None:
+    fields = "{{.Id}} {{.Created}} {{.State.StartedAt}} {{.State.FinishedAt}} {{.State.Status}}"
+    result = subprocess.run(
+        ["docker", "container", "inspect", "--format", fields, container], capture_output=True, text=True
+    )
+    answer = result.stdout.split()
+    return ProxyContainer(*answer) if result.returncode == 0 and len(answer) == 5 else None
+
+
+def proxy_container() -> ProxyContainer | None:
+    """The proxy's container as it is now, to ask `proxy_broke` later; None when the stack has none."""
+    found = _service_container(SERVICE)
+    return _inspect_proxy(found[0]) if found else None
+
+
+def proxy_broke(before: ProxyContainer, until: float) -> bool:
+    """Whether the proxy crashed, restarted or was replaced after `before` was read and before `until`.
+
+    A launch that waits for the runs in progress replaces the proxy as soon as they have their grades, while
+    their containers still end, so the moment counts. Docker's restart count does not tell: it begins again
+    when a stopped container is started, and a new container has its own.
+    """
+    now = _inspect_proxy(before.id)
+    if now is None:
+        new = proxy_container()
+        return new is None or _docker_time(new.created) < until
+    if now.started_at != before.started_at:
+        return _docker_time(now.started_at) < until
+    return now.status != "running" and _docker_time(now.finished_at) < until
 
 
 def _log_tail(service: str) -> str:

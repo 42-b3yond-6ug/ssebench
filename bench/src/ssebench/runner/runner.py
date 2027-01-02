@@ -24,6 +24,7 @@ from sse.verdict import (
 )
 from sse.vulngym import DEFAULT_LINE_TOLERANCE
 
+from ssebench import stack
 from ssebench.agents import Agent
 from ssebench.backends import (
     AGENT_LABEL,
@@ -273,6 +274,7 @@ def record_results(
     settled_spend: Callable[[], float | None] | None = None,
     judge: Judge | None = None,
     container_over: bool = True,
+    proxy_broke: Callable[[float], bool] | None = None,
 ) -> PerTaskEvaluationResult:
     """Complete the run's result.json with the run settings, write the summary beside it, and return it.
 
@@ -281,6 +283,8 @@ def record_results(
     When the agent failed and the proxy has booked no spend, `settled_spend` is asked once more, after the
     proxy's delay in booking it, before the run is recorded as an error for which the model is not to blame.
     A failed agent whose spend the proxy does not report, None, is recorded as such an error too.
+    A failed agent is not blamed either when `proxy_broke` says that the proxy stopped before the time of the grade;
+    a run that passed all the same stays passed.
     A run with no `settled_spend` uses no model. `judge` is the judge of a detect run, whose spend is recorded
     apart from the agent's.
 
@@ -317,6 +321,19 @@ def record_results(
         if (reason := model_never_answered(container_result, spend)) is not None:
             logger.error(reason)
             grade = container_result.grade
+            grade.error_msg = f"{reason}; grading said: {grade.error_msg}" if grade.error_msg else reason
+            grade.status = "error"
+        elif (
+            proxy_broke is not None
+            and container_result.grade.status == "failed"
+            and proxy_broke(evaluator_file.stat().st_mtime)
+        ):
+            code, grade = container_result.runtime_result.agent_exit_code, container_result.grade
+            reason = (
+                f"The agent exited with status {code} and the LiteLLM proxy restarted or stopped during the run, so "
+                "this run does not show what the model can do; run it again"
+            )
+            logger.error(reason)
             grade.error_msg = f"{reason}; grading said: {grade.error_msg}" if grade.error_msg else reason
             grade.status = "error"
     container_result.config = run_config
@@ -470,6 +487,15 @@ class BenchmarkRunner(ABC):
         mark_latest(results_path)
 
         known_spend: float | None = None
+        uses_stack = isinstance(self.model, Model) and self.model.uses_stack
+        proxy = stack.proxy_container() if uses_stack else None
+        broke = False
+
+        def proxy_broke(graded_at: float) -> bool:
+            nonlocal broke
+            # Remembered: the proxy can be replaced again by the time somebody stops a kept container.
+            broke = broke or (proxy is not None and stack.proxy_broke(proxy, graded_at))
+            return broke
 
         def record(result_file: Path, container_over: bool = True) -> PerTaskEvaluationResult:
             nonlocal known_spend
@@ -486,6 +512,7 @@ class BenchmarkRunner(ABC):
                 settled_spend=None if isinstance(self.model, NoModel) else self.model.settled_spend,
                 judge=self.judge,
                 container_over=container_over,
+                proxy_broke=proxy_broke,
             )
 
         # A prebuilt run has no case image; the image it runs holds the same task files.

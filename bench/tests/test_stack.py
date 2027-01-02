@@ -1,6 +1,7 @@
 import subprocess
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -401,3 +402,46 @@ def test_down_keeps_the_volume_unless_asked(home: Path, monkeypatch: pytest.Monk
     plain, wiped = docker.compose()
     assert plain[-1:] == ["down"]
     assert wiped[-2:] == ["down", "--volumes"]
+
+
+def proxy(id: str = "old", created: int = 0, started: int = 0, finished: int = 0, status: str = "running") -> str:
+    """What `docker inspect` says of a proxy container; the times are minutes after noon."""
+    created_at, started_at, finished_at = (
+        f"2027-01-02T12:{at:02}:00.123456789Z" for at in (created, started, finished)
+    )
+    return f"{id} {created_at} {started_at} {finished_at} {status}"
+
+
+@pytest.mark.parametrize(
+    ("now", "broke"),
+    [
+        ([proxy()], False),
+        ([proxy(started=10, finished=9)], True),
+        ([proxy(finished=10, status="exited")], True),
+        ([proxy(finished=10, status="restarting")], True),
+        ([proxy("new", created=10, started=10)], True),
+        ([], True),
+        # A launch that waited for this run to be graded, at 12:20, replaces the proxy.
+        ([proxy(finished=21, status="exited")], False),
+        ([proxy("new", created=21, started=21)], False),
+        ([proxy("new", created=21, status="created")], False),
+    ],
+)
+def test_the_proxy_broke_only_if_it_did_so_before_the_grade(
+    now: list[str], broke: bool, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    containers = [proxy()]
+
+    def docker(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        if cmd[:2] == ["docker", "ps"]:
+            return subprocess.CompletedProcess(cmd, 0, "".join(f"{c.split()[0]} running\n" for c in containers), "")
+        found = [c for c in containers if c.split()[0] == cmd[-1]]
+        return subprocess.CompletedProcess(cmd, 0 if found else 1, "\n".join(found), "WARNING: a warning")
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    before = stack.proxy_container()
+    assert before is not None
+    containers = now
+
+    graded_at = datetime(2027, 1, 2, 12, 20, tzinfo=UTC).timestamp()
+    assert stack.proxy_broke(before, graded_at) is broke

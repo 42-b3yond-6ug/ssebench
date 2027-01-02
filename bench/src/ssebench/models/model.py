@@ -108,6 +108,7 @@ class Model:
         """
         self.model_name = model
         self.budget = budget
+        self.uses_stack = proxy is None
         self.host_url = proxy.host_url if proxy else stack.host_url()
         self.service_url = proxy.service_url if proxy else stack.service_url()
 
