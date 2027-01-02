@@ -48,7 +48,7 @@ join by default. See [Integrity and egress](/deployment/integrity-and-egress).
 
 | Command | Does |
 |---|---|
-| `ssebench proxy up`, `just launch` | Build the proxy image if it is missing or out of date, start the stack, and wait up to three minutes for `/health/liveliness` to answer. |
+| `ssebench proxy up`, `just launch` | Build the proxy image if it is missing or out of date, start the stack, and wait up to three minutes for `/health/liveliness` to answer. If the proxy has to restart, it first waits for the runs in progress, however long they take. |
 | `ssebench proxy build` | Only build the image, if it is missing or out of date. |
 | `ssebench proxy down`, `just stop` | Stop the stack and remove its containers and networks. The database volume is kept. Refused while runs in progress use the proxy. |
 | `--rebuild` | With `up` or `build`: rebuild the image even if it is current. |

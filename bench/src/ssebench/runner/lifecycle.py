@@ -53,6 +53,7 @@ class RunGuard:
     def __init__(self) -> None:
         self.signalled = False
         self._signalled_at = 0.0
+        self.stopped_at: float | None = None
         self._run: tuple[Backend, RunHandle] | None = None
         self._previous: dict[signal.Signals, object] = {}
 
@@ -93,10 +94,14 @@ class RunGuard:
         # The next signal can interrupt this handler between any two lines, and reads the time once it sees the flag.
         self._signalled_at = time.monotonic()
         self.signalled = True
+        self.stopped_at = time.time()
         logger.warning(f"Received {signal.Signals(signum).name}; stopping the container, then recording the run")
         if self._run is not None:
             backend, handle = self._run
             backend.stop(handle, STOP_GRACE_SECONDS)
+            # The handler of a copy of this signal can have been interrupted by this one before it read the flag.
+            # It goes on only now, after a stop that can take longer than REPEAT_SECONDS, and is still a copy.
+            self._signalled_at = time.monotonic()
 
     def attach(self, backend: Backend, handle: RunHandle) -> None:
         """Make `handle` the run that a signal stops; stop it now if the signal has already come."""
@@ -109,6 +114,11 @@ class RunGuard:
 
 
 _active: RunGuard | None = None
+
+
+def stopped_at() -> float | None:
+    """When a signal asked the run under the active `RunGuard` to stop, as a Unix time; None when none has."""
+    return _active.stopped_at if _active is not None else None
 
 
 def execute(backend: Backend, spec: RunSpec, results: Path) -> int:

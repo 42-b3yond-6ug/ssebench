@@ -156,18 +156,18 @@ class Model:
         self.user_id = user_result.user_id
         self.api_key = user_result.key
 
-    def get_spend(self) -> float | None:
+    def get_spend(self, attempts: int = SPEND_ATTEMPTS) -> float | None:
         """
         Get total spend of the user, or None if the proxy does not say: the run is over and must be recorded all the same.
         Since we use differernt users for different task, the usage of user is essentially the usage of task.
         """
         url = f"{self.host_url}/user/info"
-        for attempt in range(1, SPEND_ATTEMPTS + 1):
+        for attempt in range(1, attempts + 1):
             try:
                 response = self.client.get(url, params={"user_id": self.user_id}).raise_for_status()
                 return UserInfoResult.model_validate_json(response.text).user_info.spend
             except (httpx.HTTPError, ValidationError) as e:
-                if attempt == SPEND_ATTEMPTS:
+                if attempt == attempts:
                     logger.error(f"The spend is unknown: the LiteLLM proxy at {self.host_url} did not report it: {e}")
                 else:
                     time.sleep(SPEND_RETRY_SECONDS)
@@ -194,5 +194,5 @@ class NoModel:
     api_key: str = ""
     service_url: str = ""
 
-    def get_spend(self) -> float:
+    def get_spend(self, attempts: int = 1) -> float:
         return 0.0

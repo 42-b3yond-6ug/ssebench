@@ -5,6 +5,7 @@ absolute paths, `..`, links, devices or an enormous file. Only regular files and
 below `dest`, and never through a link that is already there.
 """
 
+import contextlib
 import logging
 import os
 import stat
@@ -51,7 +52,8 @@ def unpack(source: IO[bytes], dest: Path) -> int:
     """Unpack the tar stream `source` into the directory `dest`; return the number of files written.
 
     Files are written as new files and renamed into place, so one that already exists is replaced whole and
-    a link at its name is replaced rather than followed.
+    a link at its name is replaced rather than followed. They keep their times: that of result.json says when the
+    run was graded.
 
     Raises:
         UnsafeArchiveError: If a path leaves `dest`, a name clashes with a directory or a limit is exceeded.
@@ -75,14 +77,14 @@ def unpack(source: IO[bytes], dest: Path) -> int:
                     raise UnsafeArchiveError(f"the archive holds more than {MAX_BYTES} bytes")
                 content = tar.extractfile(member)
                 assert content is not None
-                _write(dest, parts, content)
+                _write(dest, parts, content, member.mtime)
                 written += 1
             else:
                 logger.debug(f"Skipping {member.name}: not a file or a directory")
     return written
 
 
-def _write(root: Path, parts: tuple[str, ...], content: IO[bytes]) -> None:
+def _write(root: Path, parts: tuple[str, ...], content: IO[bytes], mtime: float) -> None:
     parent = _make_dirs(root, parts[:-1])
     target = parent / parts[-1]
     if target.is_dir() and not target.is_symlink():
@@ -93,6 +95,9 @@ def _write(root: Path, parts: tuple[str, ...], content: IO[bytes]) -> None:
             while chunk := content.read(1024 * 1024):
                 _ = out.write(chunk)
         os.chmod(temporary, 0o644)
+        # The agent can have set any time in its own files, also an impossible one.
+        with contextlib.suppress(OSError, OverflowError, ValueError):
+            os.utime(temporary, (mtime, mtime))
         os.replace(temporary, target)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)

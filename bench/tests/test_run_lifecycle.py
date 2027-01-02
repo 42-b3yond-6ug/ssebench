@@ -21,7 +21,7 @@ from sse.verdict import GradeStatus
 
 from ssebench import stack
 from ssebench.agents import Agent
-from ssebench.backends import RUN_ID_LABEL, DockerBackend, Images
+from ssebench.backends import RUN_ID_LABEL, DockerBackend, Images, RunHandle
 from ssebench.cli import cli
 from ssebench.errors import UserError
 from ssebench.models import NoModel
@@ -359,6 +359,27 @@ def test_one_ctrl_c_that_arrives_twice_counts_once(monkeypatch: pytest.MonkeyPat
         assert guard.signalled
 
 
+def test_a_copy_of_the_signal_counts_as_one_after_a_slow_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(RunGuard, "REPEAT_SECONDS", 0.2)
+
+    def ended(_signum: int, _frame: object) -> None:
+        raise AssertionError("the copy ended the run")
+
+    def slow_stop(*_: object) -> None:
+        time.sleep(0.4)
+
+    monkeypatch.setattr(DockerBackend, "stop", slow_stop)
+    before = signal.signal(signal.SIGTERM, ended)
+    try:
+        with RunGuard() as guard:
+            guard.attach(DockerBackend(), RunHandle(run_id="r"))
+            os.kill(os.getpid(), signal.SIGTERM)
+            os.kill(os.getpid(), signal.SIGTERM)
+            assert guard.signalled
+    finally:
+        _ = signal.signal(signal.SIGTERM, before)
+
+
 def test_another_signal_ends_the_process_after_the_first_second(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(RunGuard, "REPEAT_SECONDS", 0)
 
@@ -402,15 +423,16 @@ def test_a_closed_terminal_reaches_docker_run_except_under_nohup(
     assert (groups != [os.getpgrp()]) is nohup
 
 
+@pytest.mark.parametrize("open_output", [os.openpty, os.pipe])
 def test_a_terminal_that_is_gone_does_not_break_the_end_of_the_run(
-    task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    open_output: Callable[[], tuple[int, int]], task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(stack, "up", lambda: None)
     monkeypatch.setattr(stack, "wait_healthy", lambda: None)
     monkeypatch.setattr(BenchmarkSandboxRunner, "build", lambda self: None)
     monkeypatch.setattr(BenchmarkSandboxRunner, "run", finished_run)
-    terminal, stdout = os.openpty()
-    os.close(terminal)
+    reader, stdout = open_output()
+    os.close(reader)
 
     with open(stdout, "w") as gone:
         monkeypatch.setattr(sys, "stdout", gone)

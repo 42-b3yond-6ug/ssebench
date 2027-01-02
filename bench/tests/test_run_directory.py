@@ -3,6 +3,7 @@ apart, the summary beside them, and the reference patch added from the task fold
 
 import errno
 import json
+import os
 import shutil
 import time
 from collections.abc import Callable
@@ -148,6 +149,78 @@ def test_a_kept_run_is_recorded_while_its_container_still_runs(
     assert find_summaries(tmp_path / "results") == [outcome.directory / "summary.json"]
 
 
+def test_a_proxy_that_is_gone_does_not_hold_up_the_end_of_a_kept_run(
+    task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, docker: FakeDocker
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(runner_module, "GRADE_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(runner_module, "SPEND_RETRY_SECONDS", 60)
+    asked: list[int] = []
+
+    def unreachable(_model: NoModel, attempts: int = 30) -> None:
+        asked.append(attempts)
+
+    monkeypatch.setattr(NoModel, "get_spend", unreachable)
+
+    def kept_container(cmd: list[str]) -> int:
+        [results] = [Path(v.removesuffix(f":{RESULTS_PATH}")) for v in options(cmd, "-v") if v.endswith(RESULTS_PATH)]
+        _ = (results / "result.json").write_text(GRADED)
+        while not asked:
+            time.sleep(0.01)
+        return 0
+
+    docker.on_run = kept_container
+    runner = BenchmarkSandboxRunner(NoModel(), Agent("dummy", task_name=TASK), task, 60, 2, keep_container=True)
+    runner.images = Images(agent="registry.test/image")
+
+    started = time.monotonic()
+    assert runner.run().summary.grade.status == "passed"
+    assert time.monotonic() - started < 30
+    assert asked == [1, 30]
+
+
+FAILED = GRADED.replace('"build_success": true', '"build_success": false')
+
+
+@pytest.mark.parametrize(("graded_after_the_stop", "grade"), [(True, "error"), (False, "failed")])
+def test_a_grading_that_was_stopped_does_not_blame_the_model(
+    graded_after_the_stop: bool,
+    grade: str,
+    task: LocalTask,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    docker: FakeDocker,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    now = time.time()
+    monkeypatch.setattr(runner_module, "stopped_at", lambda: now)
+
+    def container(cmd: list[str]) -> int:
+        [results] = [Path(v.removesuffix(f":{RESULTS_PATH}")) for v in options(cmd, "-v") if v.endswith(RESULTS_PATH)]
+        _ = (results / "result.json").write_text(FAILED)
+        graded_at = now + (1 if graded_after_the_stop else -1)
+        os.utime(results / "result.json", (graded_at, graded_at))
+        return 0
+
+    docker.on_run = container
+
+    summary = sandbox(task, "r").run().summary
+
+    assert summary.grade.status == grade
+    assert ("The run was stopped" in (summary.grade.error_msg or "")) is (grade == "error")
+
+
+def test_a_link_to_a_run_does_not_count_it_twice(tmp_path: Path) -> None:
+    root, elsewhere = tmp_path / "results", tmp_path / "elsewhere"
+    for directory in (root / "t" / "m" / "a" / "r1", elsewhere):
+        directory.mkdir(parents=True)
+        _ = (directory / "summary.json").write_text("{}")
+    (root / "t" / "m" / "a" / "best").symlink_to("r1")
+    (root / "other").symlink_to(elsewhere)
+
+    assert find_summaries(root) == [root / "t" / "m" / "a" / "r1" / "summary.json"]
+
+
 def test_a_staged_run_never_reuses_a_run_directory(tmp_path: Path) -> None:
     run_dir = tmp_path / "group" / "run"
     run_dir.mkdir(parents=True)
@@ -276,6 +349,10 @@ def test_a_result_that_is_not_a_grade_is_kept_and_the_run_is_recorded_as_an_erro
     _ = result.write_text(content, errors="surrogateescape")
     before = result.read_bytes()
     config = RunConfig(agent="dummy", model="none", mode="sandbox", timeout=60, difficulty=2)
+
+    early = record_results(task, config, 0.5, result, container_over=False)
+    assert early.grade.error_msg == "No result: result.json is not a grade"
+    assert result.read_bytes() == before
 
     summary = record_results(task, config, 0.5, result)
 
