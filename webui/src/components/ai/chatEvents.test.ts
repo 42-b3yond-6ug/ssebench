@@ -413,6 +413,13 @@ describe("a connection that breaks", () => {
     expect(tries()).toBeLessThan(12)
   })
 
+  test("brings the answer that came before the first event", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    assistant.messages.ses_a = [stored("msg_2", "assistant", "Meanwhile")]
+    await assistant.emit("server.connected", {})
+    expect(text()).toContain("Meanwhile")
+  })
+
   test("brings the answer that came in the meantime", async () => {
     await render(chat({ sessionId: "ses_a" }))
     await assistant.emit("server.connected", {})

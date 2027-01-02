@@ -407,9 +407,17 @@ export function useOpenCodeSession({
     // Don't set error state - fallback to polling
   }, [])
 
-  const handleReconnected = useCallback(() => {
-    if (sessionId) refreshMessagesInternal(sessionId).catch(() => {})
-  }, [sessionId, refreshMessagesInternal])
+  // A turn can end between the read of the messages and the first event, or in
+  // a break. A session made here starts with the events, and a read of it can
+  // come back without the first question.
+  const handleConnected = useCallback(
+    (isFirst: boolean) => {
+      if (!sessionId) return
+      if (isFirst && sessionId === createdSessionRef.current) return
+      refreshMessagesInternal(sessionId).catch(() => {})
+    },
+    [sessionId, refreshMessagesInternal]
+  )
 
   // Handle tool execution updates
   const handleToolUpdate = useCallback((tool: ToolExecution) => {
@@ -497,7 +505,7 @@ export function useOpenCodeSession({
     onPermissionReplied: handlePermissionReplied,
     onReasoningUpdate: handleReasoningUpdate,
     onError: handleEventError,
-    onReconnected: handleReconnected,
+    onConnected: handleConnected,
   })
 
   // Check health on mount and poll while connecting

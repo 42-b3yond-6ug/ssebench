@@ -15,7 +15,7 @@
  * - Lifecycle management: Cleans up processes on shutdown
  */
 
-import { endpointOf, execCommand, runnerEnv } from "./runner"
+import { endpointOf, execCommand, listRuns, runnerEnv } from "./runner"
 import { resolveRun } from "./runs"
 import { isHosted } from "./security"
 import { ssebenchPath } from "./config"
@@ -557,11 +557,17 @@ async function denyQuestions(
   if (!session.data) return
   // The SDK's types leave the rules out
   const { permission: rules = [] } = session.data as {
-    permission?: { permission: string; action: string }[]
+    permission?: { permission: string; pattern: string; action: string }[]
   }
-  // The last rule for a tool decides
-  const rule = rules.filter((r) => r.permission === "question").at(-1)
-  if (rule?.action === "deny") return
+  // The last rule that matches decides, and one can name more than one tool
+  const rule = rules
+    .filter((r) => r.permission === "question" || r.permission.includes("*"))
+    .at(-1)
+  const isDenied =
+    rule?.action === "deny" &&
+    rule.pattern === "*" &&
+    ["question", "*"].includes(rule.permission)
+  if (isDenied) return
   const body = {
     permission: [{ permission: "question", pattern: "*", action: "deny" }],
   }
@@ -906,11 +912,16 @@ export async function replyToPermission(
   const client = await getSDKClient(containerId, directory)
   if (!client) {
     // 503 tells the client that the request is gone with its run. A server
-    // that is only busy still waits for the answer.
-    const isRunning = (await resolveRun(containerId))?.status === "running"
+    // that is only busy still waits for the answer, and a listing that fails
+    // says nothing about the run.
+    const isGone = await listRuns().then(
+      ({ runs }) =>
+        !runs.some((r) => r.run_id === containerId && r.state === "running"),
+      () => false
+    )
     return {
       data: { error: "OpenCode SDK client unavailable" },
-      status: isRunning ? 500 : 503,
+      status: isGone ? 503 : 500,
     }
   }
 
