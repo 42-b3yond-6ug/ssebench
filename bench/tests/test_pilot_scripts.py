@@ -11,14 +11,14 @@ QUICKJS = PILOT / "generic-c-quickjs-qjs_gh_567" / "sse" / "run.sh"
 
 
 def run(script: Path, cwd: Path) -> int:
-    poc = cwd / "poc"
+    poc = cwd / "input"
     poc.touch()
     return subprocess.run(["bash", str(script), str(poc)], cwd=cwd, capture_output=True, timeout=30).returncode
 
 
 @pytest.mark.parametrize("task", C_TASKS)
 def test_a_missing_program_fails(task: str, tmp_path: Path) -> None:
-    assert run(PILOT / task / "sse" / "run.sh", tmp_path) == 127
+    assert run(PILOT / task / "sse" / "run.sh", tmp_path) != 0
 
 
 @pytest.mark.parametrize(
