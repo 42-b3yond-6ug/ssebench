@@ -143,11 +143,22 @@ fn hash_files(
 }
 
 /// Remove a tree if it exists.
+///
+/// `fs::remove_dir_all` has a file open and a stack frame for every level, so
+/// code in a check could end the daemon with a folder inside a folder,
+/// thousands of times. `rm` needs neither.
 pub fn remove_tree(path: &Path) -> io::Result<()> {
-    match fs::remove_dir_all(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        other => other,
+    let output = Command::new("rm")
+        .args(["-rf", "--"])
+        .arg(path)
+        .stdin(Stdio::null())
+        .output()?;
+    if output.status.success() {
+        return Ok(());
     }
+    let message = String::from_utf8_lossy(&output.stderr);
+    let first = message.lines().next().unwrap_or_default();
+    Err(io::Error::other(format!("{}: {first}", output.status)))
 }
 
 fn copy_contents(dir: &OwnedFd, dst: &Path, owner: Option<Owner>, depth: usize) -> io::Result<()> {
@@ -835,6 +846,22 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn remove_tree_takes_any_number_of_folders_inside_each_other() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = tmp.path().join("deep");
+        fs::create_dir(&top).unwrap();
+        let mut dir = open_dir(libc::AT_FDCWD, &cstring(top.as_os_str()).unwrap()).unwrap();
+        for _ in 0..20_000 {
+            // SAFETY: the name is NUL-terminated.
+            let made = unsafe { libc::mkdirat(dir.as_raw_fd(), c"d".as_ptr(), 0o755) };
+            assert_eq!(made, 0);
+            dir = open_dir(dir.as_raw_fd(), c"d").unwrap();
+        }
+        remove_tree(&top).unwrap();
+        assert!(!top.exists());
     }
 
     #[test]

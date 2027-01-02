@@ -104,7 +104,7 @@ class ExportOptions:
     seed: str | None = None
     """The key of the opaque directory names; a new random one when None."""
     agent_timeout: int = 3600
-    verifier_timeout: int = 3600
+    verifier_timeout: int = 7200
     build_timeout: int = 1800
     cpus: float | None = None
     memory_mb: int | None = None

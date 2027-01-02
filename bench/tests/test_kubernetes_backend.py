@@ -156,8 +156,8 @@ def test_the_job_runs_once_with_a_deadline_from_the_timeout_and_a_time_to_live(
 
     spec = job_of(kube)["spec"]
     assert spec["backoffLimit"] == 0
-    # The agent ten minutes, grading an hour.
-    work = 600 + 3600 + KubernetesConfig().deadline_slack
+    # The agent ten minutes, grading two hours.
+    work = 600 + 7200 + KubernetesConfig().deadline_slack
     # The cluster counts the pod's deadline from when it is on a node, and the Job's from when it was made.
     on_node = spec["template"]["spec"]["activeDeadlineSeconds"]
     assert on_node == work + manifests.PULL_SECONDS

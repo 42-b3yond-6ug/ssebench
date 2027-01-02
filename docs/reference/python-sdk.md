@@ -612,9 +612,9 @@ The pipeline is driven entirely by the case's capabilities:
 3. **Function test** -- runs the project's own test suite.
 4. **Intent test** -- runs the test suite with the intent patch applied.
 
-With `time_limit`, in seconds, the checks share that time: each one may take an equal part of
-what is left when it starts, so a quick check leaves its time to the later ones. A check that
-needs longer is killed and has failed, whether the patch makes it hang or only slow.
+With `time_limit`, in seconds, the checks share that time: each one may take half of what is
+left when it starts, and the last one all of it. A check that needs longer is killed and has
+failed, whether the patch makes it hang or only slow.
 
 Call it over the daemon's admin socket, after the agent has finished: it applies the agent's
 diff to the copy of the repository that is graded, and the agent-facing socket refuses that.

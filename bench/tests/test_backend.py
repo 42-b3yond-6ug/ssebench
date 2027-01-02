@@ -217,7 +217,7 @@ def test_a_sandbox_spec_describes_the_whole_run(task: LocalTask) -> None:
     assert spec.platform == task.platform
     assert spec.env["SSE_KEEP_ALIVE"] == "1" and spec.env["SSE_PLUGINS"] == "a" and spec.env["TIMEOUT"] == "60"
     # A short limit for the agent leaves its checks their time.
-    assert spec.env["SSE_GRADING_TIMEOUT"] == "3600"
+    assert spec.env["SSE_GRADING_TIMEOUT"] == "7200"
     assert spec.labels[RUN_ID_LABEL] == "r1" and spec.labels[RESULTS_LABEL] == str(results)
     assert spec.labels["ssebench.task-id"] == TASK and spec.labels["ssebench.agent"] == "dummy"
     assert spec.artifacts == ()

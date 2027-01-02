@@ -219,17 +219,37 @@ See [Results format](/concepts/results#result-json).
 each check; it counts the latest run of each task, or every run if you ask, see
 [Reports](/concepts/results#reports).
 
+## Out of memory
+
+When a machine has no memory left, the kernel kills a large process, often a
+compiler. A check that loses a process that way fails, and the run is `failed`:
+a patch that makes the build or the tests use up the memory looks the same, and
+it must not count as an `error`. The last line of `error_log` says so when the
+check was the first that failed. If the patch does not explain it, free some
+memory, or run fewer tasks at the same time, and run the task again. The
+[reference agent](/concepts/results#reference-runs) shows whether the known fix
+passes on the machine.
+
+SSEBench reads the kernel's counters of the container (`memory.events`), which
+need cgroup v2. Without them the log says nothing about it.
+
 ## Time limit
 
-Grading may take an hour, or as long as the agent if `--timeout` is longer. A
+Grading may take two hours, or as long as the agent if `--timeout` is longer. A
 short `--timeout` does not shorten it.
 
-The checks share 90% of that time. Each one may take an equal part of what is
-left when it starts: in an hour, the first of four checks has 13.5 minutes, and a
-check that needs less leaves its time to the later ones. A check that is still
+The checks share 90% of that time. Each one may take half of what is left when it
+starts, and the last one all of it: in two hours, the build has 54 minutes, and the
+functional tests still have 49 after a build of 10. A check that is still
 running at its limit is killed with every process it started and has failed, so a
 patch that hangs the project is a `failed` patch. `error_log` keeps the output up
-to then and ends with `killed after <seconds> seconds, the time limit`.
+to then and ends with `killed: it exceeded its time limit of <seconds> seconds`.
+
+Only a patch that hangs, or a machine that is far too busy, needs all of this time.
+Such a run keeps its containers, or its pod, for up to two hours after the agent has
+finished. The pilot tasks need from seconds to about half an hour on four cores. So
+a limit that a check exceeded while it still made progress points to a busy machine:
+grade the run's `final.patch` again there, or on a faster one.
 
 The other 10% is for what goes on around the checks, such as copying the
 project. When grading as a whole takes too long, the run is not graded: its status

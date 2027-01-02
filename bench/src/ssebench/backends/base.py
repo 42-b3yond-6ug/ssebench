@@ -237,9 +237,12 @@ class SidecarPair:
 
 
 def grading_timeout(agent_timeout: int) -> int:
-    """How long the grading of a run may take, in seconds: an hour, or as long as the agent if that is longer, so
-    that `--timeout` also makes room for the checks of a slow project."""
-    return max(agent_timeout, 3600)
+    """How long the grading of a run may take, in seconds: two hours, or as long as the agent if that is longer, so
+    that `--timeout` also makes room for the checks of a slow project.
+
+    The slowest pilot task needs over half an hour on four idle cores, and a busy machine must not fail a good patch.
+    """
+    return max(agent_timeout, 7200)
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -158,7 +158,10 @@ def connect_proxy(networks: Collection[str]) -> None:
         return
     for network in networks:
         joined = _docker("network", "connect", "--alias", stack.SERVICE, network, proxy[0])
-        if joined.returncode != 0 and "already exists" not in joined.stderr:
+        if joined.returncode == 0 or "already exists" in joined.stderr:
+            continue
+        # A run that ended since `networks` was listed took its network with it.
+        if network in names():
             raise BackendError(f"The LiteLLM proxy could not join the network {network}: {joined.stderr.strip()}")
 
 

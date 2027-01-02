@@ -5,6 +5,8 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, lchown};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
@@ -21,6 +23,12 @@ use crate::util::{ScriptOutput, log_script};
 
 /// Name of the root-only store of support directories in the scratch root.
 const PRISTINE: &str = "pristine";
+
+/// Name of the directory in the scratch root that [`discard`] empties.
+const TRASH: &str = "trash";
+
+/// How long a check waits until what an earlier one left is removed.
+const REMOVAL_WAIT: Duration = Duration::from_secs(5);
 
 /// Where [`TaskFiles`] keeps the support directories for a scratch root.
 pub fn pristine_dir(root: &Path) -> PathBuf {
@@ -74,6 +82,34 @@ fn random_name_of(prefix: &str, len: usize) -> String {
     assert_eq!(n, bytes.len() as isize, "getrandom failed");
     let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     format!("{prefix}-{hex}")
+}
+
+/// Remove `path`, which code in a check could write to, from the scratch root
+/// `root` or the shared directory for temporary files.
+///
+/// A check can make far more files than can be removed in the time it had. It
+/// is moved where only the daemon can reach it, and a removal that takes longer
+/// than `wait` goes on in the background, so it does not use up the time in
+/// which the run has to be graded.
+fn discard(path: &Path, root: &Path, wait: Duration) -> io::Result<()> {
+    let trash = root.join(TRASH);
+    match fs::DirBuilder::new().mode(0o700).create(&trash) {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+        _ => {}
+    }
+    let moved = trash.join(random_name("old"));
+    match fs::rename(path, &moved) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        // On another file system it can only be removed in its place.
+        Err(_) => return remove_tree(path),
+    }
+    let (done, removed) = mpsc::channel();
+    thread::spawn(move || done.send(remove_tree(&moved)));
+    removed.recv_timeout(wait).unwrap_or_else(|_| {
+        log::warn!("Still removing what a check left in {}", path.display());
+        Ok(())
+    })
 }
 
 /// Where each session's `TMPDIR` is made. Test suites bind Unix sockets below
@@ -140,14 +176,17 @@ pub struct TaskRunner {
 /// A check's private directory; removed when dropped.
 #[derive(Debug)]
 pub struct Workspace {
+    /// The scratch root it is in.
+    root: PathBuf,
     path: PathBuf,
     /// Where [`TaskRunner::put_back`] moves it: the path it was made at.
     made_at: PathBuf,
 }
 
 impl Workspace {
-    fn at(path: PathBuf) -> Self {
+    fn at(root: &Path, path: PathBuf) -> Self {
         Self {
+            root: root.to_path_buf(),
             made_at: path.clone(),
             path,
         }
@@ -176,7 +215,7 @@ fn create_private_dir(path: &Path) -> Result<()> {
 
 impl Drop for Workspace {
     fn drop(&mut self) {
-        if let Err(e) = remove_tree(&self.path) {
+        if let Err(e) = discard(&self.path, &self.root, REMOVAL_WAIT) {
             log::warn!("failed to remove workspace {}: {e}", self.path.display());
         }
     }
@@ -277,8 +316,9 @@ impl TaskRunner {
         }
         for entry in fs::read_dir(&self.root)? {
             let entry = entry?;
-            if entry.file_name() != PRISTINE {
-                remove_tree(&entry.path())?;
+            let name = entry.file_name();
+            if name != PRISTINE && name != TRASH {
+                self.discard(&entry.path())?;
             }
         }
         self.remove_tmp()?;
@@ -358,7 +398,12 @@ impl TaskRunner {
         if self.tmp.as_os_str().is_empty() {
             return Ok(());
         }
-        remove_tree(&self.tmp).with_context(|| format!("failed to remove {}", self.tmp.display()))
+        self.discard(&self.tmp)
+    }
+
+    fn discard(&self, path: &Path) -> Result<()> {
+        discard(path, &self.root, REMOVAL_WAIT)
+            .with_context(|| format!("failed to remove {}", path.display()))
     }
 
     /// Close the agent's directories to the runner for good, once the agent
@@ -399,7 +444,7 @@ impl TaskRunner {
     pub fn workspace(&mut self) -> Result<Workspace> {
         let path = self.root.join(random_name("work"));
         self.make_dir(&path)?;
-        Ok(Workspace::at(path))
+        Ok(Workspace::at(&self.root, path))
     }
 
     /// A new workspace with a copy of the project at `source`, at the same path
@@ -430,14 +475,14 @@ impl TaskRunner {
         // Code of an earlier check may know the path, so the runner gets the
         // directory only once the copy in it is complete.
         create_private_dir(&path)?;
-        let workspace = Workspace::at(path);
+        let workspace = Workspace::at(&self.root, path);
         self.copy_source(source, &workspace)?;
         self.give(workspace.path())?;
         Ok(workspace)
     }
 
     fn clear_session_path(&self, path: &Path) -> Result<()> {
-        remove_tree(path)?;
+        self.discard(path)?;
         // At a known path Go would also report the last result of a test
         // whose code did not change instead of running it.
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
@@ -462,7 +507,7 @@ impl TaskRunner {
     /// in it may contain.
     pub fn put_back(&self, workspace: &mut Workspace) -> Result<()> {
         if workspace.path != workspace.made_at {
-            remove_tree(&workspace.made_at)?;
+            self.discard(&workspace.made_at)?;
         }
         self.move_to(workspace, workspace.made_at.clone())
     }
@@ -481,7 +526,7 @@ impl TaskRunner {
     pub fn private_dir(&mut self) -> Result<Workspace> {
         let path = self.root.join(random_name("prep"));
         create_private_dir(&path)?;
-        Ok(Workspace::at(path))
+        Ok(Workspace::at(&self.root, path))
     }
 
     /// Copy the project at `source` into the workspace's `src`.
@@ -595,6 +640,8 @@ impl TaskRunner {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Instant;
+
     use super::*;
     use crate::isolation::account::effective_uid;
 
@@ -662,6 +709,26 @@ mod tests {
         assert!(!first_tmp.exists(), "a new session removes the old TMPDIR");
         assert_ne!(runner.tmp(), first_tmp);
         assert!(runner.tmp().is_dir());
+    }
+
+    #[test]
+    fn a_removal_that_takes_long_goes_on_out_of_reach() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, left) = (tmp.path(), tmp.path().join("left"));
+        let trash = root.join(TRASH);
+        for i in 0..2_000 {
+            fs::create_dir_all(left.join(i.to_string())).unwrap();
+        }
+        discard(&left, root, Duration::ZERO).unwrap();
+        assert!(!left.exists(), "the next check finds nothing at the path");
+        assert_eq!(fs::metadata(&trash).unwrap().mode() & 0o777, 0o700);
+
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while fs::read_dir(&trash).unwrap().next().is_some() {
+            assert!(Instant::now() < deadline, "nothing removes it");
+            thread::sleep(Duration::from_millis(10));
+        }
+        discard(&left, root, REMOVAL_WAIT).unwrap();
     }
 
     /// A runner and a project to copy.

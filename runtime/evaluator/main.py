@@ -260,7 +260,7 @@ class EvaluationResult(BaseModel):
 def grading_timeout() -> int:
     """How long grading may take, in seconds. The agent's time limit does not count: a short one must not fail
     the checks."""
-    return int(os.getenv("SSE_GRADING_TIMEOUT") or 3600)
+    return int(os.getenv("SSE_GRADING_TIMEOUT") or 7200)
 
 
 async def run_grading(timeout: float, grader: Grader, kind: TaskKind = "repair") -> tuple[Grade, bool]:
