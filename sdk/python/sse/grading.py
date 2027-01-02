@@ -6,6 +6,7 @@ and returns a structured PatchResult describing what passed and what failed.
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -14,6 +15,8 @@ from pathlib import Path
 from sse import tools, verdict
 from sse.helper import ScriptResult
 from sse.verdict import GradeStatus as GradeStatus
+
+logger = logging.getLogger(__name__)
 
 _MEMORY_EVENTS = Path("/sys/fs/cgroup/memory.events")
 """The kernel's memory counters of this container, with cgroup v2."""
@@ -92,24 +95,44 @@ def _memory_events() -> tuple[int, int]:
         return 0, 0
 
 
+_MACHINE_OUT_OF_MEMORY = "the machine ran out of memory"
+
+
 def _run(check: Callable[[], ScriptResult]) -> tuple[bool, str]:
     """Run a check; return whether it passed, and its log, which ends by saying so if memory ran out.
 
-    The check still counts as failed: a patch that uses up the memory cannot be told from a machine that
-    had too little of it.
+    A check that failed when the machine ran out of memory runs once more, since the processes of others can
+    have used it up. It counts as failed if it fails again: a patch that uses up the memory cannot be told
+    from a machine that had too little of it.
     """
+    passed, log, why = _attempt(check)
+    if passed or why != _MACHINE_OUT_OF_MEMORY:
+        return passed, log
+    logger.warning(
+        f"The kernel killed a process of this check because {why}; running the check once more"
+    )
+    passed, log, _ = _attempt(check)
+    return (
+        passed,
+        f"{log}\n[ssebench] This was the second attempt: in the first one, {why}.",
+    )
+
+
+def _attempt(check: Callable[[], ScriptResult]) -> tuple[bool, str, str | None]:
+    """Run a check once; also return why the kernel killed a process of it, if it did."""
     limits, kills = _memory_events()
     result = check()
     limits_after, kills_after = _memory_events()
     log = _log_from(result)
-    if kills_after > kills:
-        why = (
-            "the container reached its memory limit"
-            if limits_after > limits
-            else "the machine ran out of memory"
-        )
-        log += f"\n[ssebench] The kernel killed a process of this check because {why}."
-    return result.is_success(), log
+    if kills_after <= kills:
+        return result.is_success(), log, None
+    why = (
+        "the container reached its memory limit"
+        if limits_after > limits
+        else _MACHINE_OUT_OF_MEMORY
+    )
+    log += f"\n[ssebench] The kernel killed a process of this check because {why}."
+    return result.is_success(), log, why
 
 
 def grade(*, time_limit: float | None = None) -> PatchResult:
@@ -125,6 +148,9 @@ def grade(*, time_limit: float | None = None) -> PatchResult:
     With ``time_limit``, in seconds, the checks share that time: each one may take half of what is
     left when it starts, and the last one all of it. A check that needs longer is killed and has
     failed, whether the patch makes it hang or only slow.
+
+    A check that failed while the kernel killed one of its processes, because the machine and not
+    only the container ran out of memory, runs once more, in the time that is left.
 
     Call it over the daemon's admin socket, after the agent has finished: it applies the agent's
     diff to the copy of the repository that is graded, and the agent-facing socket refuses that.
@@ -149,18 +175,22 @@ def grade(*, time_limit: float | None = None) -> PatchResult:
     )
 
     def share() -> float | None:
-        """The time limit of the next check.
+        """The time limit of a check that starts now.
 
         The function and intent tests are the same suite, each with a build of its own, so half
         is enough for any run that fits the whole time and whose build takes no longer than they do.
         """
-        nonlocal checks_left
-        checks_left -= 1
         if deadline is None:
             return None
         seconds = deadline - time.monotonic()
         # A second at least: earlier checks that used up the time must not keep the run from a grade.
         return max(1.0, seconds / 2 if checks_left else seconds)
+
+    def run(check: Callable[[float | None], ScriptResult]) -> tuple[bool, str]:
+        """Run the next check, in its share of the time."""
+        nonlocal checks_left
+        checks_left -= 1
+        return _run(lambda: check(share()))
 
     # -- 0. Prepare source folder for grading ----------------------------
     # Captures the agent's diff, resets the repo, removes build artifacts
@@ -182,8 +212,8 @@ def grade(*, time_limit: float | None = None) -> PatchResult:
 
     # -- 1. Build --------------------------------------------------------
     if capabilities.can_build:
-        result.build_success, log = _run(
-            lambda: tools.bencher.build(grading=True, time_limit=share())
+        result.build_success, log = run(
+            lambda limit: tools.bencher.build(grading=True, time_limit=limit)
         )
         if not result.build_success:
             result.mark_failure("Build failed", log)
@@ -194,9 +224,9 @@ def grade(*, time_limit: float | None = None) -> PatchResult:
         result.pov_total = len(pocs)
         result.pov_passed = 0
         for poc in pocs:
-            passed, log = _run(
-                lambda poc=poc: tools.bencher.run_poc(
-                    poc, grading=True, time_limit=share()
+            passed, log = run(
+                lambda limit, poc=poc: tools.bencher.run_poc(
+                    poc, grading=True, time_limit=limit
                 )
             )
             if passed:
@@ -206,16 +236,16 @@ def grade(*, time_limit: float | None = None) -> PatchResult:
 
     # -- 3. Function test ------------------------------------------------
     if capabilities.has_function_test:
-        result.func_test_success, log = _run(
-            lambda: tools.bencher.function_test(grading=True, time_limit=share())
+        result.func_test_success, log = run(
+            lambda limit: tools.bencher.function_test(grading=True, time_limit=limit)
         )
         if not result.func_test_success:
             result.mark_failure("Function test failed", log)
 
     # -- 4. Intent test --------------------------------------------------
     if capabilities.has_intent_test:
-        result.intent_test_success, log = _run(
-            lambda: tools.bencher.intent_test(grading=True, time_limit=share())
+        result.intent_test_success, log = run(
+            lambda limit: tools.bencher.intent_test(grading=True, time_limit=limit)
         )
         if not result.intent_test_success:
             result.mark_failure("Intent test failed", log)
