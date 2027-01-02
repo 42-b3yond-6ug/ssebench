@@ -5,7 +5,8 @@
 //! agent's source tree, so they execute code the agent wrote. They run as a
 //! dedicated runner account instead, in a private copy of what the check
 //! needs (see [`TaskRunner`]). When the agent phase ends, the agent's own
-//! processes are killed (see [`agent_account`]).
+//! processes are killed (see [`agent_account`]), and those of the web UI's
+//! assistant, which a person can use meanwhile (see [`assistant_account`]).
 
 mod account;
 mod exec;
@@ -14,10 +15,12 @@ mod runner;
 mod state;
 mod task_files;
 
-pub use account::{Account, agent_account, effective_uid, is_root, parse_passwd};
+pub use account::{
+    Account, agent_account, assistant_account, effective_uid, is_root, parse_passwd,
+};
 pub use exec::{
-    TrackedGroup, kill_all_processes_of, kill_all_processes_of_both, kill_live_groups,
-    processes_of, run_captured, run_captured_within,
+    TrackedGroup, kill_all_processes_of, kill_live_groups, processes_of, run_captured,
+    run_captured_within,
 };
 pub use fs::{
     chmod_dir, copy_file, copy_tree, cut_deep_folders, remove_owned_by, remove_owned_by_except,

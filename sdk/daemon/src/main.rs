@@ -10,7 +10,9 @@ use log::info;
 
 use ssebench::api::{Access, AppState, Difficulty, configure_routes, record_baseline};
 use ssebench::bench::{BenchCore, HintLevel, TaskKind};
-use ssebench::isolation::{Account, TaskFiles, TaskRunner, agent_account, is_root, pristine_dir};
+use ssebench::isolation::{
+    Account, TaskFiles, TaskRunner, agent_account, assistant_account, is_root, pristine_dir,
+};
 use ssebench::shutdown;
 
 /// Default HTTP port for WebUI access
@@ -48,8 +50,9 @@ fn task_runner(bench: &BenchCore, bench_path: &Path) -> anyhow::Result<TaskRunne
         env::var("SSE_RUNNER_DIR").unwrap_or_else(|_| DEFAULT_RUNNER_DIR.to_string()),
     );
     let account = Account::lookup(&user)?;
-    // Looked up now: the entrypoint hides the user when the agent phase ends.
+    // Looked up now: the entrypoint hides the users when the agent phase ends.
     agent_account();
+    assistant_account();
     let files = TaskFiles::plan(bench, bench_path, &pristine_dir(&root));
     info!(
         "Task scripts run as {} (uid {}) in {}; shared in place: {:?}, {:?}",

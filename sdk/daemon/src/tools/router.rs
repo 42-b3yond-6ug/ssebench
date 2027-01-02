@@ -41,9 +41,9 @@ impl ToolRouter {
     pub fn seal(
         &mut self,
         dirs: &[&std::path::Path],
-        agent: &crate::isolation::Account,
+        users: &[&crate::isolation::Account],
     ) -> anyhow::Result<()> {
-        self.bencher.seal(dirs, agent)
+        self.bencher.seal(dirs, users)
     }
 
     /// Route a request to the appropriate tool and return the encoded result.

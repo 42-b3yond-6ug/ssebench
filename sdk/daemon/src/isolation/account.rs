@@ -106,6 +106,15 @@ pub fn agent_account() -> &'static Account {
     })
 }
 
+/// The user of the web UI's assistant, if the image has one. A person uses it
+/// while the agent works, and then it must not take part in grading either.
+pub fn assistant_account() -> Option<&'static Account> {
+    static ASSISTANT: OnceLock<Option<Account>> = OnceLock::new();
+    ASSISTANT
+        .get_or_init(|| Account::lookup("sse-assistant").ok())
+        .as_ref()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

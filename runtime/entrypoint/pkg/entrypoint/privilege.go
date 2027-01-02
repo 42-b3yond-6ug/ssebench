@@ -58,10 +58,10 @@ func lookupAccount(name string) (account, error) {
 // passwdFile is the container's user database. Tests replace it.
 var passwdFile = "/etc/passwd"
 
-// agentUserLock takes [agentUser] out of the user database while it is held. A
-// command started from outside the container names its user, such as the web
-// UI's assistant with `ssebench runs exec --user model`, and would run what the
-// agent left in its home.
+// agentUserLock takes [agentUser] and [assistantUser] out of the user database
+// while it is held. A command started from outside the container names its user,
+// as in `ssebench runs exec --user model`, which would run what the agent left
+// in its home, and the web UI starts its assistant like that at any time.
 type agentUserLock struct {
 	// A stop signal releases the lock from a goroutine of its own.
 	mu   sync.Mutex
@@ -76,9 +76,11 @@ func (l *agentUserLock) hold() error {
 	if !isRoot() {
 		return nil
 	}
+	// Kept for later: both are looked up again while the lock hides them.
 	if _, err := lookupAccount(agentUser); err != nil {
 		return err
 	}
+	_, _ = lookupAccount(assistantUser)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.held {
@@ -90,7 +92,7 @@ func (l *agentUserLock) hold() error {
 	}
 	var kept []string
 	for _, line := range strings.SplitAfter(string(full), "\n") {
-		if !strings.HasPrefix(line, agentUser+":") {
+		if !strings.HasPrefix(line, agentUser+":") && !strings.HasPrefix(line, assistantUser+":") {
 			kept = append(kept, line)
 		}
 	}
@@ -104,7 +106,7 @@ func (l *agentUserLock) hold() error {
 	return nil
 }
 
-// release puts the agent's user back, if the lock is held.
+// release puts the users back, if the lock is held.
 func (l *agentUserLock) release() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -118,7 +120,7 @@ func (l *agentUserLock) release() error {
 	return nil
 }
 
-// restoreAgentUser puts back the agent's user that an [agentUserLock] hides,
+// restoreAgentUser puts back the users that an [agentUserLock] hides,
 // also one of an earlier start of this container.
 func restoreAgentUser() error {
 	err := os.Rename(fullPasswd(), passwdFile)
@@ -191,45 +193,67 @@ func (a account) credential() *syscall.Credential {
 // root, and then every step that needs it is skipped.
 var isRoot = func() bool { return os.Geteuid() == 0 }
 
-// stopAgentProcesses stops the agent's user. Tests replace it.
-var stopAgentProcesses = func() error { return stopUserProcesses(agentUser) }
+// stopAgentProcesses stops the agent's user and, where the image has it, the
+// assistant's. Tests replace it.
+var stopAgentProcesses = func() error {
+	names := []string{agentUser}
+	if _, err := lookupAccount(assistantUser); err == nil {
+		names = append(names, assistantUser)
+	}
+	return stopUserProcesses(names...)
+}
 
-// stopUserProcesses kills every process of the named user and waits until
+// stopUserProcesses kills every process of the named users and waits until
 // none is left: [killAllOf] signals them, then the process table is checked
-// and stragglers are killed directly.
-func stopUserProcesses(name string) error {
+// and stragglers are killed directly. Users go together, because each can run
+// a set-user-ID file of another's, and so leave a process of the one just
+// killed.
+func stopUserProcesses(names ...string) error {
 	if !isRoot() {
 		return nil
 	}
-	a, err := lookupAccount(name)
-	if err != nil {
-		return err
+	var uids []uint32
+	for _, name := range names {
+		a, err := lookupAccount(name)
+		if err != nil {
+			return err
+		}
+		if a.uid == 0 {
+			return fmt.Errorf("refusing to kill every process of %s (uid 0)", name)
+		}
+		uids = append(uids, a.uid)
 	}
-	if a.uid == 0 {
-		return fmt.Errorf("refusing to kill every process of %s (uid 0)", name)
-	}
+	var problem error
 	for round := 1; round <= 20; round++ {
-		signalled := killAllOf(a.uid)
-		left, err := processesOf(a.uid)
-		if signalled == nil && err == nil && len(left) == 0 {
+		left, err := killRound(uids)
+		if err == nil && len(left) == 0 {
 			return nil
+		}
+		problem = err
+		if err == nil {
+			problem = fmt.Errorf("survived: %v", left)
 		}
 		for _, pid := range left {
 			_ = syscall.Kill(pid, syscall.SIGKILL)
 		}
 		time.Sleep(time.Duration(round) * 10 * time.Millisecond)
 	}
-	if err := killAllOf(a.uid); err != nil {
-		return fmt.Errorf("failed to kill the processes of %s: %w", name, err)
+	return fmt.Errorf("processes of %s: %w", strings.Join(names, " and "), problem)
+}
+
+// killRound signals every process of uids, then returns those that are left.
+func killRound(uids []uint32) ([]int, error) {
+	var problem error
+	for _, uid := range uids {
+		problem = cmp.Or(problem, killAllOf(uid))
 	}
-	left, err := processesOf(a.uid)
-	if err != nil {
-		return fmt.Errorf("failed to look for processes of %s: %w", name, err)
+	var left []int
+	for _, uid := range uids {
+		pids, err := processesOf(uid)
+		problem = cmp.Or(problem, err)
+		left = append(left, pids...)
 	}
-	if len(left) > 0 {
-		return fmt.Errorf("processes of %s survived: %v", name, left)
-	}
-	return nil
+	return left, problem
 }
 
 // helperUID is the real and saved uid of the thread that kills a user's

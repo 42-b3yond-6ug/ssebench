@@ -43,8 +43,8 @@ type Runtime struct {
 	// phaseErr is why the agent phase could not be ended safely; grading is
 	// then skipped.
 	phaseErr error
-	// agentUser keeps commands from starting as the agent while the run is
-	// graded.
+	// agentUser keeps commands from starting as the agent, or as the web UI's
+	// assistant, while the run is graded.
 	agentUser agentUserLock
 
 	evaluator evaluation
@@ -444,7 +444,8 @@ func (rt *Runtime) runAfterAgentPlugins() {
 }
 
 // shutAgentOut locks the agent's user, kills its processes and has the daemon
-// close its directories. A failure keeps [Runtime.Evaluate] from grading.
+// close its directories, and does the same with the web UI's assistant, which
+// may not run next to grading either. A failure keeps [Runtime.Evaluate] from grading.
 func (rt *Runtime) shutAgentOut() {
 	failed := func(what string, err error) {
 		logger.Error("Failed to end the agent phase", "what", what, "err", err)
@@ -463,7 +464,7 @@ func (rt *Runtime) shutAgentOut() {
 	}
 }
 
-// releaseAgentUser gives the agent's user back.
+// releaseAgentUser gives the agent's and the assistant's user back.
 func (rt *Runtime) releaseAgentUser() {
 	if err := rt.agentUser.release(); err != nil {
 		logger.Warn("Failed to unlock the agent's user", "err", err)
@@ -721,6 +722,9 @@ func (e *evaluation) stop() {
 func (rt *Runtime) KeepAlive() {
 	if !rt.cfg.KeepAlive {
 		return
+	}
+	if err := rt.letAssistantRead(); err != nil {
+		logger.Warn("The web UI's assistant cannot read the source tree", "err", err)
 	}
 	rt.releaseAgentUser()
 	rt.keptAlive.Store(true)
