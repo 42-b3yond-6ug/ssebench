@@ -47,6 +47,8 @@ type Runtime struct {
 	// graded.
 	agentUser agentUserLock
 
+	evaluator evaluation
+
 	// keptAlive is set once the run is graded and the container waits to be
 	// stopped, so a stop signal is the expected end of the run.
 	keptAlive atomic.Bool
@@ -647,7 +649,7 @@ func (rt *Runtime) Evaluate(result AgentResult) {
 	}
 	cmd.Env = env
 
-	if err := cmd.Run(); err != nil {
+	if err := rt.evaluator.run(cmd); err != nil {
 		logger.Warn("Evaluator exited with error", "err", err)
 	}
 	logFile.Close()
@@ -659,6 +661,51 @@ func (rt *Runtime) Evaluate(result AgentResult) {
 		// end. The proxy books it when the provider has finished, so the wait
 		// for the spend starts only here.
 		rt.modelUsedUntil = time.Now()
+	}
+}
+
+// evaluation runs the evaluator until the run is stopped.
+type evaluation struct {
+	// A stop signal arrives on a goroutine of its own.
+	mu      sync.Mutex
+	cmd     *exec.Cmd
+	stopped bool
+}
+
+// run starts cmd and waits for it. Once the run has been stopped it does not
+// return: the process exits when the services have ended.
+func (e *evaluation) run(cmd *exec.Cmd) error {
+	// uv starts Python, so there is a group to kill.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	e.mu.Lock()
+	err := errors.New("the run was stopped")
+	if !e.stopped {
+		if err = cmd.Start(); err == nil {
+			e.cmd = cmd
+		}
+	}
+	e.mu.Unlock()
+	if err == nil {
+		err = cmd.Wait()
+	}
+	e.mu.Lock()
+	e.cmd = nil
+	stopped := e.stopped
+	e.mu.Unlock()
+	if stopped {
+		select {}
+	}
+	return err
+}
+
+// stop kills the evaluator. The daemon ends a check that still runs when it
+// stops, and the evaluator would grade that as a failed one.
+func (e *evaluation) stop() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.stopped = true
+	if e.cmd != nil {
+		_ = syscall.Kill(-e.cmd.Process.Pid, syscall.SIGKILL)
 	}
 }
 
@@ -723,6 +770,7 @@ func (rt *Runtime) setupSignalHandler() {
 // after ten seconds, which would turn the status into 137. A signal before
 // that interrupts the run and exits 1.
 func (rt *Runtime) stopOn(sig os.Signal) int {
+	rt.evaluator.stop()
 	// The caller exits, which skips the deferred removal in runMode.
 	if rt.hasJudge {
 		_ = os.Remove(rt.cfg.JudgePath)
