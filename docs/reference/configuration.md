@@ -236,7 +236,7 @@ dataset's `THIRD_PARTY.md`. `datasets/schema/dataset.schema.json` is its JSON
 Schema.
 
 ```yaml
-version: pilot-v2
+version: pilot-v3
 license: CC-BY-4.0
 ```
 
@@ -244,7 +244,7 @@ license: CC-BY-4.0
 
 | Key | Type | Required | Description |
 |---|---|---|---|
-| `version` | string | yes | Dataset version, such as pilot-v2. |
+| `version` | string | yes | Dataset version, such as pilot-v3. |
 | `name` | string |  | Name of the dataset in `THIRD_PARTY.md`; the name of its folder when absent. |
 | `license` | string |  | SPDX license of the material written for the dataset, such as CC-BY-4.0. `THIRD_PARTY.md` has no section on how the dataset is licensed when absent. |
 

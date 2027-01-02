@@ -365,7 +365,7 @@ def test_tasks_list_json(serve: Serve, capsys: pytest.CaptureFixture[str]) -> No
     assert run_cli("tasks", "list", "--json", "--catalog", serve({"/manifest.json": BUNDLED.read_bytes()})) == 0
 
     tasks = {t["id"]: t for t in json.loads(capsys.readouterr().out)}
-    assert tasks[TASK]["image"] == f"{REGISTRY}/case/pilot/{TASK}:pilot-v2"
+    assert tasks[TASK]["image"] == f"{REGISTRY}/case/pilot/{TASK}:pilot-v3"
     assert "metadata" not in tasks[TASK] and "files" not in tasks[TASK]
 
 
