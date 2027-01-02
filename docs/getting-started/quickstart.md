@@ -216,8 +216,9 @@ protect a recipe. [CLI](/reference/cli) lists every option.
 
 Three runs in a row without a valid result, as when the provider's credit is
 used up, stop the command; `--keep-going` turns that off. To continue a batch,
-run the same command with `--skip-graded`: it leaves out every task that already
-has a run with the same settings graded passed or failed.
+run the same command with `--skip-graded`: it leaves out every task whose run in
+the report is graded passed or failed, with the same settings and the same task
+files. Runs from before SSEBench recorded the task files run again.
 
 Three optional settings change what a run asks of the agent:
 

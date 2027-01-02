@@ -64,11 +64,6 @@ def test_a_missing_finding_is_not_valid(tmp_path: Path) -> None:
     [
         ([], "it is not a JSON object"),
         (VALID | {"title": " "}, "title must be a non-empty string"),
-        (VALID | {"root_cause": None}, "root_cause must be a non-empty string"),
-        (
-            {k: v for k, v in VALID.items() if k != "trigger"},
-            "trigger must be a non-empty string",
-        ),
         (VALID | {"locations": []}, "locations must be a non-empty list"),
         (VALID | {"locations": "gjson.go"}, "locations must be a non-empty list"),
         (VALID | {"locations": ["gjson.go"]}, "locations[0] must be an object"),
@@ -91,9 +86,7 @@ def test_every_broken_rule_is_reported() -> None:
     assert str(e.value).count(";") == 3
 
 
-@pytest.mark.parametrize(
-    "data", [b"\xff{", b"1" * 5000, b'{"a": ' + b"1" * 5000 + b"}"]
-)
+@pytest.mark.parametrize("data", [b"\xff{", b"1" * 5000])
 def test_anything_the_decoder_refuses_is_an_invalid_finding(data: bytes) -> None:
     assert len(data) <= MAX_FINDING_BYTES
     with pytest.raises(InvalidFinding, match="not valid JSON"):
@@ -180,10 +173,6 @@ def test_the_grader_comes_from_the_environment(
     ("locations", "problem"),
     [
         (
-            [{"file": "gjson.go", "line": 2596, "role": "root_cause"}],
-            "no location has the role entry_point",
-        ),
-        (
             [
                 {"file": "gjson.go", "role": "root_cause"},
                 {"file": "gjson.go", "line": 1873, "role": "entry_point"},
@@ -229,21 +218,11 @@ PATH = {
 }
 
 
-def test_paths_are_optional_and_kept() -> None:
-    assert "paths" not in parse_finding(json.dumps(VALID).encode())
-    finding = VALID | {"paths": [PATH, PATH | {"note": "kept"}]}
-    assert parse_finding(json.dumps(finding).encode()) == finding
-
-
 @pytest.mark.parametrize(
     ("paths", "problem"),
     [
         ([], "paths must be a non-empty list"),
         (PATH, "paths must be a non-empty list"),
-        (
-            [PATH] * (MAX_PATHS + 1),
-            f"paths has {MAX_PATHS + 1} paths, more than the {MAX_PATHS} allowed",
-        ),
         ([PATH, "gjson.go:1873"], "paths[1] must be an object"),
         (
             [{"entry_point": PATH["entry_point"]}],

@@ -6,7 +6,7 @@ results/<task>/<model>/<agent>/latest        link to the newest of them
 ```
 
 A run directory holds the container's outputs, `result.json` among them, and `summary.json`,
-which `ssebench run` writes when the run ends. Two runs of the same task, model and agent have
+which `ssebench run` writes when the run is graded. Two runs of the same task, model and agent have
 different run IDs, so neither replaces the other.
 """
 
@@ -59,6 +59,26 @@ def staging_dir(root: Path = Path(RESULTS_DIR)) -> Path:
 def summary_path(task: str, agent: str, model: str, run_id: str, root: Path = Path(RESULTS_DIR)) -> Path:
     """The run summary that `ssebench run` writes, a PerTaskEvaluationResult."""
     return run_dir(task, agent, model, run_id, root) / SUMMARY_FILE
+
+
+def find_summaries(root: Path) -> list[Path]:
+    """The `summary.json` of every run directory under `root`, at any depth: a model name can hold '/'.
+
+    The directory of a run whose container is kept is still a link into the staging directory.
+    """
+    found: list[Path] = []
+    for directory, subdirectories, files in os.walk(root):
+        if SUMMARY_FILE in files:
+            found.append(Path(directory) / SUMMARY_FILE)
+        if SUMMARY_FILE in files or "result.json" in files:
+            # A run directory holds a container's output, not other runs.
+            subdirectories.clear()
+        subdirectories[:] = sorted(name for name in subdirectories if not name.startswith("."))
+        for name in subdirectories:
+            summary = Path(directory) / name / SUMMARY_FILE
+            if name != LATEST and summary.parent.is_symlink() and summary.is_file():
+                found.append(summary)
+    return sorted(found)
 
 
 def mark_latest(directory: Path) -> None:

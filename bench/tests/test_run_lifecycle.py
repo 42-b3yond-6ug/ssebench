@@ -4,13 +4,17 @@ import argparse
 import json
 import os
 import re
+import shutil
 import signal
 import stat
 import sys
 import threading
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from sse.verdict import GradeStatus
@@ -19,6 +23,7 @@ from ssebench import stack
 from ssebench.agents import Agent
 from ssebench.backends import RUN_ID_LABEL, DockerBackend, Images
 from ssebench.cli import cli
+from ssebench.errors import UserError
 from ssebench.models import NoModel
 from ssebench.runner import BenchmarkSandboxRunner, RunOutcome
 from ssebench.runner.lifecycle import RunGuard, check_run_id, execute
@@ -123,56 +128,118 @@ def test_run_refuses_an_id_that_has_results_before_it_starts_anything(
     assert list(taken.iterdir()) == []
 
 
-@pytest.mark.parametrize(
-    ("status", "changed", "skipped"),
-    [
-        ("passed", {}, True),
-        ("failed", {}, True),
-        ("error", {}, False),
-        ("passed", {"timeout": 61}, False),
-        ("passed", {"hint_level": 0}, False),
-    ],
-)
-def test_skip_graded_runs_nothing_for_a_task_graded_with_the_same_settings(
-    status: GradeStatus,
-    changed: dict[str, int],
-    skipped: bool,
-    task: LocalTask,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
+class Started(list[BenchmarkSandboxRunner]):
+    """The runs that `ssebench run` started, each of which got the `grade` of that moment."""
+
+    grade: GradeStatus = "passed"
+
+
+@pytest.fixture
+def started(task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Started:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(stack, "up", lambda: None)
     monkeypatch.setattr(stack, "wait_healthy", lambda: None)
-    started: list[BenchmarkSandboxRunner] = []
+    runs = Started()
 
-    def record(runner: BenchmarkSandboxRunner) -> RunOutcome:
-        started.append(runner)
-        patch = PatchResult(status=status, build_success=True, pov_passed=0, pov_total=1, func_test_success=True)
+    def run(runner: BenchmarkSandboxRunner) -> RunOutcome:
+        runs.append(runner)
         directory = Path("results") / TASK / "none" / "reference" / runner.run_id
         directory.mkdir(parents=True)
         summary = PerTaskEvaluationResult(
             task=task.get_task_metadata(),
             config=runner._run_config(),
-            patch_result=patch,
+            patch_result=PatchResult(
+                status=runs.grade, build_success=True, pov_passed=0, pov_total=1, func_test_success=True
+            ),
             runtime_result=RuntimeResult(agent_duration=0, agent_timeout=False, evaluator_timeout=False),
             spend=0,
             run_id=runner.run_id,
+            started_at=datetime(2027, 1, 1, 12, len(runs), tzinfo=UTC),
+            task_files_sha256=runner.task.files_sha256(),
         )
         _ = (directory / "summary.json").write_text(summary.model_dump_json())
         return RunOutcome(directory, summary)
 
     monkeypatch.setattr(BenchmarkSandboxRunner, "build", lambda self: None)
-    monkeypatch.setattr(BenchmarkSandboxRunner, "run", record)
-    local = str(tmp_path / "pilot")
-    assert cli.cmd_run(run_args(local=local, timeout=60)) == 0
+    monkeypatch.setattr(BenchmarkSandboxRunner, "run", run)
+    return runs
+
+
+@pytest.mark.parametrize(
+    ("earlier", "changed", "skipped"),
+    [
+        (["passed"], {}, True),
+        (["failed"], {}, True),
+        (["error"], {}, False),
+        (["error", "failed"], {}, True),
+        # The report counts the latest run.
+        (["failed", "error"], {}, False),
+        (["passed"], {"timeout": 61}, False),
+        (["passed"], {"egress": "open"}, False),
+        (["passed"], {"hint_level": 0}, False),
+    ],
+)
+def test_skip_graded_runs_nothing_if_the_run_in_the_report_has_a_grade_and_the_same_settings(
+    earlier: list[GradeStatus],
+    changed: dict[str, int | str],
+    skipped: bool,
+    started: Started,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    options: dict[str, Any] = {"local": str(tmp_path / "pilot"), "timeout": 60}
+    for grade in earlier:
+        started.grade = grade
+        assert cli.cmd_run(run_args(**options)) == 0
     _ = capsys.readouterr()
 
-    assert cli.cmd_run(run_args(**({"local": local, "timeout": 60, "skip_graded": True} | changed))) == 0
+    assert cli.cmd_run(run_args(**(options | {"skip_graded": True} | changed))) == 0
 
-    assert len(started) == (1 if skipped else 2)
-    assert (f"Skipped: already graded {status}" in capsys.readouterr().out) is skipped
+    assert len(started) == len(earlier) + (not skipped)
+    assert (f"Skipped: already graded {earlier[-1]}" in capsys.readouterr().out) is skipped
+
+
+def test_skip_graded_runs_a_task_whose_files_changed(started: Started, tmp_path: Path) -> None:
+    options: dict[str, Any] = {"local": str(tmp_path / "pilot"), "skip_graded": True}
+    assert cli.cmd_run(run_args(**options)) == 0
+    script = tmp_path / "pilot" / TASK / "sse" / "test.sh"
+    _ = script.write_text("#!/bin/sh\nexit 1\n")
+
+    assert cli.cmd_run(run_args(**options)) == 0
+    assert cli.cmd_run(run_args(**options)) == 0
+
+    assert len(started) == 2
+
+
+def test_skip_graded_ignores_a_damaged_summary_and_keeps_the_exit_status(started: Started, tmp_path: Path) -> None:
+    started.grade = "failed"
+    options: dict[str, Any] = {"local": str(tmp_path / "pilot"), "skip_graded": True}
+    assert cli.cmd_run(run_args(**options)) == 0
+    damaged = tmp_path / "results" / TASK / "none" / "reference" / "r-damaged"
+    damaged.mkdir()
+    _ = (damaged / "summary.json").write_bytes(b"\xff\xfe")
+
+    assert cli.cmd_run(run_args(**options)) == 0
+    assert cli.cmd_run(run_args(**options, require_pass=True)) == 1
+
+    assert len(started) == 1
+
+
+def test_run_refuses_a_full_disk_before_it_starts_anything(
+    task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    def fail() -> None:
+        raise AssertionError("the proxy must not start")
+
+    monkeypatch.setattr(stack, "up", fail)
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: SimpleNamespace(total=10**12, free=10**6))
+
+    with pytest.raises(UserError, match="Only 0 MiB are free"):
+        _ = cli.cmd_run(run_args(local=str(tmp_path / "pilot")))
+
+    assert not (tmp_path / "results").exists()
 
 
 # A stand-in for `docker` that runs a "container" until it is stopped: `run` writes the --cidfile and

@@ -423,3 +423,50 @@ describe("a connection that breaks", () => {
     expect(text()).toContain("Meanwhile")
   })
 })
+
+describe("the list of messages", () => {
+  /**
+   * The box that the styles make scroll; the DOM of the tests has no layout
+   * of its own
+   */
+  function scroller(height: () => number) {
+    const box = [
+      ...document.querySelectorAll<HTMLElement>(".overflow-y-auto"),
+    ].find((e) => e.textContent!.includes("Question"))!
+    Object.defineProperty(box, "clientHeight", { value: 100 })
+    Object.defineProperty(box, "scrollHeight", { get: height })
+    const scrollTo = (top: number) =>
+      act(async () => {
+        box.scrollTop = top
+        const { Event } = window as unknown as typeof globalThis
+        box.dispatchEvent(new Event("scroll", { bubbles: true }))
+      })
+    return { box, scrollTo }
+  }
+
+  const backDown = () =>
+    document.querySelector<HTMLElement>('button[title="Scroll to bottom"]')
+
+  test("follows an answer until the reader scrolls up", async () => {
+    assistant.messages.ses_a = [stored("msg_1", "user", "Question")]
+    await render(chat({ sessionId: "ses_a" }))
+    let height = 1000
+    const { box, scrollTo } = scroller(() => height)
+    await part("prt_1", "text", "One ")
+    expect(box.scrollTop).toBe(1000)
+    await scrollTo(900)
+    expect(backDown()).toBeNull()
+
+    // A wheel moves the box a few pixels at a time
+    await scrollTo(890)
+    height = 1100
+    await delta("prt_1", "two ")
+    expect(box.scrollTop).toBe(890)
+
+    await act(async () => backDown()!.click())
+    expect(box.scrollTop).toBe(1100)
+    height = 1200
+    await delta("prt_1", "three")
+    expect(box.scrollTop).toBe(1200)
+  })
+})

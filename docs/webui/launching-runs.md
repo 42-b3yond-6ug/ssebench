@@ -254,7 +254,8 @@ it does for every run:
   describes both.
 
 Stop the container when you have looked at it; see
-[Containers](/webui/run-view#containers). Until then the summary is not written.
+[Containers](/webui/run-view#containers). The summary is written when the run has
+its grade, so the run is in the report before you stop its container.
 Sending SIGTERM to the `ssebench run` process (`kill <pid>`) stops the container
 too, and the CLI still writes the summary, from whatever the run had produced.
 A kept container serves its API for as long as it runs.

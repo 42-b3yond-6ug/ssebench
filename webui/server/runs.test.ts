@@ -6,7 +6,7 @@ import {
   expect,
   test,
 } from "bun:test"
-import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { forgetPastRuns } from "./pastRuns"
 import { listRuns, refreshRuns } from "./runner"
@@ -90,6 +90,48 @@ describe("listContainers", () => {
       ["kept", "failed"],
       ["gone", "error"],
       ["odd", undefined],
+    ])
+  })
+
+  test("gives a container that runs on after grading the grade it wrote", async () => {
+    const dir = (id: string) => {
+      const path = `${fakes.dir}/results/${id}`
+      mkdirSync(path, { recursive: true })
+      return path
+    }
+    for (const id of ["graded", "silent"]) {
+      writeFileSync(
+        `${dir(id)}/result.json`,
+        JSON.stringify({
+          patch_result: { status: "failed" },
+          runtime_result: {},
+        })
+      )
+    }
+    // The backend names a link, and the past runs name what it leads to
+    symlinkSync(dir("silent"), `${fakes.dir}/results/link`)
+    setState(fakes, {
+      runs: [
+        ["graded", dir("graded")],
+        ["silent", `${fakes.dir}/results/link`],
+        ["working", dir("working")],
+      ].map(([id, path]) =>
+        runJson(id, { state: "running", results_dir: path })
+      ),
+      past: [
+        // Only the summary says that the model never answered
+        pastJson("silent", dir("silent"), { status: "error" }),
+        // An earlier run with the same ID
+        pastJson("working", dir("earlier"), { status: "passed" }),
+      ],
+    })
+
+    const { containers } = await listContainers()
+
+    expect(containers.map((c) => [c.id, c.status, c.grade])).toEqual([
+      ["graded", "running", "failed"],
+      ["silent", "running", "error"],
+      ["working", "running", undefined],
     ])
   })
 
@@ -193,10 +235,14 @@ describe("resolveRun for a finished run it knows", () => {
     setState(fakes, { past: [pastJson("listed", runDir("listed"))] })
     await listContainers()
     expire()
-    writeFileSync(fakes.callsLog, "")
+    const hold = join(fakes.dir, "runner", "hold")
+    writeFileSync(hold, "")
 
-    expect((await resolveRun("listed"))?.source).toBe("results")
-    expect(await invocations(fakes.callsLog)).toEqual([])
+    try {
+      expect((await resolveRun("listed"))?.source).toBe("results")
+    } finally {
+      rmSync(hold)
+    }
   })
 
   test("survives a listing that it cannot read", async () => {

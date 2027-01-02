@@ -23,6 +23,8 @@ ANSWER_SECONDS = 30.0
 """How long the API server may take to answer a call."""
 FOLLOW_SECONDS = 3600.0
 """How long a followed log may be silent before it is opened again; an agent can think for long."""
+PATIENT_SECONDS = 7 * 24 * 3600.0
+"""The same for a log that a person follows: a kept run is silent for good. The client takes no "never" here."""
 SILENCE_SECONDS = 60.0
 """How long a command in a container may print nothing. Those of the backend end at once or print all the time."""
 
@@ -54,8 +56,8 @@ class KubeApi(Protocol):
         """The objects that match `label_selector`, in the API's list order."""
         ...
 
-    def patch(self, kind: Kind, name: str, body: Mapping[str, Any]) -> None:
-        """Merge `body` into the object."""
+    def patch(self, kind: Kind, name: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Merge `body` into the object and return the object."""
         ...
 
     def delete(self, kind: Kind, name: str, *, grace_seconds: int | None = None) -> None:
@@ -70,9 +72,11 @@ class KubeApi(Protocol):
         follow: bool = False,
         timestamps: bool = False,
         since_seconds: int | None = None,
+        patient: bool = False,
     ) -> Iterator[str]:
         """The lines of a container's output, without their line ends. With `timestamps`, each line starts with
-        an RFC 3339 timestamp and a space. `since_seconds` skips what is older than that."""
+        an RFC 3339 timestamp and a space. `since_seconds` skips what is older than that. A followed
+        log that is silent for an hour ends with a `KubeError`, unless the caller is `patient`."""
         ...
 
     def exec(self, pod: str, container: str, command: list[str]) -> Iterator[str]:
@@ -214,8 +218,8 @@ class KubeClient:
         result = self._dict(self._call(kind, "list", self.namespace, label_selector=label_selector))
         return list(result.get("items") or [])
 
-    def patch(self, kind: Kind, name: str, body: Mapping[str, Any]) -> None:
-        _ = self._call(kind, "patch", name, self.namespace, dict(body))
+    def patch(self, kind: Kind, name: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        return self._dict(self._call(kind, "patch", name, self.namespace, dict(body)))
 
     def delete(self, kind: Kind, name: str, *, grace_seconds: int | None = None) -> None:
         options: dict[str, Any] = {"propagation_policy": "Background"}
@@ -235,12 +239,14 @@ class KubeClient:
         follow: bool = False,
         timestamps: bool = False,
         since_seconds: int | None = None,
+        patient: bool = False,
     ) -> Iterator[str]:
+        quiet = PATIENT_SECONDS if patient else FOLLOW_SECONDS
         options: dict[str, Any] = {
             "container": container,
             "follow": follow,
             "timestamps": timestamps,
-            "_request_timeout": (CONNECT_SECONDS, FOLLOW_SECONDS if follow else ANSWER_SECONDS),
+            "_request_timeout": (CONNECT_SECONDS, quiet if follow else ANSWER_SECONDS),
         }
         if since_seconds:
             options["since_seconds"] = since_seconds

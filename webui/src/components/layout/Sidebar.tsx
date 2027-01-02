@@ -46,6 +46,7 @@ export function Sidebar({ width, onResizeStart, isResizing }: SidebarProps) {
     currentView,
     setActiveContainer,
     detachContainer,
+    refreshContainers,
     showHome,
     showLaunch,
   } = useContainers()
@@ -126,8 +127,9 @@ export function Sidebar({ width, onResizeStart, isResizing }: SidebarProps) {
       }
       detachContainer(containerToDetach.id)
       setContainerToDetach(null)
+      refreshContainers()
     }
-  }, [containerToDetach, detachContainer])
+  }, [containerToDetach, detachContainer, refreshContainers])
 
   const handleDetachCancel = () => {
     setContainerToDetach(null)

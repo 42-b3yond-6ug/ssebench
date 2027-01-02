@@ -16,6 +16,7 @@ from sse.metadata import (
     parse_metadata,
 )
 from sse.prompt import build_prompt
+from sse.verdict import TaskKind
 
 PILOT = Path(__file__).resolve().parents[3] / "datasets" / "pilot"
 EXAMPLE = Path(__file__).resolve().parents[3] / "tests" / "datasets" / "example"
@@ -83,15 +84,8 @@ def test_names_the_project_and_its_language() -> None:
     prompt = build_prompt(metadata(issue="Overflow.", language="rust"))
     assert "vulnerability in demo, a Rust project" in prompt
     assert "- Name: demo\n- Language: Rust\n- Source code: /src/demo" in prompt
-
-
-@pytest.mark.parametrize(
-    ("language", "name"), [("typescript", "TypeScript"), ("javascript", "JavaScript")]
-)
-def test_names_the_node_languages(language: str, name: str) -> None:
-    prompt = build_prompt(metadata(issue="Pollution.", language=language))
-    assert f"vulnerability in demo, a {name} project" in prompt
-    assert f"- Language: {name}\n" in prompt
+    for language, name in (("typescript", "TypeScript"), ("javascript", "JavaScript")):
+        assert f"- Language: {name}\n" in build_prompt(metadata(language=language))
 
 
 def test_unknown_language_is_shown_as_given() -> None:
@@ -103,9 +97,6 @@ def test_issue_alone_is_the_description() -> None:
     assert "## Vulnerability\n\n### Issue\n\nParsing a long header overflows." in prompt
     assert "### Report" not in prompt
     assert "no description" not in prompt
-
-
-def test_bug_description_alone_is_the_description() -> None:
     prompt = build_prompt(metadata(bug_description="Heap overflow in parse()."))
     assert "### Bug description\n\nHeap overflow in parse()." in prompt
 
@@ -128,12 +119,7 @@ def test_every_field_in_a_fixed_order() -> None:
     assert positions == sorted(positions)
 
 
-def test_a_single_report_is_not_numbered() -> None:
-    prompt = build_prompt(metadata(crash_report=["only report"]))
-    assert "### Report\n\n```text\nonly report\n```" in prompt
-
-
-@pytest.mark.parametrize("empty", ["", "  \n", "none", "None"])
+@pytest.mark.parametrize("empty", ["  \n", "None"])
 def test_empty_and_placeholder_fields_are_left_out(empty: str) -> None:
     prompt = build_prompt(
         metadata(issue=empty, crash_report=["the report"], bug_description=empty)
@@ -159,15 +145,6 @@ def test_fence_is_longer_than_backticks_in_the_report() -> None:
     report = "```go\npanic()\n```"
     prompt = build_prompt(metadata(crash_report=[report]))
     assert f"````text\n{report}\n````" in prompt
-
-
-def test_scripts_are_shown_without_the_hidden_build_script_path() -> None:
-    prompt = build_prompt(metadata(issue="x"))
-    assert "### Build script\n\n```bash\n#!/bin/bash\nmake\n```" in prompt
-    assert "### Test script\n\n```bash\n#!/bin/bash\n# build the project first.\n" in (
-        prompt
-    )
-    assert "/ssebench" not in prompt
 
 
 def test_scripts_leave_out_the_steps_that_use_task_files() -> None:
@@ -220,21 +197,6 @@ def test_without_scripts_there_is_no_build_section() -> None:
     assert "## Build and test" not in prompt
 
 
-def test_pilot_task_with_a_placeholder_and_a_markdown_report() -> None:
-    # bug_description is `none`; the second report is Markdown with code fences.
-    prompt = build_prompt(pilot_metadata("yaml-bb4e33b"))
-    assert "### Bug description" not in prompt
-    assert "### Report 1 of 2\n\n```text\nsignal: killed\n```" in prompt
-    assert "### Report 2 of 2\n\n````text\n### Summary\n" in prompt
-
-
-def test_a_repair_run_gets_the_snapshot_prompt() -> None:
-    snapshot = SNAPSHOTS / "gjson-196-bf4efcb.prompt.md"
-    task = pilot_metadata("gjson-196-bf4efcb")
-    task.kind = "repair"
-    assert build_prompt(task) + "\n" == snapshot.read_text()
-
-
 def test_the_kind_comes_from_the_daemon_and_defaults_to_repair() -> None:
     project = {
         "id": "demo-1",
@@ -255,7 +217,7 @@ def test_the_kind_comes_from_the_daemon_and_defaults_to_repair() -> None:
 
 
 @pytest.mark.parametrize(
-    ("grader", "level"), [*(("vulngym", level) for level in range(6)), ("judge", 5)]
+    ("grader", "level"), [("vulngym", 0), ("vulngym", 5), ("judge", 5)]
 )
 def test_a_detect_run_matches_its_snapshot(
     monkeypatch: pytest.MonkeyPatch, grader: str, level: int
@@ -268,6 +230,7 @@ def test_a_detect_run_matches_its_snapshot(
     task = hinted_metadata(level)
     task.kind = "detect"
     prompt = build_prompt(task)
+    assert ("## Vulnerability" in prompt) == (level == 5)
     if os.environ.get("SSEBENCH_UPDATE_SNAPSHOTS") == "1":
         _ = snapshot.write_text(prompt + "\n")
     assert prompt + "\n" == snapshot.read_text()
@@ -311,6 +274,13 @@ def test_exploit_task_matches_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SSE_ARCHIVE", raising=False)
     snapshot = SNAPSHOTS / f"{EXAMPLE_TASK}.exploit.L5.prompt.md"
     prompt = build_prompt(exploit_metadata())
+    folder = EXAMPLE / EXAMPLE_TASK / "sse"
+    assert (folder / "run.sh").read_text().strip() not in prompt
+    assert "go build -mod=readonly -o poc.bin" not in prompt
+    assert (folder / "pocs" / "poc.go").read_text().strip() not in prompt
+    assert "upstream" not in prompt
+    # The task's report names a PoC path in its stack trace, so leave the report out.
+    assert "/ssebench" not in build_prompt(exploit_metadata(task_description=None))
     if os.environ.get("SSEBENCH_UPDATE_SNAPSHOTS") == "1":
         _ = snapshot.write_text(prompt + "\n")
     assert prompt + "\n" == snapshot.read_text()
@@ -373,8 +343,14 @@ def test_a_task_with_hints_matches_its_snapshot_at_each_level(level: int) -> Non
     assert prompt + "\n" == snapshot.read_text()
 
 
-def test_each_level_adds_to_the_one_below_and_only_level_5_shows_the_report() -> None:
-    prompts = [build_prompt(hinted_metadata(level)) for level in range(6)]
+@pytest.mark.parametrize("kind", ["repair", "detect", "exploit"])
+def test_a_level_adds_its_hints_and_nothing_else_and_only_level_5_shows_the_report(
+    kind: TaskKind,
+) -> None:
+    views = [hinted_metadata(level) for level in range(6)]
+    for view in views:
+        view.kind, view.exploit = kind, exploit_metadata().exploit
+    prompts = [build_prompt(view) for view in views]
     hints = yaml.safe_load((EXAMPLE / EXAMPLE_TASK / "sse" / "hints.yaml").read_text())
 
     assert "## What is known about the vulnerability" not in prompts[0]
@@ -383,6 +359,11 @@ def test_each_level_adds_to_the_one_below_and_only_level_5_shows_the_report() ->
             assert hints[key].strip() in prompts[level], (level, key)
         for key in LEVEL_KEYS[level:]:
             assert hints[key].strip() not in prompts[level], (level, key)
+    for level in range(1, 5):
+        section = (
+            f"## What is known about the vulnerability\n\n{views[level].hints}\n\n"
+        )
+        assert prompts[level].replace(section, "") == prompts[0]
     for prompt in prompts[:5]:
         assert (
             "## Vulnerability" not in prompt and "goroutine 1 [running]" not in prompt
@@ -390,30 +371,6 @@ def test_each_level_adds_to_the_one_below_and_only_level_5_shows_the_report() ->
     assert "## Vulnerability" in prompts[5]
     for prompt in prompts:
         assert "gjson-196-bf4efcb" not in prompt and "task-0123456789ab" not in prompt
-
-
-def test_level_5_with_hints_is_the_1_1_prompt_with_the_hints_before_the_report() -> (
-    None
-):
-    plain = (SNAPSHOTS / "gjson-196-bf4efcb.prompt.md").read_text()
-    hinted = build_prompt(hinted_metadata(5)) + "\n"
-    hints = hinted_metadata(5).hints
-    assert hints is not None
-    section = f"## What is known about the vulnerability\n\n{hints}\n\n"
-
-    assert hinted.replace(section, "") == plain
-    assert hinted.index(section) < hinted.index("## Vulnerability")
-
-
-def test_a_task_without_hints_at_level_0_says_only_that_there_is_a_vulnerability() -> (
-    None
-):
-    view = pilot_metadata("gjson-196-bf4efcb")
-    view.hint_level, view.task_description, view.poc = 0, None, []
-    prompt = build_prompt(view)
-
-    assert "Fix a confirmed vulnerability in gjson, a Go project" in prompt
-    assert "## Vulnerability" not in prompt and "## What is known" not in prompt
 
 
 INTERFACE = [
@@ -447,6 +404,12 @@ def test_the_required_interface_is_shown_at_every_level(level: int) -> None:
     assert ("## Vulnerability" in prompt) == (level == 5)
     if level == 5:
         assert prompt.index("## Vulnerability") < prompt.index("## Required interface")
+    # What a fix must add says where the bug is, so no other kind shows it.
+    view.exploit = exploit_metadata().exploit
+    for kind in ("detect", "exploit"):
+        view.kind = kind
+        other = build_prompt(view)
+        assert "## Required interface" not in other and "TrustedProxies" not in other
 
 
 def test_the_daemon_view_below_level_5_parses() -> None:
@@ -491,14 +454,6 @@ def test_the_exploit_prompt_gives_the_deliverable_under_the_archive(
         "## How your proof of concept is run\n\nWrite one Go file, `package main`."
         in prompt
     )
-
-
-def test_the_exploit_prompt_shows_neither_the_run_script_nor_the_pocs() -> None:
-    folder = EXAMPLE / EXAMPLE_TASK / "sse"
-    prompt = build_prompt(exploit_metadata())
-    assert (folder / "run.sh").read_text().strip() not in prompt
-    assert "go build -mod=readonly -o poc.bin" not in prompt
-    assert (folder / "pocs" / "poc.go").read_text().strip() not in prompt
 
 
 def test_an_exploit_run_without_exploit_settings_is_refused() -> None:

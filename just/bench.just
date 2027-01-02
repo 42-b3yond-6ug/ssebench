@@ -68,6 +68,7 @@ run-all *args:
     ran=0
     graded=0
     in_a_row=0
+    unmet=0
     output=$(mktemp)
     trap 'rm -f "$output"' EXIT
     # Ctrl+C ends the run in progress, which still records its results and can exit with 0.
@@ -77,8 +78,11 @@ run-all *args:
         echo ">>> $task"
         uv run ssebench run --local datasets/pilot --task "$task" "$@" | tee -i "$output"
         status=${PIPESTATUS[0]}
-        if [ "$status" -eq 0 ] && grep -q '^Skipped: ' "$output"; then
+        # A run prints more than this one line, whatever its agent prints.
+        if [ "$(wc -l <"$output")" -eq 1 ] && grep -q '^Skipped: already graded ' "$output"; then
             graded=$((graded + 1))
+            # With --require-pass, a task whose earlier run failed.
+            if [ "$status" -ne 0 ]; then unmet=1; fi
             continue
         fi
         ran=$((ran + 1))
@@ -86,8 +90,9 @@ run-all *args:
         grade=$(sed -n 's/^Grade: \([a-z]*\).*/\1/p' "$output" | tail -n 1)
         grade=${grade:-not recorded}
         grades+="$grade"$'\n'
-        in_a_row=$((in_a_row + 1))
-        if [ "$status" -ne 0 ] || [ "$grade" = error ]; then failed+=("$task"); else in_a_row=0; fi
+        if [ "$status" -ne 0 ] || [ "$grade" = error ]; then failed+=("$task"); fi
+        # With --require-pass, a run that was graded failed ends with status 1 too.
+        case "$grade" in passed | failed) in_a_row=0 ;; *) in_a_row=$((in_a_row + 1)) ;; esac
     done
     counts=
     for grade in passed failed error "not recorded"; do
@@ -97,8 +102,8 @@ run-all *args:
     left=$((${#tasks[@]} - ran - graded))
     if [ "$left" -gt 0 ]; then
         echo "Stopped after $limit runs in a row without a valid result; $left tasks are not run." >&2
-        echo "Check the provider's credit and Docker, then run the same command with --skip-graded to continue," >&2
-        echo "or with --keep-going to go on after such runs." >&2
+        echo "Check the provider's credit and Docker, then run the same command with --skip-graded to continue." >&2
+        echo "If only these tasks fail, for example because their images do not build, add --keep-going." >&2
     fi
     if [ "$graded" -gt 0 ]; then echo "Skipped $graded tasks that already have a grade"; fi
     echo "Ran $ran tasks${counts:+: ${counts#, }}"
@@ -106,6 +111,7 @@ run-all *args:
         echo "No valid result: ${failed[*]}" >&2
         exit 1
     fi
+    exit "$unmet"
 
 # Start the LiteLLM proxy; its image is rebuilt first when models/ changed
 [group('run')]

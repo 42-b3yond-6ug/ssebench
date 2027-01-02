@@ -6,10 +6,11 @@ import json
 import socket
 import struct
 import threading
+import time
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from typing import override
+from typing import Any, override
 
 import pytest
 
@@ -208,3 +209,66 @@ def test_an_exec_that_goes_silent_is_a_kube_error(
     cluster.hang.set()
 
     assert "no output for" in str(error)
+
+
+@pytest.fixture
+def quiet_log(monkeypatch: pytest.MonkeyPatch) -> Iterator[int]:
+    """The port of a server whose log is silent between two lines for longer than a followed log may be."""
+    monkeypatch.setattr(api_module, "FOLLOW_SECONDS", 0.2)
+
+    def answer(server: socket.socket) -> None:
+        connection, _ = server.accept()
+        with connection:
+            _ = connection.recv(65536)
+            connection.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nfirst\n")
+            time.sleep(0.8)
+            connection.sendall(b"second\n")
+
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        thread = threading.Thread(target=answer, args=(server,), daemon=True)
+        thread.start()
+        yield server.getsockname()[1]
+        thread.join(5)
+
+
+def test_a_log_that_a_person_follows_may_be_silent(quiet_log: int, connect: Callable[[int], KubeClient]) -> None:
+    assert list(connect(quiet_log).pod_log("p", "task", follow=True, patient=True)) == ["first", "second"]
+
+
+def test_a_followed_log_that_is_silent_too_long_ends(quiet_log: int, connect: Callable[[int], KubeClient]) -> None:
+    with pytest.raises(KubeError, match="timed out"):
+        _ = list(connect(quiet_log).pod_log("p", "task", follow=True))
+
+
+def test_a_call_without_an_answer_is_made_once(
+    connect: Callable[[int], KubeClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(api_module, "ANSWER_SECONDS", 0.2)
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        with pytest.raises(KubeError):
+            _ = connect(server.getsockname()[1]).find("pod")
+
+        server.settimeout(0.2)
+        server.accept()[0].close()
+        with pytest.raises(TimeoutError):
+            _ = server.accept()
+
+
+def test_a_connection_whose_other_side_is_gone_is_noticed(
+    connect: Callable[[int], KubeClient], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    options: list[tuple[int, int]] = []
+
+    class Recorder(socket.socket):
+        @override
+        def setsockopt(self, *args: Any) -> None:
+            options.append(args[:2])
+            super().setsockopt(*args)
+
+    monkeypatch.setattr(api_module, "ANSWER_SECONDS", 0.2)
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        monkeypatch.setattr(socket, "socket", Recorder)
+        with pytest.raises(KubeError):
+            _ = connect(server.getsockname()[1]).find("pod")
+
+    assert (socket.SOL_SOCKET, socket.SO_KEEPALIVE) in options

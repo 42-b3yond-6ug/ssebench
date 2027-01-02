@@ -251,8 +251,8 @@ of the untouched source tree as `error_msg`, and a `spend` of 0. Look at
 :::
 
 A demo run's container is still alive for the web UI, so its `result.json` has
-no `config` yet, and the summary is not written, until `demo down` removes the
-container.
+no `config` until `demo down` removes the container. The summary is already
+there.
 
 ## How long it takes
 

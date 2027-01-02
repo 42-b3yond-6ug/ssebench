@@ -2,15 +2,15 @@ import json
 import logging
 import os
 import shutil
+import threading
 from abc import ABC, abstractmethod
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar, final, override
 
-from pydantic import ValidationError
 from sse.metadata import DEFAULT_HINT_LEVEL, HINT_LEVEL_ENV
 from sse.verdict import (
     DEFAULT_DETECT_GRADER,
@@ -52,8 +52,18 @@ from ssebench.backends import (
 from ssebench.errors import UserError
 from ssebench.extensions import DEFAULT_BACKEND, DEFAULT_TOOL_LAYER, get_backend, get_tool_layer
 from ssebench.models import Model, NoModel
+from ssebench.models.model import SPEND_SETTLE_SECONDS
 from ssebench.runner.judge import Judge
-from ssebench.runner.layout import RESULTS_DIR, SUMMARY_FILE, mark_latest, new_run_id, run_dir, staging_dir
+from ssebench.runner.layout import (
+    LATEST,
+    RESULTS_DIR,
+    SUMMARY_FILE,
+    group_dir,
+    mark_latest,
+    new_run_id,
+    run_dir,
+    staging_dir,
+)
 from ssebench.runner.lifecycle import execute
 from ssebench.runner.plugin_report import read_plugin_report
 from ssebench.runner.reference import (
@@ -80,9 +90,32 @@ logger = logging.getLogger(__name__)
 
 ARCHIVE_DIR = "archive"
 REFERENCE_PATCH_FILE = "reference.patch"
+MIN_FREE_BYTES = 200 * 2**20
+"""The free space below which no run starts; the archive of a large project takes tens of megabytes."""
 
 # What a stopped container ends with: 128 plus SIGTERM, or plus SIGKILL, which follows the grace period.
 STOP_STATUSES = (143, 137)
+GRADE_POLL_SECONDS = 2
+
+
+def check_free_space(results_path: Path) -> None:
+    """Refuse a run whose results the disk of `results_path` cannot hold: it would be paid for and then lost.
+
+    Raises:
+        UserError: If less than `MIN_FREE_BYTES` are free there.
+    """
+    directory = next(parent for parent in results_path.absolute().parents if parent.exists())
+    try:
+        disk = shutil.disk_usage(directory)
+    except OSError as e:
+        logger.debug(f"Could not read the free space of {directory}: {e}")
+        return
+    # Some network file systems report no size at all.
+    if disk.total > 0 and disk.free < MIN_FREE_BYTES:
+        raise UserError(
+            f"Only {disk.free // 2**20} MiB are free on the disk of {directory}, and a run needs "
+            f"{MIN_FREE_BYTES // 2**20} MiB for its results. Free some space, then start the run again"
+        )
 
 
 def prepare_run_directory(results_path: Path, staging: Path | None = None) -> Path:
@@ -92,8 +125,10 @@ def prepare_run_directory(results_path: Path, staging: Path | None = None) -> Pa
     `settle_run_directory`, so the container's mounts name no task; see `layout.staging_dir`.
 
     Raises:
-        UserError: If the directory exists, since a run never adds to another run's results.
+        UserError: If the directory exists, since a run never adds to another run's results, or if its disk is
+            almost full.
     """
+    check_free_space(results_path)
     results_path.parent.mkdir(parents=True, exist_ok=True)
     taken = UserError(f"{results_path} already has results; give the run another --run-id")
     if staging is not None and (results_path.exists() or results_path.is_symlink()):
@@ -270,8 +305,12 @@ def record_results(
     started_at: datetime | None = None,
     settled_spend: Callable[[], float | None] | None = None,
     judge: Judge | None = None,
+    container_over: bool = True,
+    task_files_sha256: str | None = None,
 ) -> PerTaskEvaluationResult:
     """Complete the run's result.json with the run settings, write the summary beside it, and return it.
+
+    With `container_over` unset, a kept container still has its result.json, which is then left as it is.
 
     When the agent failed and the proxy has booked no spend, `settled_spend` is asked once more, after the
     proxy's delay in booking it, before the run is recorded as an error for which the model is not to blame.
@@ -315,10 +354,11 @@ def record_results(
             grade.error_msg = f"{reason}; grading said: {grade.error_msg}" if grade.error_msg else reason
             grade.status = "error"
     container_result.config = run_config
-    try:
-        replace_file(evaluator_file, container_result.model_dump_json())
-    except OSError as e:
-        logger.error(f"Could not add the run settings to {evaluator_file}: {e}")
+    if container_over:
+        try:
+            replace_file(evaluator_file, container_result.model_dump_json())
+        except OSError as e:
+            logger.error(f"Could not add the run settings to {evaluator_file}: {e}")
 
     judge_spend = 0.0
     if judge is not None:
@@ -330,6 +370,7 @@ def record_results(
         crs=container_result,
         run_id=run_id,
         started_at=started_at,
+        task_files_sha256=task_files_sha256,
     )
     per_task_result.plugin_results = read_plugin_report(evaluator_file.parent / ARCHIVE_DIR)
     summary_file, summary = evaluator_file.with_name(SUMMARY_FILE), per_task_result.model_dump_json()
@@ -415,18 +456,31 @@ class BenchmarkRunner(ABC):
     def _run_config(self) -> RunConfig: ...
 
     def graded_run(self) -> tuple[Path, str] | None:
-        """An earlier run of this task with the same settings that was graded passed or failed, and that grade."""
-        runs = run_dir(self.task.name, self.agent.agent_name, self.model.model_name, self.run_id).parent
-        config = self._run_config().model_dump()
-        for path in sorted(runs.glob(f"*/{SUMMARY_FILE}"), reverse=True):
+        """The earlier run that makes this one needless, and its grade, passed or failed.
+
+        It is the run that the report counts for this task, model and agent: the latest with the same settings
+        that change what a run measures. Its other settings and the task's files must be the same too.
+        """
+        config, files = self._run_config(), self.task.files_sha256()
+        measured = {"task_kind", "hint_level", "difficulty", "detect_grader", "line_tolerance"}
+        runs: list[tuple[datetime, str, PerTaskEvaluationResult]] = []
+        directory = group_dir(self.task.name, self.agent.agent_name, self.model.model_name)
+        for path in directory.glob(f"*/{SUMMARY_FILE}"):
             try:
                 earlier = PerTaskEvaluationResult.model_validate_json(path.read_text())
-            except (OSError, ValidationError):
+            except (OSError, ValueError):
                 continue
-            status = earlier.grade.status
-            if status in ("passed", "failed") and earlier.config.model_dump() == config:
-                return path.parent.resolve(), status
-        return None
+            if path.parent.name != LATEST and earlier.config.model_dump(include=measured) == config.model_dump(
+                include=measured
+            ):
+                runs.append((earlier.started_at or datetime.min.replace(tzinfo=UTC), path.parent.name, earlier))
+        if files is None or not runs:
+            return None
+        _, run_id, latest = max(runs, key=lambda run: run[:2])
+        status = latest.grade.status
+        if status not in ("passed", "failed") or latest.config != config or latest.task_files_sha256 != files:
+            return None
+        return directory / run_id, status
 
     @abstractmethod
     def _report_exit(self, status: int, evaluator_file: Path) -> None: ...
@@ -471,11 +525,32 @@ class BenchmarkRunner(ABC):
         # Read before the run, which can outlast the task folder, for example when the checkout changes branch.
         # It goes into the run directory only afterwards, because the container mounts that.
         patch_file = read_reference_patch(self.task)
+        task_files = self.task.files_sha256()
         started_at = datetime.now(UTC)
         results_path = run_dir(self.task.name, self.agent.agent_name, self.model.model_name, self.run_id).absolute()
         staging = staging_dir(Path(RESULTS_DIR).absolute())
         evaluator_file = prepare_run_directory(results_path, staging)
         mark_latest(results_path)
+
+        known_spend: float | None = None
+
+        def record(result_file: Path, container_over: bool = True) -> PerTaskEvaluationResult:
+            nonlocal known_spend
+            spend = self.model.get_spend()
+            # The proxy can be gone by the time somebody stops a kept container.
+            known_spend = known_spend if spend is None else spend
+            return record_results(
+                self.task,
+                self._run_config(),
+                known_spend,
+                result_file,
+                self.run_id,
+                started_at,
+                settled_spend=None if isinstance(self.model, NoModel) else self.model.settled_spend,
+                judge=self.judge,
+                container_over=container_over,
+                task_files_sha256=task_files,
+            )
 
         # A prebuilt run has no case image; the image it runs holds the same task files.
         source_image = self.images.task_image() if self.prebuilt else None
@@ -489,7 +564,8 @@ class BenchmarkRunner(ABC):
                 spec = self.run_spec(results_path, patch)
                 logger.info(f"{self.running_message}: {self.task.name}")
                 try:
-                    status = execute(self.backend, spec, results_path)
+                    with self._recorded_once_graded(evaluator_file, record):
+                        status = execute(self.backend, spec, results_path)
                 except BackendError as e:
                     logger.error(f"{self.mode.capitalize()} run failed: {e}")
                 else:
@@ -501,17 +577,48 @@ class BenchmarkRunner(ABC):
             settle_run_directory(results_path, staging)
         save_reference_patch(patch_file, results_path)
 
-        summary = record_results(
-            self.task,
-            self._run_config(),
-            self.model.get_spend(),
-            evaluator_file,
-            self.run_id,
-            started_at,
-            settled_spend=None if isinstance(self.model, NoModel) else self.model.settled_spend,
-            judge=self.judge,
-        )
-        return RunOutcome(results_path, summary)
+        return RunOutcome(results_path, record(evaluator_file))
+
+    @contextmanager
+    def _recorded_once_graded(
+        self, result_file: Path, record: Callable[[Path, bool], PerTaskEvaluationResult]
+    ) -> Iterator[None]:
+        """While a kept container runs, write the summary as soon as the run has its grade.
+
+        The container can stay for days, and a host that goes down meanwhile takes this process with it.
+        The run is recorded again when the container ends.
+        """
+        if not self.keep_container:
+            yield
+            return
+        over = threading.Event()
+
+        def graded() -> bool:
+            with suppress(OSError):
+                return result_file.stat().st_size > 0
+            return False
+
+        def watch() -> None:
+            while not graded():
+                if over.wait(GRADE_POLL_SECONDS):
+                    return
+            # The proxy books the last calls with a delay.
+            if over.wait(0 if isinstance(self.model, NoModel) else SPEND_SETTLE_SECONDS):
+                return
+            try:
+                summary = record(result_file, False)
+            except Exception as e:
+                logger.warning(f"Could not write the summary yet; it follows when the container ends: {e}")
+                return
+            logger.info(f"Grade: {summary.grade.status}. The container is kept until you stop it")
+
+        watcher = threading.Thread(target=watch, name="grade-watcher", daemon=True)
+        watcher.start()
+        try:
+            yield
+        finally:
+            over.set()
+            watcher.join()
 
 
 @final

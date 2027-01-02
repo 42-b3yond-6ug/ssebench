@@ -9,12 +9,13 @@ import { useLaunchContext } from "../context/useLaunchContext"
 
 export function useLaunchAutoAttach(): void {
   const {
+    containers,
     activeLaunchId,
     currentView,
     attachContainerDirect,
     refreshContainers,
   } = useContainers()
-  const { allLaunches, clear: clearLaunch } = useLaunchContext()
+  const { allLaunches, isConnected, clear: clearLaunch } = useLaunchContext()
 
   // Track which launch_ids we've already started auto-attaching
   const attachedLaunchIds = useRef<Set<string>>(new Set())
@@ -58,4 +59,20 @@ export function useLaunchAutoAttach(): void {
     attachContainerDirect,
     clearLaunch,
   ])
+
+  // The first page that sees a launch run clears it for all. One that was away
+  // then finds its run by the launch ID, which is the run's ID too.
+  const clearedId =
+    currentView === "launching" &&
+    isConnected &&
+    !allLaunches.some((entry) => entry.status.launch_id === activeLaunchId)
+      ? activeLaunchId
+      : null
+  useEffect(() => {
+    if (clearedId) refreshContainers()
+  }, [clearedId, refreshContainers])
+  const run = containers.find((c) => c.id === clearedId)
+  useEffect(() => {
+    if (run) attachContainerDirect(run, true)
+  }, [run, attachContainerDirect])
 }

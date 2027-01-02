@@ -15,24 +15,40 @@ const MAX_UNANSWERED = 3
  * starts Bun's limit again, answered or not, so this also ends the clients
  * that are gone. It counts pings, not time: a host that sleeps would wake up
  * to clients that seem long gone.
+ *
+ * A ping, and so its answer, waits behind what is still on its way. A client
+ * on a slow connection is there as long as it takes some of that.
  */
 export function keepAlive<T>(intervalMs = 45_000) {
-  /** The open WebSockets, each with its pings since the last answer */
-  const open = new Map<ServerWebSocket<T>, number>()
+  /**
+   * The open WebSockets, each with its pings since the last sign of life and
+   * the bytes that waited for the client at the last ping
+   */
+  const open = new Map<
+    ServerWebSocket<T>,
+    { unanswered: number; waiting: number }
+  >()
   setInterval(() => {
-    for (const [ws, unanswered] of open) {
-      if (unanswered >= MAX_UNANSWERED) {
+    for (const [ws, client] of open) {
+      const waiting = ws.getBufferedAmount()
+      if (waiting < client.waiting) client.unanswered = 0
+      client.waiting = waiting
+      if (client.unanswered >= MAX_UNANSWERED) {
         ws.terminate()
       } else {
-        open.set(ws, unanswered + 1)
+        client.unanswered++
         ws.ping()
       }
     }
   }, intervalMs).unref()
   return {
-    add: (ws: ServerWebSocket<T>) => void open.set(ws, 0),
+    add: (ws: ServerWebSocket<T>) =>
+      void open.set(ws, { unanswered: 0, waiting: 0 }),
     remove: (ws: ServerWebSocket<T>) => void open.delete(ws),
     /** For Bun's `pong` handler */
-    answered: (ws: ServerWebSocket<T>) => void open.set(ws, 0),
+    answered: (ws: ServerWebSocket<T>) => {
+      const client = open.get(ws)
+      if (client) client.unanswered = 0
+    },
   }
 }

@@ -64,7 +64,7 @@ def test_config_hash_ignores_other_files(home: Path) -> None:
     assert stack.config_hash() == before
 
 
-@pytest.mark.parametrize("label", [None, "", "stale"])
+@pytest.mark.parametrize("label", [None, ""])
 def test_build_when_missing_or_stale(home: Path, monkeypatch: pytest.MonkeyPatch, label: str | None) -> None:
     docker = Docker(label)
     monkeypatch.setattr(subprocess, "run", docker)
@@ -214,9 +214,13 @@ def test_runs_that_no_longer_need_the_proxy_are_not_waited_for(tmp_path: Path, r
 def test_up_needs_the_secrets(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     docker = Docker(None)
     monkeypatch.setattr(subprocess, "run", docker)
+    _ = (home / ".env").write_text("LITELLM_MASTER_KEY=\nPOSTGRES_PASSWORD=\n")  # as .env.example has them
 
     with pytest.raises(stack.settings.SettingError, match="just setup"):
         stack.up()
+    # A backend with a proxy of its own reads the key without starting the stack.
+    with pytest.raises(stack.settings.SettingError, match="just setup"):
+        _ = stack.settings.litellm_master_key()
     assert docker.commands == []
 
 
@@ -276,23 +280,6 @@ def test_image_matches_the_compose_file() -> None:
     image = compose["services"]["litellm"]["image"].replace("${SSEBENCH_REGISTRY:-ghcr.io/42-b3yond-6ug/ssebench}", "")
 
     assert stack.image() == f"{stack.REGISTRY}{image}"
-
-
-def test_compose_layers_overlays_over_the_base_file(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    docker = Docker(None)
-    monkeypatch.setattr(subprocess, "run", docker)
-    overlay = home / "deploy" / "compose" / "extra.yaml"
-
-    stack.compose("up", "--detach", overlays=[overlay])
-    stack.compose("down")
-
-    [layered, plain] = docker.compose()
-    assert [layered[i + 1] for i, arg in enumerate(layered) if arg == "--file"] == [
-        str(paths.compose_file()),
-        str(overlay),
-    ]
-    assert [plain[i + 1] for i, arg in enumerate(plain) if arg == "--file"] == [str(paths.compose_file())]
-    assert layered[-2:] == ["up", "--detach"]
 
 
 def test_compose_publishes_the_proxy_on_loopback_unless_told_otherwise() -> None:

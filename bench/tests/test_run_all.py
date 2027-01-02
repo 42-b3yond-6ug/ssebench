@@ -26,6 +26,9 @@ case "$*" in
         case "$outcome" in
             [0-9]) exit "$outcome" ;;
             skipped) echo "Skipped: already graded passed with the same settings in results" ;;
+            skipped-failed) echo "Skipped: already graded failed with the same settings in results"; exit 1 ;;
+            not-pass) echo "Skipped: 3 tests"; echo "Grade: failed (why)"; exit 1 ;;
+            noisy-*) echo "Skipped: already graded passed"; echo "Grade: ${outcome#noisy-} (why)" ;;
             *) echo "Grade: agent output"; echo "Grade: $outcome (why)" ;;
         esac
         ;;
@@ -122,7 +125,12 @@ def test_three_runs_in_a_row_without_a_valid_result_stop_the_rest(tmp_path: Path
 
 @pytest.mark.parametrize(
     ("options", "outcomes"),
-    [((), "error error failed error error"), (("--keep-going",), "error error error error passed")],
+    [
+        ((), "error error failed error error"),
+        (("--keep-going",), "error error error error passed"),
+        # --require-pass ends a run that was graded failed with status 1.
+        (("--require-pass",), "not-pass not-pass not-pass not-pass passed"),
+    ],
 )
 def test_the_batch_goes_on(tmp_path: Path, options: tuple[str, ...], outcomes: str) -> None:
     result, ran = run_all(tmp_path, GRADING_UV, *options, OUTCOMES=outcomes, MORE=MORE)
@@ -136,3 +144,25 @@ def test_a_batch_whose_tasks_are_all_graded_runs_nothing(tmp_path: Path) -> None
 
     assert result.returncode == 0
     assert result.stdout.splitlines()[-2:] == ["Skipped 3 tasks that already have a grade", "Ran 0 tasks"]
+
+
+def test_what_a_run_prints_cannot_hide_its_grade(tmp_path: Path) -> None:
+    result, _ = run_all(tmp_path, GRADING_UV, OUTCOMES="noisy-error noisy-failed noisy-passed")
+
+    assert result.returncode == 1
+    assert result.stdout.splitlines()[-1] == "Ran 3 tasks: 1 passed, 1 failed, 1 error"
+    assert "No valid result: first\n" in result.stderr
+
+
+def test_skipped_tasks_that_did_not_pass_keep_the_exit_status_of_require_pass(tmp_path: Path) -> None:
+    result, ran = run_all(
+        tmp_path,
+        GRADING_UV,
+        "--require-pass",
+        OUTCOMES="skipped-failed skipped-failed skipped-failed passed",
+        MORE="fourth\\n",
+    )
+
+    assert ran == ["first", "second", "third", "fourth"]
+    assert result.returncode == 1
+    assert result.stdout.splitlines()[-2:] == ["Skipped 3 tasks that already have a grade", "Ran 1 tasks: 1 passed"]
