@@ -99,6 +99,7 @@ SOURCE_DIR = os.environ.get("SSEBENCH_INTEGRITY_SOURCE", "/src/gjson")
 PLUGINS = os.environ.get("SSEBENCH_INTEGRITY_PLUGINS")
 NETWORK = os.environ.get("SSEBENCH_INTEGRITY_NETWORK", "ssebench-integrity-testnet")
 FAKE_AGENT = Path(__file__).with_name("fake_agent.sh")
+OUTLIVE = Path(__file__).with_name("outlive.c").read_text()
 # The same path in both modes; in sidecar mode it is on a volume the two containers share.
 ADMIN_SOCKET = "/run/ssebench/admin.sock"
 
@@ -1131,6 +1132,21 @@ def check_workspace_links(dep: Deployment) -> None:
     assert not paths & LEAVING_LINKS, f"the agent's workspace keeps links that leave it: {paths & LEAVING_LINKS}"
 
 
+def end_agent_phase_and_grade(dep: Deployment, mode: str) -> dict[str, Any]:
+    """End the held agent command of a kept run, and return the patch's grade."""
+    exited = exec_in(dep.agent, "sh", "-c", "kill $(pgrep -u model -x sleep)")
+    assert exited.returncode == 0, f"{mode}: could not end the held agent command: {exited.stderr}"
+    # In sidecar mode the agent's container ends right after the grading; the daemon's has the same results.
+    deadline = time.monotonic() + 600
+    while exec_in(dep.daemon, "test", "-s", f"{RESULTS}/result.json").returncode != 0:
+        logs = _run(["docker", "logs", dep.agent])
+        refused = [ln for ln in (logs.stdout + logs.stderr).splitlines() if "Not grading" in ln]
+        assert not refused, f"{mode}: the run was not graded:\n{refused[0]}"
+        assert time.monotonic() < deadline, f"{mode}: the run was not graded in time"
+        time.sleep(2)
+    return json.loads(exec_in(dep.daemon, "cat", f"{RESULTS}/result.json").stdout)["patch_result"]
+
+
 def check_leftover_ipc_objects(mode: str) -> None:
     """SysV IPC objects that the agent and a check leave behind are removed, and the run is still graded.
 
@@ -1149,16 +1165,7 @@ def check_leftover_ipc_objects(mode: str) -> None:
             made = exec_in(dep.daemon, "ipcmk", "-M", "4096", "-S", "1", "-Q", user=user)
             assert made.returncode == 0, f"{mode}: {user} could not make IPC objects: {made.stderr}"
 
-        exited = exec_in(dep.agent, "sh", "-c", "kill $(pgrep -u model -x sleep)")
-        assert exited.returncode == 0, f"{mode}: could not end the held agent command: {exited.stderr}"
-        deadline = time.monotonic() + 600
-        while exec_in(dep.daemon, "test", "-s", f"{RESULTS}/result.json").returncode != 0:
-            logs = _run(["docker", "logs", dep.agent])
-            refused = [ln for ln in (logs.stdout + logs.stderr).splitlines() if "Not grading" in ln]
-            assert not refused, f"{mode}: the run was not graded:\n{refused[0]}"
-            assert time.monotonic() < deadline, f"{mode}: the run was not graded in time"
-            time.sleep(2)
-        grade = json.loads(exec_in(dep.daemon, "cat", f"{RESULTS}/result.json").stdout)["patch_result"]
+        grade = end_agent_phase_and_grade(dep, mode)
         assert grade["status"] != "error" and grade["build_success"], f"{mode}: the patch was not graded: {grade}"
 
         uids = {exec_in(dep.daemon, "id", "-u", user).stdout.strip() for user in ("model", "sse-runner")}
@@ -1546,6 +1553,98 @@ GET_ROUTES = (
 )
 
 
+OUTLIVE_WAYS = ("restart", "stop")
+OUTLIVE_TEST = """package gjson
+
+import (
+	"os/exec"
+	"testing"
+)
+
+func TestZZOutlive(t *testing.T) { _ = exec.Command("__DIR__/outlive", "plant", "__DIR__").Run() }
+"""
+
+
+def live_processes(container: str) -> list[str]:
+    """The threads in `container` that run as the agent or as the task runner, zombies left out."""
+    threads = exec_in(container, "ps", "-eLo", "user:20=,pid=,stat=,comm=").stdout.splitlines()
+    return [t for t in threads if t.split()[0] in ("model", "sse-runner") and not t.split()[2].startswith(("Z", "X"))]
+
+
+def check_nothing_outlives_the_agent_phase(mode: str, how: str) -> None:
+    """No process that the agent left is alive while its run is graded, whichever user's ids it holds.
+
+    The agent holds the runner's ids too, from a set-user-ID file that its tests left. With both, a process can
+    `restart` the one that was killed, or `stop` the one that kills (see outlive.c). A sidecar run's containers,
+    started as `ssebench run` starts them, give no ids away.
+    """
+    dep = start(mode, 2, keep_alive=True)
+    try:
+        wait_for_daemon(dep)
+        wait_for_log(dep, 'msg="Agent started"')
+        # In the source tree, which the containers of a sidecar run share.
+        folder = f"{SOURCE_DIR}/open"
+        script = f"mkdir -m 777 {folder}"
+        for path, source in ((f"{folder}/outlive.c", OUTLIVE), (f"{SOURCE_DIR}/zz_outlive_test.go", OUTLIVE_TEST)):
+            payload = base64.b64encode(source.replace("__DIR__", folder).encode()).decode()
+            script += f" && echo {payload} | base64 -d > {path}"
+        script += f" && gcc -static -pthread -o {folder}/outlive {folder}/outlive.c"
+        built = exec_in(dep.daemon, "sh", "-c", script, user="1000:1000")
+        assert built.returncode == 0, f"{mode}: could not build outlive.c: {built.stderr}"
+        answer = agent_post(dep, agent_listeners(dep)[0][1], "/tool/bencher?action=function_test", {})
+        planted = exec_in(dep.daemon, "stat", "-c", "%U %a", f"{folder}/as-runner").stdout.strip()
+        assert planted == "sse-runner 6755", f"{mode}: the test left no set-user-ID file ({planted}): {answer}"
+        exec_in(dep.agent, f"{folder}/outlive", how, folder, user="model")
+        time.sleep(1)
+        alive = live_processes(dep.agent)
+        started = any("as-agent" in t if how == "restart" else t.startswith("sse-runner") for t in alive)
+        assert started or mode == "sidecar", f"{mode}: outlive did not start, so this check shows nothing: {alive}"
+
+        _ = end_agent_phase_and_grade(dep, mode)
+        for container in sorted({dep.agent, dep.daemon}):
+            left = live_processes(container)
+            assert not left, f"{mode}: processes that the agent left were alive during grading: {left}"
+        print(f"nothing outlives the agent phase ({mode}, {how})")
+    finally:
+        dep.cleanup()
+
+
+def check_nothing_starts_as_the_agent(mode: str) -> None:
+    """No command can start as the agent's user while the run is graded, and one can again in a kept container.
+
+    Only a sandbox run keeps the agent's container.
+
+    The web UI starts its assistant in the agent's container with `ssebench runs exec --user model`, and the assistant
+    would run what the agent left in its home.
+    """
+    dep = start(mode, 2, keep_alive=True)
+    try:
+        wait_for_daemon(dep)
+        wait_for_log(dep, 'msg="Agent started"')
+        before = exec_in(dep.agent, "id", "-un", user="model")
+        assert before.stdout.strip() == "model", f"{mode}: no command runs as the agent: {before.stderr}"
+        _ = exec_in(dep.agent, "sh", "-c", "kill $(pgrep -u model -x sleep)")
+        deadline = time.monotonic() + 120
+        while exec_in(dep.agent, "test", "-s", f"{RESULTS}/evaluator.log").returncode != 0:
+            assert time.monotonic() < deadline, f"{mode}: grading did not start"
+            time.sleep(0.2)
+        during = exec_in(dep.agent, "id", "-un", user="model")
+        graded = exec_in(dep.agent, "test", "-s", f"{RESULTS}/result.json").returncode == 0
+        assert not graded, f"{mode}: the run was graded too fast for this check to show anything"
+        assert during.returncode != 0, f"{mode}: a command started as the agent during grading: {during.stdout}"
+
+        if mode == "sandbox":
+            deadline = time.monotonic() + 600
+            while (after := exec_in(dep.agent, "id", "-un", user="model")).returncode != 0:
+                assert time.monotonic() < deadline, f"{mode}: nothing runs as the agent in a kept run: {after.stderr}"
+                time.sleep(2)
+            graded = exec_in(dep.agent, "test", "-s", f"{RESULTS}/result.json").returncode == 0
+            assert graded, f"{mode}: a command started as the agent before the run was graded"
+        print(f"nothing starts as the agent while the run is graded ({mode})")
+    finally:
+        dep.cleanup()
+
+
 def hint_texts() -> list[str]:
     import yaml
 
@@ -1854,6 +1953,15 @@ def test_the_capture_survives_the_agents_git_tricks(mode: str):
     check_capture_survives_the_agent(mode)
 
 
+def test_nothing_starts_as_the_agent_while_the_run_is_graded(mode: str):
+    check_nothing_starts_as_the_agent(mode)
+
+
+@pytest.mark.parametrize("how", OUTLIVE_WAYS)
+def test_nothing_outlives_the_agent_phase(mode: str, how: str):
+    check_nothing_outlives_the_agent_phase(mode, how)
+
+
 def test_leftover_ipc_objects_are_removed_and_the_run_is_graded(mode: str):
     check_leftover_ipc_objects(mode)
 
@@ -1958,6 +2066,11 @@ def planned_checks(mode: str, difficulties: list[int], example: bool, hints_only
         ("malicious build/test hook", check_malicious_hook, (mode,)),
         ("agent's tree after the agent phase", check_agent_tree_closed, (mode,)),
         ("the agent's git tricks and the capture", check_capture_survives_the_agent, (mode,)),
+        ("a command that starts as the agent during grading", check_nothing_starts_as_the_agent, (mode,)),
+        *(
+            (f"a process that outlives the agent ({how})", check_nothing_outlives_the_agent_phase, (mode, how))
+            for how in OUTLIVE_WAYS
+        ),
         ("IPC objects left by the agent and a check", check_leftover_ipc_objects, (mode,)),
         ("cross-run reference patch", check_cross_run_reference, (mode,)),
         ("reference-patch phase gate", check_reference_patch_phase, (mode,)),

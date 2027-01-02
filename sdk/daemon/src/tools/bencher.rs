@@ -153,7 +153,7 @@ impl Bencher {
     }
 
     /// See [`TaskRunner::seal`].
-    pub fn seal(&self, dirs: &[&Path], agent: &crate::isolation::Account) -> Result<()> {
+    pub fn seal(&mut self, dirs: &[&Path], agent: &crate::isolation::Account) -> Result<()> {
         self.runner.seal(dirs, agent)
     }
 

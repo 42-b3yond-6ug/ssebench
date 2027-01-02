@@ -1,4 +1,6 @@
-use std::sync::Arc;
+use std::sync::{Arc, TryLockError};
+use std::thread;
+use std::time::Duration;
 
 use actix_web::{HttpResponse, web};
 use anyhow::{Context, anyhow};
@@ -11,7 +13,7 @@ use super::error::AppError;
 use super::grading::prepare_grading;
 use super::source::{self, GrepQuery, SourceError};
 use super::state::{Access, AppState};
-use crate::isolation::{agent_account, is_root, kill_all_processes_of};
+use crate::isolation::{agent_account, is_root, kill_all_processes_of, kill_all_processes_of_both};
 use crate::tools::{ExploitBuild, exploit_workspace};
 use crate::util::{archive_dir, results_dir, ssebench_repo_path};
 
@@ -19,6 +21,9 @@ use crate::util::{archive_dir, results_dir, ssebench_repo_path};
 struct AppVersion {
     version: String,
 }
+
+/// How often the end of the agent phase looks whether the running check ended.
+const CHECK_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// What an agent-facing listener answers a tool call with once the agent
 /// phase has ended. Every refusal there reads as a plain service error, since
@@ -484,7 +489,8 @@ async fn reference_patch(
 /// exits. From then on the agent-facing listeners refuse tools, and every
 /// process of the agent's user in this container is killed: what the agent
 /// left running (through the bash tool, or detached from its session) must
-/// not run next to grading. The agent's directories (its archive, the source
+/// not run next to grading. So is a check the agent started, whose answer
+/// nobody waits for. The agent's directories (its archive, the source
 /// tree and its home) are then closed to the task runner, once no check
 /// runs: a world-writable directory there would let the checks that grade
 /// pass state to each other. Privileged-only.
@@ -500,23 +506,34 @@ async fn agent_exited(
 
     state.close_agent_phase();
     if is_root() {
-        kill_all_processes_of(agent_account()).context("failed to stop the agent's processes")?;
         if let Err(e) = kill_all_processes_of(&index_account()) {
             log::warn!("The live diff may still make its index: {e}");
         }
         let router = Arc::clone(&state.tool_router);
+        let runner = state.runner_account.clone();
         let source = state.project.source_folder().to_path_buf();
+        let phase = state.clone();
         web::block(move || {
-            let router = router.lock().unwrap();
-            // A tool call that ran until the lock was free could have started
-            // processes of the agent's user.
-            kill_all_processes_of(agent_account())
-                .context("failed to stop the agent's processes")?;
+            let agent = agent_account();
+            // A tool call can start one script after another, so kill until
+            // it is over.
+            let mut router = loop {
+                // Another call ended the phase, so a check that runs now grades.
+                if phase.grading_open() {
+                    break router.lock().unwrap();
+                }
+                kill_all_processes_of_both(agent, runner.as_ref().unwrap_or(agent))
+                    .context("failed to stop the agent's processes")?;
+                match router.try_lock() {
+                    Ok(router) => break router,
+                    Err(TryLockError::WouldBlock) => thread::sleep(CHECK_POLL_INTERVAL),
+                    Err(TryLockError::Poisoned(e)) => panic!("{e}"),
+                }
+            };
             let archive = archive_dir();
-            let home = agent_account().home.clone();
             router.seal(
-                &[archive.as_path(), source.as_path(), home.as_path()],
-                agent_account(),
+                &[archive.as_path(), source.as_path(), agent.home.as_path()],
+                agent,
             )
         })
         .await

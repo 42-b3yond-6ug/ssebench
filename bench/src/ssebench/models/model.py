@@ -1,12 +1,12 @@
 # Initialize the model selected by the user
 # It will check if the model exists in LiteLLM,
-# then use the /key/generate API to generate a new key with strict limit.
+# then use the /key/generate API to generate a new key with strict limits.
 
 import difflib
 import json
 import logging
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any, final
@@ -22,6 +22,11 @@ from ssebench.errors import UserError
 logger = logging.getLogger(__name__)
 
 MAX_BUDGET = 10
+
+# A run that spent more than this went clearly past its budget. The call that reaches the budget is answered in full:
+# the longest answer of a model in `models/` costs $6.40, and a long input a few dollars, so a run whose calls came one
+# after the other ends below it.
+OVER_BUDGET = 2 * MAX_BUDGET
 
 # The proxy books a call's spend in batches (every 10 seconds unless configured otherwise), so the
 # spend of a run that just ended can still read 0.
@@ -52,6 +57,19 @@ ANTHROPIC_BILLING_ERROR = "billing_error"
 
 # The model name of a run that makes no model calls.
 NO_MODEL = "none"
+
+# The proxy routes that a run's key may call; LiteLLM also allows every route below one in the list. All its other
+# routes stay closed, since some fetch a URL for the caller, which leads out of a run without internet, or serve other
+# things than model calls. `tests/integrity/test_run_key.py` holds what the list opens in LiteLLM.
+RUN_ROUTES = (
+    "/v1/messages",  # claude-code
+    "/v1/chat/completions",  # opencode, pi
+    "/chat/completions",  # OpenCodeAgent of the SDK, which the oracle plugin uses
+    "/responses",  # codex, whose base URL has no /v1
+    "/v1/responses",  # the same API where OpenAI's clients expect it, for agents outside this repository
+    "/v1/models",  # the run's model, for agents that look it up
+    "/v1/model/info",  # pi, for the provider behind the model
+)
 
 
 class ModelError(UserError):
@@ -120,7 +138,15 @@ def require_defined(model: str) -> None:
 
 class UserCreateResult(BaseModel):
     user_id: str
+
+
+class CreditUserResult(UserCreateResult):
     key: str
+
+
+class KeyCreateResult(BaseModel):
+    key: str
+    allowed_routes: list[str] | None = None
 
 
 class UserInfo(BaseModel):
@@ -151,19 +177,27 @@ def says_no_credit(provider: str, answer: httpx.Response) -> bool:
 
 
 class LogPage(BaseModel):
+    total: int = 0
     total_pages: int
 
 
 @final
 class Model:
-    def __init__(self, model: str, proxy: ProxyEndpoint | None = None, budget: float = MAX_BUDGET):
+    def __init__(
+        self,
+        model: str,
+        proxy: ProxyEndpoint | None = None,
+        budget: float = MAX_BUDGET,
+        routes: Sequence[str] = RUN_ROUTES,
+    ):
         """`proxy` names the LiteLLM proxy of a backend that has its own; the default is the local Compose stack.
 
-        The proxy key is limited to `model` and to `budget` US dollars.
+        The proxy key is limited to `model`, to `budget` US dollars and to `routes` of the proxy.
         """
         self.model_name = model
         self.budget = budget
         self.uses_stack = proxy is None
+        self.routes = list(routes)
         self.host_url = proxy.host_url if proxy else stack.host_url()
         self.service_url = proxy.service_url if proxy else stack.service_url()
 
@@ -195,21 +229,25 @@ class Model:
         return any(entry.get("id") == self.model_name for entry in response.json().get("data") or [])
 
     def create_user(self):
-        """
-        Create a user in LiteLLM.
-        This will also create a key for the user.
-        """
-        url = f"{self.host_url}/user/new"
+        """Create a LiteLLM user for this run, and the user's only key.
 
-        data = {
-            "models": [self.model_name],
-            "max_budget": self.budget,
-        }
-        response = self.client.post(url, json=data).raise_for_status()
-        user_result = UserCreateResult.model_validate_json(response.text)
+        Raises:
+            ModelError: If the proxy does not confirm the key's routes.
+        """
+        limits = {"models": [self.model_name], "max_budget": self.budget}
+        # The key is made by the one call whose answer names its routes.
+        response = self.client.post(f"{self.host_url}/user/new", json={**limits, "auto_create_key": False})
+        self.user_id = UserCreateResult.model_validate_json(response.raise_for_status().text).user_id
 
-        self.user_id = user_result.user_id
-        self.api_key = user_result.key
+        request = {**limits, "user_id": self.user_id, "allowed_routes": self.routes}
+        response = self.client.post(f"{self.host_url}/key/generate", json=request)
+        created = KeyCreateResult.model_validate_json(response.raise_for_status().text)
+        if created.allowed_routes != self.routes:
+            raise ModelError(
+                f"The LiteLLM proxy at {self.host_url} made a key that is not limited to the routes a run needs, so "
+                "the agent could use the proxy to reach the internet; update the proxy"
+            )
+        self.api_key = created.key
 
     def get_spend(self, attempts: int = SPEND_ATTEMPTS) -> float | None:
         """
@@ -241,6 +279,34 @@ class Model:
             spend = self.get_spend()
         return spend
 
+    def answered(self, seconds: float = SPEND_SETTLE_SECONDS) -> bool:
+        """Whether the model answered a call of the run, by the proxy's log, which gets up to `seconds` to book one.
+
+        The spend does not tell: a model without a price has none. A log that cannot be read shows no answer.
+        """
+        deadline = time.monotonic() + seconds
+        try:
+            while LogPage.model_validate_json(self._log(page_size=1, status_filter="success").text).total == 0:
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(1)
+        except (httpx.HTTPError, ValidationError) as e:
+            logger.warning(f"Could not find out whether the model answered: {e}")
+            return False
+        return True
+
+    def _log(self, page: int = 1, **options: str | int) -> httpx.Response:
+        """A page of the proxy's log of this run's calls."""
+        now = datetime.now(UTC)
+        params: dict[str, str | int] = {
+            "user_id": self.user_id,
+            "start_date": f"{now - timedelta(days=30):%Y-%m-%d %H:%M:%S}",
+            "end_date": f"{now + timedelta(days=1):%Y-%m-%d %H:%M:%S}",
+            "page": page,
+            **options,
+        }
+        return self.client.get(f"{self.host_url}/spend/logs/v2", params=params).raise_for_status()
+
     def out_of_credit(self, graded_at: float) -> bool:
         """Whether the provider's account has no credit left, after a run that was graded at `graded_at` and failed.
 
@@ -262,16 +328,9 @@ class Model:
     def _log_mentions_credit(self, graded_at: float) -> bool:
         # The proxy logs a call some seconds after it ended.
         time.sleep(max(0, graded_at + SPEND_SETTLE_SECONDS - time.time()))
-        now, page, pages = datetime.now(UTC), 1, 1
+        page, pages = 1, 1
         while page <= pages:
-            params: dict[str, str | int] = {
-                "user_id": self.user_id,
-                "start_date": f"{now - timedelta(days=30):%Y-%m-%d %H:%M:%S}",
-                "end_date": f"{now + timedelta(days=1):%Y-%m-%d %H:%M:%S}",
-                "page": page,
-                "page_size": 100,
-            }
-            log = self.client.get(f"{self.host_url}/spend/logs/v2", params=params).raise_for_status()
+            log = self._log(page, page_size=100)
             if any(words in log.text for words in (OPENAI_NO_CREDIT, ANTHROPIC_NO_CREDIT, ANTHROPIC_BILLING_ERROR)):
                 return True
             page, pages = page + 1, LogPage.model_validate_json(log.text).total_pages
@@ -280,7 +339,7 @@ class Model:
     def _check_credit(self) -> httpx.Response:
         data = {"models": [self.model_name], "max_budget": CREDIT_CHECK_BUDGET}
         response = self.client.post(f"{self.host_url}/user/new", json=data).raise_for_status()
-        user = UserCreateResult.model_validate_json(response.text)
+        user = CreditUserResult.model_validate_json(response.text)
         try:
             return self.client.post(
                 f"{self.host_url}/v1/chat/completions",

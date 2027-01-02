@@ -16,8 +16,8 @@ mod task_files;
 
 pub use account::{Account, agent_account, effective_uid, is_root, parse_passwd};
 pub use exec::{
-    TrackedGroup, kill_all_processes_of, kill_live_groups, processes_of, run_captured,
-    run_captured_within,
+    TrackedGroup, kill_all_processes_of, kill_all_processes_of_both, kill_live_groups,
+    processes_of, run_captured, run_captured_within,
 };
 pub use fs::{
     chmod_dir, copy_file, copy_tree, remove_owned_by, remove_owned_by_except, remove_tree,

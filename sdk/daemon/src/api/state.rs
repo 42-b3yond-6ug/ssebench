@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::bench::{BenchCore, HintLevel, ProjectView, TaskKind};
-use crate::isolation::TaskRunner;
+use crate::isolation::{Account, TaskRunner};
 use crate::tools::ToolRouter;
 
 /// Difficulty level, read once from `SSE_DIFFICULTY` at startup. It decides
@@ -86,6 +86,8 @@ pub struct Access {
 pub struct AppState {
     pub project: Arc<BenchCore>,
     pub tool_router: Arc<Mutex<ToolRouter>>,
+    /// The user the checks run as, unless that is the daemon's own.
+    pub runner_account: Option<Account>,
     /// Difficulty gate applied to agent-facing `bencher` calls.
     pub difficulty: Difficulty,
     /// The run's task kind: what `GET /project` reports, and a second gate on
@@ -129,10 +131,12 @@ impl AppState {
     /// A state whose checks run through `runner`.
     pub fn with_runner(project: BenchCore, difficulty: Difficulty, runner: TaskRunner) -> Self {
         let project = Arc::new(project);
+        let runner_account = runner.account().cloned();
         let router = ToolRouter::new(Arc::clone(&project), runner);
         Self {
             project,
             tool_router: Arc::new(Mutex::new(router)),
+            runner_account,
             difficulty,
             kind: TaskKind::Repair,
             hint_level: HintLevel::REPORT,
@@ -194,6 +198,7 @@ impl Clone for AppState {
         Self {
             project: Arc::clone(&self.project),
             tool_router: Arc::clone(&self.tool_router),
+            runner_account: self.runner_account.clone(),
             difficulty: self.difficulty,
             kind: self.kind,
             hint_level: self.hint_level,

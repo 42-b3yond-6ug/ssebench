@@ -1,15 +1,17 @@
 package entrypoint
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -26,9 +28,16 @@ type account struct {
 	home     string
 }
 
+// knownAccounts holds what [lookupAccount] found, which stays known while
+// [agentUserLock] hides the agent's user.
+var knownAccounts sync.Map
+
 func lookupAccount(name string) (account, error) {
 	u, err := user.Lookup(name)
 	if err != nil {
+		if known, ok := knownAccounts.Load(name); ok {
+			return known.(account), nil
+		}
 		return account{}, err
 	}
 	uid, err := strconv.ParseUint(u.Uid, 10, 32)
@@ -39,7 +48,94 @@ func lookupAccount(name string) (account, error) {
 	if err != nil {
 		return account{}, err
 	}
-	return account{uid: uint32(uid), gid: uint32(gid), home: u.HomeDir}, nil
+	a := account{uid: uint32(uid), gid: uint32(gid), home: u.HomeDir}
+	knownAccounts.Store(name, a)
+	return a, nil
+}
+
+// passwdFile is the container's user database. Tests replace it.
+var passwdFile = "/etc/passwd"
+
+// agentUserLock takes [agentUser] out of the user database while it is held. A
+// command started from outside the container names its user, such as the web
+// UI's assistant with `ssebench runs exec --user model`, and would run what the
+// agent left in its home.
+type agentUserLock struct {
+	// A stop signal releases the lock from a goroutine of its own.
+	mu   sync.Mutex
+	held bool
+}
+
+// fullPasswd is where the user database with the agent's user is while an
+// [agentUserLock] is held. In a file, it outlives an entrypoint that is killed.
+func fullPasswd() string { return passwdFile + ".ssebench" }
+
+func (l *agentUserLock) hold() error {
+	if !isRoot() {
+		return nil
+	}
+	if _, err := lookupAccount(agentUser); err != nil {
+		return err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.held {
+		return nil
+	}
+	full, err := os.ReadFile(passwdFile)
+	if err != nil {
+		return err
+	}
+	var kept []string
+	for _, line := range strings.SplitAfter(string(full), "\n") {
+		if !strings.HasPrefix(line, agentUser+":") {
+			kept = append(kept, line)
+		}
+	}
+	if err := writeWhole(fullPasswd(), full); err != nil {
+		return err
+	}
+	if err := writeWhole(passwdFile, []byte(strings.Join(kept, ""))); err != nil {
+		return err
+	}
+	l.held = true
+	return nil
+}
+
+// release puts the agent's user back, if the lock is held.
+func (l *agentUserLock) release() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.held {
+		return nil
+	}
+	if err := restoreAgentUser(); err != nil {
+		return err
+	}
+	l.held = false
+	return nil
+}
+
+// restoreAgentUser puts back the agent's user that an [agentUserLock] hides,
+// also one of an earlier start of this container.
+func restoreAgentUser() error {
+	err := os.Rename(fullPasswd(), passwdFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// writeWhole replaces the file at path in one step. Written in place, the user
+// database would be empty for whoever reads it meanwhile, and stay empty on a
+// full disk.
+func writeWhole(path string, content []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, content, 0o644); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 // agentEnvironment returns env with the identity of [agentUser]. `su -p` keeps the entrypoint's
@@ -93,10 +189,12 @@ func (a account) credential() *syscall.Credential {
 // root, and then every step that needs it is skipped.
 var isRoot = func() bool { return os.Geteuid() == 0 }
 
+// stopAgentProcesses stops the agent's user. Tests replace it.
+var stopAgentProcesses = func() error { return stopUserProcesses(agentUser) }
+
 // stopUserProcesses kills every process of the named user and waits until
-// none is left. A helper started as that user runs kill(-1, SIGKILL), which
-// signals all of the user's processes at once, so none can fork its way out;
-// the process table is then checked and stragglers killed directly.
+// none is left: [killAllOf] signals them, then the process table is checked
+// and stragglers are killed directly.
 func stopUserProcesses(name string) error {
 	if !isRoot() {
 		return nil
@@ -109,12 +207,9 @@ func stopUserProcesses(name string) error {
 		return fmt.Errorf("refusing to kill every process of %s (uid 0)", name)
 	}
 	for round := 1; round <= 20; round++ {
-		helper := exec.Command("/bin/bash", "-c", "kill -KILL -1")
-		helper.SysProcAttr = &syscall.SysProcAttr{Credential: a.credential()}
-		_ = helper.Run() // On Linux, kill(-1) does not signal the caller.
-
-		left := processesOf(a.uid)
-		if len(left) == 0 {
+		signalled := killAllOf(a.uid)
+		left, err := processesOf(a.uid)
+		if signalled == nil && err == nil && len(left) == 0 {
 			return nil
 		}
 		for _, pid := range left {
@@ -122,18 +217,69 @@ func stopUserProcesses(name string) error {
 		}
 		time.Sleep(time.Duration(round) * 10 * time.Millisecond)
 	}
-	if left := processesOf(a.uid); len(left) > 0 {
+	if err := killAllOf(a.uid); err != nil {
+		return fmt.Errorf("failed to kill the processes of %s: %w", name, err)
+	}
+	left, err := processesOf(a.uid)
+	if err != nil {
+		return fmt.Errorf("failed to look for processes of %s: %w", name, err)
+	}
+	if len(left) > 0 {
 		return fmt.Errorf("processes of %s survived: %v", name, left)
 	}
 	return nil
 }
 
+// helperUID is the real and saved uid of the thread that kills a user's
+// processes. No account of the images has it.
+const helperUID = 65533
+
+// killAllOf signals every process of uid with kill(-1, SIGKILL), which reaches
+// all of them in one step, so none can fork its way out.
+//
+// It runs on a thread of its own, since ids belong to a thread in Linux. The
+// thread takes only the effective uid, which permits it to signal the user's
+// processes; they could stop a helper whose real or saved uid is theirs.
+func killAllOf(uid uint32) (err error) {
+	onOwnThread(func() {
+		if _, _, errno := syscall.RawSyscall(syscall.SYS_SETRESUID, helperUID, uintptr(uid), helperUID); errno != 0 {
+			err = errno
+			return
+		}
+		// On Linux, kill(-1) does not signal the caller.
+		if errno := syscall.Kill(-1, syscall.SIGKILL); errno != nil && errno != syscall.ESRCH {
+			err = errno
+		}
+	})
+	return err
+}
+
+// onOwnThread runs f on a thread that ends with it. That cannot be the main
+// thread, which Go parks instead: it would keep the ids that f took, and /proc
+// shows the ids of the main thread as those of the whole process.
+func onOwnThread(f func()) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runtime.LockOSThread()
+		if syscall.Gettid() == syscall.Getpid() {
+			// While this goroutine holds the main thread, another gets another.
+			defer runtime.UnlockOSThread()
+			onOwnThread(f)
+			return
+		}
+		f() // never unlocked, so the thread ends with the goroutine
+	}()
+	<-done
+}
+
 // processesOf lists the live processes whose real, effective or saved uid is
-// uid. Zombies no longer run, so they do not count.
-func processesOf(uid uint32) []int {
+// uid. Zombies no longer run, so they do not count. A process whose main
+// thread has exited looks like one too, but has other threads left.
+func processesOf(uid uint32) ([]int, error) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var pids []int
 	for _, e := range entries {
@@ -142,26 +288,33 @@ func processesOf(uid uint32) []int {
 			continue
 		}
 		status, err := os.ReadFile(filepath.Join("/proc", e.Name(), "status"))
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+			continue // it exited between the listing and the read
+		}
 		if err != nil {
-			continue
+			return nil, err
 		}
 		if statusMatches(string(status), uid) {
 			pids = append(pids, pid)
 		}
 	}
-	return pids
+	return pids, nil
 }
 
 // statusDead reports whether a /proc/<pid>/status is that of a zombie or a
-// dead process.
+// dead process. A process whose first thread has ended looks like one, but
+// runs on while it has other threads.
 func statusDead(status string) bool {
+	dead, threads := false, 0
 	for _, line := range strings.Split(status, "\n") {
 		if state, ok := strings.CutPrefix(line, "State:"); ok {
 			state = strings.TrimSpace(state)
-			return strings.HasPrefix(state, "Z") || strings.HasPrefix(state, "X")
+			dead = strings.HasPrefix(state, "Z") || strings.HasPrefix(state, "X")
+		} else if count, ok := strings.CutPrefix(line, "Threads:"); ok {
+			threads, _ = strconv.Atoi(strings.TrimSpace(count))
 		}
 	}
-	return false
+	return dead && threads <= 1
 }
 
 func statusMatches(status string, uid uint32) bool {

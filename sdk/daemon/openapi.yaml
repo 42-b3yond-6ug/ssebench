@@ -346,12 +346,12 @@ paths:
       description: >-
         The entrypoint calls it once the agent process has exited. From then on
         the agent-facing listeners refuse tools, and every process of the agent's
-        user in the daemon's container is killed. Then, once no tool call runs,
-        the agent's archive, the source tree and the agent's home are closed to
-        the task runner, and what the agent left in the shared temporary
-        directories and its IPC objects are removed; only after that does
-        grading get the builds that only it may run. Calling it again does the
-        same.
+        user and of the task runner in the daemon's container is killed, which
+        ends a check that still runs. Then, once no tool call runs, the agent's
+        directories are closed to the task runner, and what the agent left in the
+        shared temporary directories and its IPC objects are removed; only after
+        that does grading get the builds that only it may run. Calling it again
+        does the same.
       operationId: agentExited
       x-access: admin
       responses:

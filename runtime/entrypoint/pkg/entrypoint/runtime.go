@@ -43,6 +43,9 @@ type Runtime struct {
 	// phaseErr is why the agent phase could not be ended safely; grading is
 	// then skipped.
 	phaseErr error
+	// agentUser keeps commands from starting as the agent while the run is
+	// graded.
+	agentUser agentUserLock
 
 	// keptAlive is set once the run is graded and the container waits to be
 	// stopped, so a stop signal is the expected end of the run.
@@ -420,8 +423,56 @@ func (rt *Runtime) RunAgent() (AgentResult, error) {
 	result := rt.waitAgent(cmd, start)
 	rt.awaitHook(On, PhaseAgent)
 	rt.EndAgentPhase()
-	rt.runHook(After, PhaseAgent)
+	rt.runAfterAgentPlugins()
 	return result, nil
+}
+
+// runAfterAgentPlugins runs the "after:agent" plugins as the agent's user,
+// which they need in the user database. What they read of the agent's home can
+// start processes and open its directories again, so the agent is shut out once
+// more behind them.
+func (rt *Runtime) runAfterAgentPlugins() {
+	hook := Hook{When: After, Phase: PhaseAgent}
+	if rt.plugins == nil || len(rt.plugins.byHook[hook]) == 0 {
+		return
+	}
+	rt.releaseAgentUser()
+	rt.runHook(After, PhaseAgent)
+	rt.shutAgentOut()
+}
+
+// shutAgentOut locks the agent's user, kills its processes and has the daemon
+// close its directories. A failure keeps [Runtime.Evaluate] from grading.
+func (rt *Runtime) shutAgentOut() {
+	failed := func(what string, err error) {
+		logger.Error("Failed to end the agent phase", "what", what, "err", err)
+		if rt.phaseErr == nil {
+			rt.phaseErr = fmt.Errorf("%s: %w", what, err)
+		}
+	}
+	if err := rt.agentUser.hold(); err != nil {
+		failed("the agent's user could not be locked", err)
+	}
+	if err := stopAgentProcesses(); err != nil {
+		failed("the agent's processes could not be stopped", err)
+	}
+	if err := rt.notifyAgentExited(); err != nil {
+		failed("the daemon could not end the agent phase", err)
+	}
+}
+
+// releaseAgentUser gives the agent's user back.
+func (rt *Runtime) releaseAgentUser() {
+	if err := rt.agentUser.release(); err != nil {
+		logger.Warn("Failed to unlock the agent's user", "err", err)
+	}
+}
+
+// cleanup stops the services and gives the agent's user back, which a second
+// run of the entrypoint in the same container needs.
+func (rt *Runtime) cleanup() {
+	rt.sm.cleanup()
+	rt.releaseAgentUser()
 }
 
 // startAgentPhaseHooks runs the "before:agent" plugins and starts the
@@ -521,11 +572,13 @@ func (rt *Runtime) waitAgent(cmd *exec.Cmd, startTime time.Time) AgentResult {
 	return result
 }
 
-// EndAgentPhase ends the agent phase. It kills every process of the agent's
-// user in this container, since an agent can leave processes that outlive its
-// command, then tells the daemon over the admin socket, which closes its
-// tools to the agent-facing listeners and kills the agent user's processes in
-// its own container, and finally returns the archive directory to its owner.
+// EndAgentPhase ends the agent phase. It locks the agent's user, so that
+// nothing but an after-agent plugin starts as it until [Runtime.KeepAlive],
+// kills every process of the agent's user in this container, since an agent
+// can leave processes that outlive its command, then tells the daemon over the
+// admin socket, which closes its tools to the agent-facing listeners and kills
+// the agent user's processes in its own container, and finally returns the
+// archive directory to its owner.
 // Only the first call has an effect. [Runtime.RunAgent] and
 // [Runtime.Evaluate] call it; a mode whose agent does not run through
 // RunAgent calls it once the agent is done.
@@ -535,16 +588,7 @@ func (rt *Runtime) waitAgent(cmd *exec.Cmd, startTime time.Time) AgentResult {
 // [Runtime.Evaluate] grades nothing and the run has no result.
 func (rt *Runtime) EndAgentPhase() {
 	rt.endPhase.Do(func() {
-		if err := stopUserProcesses(agentUser); err != nil {
-			logger.Error("Failed to stop the agent's processes", "err", err)
-			rt.phaseErr = fmt.Errorf("the agent's processes could not be stopped: %w", err)
-		}
-		if err := rt.notifyAgentExited(); err != nil {
-			logger.Error("Failed to end the agent phase in the daemon", "err", err)
-			if rt.phaseErr == nil {
-				rt.phaseErr = fmt.Errorf("the daemon could not end the agent phase: %w", err)
-			}
-		}
+		rt.shutAgentOut()
 		rt.returnArchive()
 		rt.modelUsedUntil = time.Now()
 	})
@@ -625,6 +669,7 @@ func (rt *Runtime) KeepAlive() {
 	if !rt.cfg.KeepAlive {
 		return
 	}
+	rt.releaseAgentUser()
 	rt.keptAlive.Store(true)
 	logger.Info("Keep-alive mode: container will remain running for WebUI inspection")
 	logger.Info("SDK daemon, MCP server, and OpenCode server remain accessible")
@@ -684,11 +729,11 @@ func (rt *Runtime) stopOn(sig os.Signal) int {
 	}
 	if rt.keptAlive.Load() {
 		logger.Info("Stopped after grading", "signal", sig)
-		rt.sm.cleanup()
+		rt.cleanup()
 		return 0
 	}
 	logger.Warn("Received signal, initiating cleanup...", "signal", sig)
-	rt.sm.cleanup()
+	rt.cleanup()
 	if hasModel() {
 		// The runner records what an interrupted run spent as well.
 		time.Sleep(rt.cfg.CleanupWait)
