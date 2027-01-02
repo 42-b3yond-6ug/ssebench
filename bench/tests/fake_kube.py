@@ -123,10 +123,13 @@ class FakeKube:
             return {**obj, "status": {"conditions": self.job_conditions}}
         return obj
 
-    def patch(self, kind: Kind, name: str, body: Mapping[str, Any]) -> None:
+    def patch(self, kind: Kind, name: str, body: Mapping[str, Any]) -> dict[str, Any]:
         self._check("patch", kind)
         self.calls.append(("patch", kind, name))
+        if (kind, name) not in self.objects:
+            raise KubeError(f'{kind} "{name}" not found', 404)
         self.objects[(kind, name)]["metadata"].update(body.get("metadata", {}))
+        return self.objects[(kind, name)]
 
     def delete(self, kind: Kind, name: str, *, grace_seconds: int | None = None) -> None:
         self._check("delete", kind)
@@ -144,6 +147,7 @@ class FakeKube:
         follow: bool = False,
         timestamps: bool = False,
         since_seconds: int | None = None,
+        patient: bool = False,
     ) -> Iterator[str]:
         self._check("log", "pod")
         for index, line in enumerate(self.log_lines):

@@ -9,6 +9,7 @@ needs a storage class or a shared file system, and the runner may be outside the
 
 import base64
 import binascii
+import contextlib
 import logging
 import shlex
 import signal
@@ -58,6 +59,9 @@ IMAGE_PULL_PATIENCE = 90.0
 LOG_JOIN_SECONDS = 15.0
 """How long `wait` gives the log forwarder to write the container's last lines."""
 
+START_ANNOTATION = "ssebench.start-id"
+"""On a run's first object: which `start` made it."""
+
 RUN_KINDS: tuple[Kind, ...] = ("job", "secret", "networkpolicy")
 """The objects of a run, which share its name, in the order to delete them: the Job takes the pod with it."""
 
@@ -81,7 +85,7 @@ class KubernetesRun(RunHandle):
     stop_again: int | None = None
     """The grace period of a `stop` that did not reach the cluster; `wait` makes it again."""
     unread: bool = False
-    """Whether the cluster was lost before all results were read, so they may still be in the pod."""
+    """Whether results that this host does not have may still be in the pod."""
     forwarder: threading.Thread | None = field(default=None, repr=False)
     finished: threading.Event = field(default_factory=threading.Event, repr=False)
     """Set when the run no longer needs its log forwarded."""
@@ -128,12 +132,24 @@ class _Written:
     """
 
     OVERLAP: ClassVar[timedelta] = timedelta(seconds=60)
-    """How much of the output is kept to recognize in a resumed stream, which starts about a second back."""
+    """How much of the output is kept to recognize in a resumed stream, which starts about two seconds back."""
 
     def __init__(self) -> None:
         self.newest: datetime | None = None
+        self._ahead = 0.0
+        """How many seconds the node's clock is ahead of this host's, as far as the lines have shown."""
         self._recent: deque[tuple[datetime, str]] = deque()
         self._dropped_before: datetime | None = None
+
+    def since_seconds(self) -> int | None:
+        """How far back a new stream has to start so that no line is missing; None before the first line.
+
+        The kubelet counts back from the node's time, which also stamps the lines.
+        """
+        if self.newest is None:
+            return None
+        since_stamp = (datetime.now(UTC) - self.newest).total_seconds()
+        return int(max(since_stamp + self._ahead, 0)) + 2
 
     def rest(self, lines: Iterable[str]) -> Iterator[str | None]:
         """The lines of a new stream without their timestamps, and None for each that was written before."""
@@ -149,6 +165,8 @@ class _Written:
                 continue
             if moment is not None:
                 self.newest = max(self.newest or moment, moment)
+                # A line can arrive late, but not before it was written, so the largest difference is the closest.
+                self._ahead = max(self._ahead, (moment - datetime.now(UTC)).total_seconds())
                 self._recent.append((moment, raw))
                 while self._recent[0][0] < self.newest - self.OVERLAP:
                     self._dropped_before = self.newest - self.OVERLAP
@@ -251,7 +269,7 @@ class KubernetesBackend(Backend):
         """The phase in which the copy pod ended: `Succeeded`, or `Failed` with the reason logged."""
         started = time.monotonic()
         while True:
-            pod = self.api.read("pod", name)
+            pod = self._retry(lambda: self.api.read("pod", name))
             if pod is None:
                 raise RuntimeError(f"The pod {name} disappeared")
             phase = pod.get("status", {}).get("phase", "")
@@ -289,21 +307,33 @@ class KubernetesBackend(Backend):
         proxy_url = config.service_url(self.config, api.namespace)
         handle = KubernetesRun(run_id=spec.run_id, name=name, keep=spec.keep)
         created: list[Kind] = []
+        unsure: list[Kind] = []
+        policy = manifests.network_policy(spec, self.config, name, api.namespace, proxy_url)
+        start_id = uuid.uuid4().hex
+        policy["metadata"].setdefault("annotations", {})[START_ANNOTATION] = start_id
 
         def create(kind: Kind, body: Mapping[str, Any]) -> dict[str, Any]:
             try:
                 made = api.create(kind, body)
-            except KubeError as e:
-                # The answer can be lost after the object was made. A name that already holds an object
-                # of this run is this run's own, so that object is removed too.
-                if created and e.status != 409:
+            except BaseException as e:
+                # The answer can be lost after the object was made, to a Ctrl+C too. A name that already
+                # holds an object of this run is this run's own, so that object is removed too.
+                answer = e.status if isinstance(e, KubeError) else None
+                if created and answer != 409:
                     created.append(kind)
+                elif answer != 409 and answer not in REFUSED:
+                    unsure.append(kind)
+                    made_here = self._made(kind, name, start_id)
+                    if made_here is not None:
+                        unsure.clear()
+                    if made_here:
+                        created.append(kind)
                 raise
             created.append(kind)
             return made
 
         try:
-            _ = create("networkpolicy", manifests.network_policy(spec, self.config, name, api.namespace, proxy_url))
+            _ = create("networkpolicy", policy)
             _ = create("secret", manifests.secret(spec, name, artifacts))
             job = create("job", manifests.job(spec, self.config, name, artifacts))
             owned: tuple[Kind, ...] = ("secret", "networkpolicy")
@@ -318,8 +348,18 @@ class KubernetesBackend(Backend):
             ]
             for kind in owned:
                 api.patch(kind, name, {"metadata": {"ownerReferences": owner}})
-        except KubeError as e:
-            self._remove(handle, created)
+        except BaseException as e:
+            try:
+                self._remove(handle, created)
+            finally:
+                for kind in unsure:
+                    logger.error(
+                        f"The {kind} {name} may still be in the cluster, or belong to another run of that name. "
+                        "If it is not another run's, delete it with "
+                        f"`kubectl {self._context_option()}delete -n {api.namespace} {kind}/{name}`"
+                    )
+            if not isinstance(e, KubeError):
+                raise
             reason = f"the name {name} is taken by another run" if e.status == 409 else str(e)
             raise BackendError(f"Could not start the run {spec.run_id}: {reason}") from e
         logger.info(f"Started the job {name} in namespace {api.namespace}")
@@ -328,33 +368,51 @@ class KubernetesBackend(Backend):
         handle.forwarder.start()
         return handle
 
+    def _made(self, kind: Kind, name: str, start_id: str) -> bool | None:
+        """Whether the object is there and the `start` with this ID made it, and not another run of the same name.
+
+        None if the cluster does not say.
+        """
+        try:
+            # The Role grants `patch` on these objects but not `get`; an empty patch changes nothing and returns one.
+            metadata = self._retry(lambda: self.api.patch(kind, name, {}))["metadata"]
+        except KubeError as e:
+            if e.status == 404:
+                return False
+            logger.warning(f"Could not check whether the {kind} {name} was created: {e}")
+            return None
+        return (metadata.get("annotations") or {}).get(START_ANNOTATION) == start_id
+
     def _remove(self, handle: KubernetesRun, kinds: Collection[Kind] = RUN_KINDS) -> None:
         """Delete the objects of a run, or only those of `kinds`; what cannot be deleted is logged."""
-        left: list[Kind] = []
-        for kind in RUN_KINDS:
-            if kind not in kinds:
-                continue
+        wanted: list[Kind] = [kind for kind in RUN_KINDS if kind in kinds]
+        left = list(wanted)
+        failed = False
+        try:
+            for kind in wanted:
 
-            def delete(kind: Kind = kind) -> None:
-                self.api.delete(kind, handle.name)
+                def delete(kind: Kind = kind) -> None:
+                    self.api.delete(kind, handle.name)
 
-            try:
-                # After one object could not be deleted, the cluster had its time to come back.
-                delete() if left else self._retry(delete)
-            except KubeError as e:
-                logger.warning(f"Could not delete the {kind} {handle.name}: {e}")
-                left.append(kind)
-        if left:
-            objects = " ".join(f"{kind}/{handle.name}" for kind in left)
-            going = ", and the run may still be going" if "job" in left else ""
-            logger.error(
-                f"Parts of the run {handle.run_id} are still in the cluster{going}. Delete them with "
-                f"`kubectl {self._context_option()}delete -n {self.api.namespace} {objects}`"
-            )
+                try:
+                    # After one object could not be deleted, the cluster had its time to come back.
+                    delete() if failed else self._retry(delete)
+                    left.remove(kind)
+                except KubeError as e:
+                    logger.warning(f"Could not delete the {kind} {handle.name}: {e}")
+                    failed = True
+        finally:  # a Ctrl+C during the retries must not hide what is left
+            if left:
+                objects = " ".join(f"{kind}/{handle.name}" for kind in left)
+                going = ", and the run may still be going" if "job" in left else ""
+                logger.error(
+                    f"Parts of the run {handle.run_id} are still in the cluster{going}. Delete them with "
+                    f"`kubectl {self._context_option()}delete -n {self.api.namespace} {objects}`"
+                )
 
     def _context_option(self) -> str:
         """The option that makes a `kubectl` command in a message use this backend's cluster."""
-        return f"--context {self.config.context} " if self.config.context else ""
+        return f"--context {shlex.quote(self.config.context)} " if self.config.context else ""
 
     def _pod(self, handle: KubernetesRun) -> dict[str, Any] | None:
         """The run's newest pod, or None while the Job has none."""
@@ -379,14 +437,12 @@ class KubernetesBackend(Backend):
             try:
                 pod = self._pod(handle)
                 if pod is not None and self._started(pod):
-                    last = written.newest
-                    since = max(1, int((datetime.now(UTC) - last).total_seconds()) + 1) if last else None
                     stream = self.api.pod_log(
                         handle.pod,
                         manifests.TASK_CONTAINER,
                         follow=not ending,
                         timestamps=True,
-                        since_seconds=since,
+                        since_seconds=written.since_seconds(),
                     )
                     for line in written.rest(stream):
                         failures = 0
@@ -493,7 +549,7 @@ class KubernetesBackend(Backend):
             pod = self._pod(handle)
             if pod is None:
                 raise BackendError(f"The run {handle.run_id} has no pod")
-            yield from self.api.pod_log(handle.pod, manifests.TASK_CONTAINER, follow=follow)
+            yield from self.api.pod_log(handle.pod, manifests.TASK_CONTAINER, follow=follow, patient=True)
         except KubeError as e:
             raise BackendError(f"Could not read the logs of {handle.name}: {e}") from e
 
@@ -503,9 +559,12 @@ class KubernetesBackend(Backend):
     def collect_results(self, handle: RunHandle, dest: Path) -> None:
         assert isinstance(handle, KubernetesRun)
         what = "results"
+        # Whatever ends this early, a full disk here too, leaves the only copy in the pod.
+        handle.unread = True
         try:
             pod = self._retry(lambda: self._pod(handle))
             if pod is None or _state(_status(pod, manifests.COLLECTOR_CONTAINER))[0] != "running":
+                handle.unread = False
                 if handle.stopped:
                     logger.warning(f"The run {handle.run_id} was stopped before its results could be read")
                     return
@@ -515,8 +574,17 @@ class KubernetesBackend(Backend):
             what = "agent's archive"
             self._retry(lambda: self._fetch(handle, manifests.COLLECTOR_ARCHIVE, dest / "archive"))
         except KubeError as e:
-            handle.unread = e.status != 404  # without a pod, nothing is left to read
+            if e.status == 404:
+                # A node can answer so for a pod that is still there; only the pod's absence means nothing is left.
+                with contextlib.suppress(KubeError):
+                    handle.unread = self._pod(handle) is not None
             raise BackendError(f"Could not read the {what} of {handle.name}: {e}") from e
+        except archive.UnsafeArchiveError as e:
+            handle.unread = False  # a second copy would be refused as well
+            raise BackendError(f"Cannot unpack the {what} of {handle.name}: {e}") from e
+        except OSError as e:
+            raise BackendError(f"Could not store the {what} of {handle.name} on this host: {e}") from e
+        handle.unread = False
         self._release_collector(handle)
 
     @staticmethod
@@ -546,8 +614,8 @@ class KubernetesBackend(Backend):
             _ = stream.seek(0)
             try:
                 count = archive.unpack(stream, dest)
-            except (archive.UnsafeArchiveError, OSError) as e:
-                raise BackendError(f"Cannot unpack the results of {handle.name}: {e}") from e
+            except (archive.UnsafeArchiveError, OSError):
+                raise
             except Exception as e:  # tarfile.TarError: a truncated or damaged stream
                 raise BackendError(f"The results of {handle.name} are not a valid archive: {e}") from e
         logger.info(f"Collected {count} files from {directory} of {handle.name}")
@@ -596,10 +664,16 @@ class KubernetesBackend(Backend):
     @override
     def cleanup(self, handle: RunHandle) -> None:
         assert isinstance(handle, KubernetesRun)
-        self._join_forwarder(handle)
+        try:
+            self._join_forwarder(handle)
+        finally:  # a Ctrl+C during this wait must not leave the run without a word
+            self._remove_or_leave(handle)
+
+    def _remove_or_leave(self, handle: KubernetesRun) -> None:
+        """Delete the run's objects, or say why they stay and how to remove them."""
         if handle.unread:
             logger.warning(
-                f"Left the job {handle.name} in the cluster, because not all of its results could be read. Until its "
+                f"Left the job {handle.name} in the cluster, because this host does not have all of its results. Until its "
                 "time limit passes, copy them once the run has ended with "
                 f"`kubectl {self._context_option()}exec -n {self.api.namespace} job/{handle.name} "
                 f"-c {manifests.COLLECTOR_CONTAINER} -- "

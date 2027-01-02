@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 import yaml
 
+from ssebench import paths
 from ssebench.runner import RunOutcome
 from ssebench.runner.result import PatchResult, PerTaskEvaluationResult
 from ssebench.tasks.catalog import IMAGES_LOCK_ENV
@@ -155,6 +156,15 @@ def docker(monkeypatch: pytest.MonkeyPatch) -> FakeDocker:
     monkeypatch.setattr(subprocess, "run", fake.run)
     monkeypatch.setattr(subprocess, "Popen", fake.popen)
     return fake
+
+
+@pytest.fixture
+def no_local_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Keep the caller's settings, from the environment or the checkout's `.env`, away from the command line."""
+    for name in list(os.environ):
+        if name.startswith("SSEBENCH_") or name == "LITELLM_PORT":
+            monkeypatch.delenv(name)
+    monkeypatch.setattr(paths, "env_file", lambda: tmp_path / "no.env")
 
 
 @pytest.fixture

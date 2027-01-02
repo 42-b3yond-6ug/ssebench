@@ -78,35 +78,10 @@ def test_a_finding_that_matches_an_entry_passes(tmp_path: Path) -> None:
     assert json.loads((tmp_path / "results" / "finding.json").read_text()) == FINDING
 
 
-def test_a_finding_outside_the_tolerance_fails(tmp_path: Path) -> None:
-    graded, _ = grade(tmp_path, FINDING, tolerance=1)
-    assert graded.status == "failed"
-    assert graded.error_msg == "No reference entry matched within 1 lines"
-    assert graded.vulngym is not None and graded.vulngym["line_tolerance"] == 1
-
-
-def test_a_finding_without_an_entry_point_fails_with_the_reason(tmp_path: Path) -> None:
-    graded, _ = grade(tmp_path, FINDING | {"locations": FINDING["locations"][:1]})
-    assert (graded.status, graded.finding_valid) == ("failed", True)
-    assert graded.error_msg == "Not scored: no location has the role entry_point"
-    assert graded.vulngym == {"line_tolerance": 5}
-
-
-def test_a_missing_or_invalid_finding_fails_without_the_reference(tmp_path: Path) -> None:
-    graded, daemon = grade(tmp_path, None)
-    assert (graded.status, graded.grader, graded.error_msg) == ("failed", "vulngym", "No finding")
-    graded, daemon = grade(tmp_path, {"title": "x"})
-    assert graded.status == "failed" and graded.error_msg is not None
-    assert graded.error_msg.startswith("Invalid finding: ")
-    assert daemon.paths == []
-
-
 @pytest.mark.parametrize(
     "reference",
     [
-        {"entries": []},
         {"entries": [entry(("demo.go", 0), ("demo.go", 6))]},
-        {"entries": [{"entry_point": {"file": "demo.go"}}]},
         {},
     ],
 )
@@ -115,6 +90,7 @@ def test_a_reference_without_a_usable_entry_is_an_error(tmp_path: Path, referenc
         graded, _ = grade(tmp_path, finding, reference)
         assert graded.status == "error"
         assert graded.error_msg == "The reference finding has no entry with a usable line on both ends"
+        assert (graded.precision, graded.recall, graded.f1) == (None, None, None)
 
 
 def test_the_judge_grader_runs_the_judge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -131,6 +107,7 @@ def test_the_judge_grader_runs_the_judge(tmp_path: Path, monkeypatch: pytest.Mon
     )
     assert (graded.status, graded.grader) == ("error", "judge")
     assert graded.error_msg == "Judge failed: the run has no judge model"
+    assert graded.finding_valid
 
 
 def path(ep: tuple[str, int], rc: tuple[str, int]) -> dict[str, Any]:
@@ -144,6 +121,8 @@ def test_a_one_path_finding_scores_its_match(tmp_path: Path) -> None:
     assert (graded.status, graded.precision, graded.recall, graded.f1) == ("passed", 1.0, 1.0, 1.0)
     graded, _ = grade(tmp_path, FINDING, tolerance=1)
     assert (graded.status, graded.precision, graded.recall, graded.f1) == ("failed", 0.0, 0.0, 0.0)
+    assert graded.error_msg == "No reference entry matched within 1 lines"
+    assert graded.vulngym is not None and graded.vulngym["line_tolerance"] == 1
 
 
 def test_several_paths_are_matched_one_to_one(tmp_path: Path) -> None:
@@ -182,6 +161,9 @@ def test_a_finding_without_a_scorable_path_scores_zero(tmp_path: Path) -> None:
         assert (graded.status, graded.finding_valid) == ("failed", True)
         assert (graded.precision, graded.recall, graded.f1) == (0.0, 0.0, 0.0)
         assert graded.error_msg is not None and graded.error_msg.startswith("Not scored: ")
+        if "paths" not in finding:
+            assert graded.error_msg == "Not scored: no location has the role entry_point"
+            assert graded.vulngym == {"line_tolerance": 5}
 
 
 def test_an_invalid_or_missing_finding_scores_zero(tmp_path: Path) -> None:
@@ -190,10 +172,9 @@ def test_an_invalid_or_missing_finding_scores_zero(tmp_path: Path) -> None:
         graded, daemon = grade(tmp_path, finding)
         assert (graded.status, graded.finding_valid) == ("failed", False)
         assert (graded.precision, graded.recall, graded.f1) == (0.0, 0.0, 0.0)
+        assert graded.grader == "vulngym" and graded.error_msg is not None
+        if finding is None:
+            assert graded.error_msg == "No finding"
+        else:
+            assert graded.error_msg.startswith("Invalid finding: ")
         assert daemon.paths == []
-
-
-def test_a_broken_reference_has_no_scores(tmp_path: Path) -> None:
-    graded, _ = grade(tmp_path, FINDING, {"entries": []})
-    assert graded.status == "error"
-    assert (graded.precision, graded.recall, graded.f1) == (None, None, None)

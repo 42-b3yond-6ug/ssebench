@@ -5,10 +5,11 @@ import subprocess
 import sys
 import time
 from asyncio.streams import StreamReader
+from contextlib import suppress
 from datetime import UTC, datetime
 from io import TextIOWrapper
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from sse import project
 from sse.prompt import task_prompt
@@ -50,9 +51,12 @@ class DialogWriter:
         self.file: TextIOWrapper = open(self.log_path, "w")
 
     def _write_entry(self, entry: dict[str, Any]):
-        """Write a single entry to the JSONL file."""
-        _ = self.file.write(json.dumps(entry) + "\n")
-        self.file.flush()
+        """Write a single entry to the JSONL file. The run goes on without an entry that cannot be written."""
+        try:
+            _ = self.file.write(json.dumps(entry) + "\n")
+            self.file.flush()
+        except OSError as e:
+            say(f"[claude] dialog: cannot write {self.log_path}: {e}", sys.stderr)
 
     def _now(self) -> str:
         """Get current timestamp in ISO format."""
@@ -305,12 +309,35 @@ class DialogWriter:
 
     def close(self):
         """Close the log file."""
-        self.file.close()
+        with suppress(OSError):
+            self.file.close()
 
 
 # =============================================================================
 # Process Output Handling
 # =============================================================================
+
+
+lost_lines = 0
+lost_reason: OSError | None = None
+
+
+def say(message: str, file: TextIO | None = None):
+    """Print to the agent's log, and go on when that fails: with its disk full, the
+    agent's output must still be read, or the agent blocks until the time limit.
+
+    The first line that can be written again says how many are missing and why."""
+    global lost_lines, lost_reason
+    log = file or sys.stdout
+    try:
+        if lost_lines:
+            note = f"up to {lost_lines} lines of this log are missing: {lost_reason}"
+            print(f"[wrapper] {note}", file=log, flush=True)
+            lost_lines = 0
+        print(message, file=log, flush=True)
+    except OSError as e:
+        lost_lines += 1
+        lost_reason = e
 
 
 def record_dialog(dialog: DialogWriter, line: str):
@@ -322,7 +349,7 @@ def record_dialog(dialog: DialogWriter, line: str):
     except json.JSONDecodeError:
         pass  # Not JSON, skip
     except Exception as e:
-        print(f"[claude] dialog: skipped a line: {e}", file=sys.stderr, flush=True)
+        say(f"[claude] dialog: skipped a line: {e}", sys.stderr)
 
 
 async def stream_output_with_dialog(
@@ -341,7 +368,7 @@ async def stream_output_with_dialog(
         while line_sep in buf:
             first_line, buf = buf.split(line_sep, maxsplit=1)
             line_str = first_line.decode(errors="replace").strip()
-            print(f"{prefix} {line_str}", flush=True)
+            say(f"{prefix} {line_str}")
             if dialog and line_str:
                 record_dialog(dialog, line_str)
 
@@ -349,7 +376,7 @@ async def stream_output_with_dialog(
             # EOF, prints whatever we have in buf
             remaining = buf.decode(errors="replace").strip()
             if remaining:
-                print(f"{prefix} {remaining}", flush=True)
+                say(f"{prefix} {remaining}")
             break
 
 
@@ -375,6 +402,12 @@ async def run_claude(dialog: DialogWriter) -> int | None:
     prompt = task_prompt()
     dialog.write_prompt(prompt)
 
+    permissions = {
+        "defaultMode": "bypassPermissions",
+        # A run measures what the agent does with the repository.
+        "deny": ["WebSearch", "WebFetch"],
+    }
+
     # Build Claude command arguments
     # --dangerously-skip-permissions requires non-root user (handled by entrypoint)
     command_args = [
@@ -391,7 +424,7 @@ async def run_claude(dialog: DialogWriter) -> int | None:
         # Passed here rather than written to the project's .claude/, which
         # would become part of the agent's patch.
         "--settings",
-        json.dumps({"permissions": {"defaultMode": "bypassPermissions"}}),
+        json.dumps({"permissions": permissions}),
     ]
 
     # Set up environment for Claude Code
@@ -440,7 +473,7 @@ async def run_claude(dialog: DialogWriter) -> int | None:
                 "error", message=f"Process exited with code {return_code}"
             )
 
-    print(f"[claude] exited with code {return_code}")
+    say(f"[claude] exited with code {return_code}")
     return return_code
 
 
@@ -487,9 +520,20 @@ async def main() -> int:
     return return_code or dialog.exit_status()
 
 
+def leave(status: int):
+    """Exit with `status`, also when the log could not take everything that was printed."""
+    for log in (sys.stdout, sys.stderr):
+        try:
+            log.flush()
+        except OSError:
+            # Python tries again when it exits, and would change the status to 120.
+            _ = os.dup2(os.open(os.devnull, os.O_WRONLY), log.fileno())
+    sys.exit(status)
+
+
 if __name__ == "__main__":
     try:
-        sys.exit(asyncio.run(main()))
+        leave(asyncio.run(main()))
     except KeyboardInterrupt:
         print("killed")
         sys.exit(130)

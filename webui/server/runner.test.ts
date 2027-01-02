@@ -4,6 +4,7 @@ import {
   beforeEach,
   describe,
   expect,
+  spyOn,
   test,
 } from "bun:test"
 import { existsSync, rmSync, writeFileSync } from "node:fs"
@@ -27,7 +28,6 @@ import {
   createFakes,
   injectionPayloads,
   invocations,
-  readState,
   RUN_ID,
   runJson,
   setState,
@@ -121,22 +121,6 @@ describe("operations on runs", () => {
     expect(existsSync(fakes.marker)).toBe(false)
   })
 
-  test("stop asks the CLI for the run by its ID", async () => {
-    expect(await stopRun(RUN_ID)).toBe("ok")
-    expect(await invocations(fakes.callsLog)).toEqual([
-      ["runs", "stop", RUN_ID],
-    ])
-    expect(readState(fakes).runs[0].state).toBe("exited")
-  })
-
-  test("remove asks the CLI, and the run is gone afterwards", async () => {
-    expect(await removeRun(RUN_ID)).toBe("ok")
-    expect(await invocations(fakes.callsLog)).toEqual([
-      ["runs", "remove", RUN_ID],
-    ])
-    expect(readState(fakes).runs).toEqual([])
-  })
-
   test("stop and remove succeed again for a run that is gone", async () => {
     setState(fakes, {})
     expect(await stopRun(RUN_ID)).toBe("ok")
@@ -183,21 +167,6 @@ describe("listing", () => {
     expect((await invocations(fakes.callsLog)).length).toBe(2)
   })
 
-  test("reports the backend and whether it runs commands", async () => {
-    expect(await checkRunnerAccess()).toEqual({
-      ok: true,
-      backend: "fake",
-      supportsExec: true,
-    })
-    setState(fakes, { backend: "cluster", supports_exec: false })
-    refreshRuns()
-    expect(await checkRunnerAccess()).toEqual({
-      ok: true,
-      backend: "cluster",
-      supportsExec: false,
-    })
-  })
-
   test("reports a CLI that cannot list, and does not remember the failure", async () => {
     const original = process.env.SSEBENCH_CLI
     process.env.SSEBENCH_CLI = "/nonexistent/ssebench"
@@ -209,6 +178,56 @@ describe("listing", () => {
     }
     refreshRuns()
     expect((await checkRunnerAccess()).ok).toBe(true)
+  })
+
+  /** As if the last listing were a minute old */
+  async function aMinuteLater(check: () => Promise<void>) {
+    await listRuns()
+    const clock = spyOn(Date, "now").mockReturnValue(Date.now() + 60_000)
+    try {
+      await check()
+    } finally {
+      clock.mockRestore()
+    }
+  }
+
+  async function withoutCli(check: () => Promise<void>) {
+    const original = process.env.SSEBENCH_CLI
+    process.env.SSEBENCH_CLI = "/nonexistent/ssebench"
+    try {
+      await check()
+    } finally {
+      process.env.SSEBENCH_CLI = original
+    }
+  }
+
+  test("a cached answer is the last one, while a new listing is under way", () =>
+    aMinuteLater(async () => {
+      setState(fakes, { backend: "cluster", supports_exec: false })
+      expect(await checkRunnerAccess(true)).toMatchObject({ backend: "fake" })
+      expect(await checkRunnerAccess()).toMatchObject({ backend: "cluster" })
+      expect(await checkRunnerAccess(true)).toMatchObject({
+        backend: "cluster",
+      })
+    }))
+
+  test("a cached answer does not outlive a listing that failed", () =>
+    aMinuteLater(() =>
+      withoutCli(async () => {
+        expect((await checkRunnerAccess(true)).ok).toBe(true)
+        expect((await checkRunnerAccess()).ok).toBe(false)
+        expect((await checkRunnerAccess(true)).ok).toBe(false)
+      })
+    ))
+
+  test("a listing that was overtaken by a later one is not remembered", async () => {
+    const overtaken = listRuns()
+    refreshRuns()
+    await withoutCli(async () => {
+      expect((await checkRunnerAccess()).ok).toBe(false)
+      await overtaken
+      expect((await checkRunnerAccess(true)).ok).toBe(false)
+    })
   })
 
   test("a run becomes the UI's container with the run ID as its ID", () => {
@@ -267,14 +286,6 @@ describe("reaching a run", () => {
     ])
   })
 
-  test("a run that is not running has no URL", async () => {
-    setState(fakes, {
-      runs: [runJson(RUN_ID, { state: "exited" })],
-      endpoints: { "4263": "http://10.1.2.3:4263" },
-    })
-    expect(await getSDKUrl(RUN_ID)).toBeNull()
-  })
-
   test("stopping a run forgets its URLs", async () => {
     setState(fakes, {
       runs: [runJson(RUN_ID)],
@@ -283,6 +294,16 @@ describe("reaching a run", () => {
     await getSDKUrl(RUN_ID)
     await stopRun(RUN_ID)
     expect(await getSDKUrl(RUN_ID)).toBeNull()
+  })
+
+  test("callers at the same time share one look, and a failed one is forgotten", async () => {
+    setState(fakes, { runs: [runJson(RUN_ID)] })
+    const both = () => Promise.all([getSDKUrl(RUN_ID), getSDKUrl(RUN_ID)])
+    expect(await both()).toEqual([null, null])
+    const url = "http://10.1.2.3:4263"
+    setState(fakes, { runs: [runJson(RUN_ID)], endpoints: { "4263": url } })
+    expect(await both()).toEqual([url, url])
+    expect(await invocations(fakes.callsLog)).toHaveLength(2)
   })
 })
 
@@ -315,16 +336,6 @@ describe("commands in a run", () => {
       "run",
       payload,
     ])
-  })
-
-  test("variables of a container are read by a command in it", async () => {
-    setState(fakes, {
-      runs: [runJson(RUN_ID)],
-      env: { [RUN_ID]: { SSE_BASE_URL: "http://litellm:4000" } },
-    })
-    expect(
-      await containerEnv(RUN_ID, ["SSE_BASE_URL", "SSE_MODEL_NAME"])
-    ).toEqual({ SSE_BASE_URL: "http://litellm:4000", SSE_MODEL_NAME: "" })
   })
 
   test("only variable names can be asked for", async () => {

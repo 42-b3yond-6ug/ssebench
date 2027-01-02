@@ -240,9 +240,17 @@ export function readGrade(dir: string): EvaluationResultResponse | null {
   return withJudgment(result, dir)
 }
 
+/** The status of the grade in result.json, for a list */
+export function readGradeStatus(dir: string): GradeStatus | undefined {
+  const grade = readGrade(dir)
+  const result =
+    grade?.patch_result ?? grade?.exploit_result ?? grade?.detect_result
+  return gradeStatus(result?.status ?? null)
+}
+
 /**
  * A detect grade with what the judge said, from judge.json, and what it
- * cost, from the summary, which the CLI writes when the container stops.
+ * cost, from the summary, which the CLI writes after grading.
  * The daemon's /result has neither, so its grade needs them as much as the
  * run directory's. Other grades are returned as they are.
  */

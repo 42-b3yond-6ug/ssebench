@@ -642,15 +642,13 @@ fn changed_since(entries: &[u8], since: i64) -> Result<Vec<u8>> {
 /// [`run`], with the command and what it started killed at `deadline`.
 fn run_until(mut cmd: Command, stdin: Option<&[u8]>, deadline: Instant) -> Result<Vec<u8>> {
     let what = describe(&cmd);
-    let mut child = cmd
-        .stdin(Stdio::piped())
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(0)
-        .spawn()
-        .with_context(|| format!("failed to run {what}"))?;
+        .process_group(0);
+    let (mut child, _group) =
+        TrackedGroup::spawn(&mut cmd).with_context(|| format!("failed to run {what}"))?;
     let pid = child.id();
-    let _group = TrackedGroup::new(pid);
     let input = child.stdin.take().expect("stdin is piped");
     let mut stdout = child.stdout.take().expect("stdout is piped");
     let mut stderr = child.stderr.take().expect("stderr is piped");

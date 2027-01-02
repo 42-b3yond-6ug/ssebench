@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
 import { act, createElement } from "react"
 import { AgentDialogContent } from "../components/layout/AgentPanel"
 import { SDKDataProvider } from "../context/SDKDataContext"
@@ -10,6 +10,11 @@ import { FakeWebSocket, installDom, render, renderHook } from "../testing/dom"
 import { useSDKWebSocket } from "./useSDKWebSocket"
 
 installDom()
+beforeEach(() => void jest.useFakeTimers())
+afterEach(() => void jest.useRealTimers())
+
+/** Lets `ms` go by for the retries */
+const pass = (ms: number) => act(async () => void jest.advanceTimersByTime(ms))
 
 const entry = (seq: number) => ({
   type: "message",
@@ -63,13 +68,41 @@ describe("the live view of a run", () => {
 
       await act(async () => FakeWebSocket.all[0].finish(code))
       expect(seqs(hook.current())).toEqual([0, 1])
-      await act(() => Bun.sleep(1100))
+      await pass(1000)
 
       expect(FakeWebSocket.live).toHaveLength(1)
       await act(async () => replay(FakeWebSocket.live[0], 2))
       expect(seqs(hook.current())).toEqual([0, 1, 2])
     }
   )
+
+  test("the changes count as loading until a diff has come, also over a break", async () => {
+    const hook = await renderHook(useSDKWebSocket, "run-a")
+    const join = (changesPending: boolean) =>
+      act(async () => {
+        const [ws] = FakeWebSocket.live
+        ws.accept()
+        ws.receive({ type: "status", status: "ready", changesPending })
+      })
+    const pending = () => hook.current().changesPending
+    const again = () => act(async () => hook.current().reconnect())
+
+    await join(true)
+    expect(pending()).toBe(true)
+    await again()
+    await join(true)
+    expect(pending()).toBe(true)
+
+    const receive = (message: object) =>
+      act(async () => FakeWebSocket.live[0].receive(message))
+    await receive({ type: "status", status: "ready", changesPending: false })
+    expect(pending()).toBe(false)
+    await receive({ type: "diff", diff: "PATCH" })
+    await again()
+    await join(true)
+    expect(pending()).toBe(false)
+    expect(hook.current().diff).toBe("PATCH")
+  })
 
   const panel = () =>
     render(
@@ -91,7 +124,7 @@ describe("the live view of a run", () => {
     expect(text()).toContain("Live")
 
     await act(async () => FakeWebSocket.all[0].finish(1000))
-    await act(() => Bun.sleep(1100))
+    await pass(1000)
     // The retry is refused, which a browser reports as an error and a close
     await act(async () => {
       FakeWebSocket.live[0].onerror?.()
@@ -101,7 +134,7 @@ describe("the live view of a run", () => {
     expect(text()).toContain("Connection lost, reconnecting...")
     expect(text()).not.toContain("Live")
 
-    await act(() => Bun.sleep(2100))
+    await pass(2000)
     // The server is back, and looks for the run's daemon first
     await act(async () => {
       FakeWebSocket.live[0].accept()
@@ -118,18 +151,20 @@ describe("the live view of a run", () => {
     await panel()
     await act(async () => replay(FakeWebSocket.all[0], 1))
     await act(async () => FakeWebSocket.all[0].finish(1000))
-    await act(() => Bun.sleep(1100))
+    await pass(1000)
     const [ws] = FakeWebSocket.live
     await act(async () => {
       ws.accept()
       ws.receive({ type: "status", status: "connecting" })
       ws.receive({ type: "status", status: "error", error: "Run not found" })
     })
+    // A browser reports the close a moment after close()
+    await pass(1)
     expect(FakeWebSocket.live).toHaveLength(0)
     expect(text()).toContain("entry 1")
     expect(text()).not.toContain("Run not found")
 
-    await act(() => Bun.sleep(2100))
+    await pass(2000)
     await act(async () => replay(FakeWebSocket.live[0], 2))
     expect(text()).toContain("entry 2")
     expect(text()).toContain("Live")
@@ -152,7 +187,7 @@ describe("the live view of a run", () => {
     await act(async () => FakeWebSocket.all[0].finish(1006))
 
     await hook.rerender("run-b")
-    await act(() => Bun.sleep(1100))
+    await pass(1000)
 
     expect(FakeWebSocket.all).toHaveLength(2)
     expect(FakeWebSocket.live.map((ws) => ws.url)).toEqual([

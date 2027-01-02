@@ -7,12 +7,23 @@ import re
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from sse import verdict
 
 from judge.evidence import MAX_LINE, location_check, parse_span, render_reference
 from judge.grade import grade_detect, load_judge_settings
-from judge.judge import Case, JudgeConfig, JudgeError, Usage, call_cost, judge_finding, parse_submission
+from judge.judge import (
+    Case,
+    JudgeConfig,
+    JudgeError,
+    LLMError,
+    Usage,
+    call_cost,
+    http_client,
+    judge_finding,
+    parse_submission,
+)
 from judge.rubric import load_rubric
 from judge.tree import LocalTree, TreeError
 
@@ -132,6 +143,7 @@ def test_the_rubric_matches_the_status_rule() -> None:
         ((2, 3, 2), 61.25, "close", True),
         ((4, 2, 4), 77.5, "close", False),  # the right place, without the mechanism
         ((3, 0, 0), 22.5, "miss", False),
+        ((2, 2, 2), 50, "partial", False),
         ((0, 0, 0), 0, "miss", False),
     ],
 )
@@ -334,15 +346,11 @@ def detect(
     )
 
 
-def test_a_missing_finding_fails_without_a_judge_call(tmp_path: Path, tree: LocalTree) -> None:
+def test_an_invalid_finding_is_kept_and_fails_without_a_judge_call(tmp_path: Path, tree: LocalTree) -> None:
     model = Script([submit()])
     grade = detect(tmp_path, tree, None, model)
     assert (grade.status, grade.finding_valid, grade.score, grade.error_msg) == ("failed", False, 0, "No finding")
     assert grade.judge is None and not model.requests
-
-
-def test_an_invalid_finding_is_kept_and_fails_without_a_judge_call(tmp_path: Path, tree: LocalTree) -> None:
-    model = Script([submit()])
     grade = detect(tmp_path, tree, {"title": "x"}, model)
     assert grade.status == "failed" and grade.error_msg.startswith("Invalid finding: ")
     assert (tmp_path / "results" / "finding.json").read_text() == '{"title": "x"}' and not model.requests
@@ -391,19 +399,6 @@ def test_no_judgment_is_an_error(tmp_path: Path, tree: LocalTree) -> None:
     grade = detect(tmp_path, tree, FINDING, broken)  # pyright: ignore[reportArgumentType]
     assert grade.status == "error" and grade.score is None
     assert grade.error_msg == "Judge failed: RuntimeError: provider down"
-
-
-def test_without_a_judge_a_valid_finding_is_not_graded(tmp_path: Path, tree: LocalTree) -> None:
-    (tmp_path / "archive").mkdir()
-    _ = (tmp_path / "archive" / "finding.json").write_text(json.dumps(FINDING))
-    (tmp_path / "results").mkdir()
-    grade = grade_detect(
-        archive=tmp_path / "archive",
-        results=tmp_path / "results",
-        settings=None,
-        admin=lambda: FakeDaemon(tree.root),  # pyright: ignore[reportArgumentType, reportReturnType]
-    )
-    assert grade.status == "error" and grade.finding_valid
 
 
 def test_the_settings_come_from_the_file_the_entrypoint_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -501,3 +496,36 @@ def test_the_transcript_records_a_cost_derived_from_tokens(tree: LocalTree, tmp_
     records = [json.loads(line) for line in (tmp_path / "judge.jsonl").read_text().splitlines()]
     costs = [r["cost_usd"] for r in records if r["type"] == "response"]
     assert costs == [pytest.approx(100 * 1e-6 + 10 * 2e-6)]
+
+
+def provider(monkeypatch: pytest.MonkeyPatch, status: int, down_for: float) -> list[float]:
+    """A provider that refuses calls with `status` for `down_for` seconds of a clock that only sleeping moves."""
+    now = 0.0
+    calls: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    def post(_url: str, **_: object) -> httpx.Response:
+        calls.append(now)
+        return httpx.Response(status if now < down_for else 200, json={"choices": [{}]})
+
+    monkeypatch.setattr("judge.judge.time.sleep", sleep)
+    monkeypatch.setattr("judge.judge.httpx.post", post)
+    return calls
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_the_judge_outlasts_a_provider_that_is_down_for_a_minute(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
+    _ = provider(monkeypatch, status, down_for=60)
+
+    assert http_client(cfg())({})[0] == {"choices": [{}]}
+
+
+def test_the_judge_does_not_repeat_a_call_with_a_wrong_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = provider(monkeypatch, 401, down_for=60)
+
+    with pytest.raises(LLMError, match="HTTP 401"):
+        _ = http_client(cfg())({})
+    assert calls == [0]

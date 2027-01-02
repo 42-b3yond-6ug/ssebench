@@ -64,7 +64,11 @@ interface StreamedPart {
 }
 
 interface MessageUpdatedProperties {
-  info?: { id: string; time?: { created?: number; completed?: number } }
+  info?: {
+    id: string
+    role?: string
+    time?: { created?: number; completed?: number }
+  }
 }
 
 // Older servers send the status as a string, newer ones as an object
@@ -112,6 +116,8 @@ interface UseOpenCodeEventsOptions {
     fullText: string
   ) => void
   onMessageComplete?: (messageId: string) => void
+  /** A message is a question, which another page can have asked */
+  onQuestion?: (messageId: string, created: number) => void
   onSessionStatus?: (
     status: "idle" | "busy" | "retry",
     detail?: SessionRetryDetail
@@ -123,9 +129,14 @@ interface UseOpenCodeEventsOptions {
   onPermissionReplied?: (id: string, allow: boolean) => void
   onReasoningUpdate?: (reasoning: ReasoningContent) => void
   onError?: (error: Error) => void
+  /** The events flow again after a break, in which some may have been missed */
+  onReconnected?: () => void
   /** Called for every raw event received - useful for debugging */
   onRawEvent?: (event: OpenCodeEvent) => void
 }
+
+/** Failed connections in a row, over half a minute, that count as an error */
+const ATTEMPTS_BEFORE_ERROR = 6
 
 export function useOpenCodeEvents({
   containerId,
@@ -134,6 +145,7 @@ export function useOpenCodeEvents({
   enabled = true,
   onMessagePartUpdate,
   onMessageComplete,
+  onQuestion,
   onSessionStatus,
   onSessionError,
   onToolUpdate,
@@ -141,6 +153,7 @@ export function useOpenCodeEvents({
   onPermissionReplied,
   onReasoningUpdate,
   onError,
+  onReconnected,
   onRawEvent,
 }: UseOpenCodeEventsOptions) {
   const [isConnected, setIsConnected] = useState(false)
@@ -155,6 +168,7 @@ export function useOpenCodeEvents({
   const callbacksRef = useRef({
     onMessagePartUpdate,
     onMessageComplete,
+    onQuestion,
     onSessionStatus,
     onSessionError,
     onToolUpdate,
@@ -162,6 +176,7 @@ export function useOpenCodeEvents({
     onPermissionReplied,
     onReasoningUpdate,
     onError,
+    onReconnected,
     onRawEvent,
   })
 
@@ -170,6 +185,7 @@ export function useOpenCodeEvents({
     callbacksRef.current = {
       onMessagePartUpdate,
       onMessageComplete,
+      onQuestion,
       onSessionStatus,
       onSessionError,
       onToolUpdate,
@@ -177,11 +193,13 @@ export function useOpenCodeEvents({
       onPermissionReplied,
       onReasoningUpdate,
       onError,
+      onReconnected,
       onRawEvent,
     }
   }, [
     onMessagePartUpdate,
     onMessageComplete,
+    onQuestion,
     onSessionStatus,
     onSessionError,
     onToolUpdate,
@@ -189,12 +207,14 @@ export function useOpenCodeEvents({
     onPermissionReplied,
     onReasoningUpdate,
     onError,
+    onReconnected,
     onRawEvent,
   ])
 
   // Connect when enabled, reconnecting with exponential backoff
   useEffect(() => {
     if (!enabled || !sessionId) return
+    let hadEvents = false
 
     function connect() {
       if (!sessionId) return
@@ -240,7 +260,6 @@ export function useOpenCodeEvents({
           console.log("[useOpenCodeEvents] WebSocket connected")
           setIsConnected(true)
           setError(null)
-          reconnectAttemptsRef.current = 0 // Reset reconnect attempts on success
         }
 
         ws.onmessage = (event) => {
@@ -338,6 +357,12 @@ export function useOpenCodeEvents({
               const props = eventData.properties as
                 MessageUpdatedProperties | undefined
 
+              if (props?.info?.role === "user") {
+                callbacksRef.current.onQuestion?.(
+                  props.info.id,
+                  props.info.time?.created ?? Date.now()
+                )
+              }
               if (
                 callbacksRef.current.onMessageComplete &&
                 props?.info?.time?.completed
@@ -345,6 +370,16 @@ export function useOpenCodeEvents({
                 const messageId = props.info.id
                 callbacksRef.current.onMessageComplete(messageId)
               }
+              return
+            }
+
+            // The first event of OpenCode's own stream
+            if (eventType === "server.connected") {
+              // Not on open: a server that accepts and has no events would be
+              // asked every second
+              reconnectAttemptsRef.current = 0
+              if (hadEvents) callbacksRef.current.onReconnected?.()
+              hadEvents = true
               return
             }
 
@@ -475,34 +510,22 @@ export function useOpenCodeEvents({
           setIsConnected(false)
           setError("Connection closed")
 
-          // Attempt to reconnect with exponential backoff
-          const maxAttempts = 5
-          const baseDelay = 1000 // 1 second
-          const maxDelay = 30000 // 30 seconds
+          // An outage can last, so the retries do not end, only slow down
+          const delay = Math.min(
+            1000 * Math.pow(2, reconnectAttemptsRef.current),
+            30000
+          )
+          reconnectAttemptsRef.current++
+          console.log(
+            `[useOpenCodeEvents] Reconnecting in ${delay}ms (attempt ${reconnectAttemptsRef.current})`
+          )
+          reconnectTimeoutRef.current = setTimeout(connect, delay)
 
-          if (reconnectAttemptsRef.current < maxAttempts) {
-            const delay = Math.min(
-              baseDelay * Math.pow(2, reconnectAttemptsRef.current),
-              maxDelay
+          // Long enough to tell the user's side that nothing comes
+          if (reconnectAttemptsRef.current === ATTEMPTS_BEFORE_ERROR) {
+            callbacksRef.current.onError?.(
+              new Error("Failed to connect to OpenCode event stream")
             )
-            reconnectAttemptsRef.current++
-
-            console.log(
-              `[useOpenCodeEvents] Reconnecting in ${delay}ms (attempt ${reconnectAttemptsRef.current}/${maxAttempts})`
-            )
-
-            reconnectTimeoutRef.current = setTimeout(() => {
-              connect()
-            }, delay)
-          } else {
-            console.error(
-              "[useOpenCodeEvents] Max reconnection attempts reached"
-            )
-            if (callbacksRef.current.onError) {
-              callbacksRef.current.onError(
-                new Error("Failed to connect to OpenCode event stream")
-              )
-            }
           }
         }
       } catch (error) {

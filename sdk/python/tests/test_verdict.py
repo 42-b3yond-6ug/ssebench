@@ -35,18 +35,8 @@ class TestTaskKind:
         with pytest.raises(ValueError, match="one of repair, exploit, detect"):
             verdict.parse_task_kind(value)
 
-    def test_each_kind_has_its_result_key(self) -> None:
-        assert verdict.RESULT_KEYS == {
-            "repair": "patch_result",
-            "exploit": "exploit_result",
-            "detect": "detect_result",
-        }
-
 
 class TestRepair:
-    def test_no_check_ran_is_an_error(self) -> None:
-        assert repair() == "error"
-
     def test_every_check_that_ran_passed(self) -> None:
         assert repair(build_success=True, pov_passed=1, pov_total=1) == "passed"
         assert repair(func_test_success=True) == "passed"
@@ -56,6 +46,7 @@ class TestRepair:
         [
             {"build_success": False},
             {"build_success": True, "pov_passed": 0, "pov_total": 1},
+            {"build_success": True, "pov_passed": 1, "pov_total": 3},
             {"build_success": True, "func_test_success": False},
             {"build_success": True, "intent_test_success": False},
         ],

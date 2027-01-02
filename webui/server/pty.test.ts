@@ -4,6 +4,7 @@ import {
   beforeEach,
   describe,
   expect,
+  jest,
   mock,
   spyOn,
   test,
@@ -33,6 +34,12 @@ const helpers: unknown[][] = []
 /** Set to make the next helper print these messages and end with a status */
 let ending: { prints: unknown[]; status: number } | undefined
 
+/** Set to make the next helper a real process, which never reads its stdin */
+let isDeaf = false
+
+/** Set to replace the command that hangs up a shell */
+let hangUp: (() => unknown) | undefined
+
 beforeAll(() => {
   fakes = createFakes()
   for (const [key, value] of Object.entries(fakes.env)) {
@@ -57,12 +64,19 @@ beforeAll(() => {
     if (!isHelper(options.cmd?.[0])) {
       // This machine is the container
       const inContainer = options.cmd.includes("exec") && words[0] === "sh"
+      if (inContainer && hangUp) return hangUp()
       return (spawn as (...args: unknown[]) => unknown)(
         inContainer ? { ...options, cmd: words } : options,
         ...rest
       )
     }
     commands.push(words)
+    if (isDeaf) {
+      return (spawn as (...args: unknown[]) => unknown)({
+        ...options,
+        cmd: ["sleep", "60"],
+      })
+    }
     const got: unknown[] = []
     helpers.push(got)
     const printed = ending?.prints.map((m) => JSON.stringify(m) + "\n").join("")
@@ -95,6 +109,8 @@ beforeEach(() => {
   commands.length = 0
   helpers.length = 0
   ending = undefined
+  isDeaf = false
+  hangUp = undefined
 })
 
 function client() {
@@ -151,12 +167,80 @@ test("the client hears of a helper that ended before its shell", async () => {
   ])
 })
 
+test("a terminal closed with input on its way does not end the server", async () => {
+  const { socket } = client()
+  isDeaf = true
+  const session = await createPTYSession("run-a", socket)
+  // More than a pipe holds
+  const data = "x".repeat(1_000_000)
+  handleMessage(socket, JSON.stringify({ type: "input", data }))
+  handleMessage(socket, JSON.stringify({ type: "resize", cols: 90, rows: 30 }))
+  const failures: unknown[] = []
+  const note = (error: unknown) => void failures.push(error)
+  process.on("unhandledRejection", note)
+  try {
+    await Bun.sleep(50)
+    handleClose(socket)
+    await session!.process.exited
+    await Bun.sleep(50)
+    expect(failures).toEqual([])
+  } finally {
+    process.off("unhandledRejection", note)
+  }
+})
+
+test("a hang-up that never ends does not keep the server from stopping", async () => {
+  const { socket } = client()
+  await createPTYSession("run-a", socket)
+  // Its child holds the output open, also once it was told to end
+  hangUp = () => ({
+    stdout: new ReadableStream(),
+    stderr: new ReadableStream(),
+    exited: new Promise(() => {}),
+    kill: () => {},
+  })
+  jest.useFakeTimers()
+  try {
+    let isDown = false
+    void shutdownAllSessions().then(() => (isDown = true))
+    jest.advanceTimersByTime(5000)
+    for (let i = 0; i < 10; i++) await Promise.resolve()
+    expect(isDown).toBe(true)
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+test("a hang-up that fails is logged", async () => {
+  const { socket } = client()
+  await createPTYSession("run-a", socket)
+  hangUp = () => ({
+    stdout: new Response("").body,
+    stderr: new Response("no such container\n").body,
+    exited: Promise.resolve(1),
+    kill: () => {},
+  })
+  const error = spyOn(console, "error").mockImplementation(() => {})
+  try {
+    await shutdownAllSessions()
+    expect(error.mock.calls.flat().join(" ")).toContain("no such container")
+  } finally {
+    error.mockRestore()
+  }
+})
+
 describe.skipIf(process.platform !== "linux")("what runs in a shell", () => {
   /** A terminal, and a process in its shell */
   async function terminal() {
     const { socket } = client()
     await createPTYSession("run-a", socket, 80, 24, ["sleep", "60"])
-    return { socket, running: Bun.spawn({ cmd: commands.at(-1)! }) }
+    const running = Bun.spawn({ cmd: commands.at(-1)! })
+    // The process is found by its environment, which it has only once `env`
+    // has started it
+    const environment = `/proc/${running.pid}/environ`
+    while (!fs.readFileSync(environment, "utf8").includes("SSEBENCH_TERMINAL_"))
+      await Bun.sleep(5)
+    return { socket, running }
   }
 
   test("ends with its terminal, and no other does", async () => {

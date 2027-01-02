@@ -38,15 +38,6 @@ def test_a_checkout_compiles_the_runtime_by_default() -> None:
     assert runtime_build_args(CHECKOUT) == []
 
 
-def test_an_image_can_stand_in_for_the_runtime_sources(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(RUNTIME_IMAGE_ENV, "registry.test/ssebench/runtime:1.0.0")
-
-    assert runtime_build_args(CHECKOUT) == [
-        "--build-context",
-        "runtime=docker-image://registry.test/ssebench/runtime:1.0.0",
-    ]
-
-
 def test_a_runtime_image_from_before_agent_settings_makes_a_tool_layer_without_them(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

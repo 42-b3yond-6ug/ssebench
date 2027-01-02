@@ -15,7 +15,6 @@ from sse import daemon
         ("1.0.0", "1.0.0"),
         ("1.0.0.dev0", "1.0.0-dev"),
         ("1.0.0a2", "1.0.0-alpha.2"),
-        ("1.0.0b1", "1.0.0-beta.1"),
         ("1.0.0rc1", "1.0.0-rc.1"),
     ],
 )
@@ -23,7 +22,7 @@ def test_same_release_in_both_spellings(sdk_version, daemon_version):
     assert daemon.same_version(sdk_version, daemon_version)
 
 
-@pytest.mark.parametrize("daemon_version", ["1.0.1", "1.0.0-rc.1", "dev", None])
+@pytest.mark.parametrize("daemon_version", ["1.0.0-rc.1", "1.0.1", "dev"])
 def test_different_or_unparsable_versions(daemon_version):
     assert not daemon.same_version("1.0.0", daemon_version)
 

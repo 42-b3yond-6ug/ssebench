@@ -8,7 +8,7 @@
  * it up once the container has stopped.
  */
 
-import { existsSync } from "fs"
+import { existsSync, realpathSync } from "fs"
 import { join } from "path"
 import type { DockerContainer } from "../src/types/container"
 import {
@@ -17,6 +17,7 @@ import {
   pastLabels,
   plainDir,
   pastToContainer,
+  readGradeStatus,
   type PastRun,
 } from "./pastRuns"
 import { listRuns, toContainer, isRunId, type RunnerRun } from "./runner"
@@ -111,6 +112,35 @@ async function pastRuns(): Promise<PastRun[]> {
   }
 }
 
+/** Whether two paths, which can be links, lead to one directory */
+function isSameDir(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The grade of a run on the backend. A kept container runs on after the
+ * grading: its run has a grade before it has a summary, by which it is among
+ * the past runs. The summary counts more, since only it says that the model
+ * never answered. A past run in another directory is an earlier run with the
+ * same ID.
+ */
+function gradeOf(
+  container: DockerContainer,
+  resultsDir: string | null | undefined,
+  past: PastRun | undefined
+) {
+  if (container.status === "running") {
+    const dir = plainDir(resultsDir)
+    if (!dir) return undefined
+    if (!past || !isSameDir(past.dir, dir)) return readGradeStatus(dir)
+  }
+  return gradeStatus(past?.status ?? null)
+}
+
 export interface RunListing {
   containers: DockerContainer[]
   /** Why the backend's runs are missing from the list, when they are */
@@ -140,9 +170,12 @@ export async function listContainers(): Promise<RunListing> {
       if (!run.run_id || seen.has(run.run_id)) continue
       seen.add(run.run_id)
       const container = toContainer(run)
-      // A kept container's run is graded once its directory has a summary
-      const grade = gradeStatus(pastById.get(run.run_id)?.status ?? null)
-      if (grade && container.status !== "running") container.grade = grade
+      const grade = gradeOf(
+        container,
+        run.results_dir,
+        pastById.get(run.run_id)
+      )
+      if (grade) container.grade = grade
       containers.push(container)
     }
   }

@@ -8,12 +8,25 @@ which is an optional dependency (`pip install 'ssebench[kubernetes]'`) and impor
 import http.client
 import json
 import logging
-from collections.abc import Iterator, Mapping
+import threading
+import time
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any, Final, Literal, Protocol
 
 logger = logging.getLogger(__name__)
 
 Kind = Literal["job", "pod", "secret", "networkpolicy"]
+
+CONNECT_SECONDS = 10.0
+"""How long a connection to the API server may take."""
+ANSWER_SECONDS = 30.0
+"""How long the API server may take to answer a call."""
+FOLLOW_SECONDS = 3600.0
+"""How long a followed log may be silent before it is opened again; an agent can think for long."""
+PATIENT_SECONDS = 7 * 24 * 3600.0
+"""The same for a log that a person follows: a kept run is silent for good. The client takes no "never" here."""
+SILENCE_SECONDS = 60.0
+"""How long a command in a container may print nothing. Those of the backend end at once or print all the time."""
 
 INSTALL_HINT: Final = "The Kubernetes backend needs the kubernetes client: pip install 'ssebench[kubernetes]'"
 
@@ -43,8 +56,8 @@ class KubeApi(Protocol):
         """The objects that match `label_selector`, in the API's list order."""
         ...
 
-    def patch(self, kind: Kind, name: str, body: Mapping[str, Any]) -> None:
-        """Merge `body` into the object."""
+    def patch(self, kind: Kind, name: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Merge `body` into the object and return the object."""
         ...
 
     def delete(self, kind: Kind, name: str, *, grace_seconds: int | None = None) -> None:
@@ -59,9 +72,11 @@ class KubeApi(Protocol):
         follow: bool = False,
         timestamps: bool = False,
         since_seconds: int | None = None,
+        patient: bool = False,
     ) -> Iterator[str]:
         """The lines of a container's output, without their line ends. With `timestamps`, each line starts with
-        an RFC 3339 timestamp and a space. `since_seconds` skips what is older than that."""
+        an RFC 3339 timestamp and a space. `since_seconds` skips what is older than that. A followed
+        log that is silent for an hour ends with a `KubeError`, unless the caller is `patient`."""
         ...
 
     def exec(self, pod: str, container: str, command: list[str]) -> Iterator[str]:
@@ -85,6 +100,30 @@ def _message(e: Exception) -> str:
     return str(getattr(e, "reason", "") or e.__class__.__name__)
 
 
+def _within[T](seconds: float, call: Callable[[], T]) -> T:
+    """The result of `call`, or `TimeoutError` after `seconds`, for a call that has no time limit of its own.
+
+    A call that is given up goes on in its thread, which does not keep the process from ending.
+    """
+    result: list[T] = []
+    error: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            result.append(call())
+        except BaseException as e:
+            error.append(e)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    if error:
+        raise error[0]
+    if not result:
+        raise TimeoutError(f"no answer within {seconds:.0f} seconds")
+    return result[0]
+
+
 class KubeClient:
     """`KubeApi` on the official Python client, with a kubeconfig or the pod's own service account."""
 
@@ -93,6 +132,7 @@ class KubeClient:
             import urllib3
             import websocket
             from kubernetes import client, config
+            from kubernetes.config import kube_config
         except ImportError as e:
             raise KubeError(INSTALL_HINT) from e
         # The package passes on what its HTTP and websocket libraries raise, and neither derives from OSError.
@@ -104,21 +144,28 @@ class KubeClient:
         )
         try:
             config.load_kube_config(context=context)
-            listed: Any = config.list_kube_config_contexts()
-            contexts, used = listed
+            # Not `list_kube_config_contexts`, which needs a valid current context even when another one is named.
+            files: Any = kube_config.KubeConfigMerger(kube_config.KUBE_CONFIG_DEFAULT_LOCATION).config
+            used: Any = kube_config.KubeConfigLoader(files, active_context=context).current_context
+            configured = (used.get("context") or {}).get("namespace", "")
+        except config.ConfigException as e:
             if context is not None:
-                used = next((entry for entry in contexts if entry["name"] == context), None)
-            configured = ((used or {}).get("context") or {}).get("namespace", "")
-        except config.ConfigException:
+                raise KubeError(f"Cannot use the Kubernetes context {context}: {e}") from e
             try:
                 config.load_incluster_config()
             except config.ConfigException as e:
                 raise KubeError(f"No Kubernetes cluster to use: no kubeconfig, and not in a cluster ({e})") from e
             configured = self._pod_namespace()
         self._client = client
-        self._batch = client.BatchV1Api()
-        self._core = client.CoreV1Api()
-        self._networking = client.NetworkingV1Api()
+        self._configuration = client.Configuration.get_default_copy()
+        # Nothing but the callers repeats a call that got no answer, or one would take several times its limit.
+        self._configuration.retries = urllib3.Retry(3, read=0)
+        # A followed log may be quiet for long. This ends one whose other side is gone.
+        self._configuration.keep_alive = True
+        api = client.ApiClient(self._configuration)
+        self._batch = client.BatchV1Api(api)
+        self._core = client.CoreV1Api(api)
+        self._networking = client.NetworkingV1Api(api)
         self.namespace = namespace or configured or "default"
 
     @staticmethod
@@ -146,7 +193,7 @@ class KubeClient:
     def _call(self, kind: Kind, verb: str, *args: Any, **kwargs: Any) -> Any:
         api, suffix = self._api(kind)
         try:
-            return getattr(api, f"{verb}_{suffix}")(*args, **kwargs)
+            return getattr(api, f"{verb}_{suffix}")(*args, _request_timeout=(CONNECT_SECONDS, ANSWER_SECONDS), **kwargs)
         except self._client.ApiException as e:
             raise KubeError(f"{verb} {kind} failed: {_message(e)}", e.status) from e
         except self._lost as e:
@@ -171,8 +218,8 @@ class KubeClient:
         result = self._dict(self._call(kind, "list", self.namespace, label_selector=label_selector))
         return list(result.get("items") or [])
 
-    def patch(self, kind: Kind, name: str, body: Mapping[str, Any]) -> None:
-        _ = self._call(kind, "patch", name, self.namespace, dict(body))
+    def patch(self, kind: Kind, name: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        return self._dict(self._call(kind, "patch", name, self.namespace, dict(body)))
 
     def delete(self, kind: Kind, name: str, *, grace_seconds: int | None = None) -> None:
         options: dict[str, Any] = {"propagation_policy": "Background"}
@@ -192,8 +239,15 @@ class KubeClient:
         follow: bool = False,
         timestamps: bool = False,
         since_seconds: int | None = None,
+        patient: bool = False,
     ) -> Iterator[str]:
-        options: dict[str, Any] = {"container": container, "follow": follow, "timestamps": timestamps}
+        quiet = PATIENT_SECONDS if patient else FOLLOW_SECONDS
+        options: dict[str, Any] = {
+            "container": container,
+            "follow": follow,
+            "timestamps": timestamps,
+            "_request_timeout": (CONNECT_SECONDS, quiet if follow else ANSWER_SECONDS),
+        }
         if since_seconds:
             options["since_seconds"] = since_seconds
         try:
@@ -219,31 +273,45 @@ class KubeClient:
     def exec(self, pod: str, container: str, command: list[str]) -> Iterator[str]:
         from kubernetes.stream import stream
 
+        # `stream` replaces a method of the API client while it connects, so that client cannot be a shared one.
+        core = self._client.CoreV1Api(self._client.ApiClient(self._configuration))
         try:
-            channel = stream(
-                self._core.connect_get_namespaced_pod_exec,
-                pod,
-                self.namespace,
-                container=container,
-                command=command,
-                stdin=False,
-                stdout=True,
-                stderr=True,
-                tty=False,
-                _preload_content=False,
+            channel = _within(
+                ANSWER_SECONDS,
+                lambda: stream(
+                    core.connect_get_namespaced_pod_exec,
+                    pod,
+                    self.namespace,
+                    container=container,
+                    command=command,
+                    stdin=False,
+                    stdout=True,
+                    stderr=True,
+                    tty=False,
+                    _preload_content=False,
+                ),
             )
+        except TimeoutError as e:
+            raise KubeError(f"exec in {pod} failed: {e}") from e
         except self._client.ApiException as e:
             # The package gives every failure to open the channel the status 0. A refusal is in its cause.
             status = e.status or getattr(e.__context__, "status_code", None)
             raise KubeError(f"exec in {pod} failed: {_message(e)}", status) from e
         errors = ""
         try:
+            channel.sock.settimeout(ANSWER_SECONDS)
+            heard = time.monotonic()
             while channel.is_open():
                 channel.update(timeout=1)
-                if channel.peek_stdout():
+                out, err = channel.peek_stdout(), channel.peek_stderr()
+                if out:
                     yield channel.read_stdout()
-                if channel.peek_stderr():
+                if err:
                     errors = (errors + channel.read_stderr())[-2000:]
+                if out or err:
+                    heard = time.monotonic()
+                elif time.monotonic() - heard > SILENCE_SECONDS:
+                    raise KubeError(f"exec in {pod} failed: no output for {SILENCE_SECONDS:.0f} seconds")
             while channel.peek_stdout():
                 yield channel.read_stdout()
             status = self._exit_status(channel)
