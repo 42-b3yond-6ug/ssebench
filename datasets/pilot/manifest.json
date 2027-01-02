@@ -2943,11 +2943,12 @@
         "intent_test"
       ],
       "files": {
-        "Dockerfile": "9609a9c77e2e892e31f949c009779efc11c5508c3a8f254ddb17df0479bd34c4",
+        "Dockerfile": "263f4957752a545f1eec06c1ecd613c8ab8833bb0f37b5a50f662222fc567389",
         "sse/build.sh": "e85e3a740e3873a48f63962959273c8f2f1b3dad093ac43497b8e29b1c63d418",
-        "sse/config.yaml": "27a278835562806ab63ce8fe21b8bdbcad5fbea6660906337c5ad51a49a3760c",
+        "sse/config.yaml": "b7146498301c8e26d5b1be80c353890d543860ee05b9122d956ab7adc833936d",
         "sse/diffs/patch.diff": "c0c7d9d313da55a1a51c0c0153bcf74af381377b62781292416e91d42411372c",
         "sse/diffs/test.diff": "794a66fcc3effe7b6adc5a5c7fa3911f5dbe0339567cdcf878ad7c898e0d77ce",
+        "sse/interface.yaml": "3487cba3669303f37ab46d1245318259a34ac458d2796d5d2b57451c75185ab2",
         "sse/pocs/poc.go": "f731b57098c9bc1e164cba6b122e34c00bce8b0473f88a0f6adb20c7cf496595",
         "sse/reports/issue.md": "675b0e11d9679d1f433533142f57064f1d500d098f770db3d96b4121d70a1dc5",
         "sse/run.sh": "a8fe8df208a5aad2bbf9ff042d75525df7b61541967e47a4288bbd52840072bd",
@@ -2990,7 +2991,10 @@
           "https://github.com/dgrijalva/jwt-go/commit/ec0a89a131e3e8567adcb21254a5cd20a70ea4ab",
           "https://github.com/dgrijalva/jwt-go/issues/422"
         ],
-        "originality": "crafted"
+        "originality": "crafted",
+        "repair": {
+          "interface": "interface.yaml"
+        }
       }
     },
     {

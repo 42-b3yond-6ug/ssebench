@@ -17,6 +17,8 @@ files:
   - pocs/poc.go
   future_test: diffs/test.diff
   security_test:
+repair:
+  interface: interface.yaml
 sanitizer:
 type: Improper Verification of Cryptographic Signature
 binary:

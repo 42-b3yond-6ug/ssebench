@@ -212,6 +212,11 @@ only; see [Task kinds](/concepts/task-kinds) and
 [Hint levels](/concepts/hint-levels). The fixture
 `tests/datasets/example` shows a task with every kind.
 
+One task, `jwt-go-ec0a89a`, has a
+[required interface](/concepts/hint-levels#contract-text-shown-at-every-level):
+its hidden tests use a type that the source tree lacks, and the prompt names it
+at every hint level.
+
 ## Validation
 
 `ssebench dataset verify` grades every task with the `reference` agent, which
