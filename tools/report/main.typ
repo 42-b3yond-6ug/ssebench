@@ -89,6 +89,23 @@ over #tasks.len() testcases.
   #error-table(model-runs, error-runs)
 ]
 
+// By the words that the daemon writes for it (judge in sdk/daemon/src/tools/evidence.rs).
+#let error-msg(r) = {
+  let message = grade-of(r).at("error_msg", default: none)
+  if message == none { "" } else { message }
+}
+#let unreported = results.filter(r => "expected tests were not reported" in error-msg(r))
+#if unreported.len() > 0 [
+  #unreported.len() runs failed only because tests that the project is known to
+  have did not show up in the output of its test run. They count as failed; a
+  person can tell from the patch whether it ended the tests early or changed
+  them:
+  #list(..unreported.map(r => [
+    #get-short-hash(r.task.id, preset: preset), #r.config.model, #r.config.agent, run #r.run_id:
+    #error-msg(r)
+  ]))
+]
+
 // The patch scan names what a person should look at; a failed run needs no second look.
 #let review-reasons(r) = {
   let scan = r.at("patch_scan", default: none)
