@@ -284,6 +284,6 @@ def test_a_passed_run_with_a_flagged_patch_is_listed_and_still_counts(tmp_path: 
         capture_output=True,
         text=True,
     ).stdout
-    for run in collect(results):
+    for run in report_data(results)["runs"]:
         if run["run_id"] in {path.parent.name for path in paths} and "patch_result" in run:
             assert (run["task"]["id"] in listed) == (run["patch_result"]["status"] == "passed")

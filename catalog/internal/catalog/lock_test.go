@@ -112,9 +112,7 @@ func TestLoadPilotLock(t *testing.T) {
 	for _, task := range m.Tasks {
 		known[task.ID] = true
 	}
-	if len(l.Images) == 0 {
-		t.Error("the lock pins no image")
-	}
+	// A new dataset version pins no image until its images are published.
 	for id, image := range l.Images {
 		if !strings.HasPrefix(image.Digest, "sha256:") {
 			t.Errorf("image of task %q has digest %q, want a sha256: one", id, image.Digest)
