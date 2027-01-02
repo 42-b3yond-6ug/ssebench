@@ -7,12 +7,12 @@ from typing import final, override
 
 from ssebench import paths, settings
 from ssebench.arch import platform_args
-from ssebench.pipe import REGISTRY, TAG, DockerLayerMixin
+from ssebench.pipe import REGISTRY, TAG, TASK_IMAGES, DockerLayerMixin
 from ssebench.version import VERSION
 
-DOCKER_IMAGE_PREFIX_SANDBOX = f"{REGISTRY}/tool"
-DOCKER_IMAGE_PREFIX_SIDECAR_AGENTRT = f"{REGISTRY}/tool-sidecar-agent"
-DOCKER_IMAGE_PREFIX_SIDECAR_ENVIRON = f"{REGISTRY}/tool-sidecar"
+DOCKER_IMAGE_PREFIX_SANDBOX = f"{TASK_IMAGES}/tool"
+DOCKER_IMAGE_PREFIX_SIDECAR_AGENTRT = f"{TASK_IMAGES}/tool-sidecar-agent"
+DOCKER_IMAGE_PREFIX_SIDECAR_ENVIRON = f"{TASK_IMAGES}/tool-sidecar"
 
 RUNTIME_IMAGE_ENV = "SSEBENCH_RUNTIME_IMAGE"
 

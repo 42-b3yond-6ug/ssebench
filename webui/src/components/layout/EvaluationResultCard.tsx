@@ -137,12 +137,17 @@ const REFERENCE_TEXT: Record<TaskKind, string> = {
   detect: "reference finding was graded",
 }
 
-/** Renders nothing until the server has reported on the grade */
+/**
+ * Renders nothing while the agent works. The server reports that there is no
+ * grade from the start of a run, so only the agent's last entry tells that
+ * grading is next.
+ */
 export function EvaluationResultCard() {
-  const { evaluationResult } = useSDKDataContext()
+  const { evaluationResult, isComplete } = useSDKDataContext()
   const { activeContainer } = useContainers()
 
   if (!evaluationResult) return null
+  if (!evaluationResult.available && !isComplete) return null
 
   return (
     <ResultCard
@@ -169,7 +174,7 @@ function ResultCard({
     graded?.kind ??
     (runKind === "exploit" || runKind === "detect" ? runKind : "repair")
 
-  // Grading has started but the result is not written yet
+  // The agent is done but the result is not written yet
   if (!result.available) {
     return (
       <div className="bg-bg-1 border-border-subtle rounded-lg border p-3">

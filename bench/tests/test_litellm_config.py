@@ -25,3 +25,10 @@ def test_the_proxy_marks_claude_prompts_for_caching():
 
 def test_the_proxy_books_spend_within_seconds():
     assert config()["general_settings"]["proxy_batch_write_at"] == 1
+
+
+def test_the_proxy_outlasts_a_rate_limit_that_counts_by_the_minute():
+    retries = config()["router_settings"]["retry_policy"]["RateLimitErrorRetries"]
+
+    # LiteLLM doubles the pause from half a second up to 8 seconds.
+    assert sum(min(0.5 * 2**attempt, 8) for attempt in range(retries)) > 60

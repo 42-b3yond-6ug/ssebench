@@ -18,7 +18,7 @@ import {
   parseDiffFiles,
   readDiff,
   readDialog,
-  awaitsJudgeSpend,
+  awaitsSummary,
   readGrade as readRunGrade,
   readProject,
 } from "./pastRuns"
@@ -52,12 +52,22 @@ const SILENT_POLLS_BEFORE_CHECK = 3
 const FILES_RECHECK_MS = 2000
 const FILES_RECHECKS = 30
 
+/**
+ * How long the clients wait for the first look at the changes. The daemon reads
+ * the whole project for it, and one that is large or on a busy machine can take
+ * several polls.
+ */
+const CHANGES_MAX_WAIT_MS = 30_000
+
 /** SDK readiness check configuration */
 const SDK_READY_MAX_WAIT_MS = 25 * 60 * 1000 // 25 minutes max wait time
-const SDK_READY_POLL_INTERVAL_MS = 10000 // 10 seconds between checks after initial backoff
 
-/** SDK readiness check backoff delays (ms) - initial quick checks then steady polling */
-const READINESS_INITIAL_BACKOFF = [1000, 2000, 5000, 10000] // First 18 seconds: quick checks
+/**
+ * The delays between the first checks, then the one between all others. Each
+ * check starts two commands, and a container can take minutes to start.
+ */
+const READINESS_INITIAL_BACKOFF = [1000, 2000]
+const SDK_READY_POLL_INTERVAL_MS = 3000
 
 // =============================================================================
 // Types
@@ -79,6 +89,8 @@ interface SDKConnection {
   diff: string
   /** Whether the first look at the files and the diff is still to come */
   changesPending: boolean
+  /** When the clients stop waiting for it */
+  changesDeadline: number
   dialogLastSeq: number
   dialogEntries: DialogEntry[]
   result: EvaluationResultResponse | null
@@ -147,6 +159,17 @@ function broadcastToClients(
       conn.clients.delete(client)
     }
   }
+}
+
+/** Tell the clients that no changes are on their way, if they still wait */
+function endChangesWait(conn: SDKConnection): void {
+  if (!conn.changesPending) return
+  conn.changesPending = false
+  broadcastToClients(conn, {
+    type: "status",
+    status: "ready",
+    changesPending: false,
+  })
 }
 
 function getAdaptivePollInterval(conn: SDKConnection): number {
@@ -323,16 +346,19 @@ async function pollSDK(conn: SDKConnection): Promise<void> {
     }
 
     if (diffData?.diff !== undefined) {
-      if (diffData.diff !== conn.diff) {
+      if (conn.changesPending || diffData.diff !== conn.diff) {
         hasChanges = true
+        conn.changesPending = false
         conn.diff = diffData.diff
         broadcastToClients(conn, { type: "diff", diff: diffData.diff })
       }
+    } else if (Date.now() > conn.changesDeadline) {
+      endChangesWait(conn)
     }
 
-    // 3. Check evaluation result, until it is there; a detect grade also
-    // until the summary records the judge's spend
-    if (!conn.result?.available || awaitsJudgeSpend(conn.result)) {
+    // 3. Check evaluation result, until it is there and the summary has
+    // nothing to add to it
+    if (!conn.result?.available || awaitsSummary(conn.result)) {
       const resultData = await gradeOf(
         conn.containerId,
         (await fetchSDKData(
@@ -378,6 +404,7 @@ async function pollSDK(conn: SDKConnection): Promise<void> {
 async function fetchInitialData(conn: SDKConnection): Promise<void> {
   const { sdkUrl } = conn
   if (!sdkUrl) return
+  conn.changesDeadline = Date.now() + CHANGES_MAX_WAIT_MS
 
   try {
     // For its first look at the changes the daemon reads the whole project,
@@ -438,7 +465,6 @@ async function fetchInitialData(conn: SDKConnection): Promise<void> {
     }
 
     const [filesData, diffData] = await changes
-    conn.changesPending = false
 
     // Broadcast files
     if (filesData?.files) {
@@ -446,18 +472,11 @@ async function fetchInitialData(conn: SDKConnection): Promise<void> {
       broadcastToClients(conn, { type: "files", files: filesData.files })
     }
 
-    // Broadcast diff
+    // Broadcast diff. Without one the clients go on waiting, for a poll's.
     if (diffData?.diff !== undefined) {
+      conn.changesPending = false
       conn.diff = diffData.diff
       broadcastToClients(conn, { type: "diff", diff: diffData.diff })
-    } else {
-      // Nothing came, which ends the wait too. A client that comes back may
-      // still show what it got earlier.
-      broadcastToClients(conn, {
-        type: "status",
-        status: "ready",
-        changesPending: false,
-      })
     }
 
     conn.lastActivity = Date.now()
@@ -470,8 +489,7 @@ async function fetchInitialData(conn: SDKConnection): Promise<void> {
       type: "error",
       error: "Failed to fetch initial SDK data",
     })
-  } finally {
-    conn.changesPending = false
+    endChangesWait(conn)
   }
 }
 
@@ -491,12 +509,34 @@ function syncFromFiles(
 ): void {
   const dir = run.resultsDir
   conn.status = "ready"
-  conn.changesPending = false
-  if (initial) {
+  if (dir) sendRunFiles(conn, dir, initial)
+  // Last, since the page then says what the run did not leave. Before it has
+  // everything, a graded run would look like one without a grade.
+  if (initial || conn.changesPending) {
+    conn.changesPending = false
     broadcastToClients(conn, { type: "status", status: "ready" })
   }
   if (!dir) return
 
+  // The connection's timer, so that the last client leaving stops it
+  if (
+    (!existsSync(join(dir, "summary.json")) || awaitsSummary(conn.result)) &&
+    conn.filesRechecks < FILES_RECHECKS
+  ) {
+    conn.filesRechecks++
+    conn.pollTimeout = setTimeout(
+      () => syncFromFiles(conn, run),
+      FILES_RECHECK_MS
+    )
+  }
+}
+
+/** The part of syncFromFiles that reads the directory */
+function sendRunFiles(
+  conn: SDKConnection,
+  dir: string,
+  initial: boolean
+): void {
   const project = readProject(dir)
   if (project && !conn.project) {
     conn.project = project
@@ -526,18 +566,6 @@ function syncFromFiles(
   if (grade && JSON.stringify(grade) !== JSON.stringify(conn.result)) {
     conn.result = grade
     broadcastToClients(conn, { type: "result", result: grade })
-  }
-
-  // The connection's timer, so that the last client leaving stops it
-  if (
-    (!existsSync(join(dir, "summary.json")) || awaitsJudgeSpend(conn.result)) &&
-    conn.filesRechecks < FILES_RECHECKS
-  ) {
-    conn.filesRechecks++
-    conn.pollTimeout = setTimeout(
-      () => syncFromFiles(conn, run),
-      FILES_RECHECK_MS
-    )
   }
 }
 
@@ -575,15 +603,6 @@ export async function startSDKConnection(
 
     // Send current state to new client
     if (conn.status === "ready") {
-      sendJson(
-        ws,
-        JSON.stringify({
-          type: "status",
-          status: "ready",
-          changesPending: conn.changesPending,
-        })
-      )
-
       // Send cached data
       if (conn.project) {
         sendJson(ws, JSON.stringify({ type: "project", data: conn.project }))
@@ -607,6 +626,16 @@ export async function startSDKConnection(
       if (conn.result) {
         sendJson(ws, JSON.stringify({ type: "result", result: conn.result }))
       }
+
+      // Last, as in syncFromFiles
+      sendJson(
+        ws,
+        JSON.stringify({
+          type: "status",
+          status: "ready",
+          changesPending: conn.changesPending,
+        })
+      )
     } else if (conn.status === "connecting") {
       sendJson(ws, JSON.stringify({ type: "status", status: "connecting" }))
     }
@@ -626,6 +655,7 @@ export async function startSDKConnection(
     files: [],
     diff: "",
     changesPending: true,
+    changesDeadline: 0,
     dialogLastSeq: -1,
     dialogEntries: [],
     result: null,

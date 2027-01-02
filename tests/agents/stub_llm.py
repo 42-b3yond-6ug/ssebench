@@ -196,7 +196,13 @@ MODEL_INFO = [
             "cache_read_input_token_cost": 3.0e-08,
             "output_cost_per_token": 5.0e-07,
         },
-    }
+    },
+    {
+        "model_name": "claude-sonnet-4-6",
+        "litellm_params": {"model": "anthropic/claude-sonnet-4-6"},
+        # From LiteLLM's own model table, which the proxy adds.
+        "model_info": {"max_input_tokens": 1000000, "max_output_tokens": 128000},
+    },
 ]
 
 

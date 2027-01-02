@@ -104,7 +104,7 @@ verify: passed
 The exit status is 0 only when no part failed. Environment variables:
 `VERIFY_JOBS` (parts at a time, 4), `VERIFY_BUILD_JOBS` (image builds at a time
 in `images`, 4), `VERIFY_E2E_JOBS` and `VERIFY_AGENTS_JOBS` (lanes of `e2e` and
-of `agents` at a time, 3), `VERIFY_DATASET_JOBS` (tasks at a time, 2),
+of `agents` at a time, 3), `VERIFY_DATASET_JOBS` (runs at a time, 2),
 `VERIFY_SINCE`, `VERIFY_ID` and `VERIFY_PRUNE=1`.
 
 State what you ran in the pull request, on the "Verified locally" line of the

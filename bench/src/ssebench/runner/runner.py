@@ -308,6 +308,7 @@ def record_results(
     judge: Judge | None = None,
     container_over: bool = True,
     proxy_broke: Callable[[float], bool] | None = None,
+    failure: str | None = None,
     task_files_sha256: str | None = None,
 ) -> PerTaskEvaluationResult:
     """Complete the run's result.json with the run settings, write the summary beside it, and return it.
@@ -320,7 +321,8 @@ def record_results(
     A failed agent is not blamed either when `proxy_broke` says that the proxy stopped before the time of the grade;
     a run that passed all the same stays passed.
     A run with no `settled_spend` uses no model. `judge` is the judge of a detect run, whose spend is recorded
-    apart from the agent's.
+    apart from the agent's. `failure` is why the backend could not finish the run, in words that
+    may be published; it is recorded when the run has no result.
 
     Raises:
         UserError: If the summary cannot be written, for example because the disk is full. It holds the summary.
@@ -341,6 +343,8 @@ def record_results(
                 }
             )
     else:
+        if failure is not None:
+            evaluation = f"{evaluation}: {failure}"
         logger.error(f"No result: {evaluation}; recording framework failure.")
         grade = not_graded(run_config.task_kind, f"No result: {evaluation}")
         container_result = EvaluationResult.model_validate(
@@ -552,6 +556,7 @@ class BenchmarkRunner(ABC):
         mark_latest(results_path)
 
         known_spend: float | None = None
+        failure: str | None = None
         uses_stack = isinstance(self.model, Model) and self.model.uses_stack
         proxy = stack.proxy_container() if uses_stack else None
         broke = False
@@ -578,6 +583,7 @@ class BenchmarkRunner(ABC):
                 judge=self.judge,
                 container_over=container_over,
                 proxy_broke=proxy_broke,
+                failure=failure,
                 task_files_sha256=self.task_files,
             )
 
@@ -597,6 +603,7 @@ class BenchmarkRunner(ABC):
                         status = execute(self.backend, spec, results_path)
                 except BackendError as e:
                     logger.error(f"{self.mode.capitalize()} run failed: {e}")
+                    failure = e.public or "the backend could not finish the run, and the log of ssebench says why"
                 else:
                     self._report_exit(status, evaluator_file)
                 finally:

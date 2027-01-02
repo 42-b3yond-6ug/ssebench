@@ -121,7 +121,8 @@ The left area replays `dialog.jsonl`, the file that the agent writes in
 | Session Completed, Failed or Timed Out | The number of turns, the duration and the total tokens |
 
 The footer reads `Waiting for agent...`, then `Live` while entries arrive, and
-goes away once the agent has finished or a grade exists. The download button saves the entries as
+goes away once the agent has finished or a grade exists. For a run that was
+killed before either, it reads `The run ended without a grade`. The download button saves the entries as
 `dialog.jsonl`, and the refresh button reconnects.
 
 An agent that writes no dialog leaves the panel at `No dialog yet`; once the
@@ -173,9 +174,9 @@ buttons stay missing until you reload the page.
 ## Evaluation Result
 
 The grade is a card at the end of the [agent dialog](#agent-dialog), after the
-session card. It is missing until the evaluator has started grading, reads
-`Evaluating patch...` (or `Evaluating exploit...`, `Grading finding...`) while
-it runs, and then shows the grade of the run's
+session card. It is missing while the agent works, reads
+`Evaluating patch...` (or `Evaluating exploit...`, `Grading finding...`) once the
+dialog says that the agent is done, and then shows the grade of the run's
 [task kind](/concepts/task-kinds); the dialog then opens on the top of the card.
 Whether the run passed comes from the grade's `status` alone, as
 [The verdict of each kind](/concepts/grading#the-verdict-of-each-kind) defines

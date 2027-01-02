@@ -610,7 +610,7 @@ function formatDuration(ms: number): string {
 // State Components
 // =============================================================================
 
-function EmptyState() {
+function EmptyState({ runOver }: { runOver: boolean }) {
   return (
     <div className="text-fg-4 flex h-full flex-col items-center justify-center px-4">
       <svg
@@ -626,7 +626,9 @@ function EmptyState() {
           d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"
         />
       </svg>
-      <h3 className="text-fg-3 text-sm font-medium">No dialog yet</h3>
+      <h3 className="text-fg-3 text-sm font-medium">
+        {runOver ? "No agent dialog recorded" : "No dialog yet"}
+      </h3>
     </div>
   )
 }
@@ -704,6 +706,8 @@ export function AgentDialogContent() {
     error,
     reconnect,
   } = useSDKDataContext()
+  // A run that was killed leaves neither a last entry nor a grade
+  const runOver = useContainers().activeContainer?.status === "exited"
 
   // Loading state - only true during initialization
   const isLoading = sdkInitializing
@@ -833,7 +837,7 @@ export function AgentDialogContent() {
           ) : (
             <div className="flex h-full flex-col gap-4">
               <div className="flex-1">
-                <EmptyState />
+                <EmptyState runOver={runOver} />
               </div>
               <EvaluationResultCard />
             </div>
@@ -861,6 +865,8 @@ export function AgentDialogContent() {
               <span className="bg-gruvbox-yellow h-2 w-2 animate-pulse rounded-full" />
               Connection lost, reconnecting...
             </span>
+          ) : runOver ? (
+            "The run ended without a grade"
           ) : entries.length > 0 ? (
             <span className="flex items-center gap-2">
               <span className="bg-gruvbox-green h-2 w-2 animate-pulse rounded-full" />

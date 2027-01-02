@@ -792,6 +792,25 @@ describe("parseRunHelp", () => {
     forgetRunOptions()
   })
 
+  test("asks for the options and for the backend at the same time", async () => {
+    forgetRunOptions()
+    setState(fakes, { supports_agent_settings: true })
+    refreshRuns()
+    writeFileSync(fakes.callsLog, "")
+    const hold = join(fakes.runnerDir, "hold.help")
+    writeFileSync(hold, "")
+    const options = getRunOptions()
+    try {
+      await until("the listing", () =>
+        readFileSync(fakes.callsLog, "utf-8").includes("runs\nlist")
+      )
+    } finally {
+      rmSync(hold)
+    }
+    expect((await options).agentSetting).toBe(true)
+    forgetRunOptions()
+  })
+
   test("asks the CLI once", async () => {
     forgetRunOptions()
     setState(fakes, { runHelp: "--task-kind KIND" })

@@ -18,6 +18,7 @@ from pi_config import (
     LIMITS_FILE,
     catalog_entry,
     max_calls,
+    model_limits,
     models_config,
     write_config,
 )
@@ -177,7 +178,9 @@ def test_a_catalog_model_joins_its_provider_at_the_proxy(tmp_path: Path) -> None
     found = catalog_entry("openrouter/z-ai/glm-5.3-flash", catalog(tmp_path))
     assert found == ("openrouter", CATALOG_ENTRY)
 
-    provider, config = models_config("glm-5.3-flash", "http://litellm:4000/", found)
+    provider, config = models_config(
+        "glm-5.3-flash", "http://litellm:4000/", found, model_limits(None)
+    )
     assert provider == "openrouter"
     entry = config["providers"]["openrouter"]
     assert entry["baseUrl"] == "http://litellm:4000/v1"
@@ -200,7 +203,9 @@ def test_a_model_pi_does_not_know_gets_a_generic_entry(tmp_path: Path) -> None:
     ):
         assert catalog_entry(upstream, root) is None, upstream
 
-    provider, config = models_config("local-model", "http://litellm:4000", None)
+    provider, config = models_config(
+        "local-model", "http://litellm:4000", None, model_limits(None, root)
+    )
     assert provider == "ssebench"
     (model,) = config["providers"]["ssebench"]["models"]
     assert model == {
@@ -209,6 +214,50 @@ def test_a_model_pi_does_not_know_gets_a_generic_entry(tmp_path: Path) -> None:
         "api": "openai-completions",
         **GENERIC_PROFILE,
     }
+
+
+@pytest.mark.parametrize(
+    ("upstream", "info", "window", "answer"),
+    [
+        # LiteLLM's table and pi's catalog agree; the answer stays below the model's 128,000.
+        ("anthropic/claude-x", (1000000, 128000), 1000000, 32768),
+        # pi stops where a longer prompt costs more.
+        ("openai/gpt-long", (922000, 128000), 272000, 32768),
+        # pi's window includes the answer, and the provider's prompt limit is lower.
+        ("openai/gpt-short", (272000, 128000), 272000, 32768),
+        # Each source alone is enough.
+        ("hosted_vllm/model", (64000, 8192), 64000, 8192),
+        ("anthropic/claude-x", (None, None), 1000000, 32768),
+        # Neither knows the model, or what the proxy says is no limit.
+        ("hosted_vllm/model", (None, None), 128000, 32768),
+        ("hosted_vllm/model", (0, "128000"), 128000, 32768),
+    ],
+)
+def test_a_model_gets_its_real_limits(
+    tmp_path: Path, upstream: str, info: tuple[Any, Any], window: int, answer: int
+) -> None:
+    def entry(model: str, context: int) -> dict[str, Any]:
+        return {"id": model, "contextWindow": context, "maxTokens": 128000}
+
+    claude = {"anthropic-messages": {"claude-x": entry("claude-x", 1000000)}}
+    gpt = {
+        "openai-responses": {
+            "gpt-long": entry("gpt-long", 272000),
+            "gpt-short": entry("gpt-short", 400000),
+        }
+    }
+    _ = (tmp_path / "anthropic.json").write_text(json.dumps(claude))
+    _ = (tmp_path / "openai.json").write_text(json.dumps(gpt))
+    deployment = {
+        "litellm_params": {"model": upstream},
+        "model_info": {"max_input_tokens": info[0], "max_output_tokens": info[1]},
+    }
+    limits = model_limits(deployment, tmp_path)
+    assert limits == {"contextWindow": window, "maxTokens": answer}
+
+    _, config = models_config("m", "http://litellm:4000", None, limits)
+    (model,) = config["providers"]["ssebench"]["models"]
+    assert (model["contextWindow"], model["maxTokens"]) == (window, answer)
 
 
 def test_a_cut_off_or_aborted_last_response_is_reported(tmp_path: Path) -> None:

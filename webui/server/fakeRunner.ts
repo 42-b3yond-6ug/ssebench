@@ -13,6 +13,7 @@
  *                `pieces`, which prints lines in pieces that end inside a word
  *                and inside a character
  *   hold         while it exists, no `runs` command answers
+ *   hold.help    while it exists, `run --help` does not answer
  */
 
 import {
@@ -71,6 +72,7 @@ function find(id: string): Run {
 const [group, command, ...rest] = argv
 
 if (group === "run" && command === "--help") {
+  while (existsSync(join(dir, "hold.help"))) await Bun.sleep(10)
   console.log(
     state.runHelp ??
       "usage: ssebench run [--task-kind KIND] [--detect-grader GRADER] [--judge-model MODEL] [--judge-budget USD] [--hint-level LEVEL] [--agent-setting NAME=VALUE]"

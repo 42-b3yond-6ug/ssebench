@@ -26,6 +26,21 @@ interface AttachContentProps {
 
 type FilterTab = "running" | "exited" | "all" | "recent"
 
+/** Whether the search finds the run; an empty one finds every run */
+function matches(run: DockerContainer, search: string): boolean {
+  if (!search) return true
+  const searchLower = search.toLowerCase()
+  return [
+    run.runId,
+    run.name,
+    run.taskId,
+    run.model,
+    run.agent,
+    run.image,
+    run.taskKind ?? "",
+  ].some((text) => text.toLowerCase().includes(searchLower))
+}
+
 export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
   const {
     containers,
@@ -69,25 +84,20 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
     return containers // "all"
   }, [activeTab, containers, getRecentContainers])
 
-  // Filter by search
   // Filter by search, then group the runs of each task together
-  const filteredContainers = useMemo(() => {
-    const searchLower = search.toLowerCase()
-    const matching = !search
-      ? tabContainers
-      : tabContainers.filter((c) => {
-          return (
-            c.runId.toLowerCase().includes(searchLower) ||
-            c.name.toLowerCase().includes(searchLower) ||
-            c.taskId.toLowerCase().includes(searchLower) ||
-            c.model.toLowerCase().includes(searchLower) ||
-            c.agent.toLowerCase().includes(searchLower) ||
-            c.image.toLowerCase().includes(searchLower) ||
-            !!c.taskKind?.includes(searchLower)
-          )
-        })
-    return groupByTask(matching).flatMap(([, runs]) => runs)
-  }, [tabContainers, search])
+  const filteredContainers = useMemo(
+    () =>
+      groupByTask(tabContainers.filter((c) => matches(c, search))).flatMap(
+        ([, runs]) => runs
+      ),
+    [tabContainers, search]
+  )
+
+  // What the search would find under All, for a tab that has no match
+  const matchesInAll = useMemo(
+    () => containers.filter((c) => matches(c, search)).length,
+    [containers, search]
+  )
 
   // Count containers by status
   const counts = useMemo(() => {
@@ -309,7 +319,19 @@ export function AttachContent({ onAttach, onAttachAll }: AttachContentProps) {
           tabContainers.length > 0 &&
           filteredContainers.length === 0 && (
             <div className="text-fg-4 py-12 text-center">
-              <p>No containers match "{search}"</p>
+              <p>
+                {matchesInAll > 0
+                  ? `No ${activeTab} runs match "${search}"`
+                  : `No containers match "${search}"`}
+              </p>
+              {matchesInAll > 0 && (
+                <button
+                  onClick={() => setActiveTab("all")}
+                  className="mt-2 mr-4 text-sm underline hover:no-underline"
+                >
+                  Show {matchesInAll} in all runs
+                </button>
+              )}
               <button
                 onClick={() => setSearch("")}
                 className="mt-2 text-sm underline hover:no-underline"

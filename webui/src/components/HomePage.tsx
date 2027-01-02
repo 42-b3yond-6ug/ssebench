@@ -222,7 +222,7 @@ function ActionCard({
       onClick={onClick}
       disabled={disabled}
       aria-keyshortcuts={shortcut}
-      className={`group surface-raised flex h-16 w-full items-center gap-4 rounded-2xl border px-4 text-left transition-[border-color,box-shadow,translate] outline-none hover:-translate-y-0.5 hover:shadow-lg focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40 sm:h-20 sm:w-72 sm:px-5 ${
+      className={`group surface-raised flex h-16 w-full items-center gap-3 rounded-2xl border px-4 text-left transition-[border-color,box-shadow,translate] outline-none hover:-translate-y-0.5 hover:shadow-lg focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-40 sm:h-20 sm:w-72 ${
         primary
           ? "border-gruvbox-orange/35 bg-gruvbox-orange/[0.06] hover:border-gruvbox-orange/70 focus-visible:ring-gruvbox-orange/60"
           : "border-border bg-bg-1/70 hover:border-fg-4/40 focus-visible:ring-gruvbox-orange/60"

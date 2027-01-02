@@ -23,10 +23,13 @@ import os
 import subprocess
 import sys
 import tarfile
+import threading
 import time
+from collections import Counter, deque
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -37,7 +40,7 @@ from sse.verdict import DEFAULT_DETECT_GRADER, DetectGrader
 
 from ssebench import paths
 from ssebench.models import NO_MODEL
-from ssebench.pipe import REGISTRY
+from ssebench.pipe import IMAGE_SCOPE_ENV, TASK_IMAGES
 from ssebench.runner.layout import new_run_id, summary_path
 from ssebench.runner.reference import REFERENCE_POC_ENV
 from ssebench.runner.result import DetectResult, ExploitResult, ExploitRun, PatchResult, PerTaskEvaluationResult
@@ -47,6 +50,7 @@ from ssebench.tasks.metadata import canonical_path_error
 from ssebench.tasks.reference_finding import ReferenceFinding, code_problems, finding_from_reference
 
 from .generate import MANIFEST, checks
+from .prune import PruneError, image_ids, image_scope, prune, scoped, task_images
 from .validate import DatasetReport, TaskReport, validate_dataset
 
 REFERENCE = "reference"
@@ -103,6 +107,8 @@ class TaskVerdict:
     runs: dict[str, RunReport] = field(default_factory=dict)
     kinds: list[str] = field(default_factory=lambda: ["repair"])
     """The task kinds the task declares; the runs verify `repair` and `exploit`."""
+    seconds: float = 0.0
+    """From the task's first step to the end of its last run, which is less than the runs add up to when they overlap."""
 
     @property
     def ok(self) -> bool:
@@ -132,10 +138,6 @@ class TaskVerdict:
     def warnings(self) -> list[str]:
         return [f"{run.agent}: {w}" for run in self.runs.values() for w in run.warnings]
 
-    @property
-    def seconds(self) -> float:
-        return sum(run.seconds for run in self.runs.values())
-
     def to_json(self) -> dict[str, Any]:
         return {
             "task": self.task,
@@ -144,7 +146,7 @@ class TaskVerdict:
             "checks": self.checks,
             "pocs": self.pocs,
             "ok": self.ok,
-            "seconds": round(self.seconds, 1),
+            "seconds": self.seconds,
             "failures": self.failures,
             "warnings": self.warnings,
             "runs": {agent: asdict(run) for agent, run in self.runs.items()},
@@ -158,6 +160,7 @@ class TaskVerdict:
             checks=data["checks"],
             pocs=data["pocs"],
             kinds=data.get("kinds", ["repair"]),
+            seconds=data["seconds"],
         )
         verdict.runs = {agent: RunReport(**run) for agent, run in data["runs"].items()}
         return verdict
@@ -284,6 +287,19 @@ class Options:
     # How detect runs are graded; with the judge, the reference agent's run needs judge_model or is left out.
     detect_grader: DetectGrader = DEFAULT_DETECT_GRADER
     judge_model: str | None = None
+    # Remove the images that verifying a task built once the task has passed.
+    prune: bool = False
+    # With `prune`, the part of the image names that only this verification uses.
+    image_scope: str = field(default_factory=image_scope)
+
+    def image(self, name: str) -> str:
+        """What the runs of this verification call the task image that is called `name` otherwise."""
+        return scoped(name, self.image_scope) if self.prune else name
+
+    def environment(self) -> dict[str, str]:
+        """The environment of every `ssebench` command of this verification."""
+        scope = {IMAGE_SCOPE_ENV: self.image_scope} if self.prune else {}
+        return {**os.environ, paths.HOME_ENV: str(paths.home()), **scope}
 
 
 def run_command(opts: Options, task: str, agent: str, run_id: str, kind: str = "repair") -> list[str]:
@@ -349,7 +365,7 @@ def read_result(path: Path) -> PatchResult | None:
 
 def case_image(dataset: Path, task: str) -> str:
     """The name of the case image that `ssebench run --local DATASET` builds for a task."""
-    return f"{REGISTRY}/{case_image_name(dataset.resolve().name, task)}"
+    return f"{TASK_IMAGES}/{case_image_name(dataset.resolve().name, task)}"
 
 
 def image_id(image: str) -> str | None:
@@ -390,7 +406,7 @@ def _run(
     log.parent.mkdir(parents=True, exist_ok=True)
     runs = runs_dir(opts.output)
     runs.mkdir(parents=True, exist_ok=True)
-    run_env = {**os.environ, paths.HOME_ENV: str(paths.home()), **(env or {})}
+    run_env = {**opts.environment(), **(env or {})}
 
     start = time.monotonic()
     attempts = 0
@@ -418,7 +434,7 @@ def _run(
         seconds=round(time.monotonic() - start, 1),
         log=log.relative_to(opts.output).as_posix(),
         attempts=attempts,
-        image=image_id(case_image(opts.dataset, task.id)),
+        image=image_id(opts.image(case_image(opts.dataset, task.id))),
     )
     return summary, report
 
@@ -480,7 +496,7 @@ def check_reference_finding(opts: Options, task: TaskReport) -> RunReport:
             _ = parse_finding(json.dumps(finding_from_reference(reference)).encode())
         except InvalidFinding as e:
             report.failures.append(f"the finding made from the reference is not valid: {e}")
-        image = case_image(opts.dataset, task.id)
+        image = opts.image(case_image(opts.dataset, task.id))
         report.image = image_id(image)
         if report.image is None:
             report.failures.append(f"there is no case image {image} to check the reference's code against")
@@ -515,31 +531,110 @@ def read_image_file(image: str, source_dir: str, path: str) -> str | None:
         _ = subprocess.run(["docker", "rm", container], capture_output=True)
 
 
-def verify_task(opts: Options, task: TaskReport) -> TaskVerdict:
+Step = tuple[str, Callable[[], RunReport]]
+
+
+# Workers that help with another's task never put more runs of one project side by side than this: many of
+# them at once make timing-sensitive tests fail.
+HELPED_PROJECT_RUNS = 2
+
+
+def build_case(opts: Options, task: TaskReport) -> str | None:
+    """Build the task's case image, so that runs started together all find the same one in the build cache.
+
+    Returns its ID, or None when it could not be built.
+    """
+    log = opts.output / "logs" / f"{task.id}.build.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [sys.executable, "-m", "ssebench", "build-case", "--benchmarks", str(opts.dataset), "--tasks", task.id]
+    # Through the build cache like a run, even when the image looks up to date, so that no run has to build it.
+    cmd.append("--force")
+    with log.open("w") as out:
+        for _ in range(opts.retries + 1):
+            proc = subprocess.run(cmd, env=opts.environment(), stdout=out, stderr=subprocess.STDOUT, check=False)
+            if proc.returncode == 0:
+                return image_id(opts.image(case_image(opts.dataset, task.id)))
+    return None
+
+
+def steps(opts: Options, task: TaskReport) -> list[Step]:
+    """What verifying a task takes, in the order its verdict lists the reports."""
     assert task.metadata is not None
-    verdict = TaskVerdict(
-        task=task.id,
-        base=task.base,
-        checks=checks(task.metadata),
-        pocs=len(task.metadata.files.poc or []),
-        kinds=list(task.metadata.kinds),
-    )
-    if "repair" in verdict.kinds:
-        for agent in AGENTS:
-            verdict.runs[agent] = run_agent(opts, task, agent)
-    if "detect" in verdict.kinds:
+    kinds = task.metadata.kinds
+    todo: list[Step] = []
+    if "repair" in kinds:
+        todo += [(agent, partial(run_agent, opts, task, agent)) for agent in AGENTS]
+    if "detect" in kinds:
         graded = opts.detect_grader == "vulngym" or opts.judge_model is not None
         detect_agents = (DUMMY, REFERENCE) if graded else (DUMMY,)
-        for agent in detect_agents:
-            summary, run = _run(opts, task, agent, "detect")
-            verdict.runs[f"{agent}-detect"] = _with_run(judge_detect(agent, summary), run)
+        todo += [(f"{agent}-detect", partial(run_detect, opts, task, agent)) for agent in detect_agents]
         # After a run, which builds the case image the reference's code is checked against.
-        verdict.runs[REFERENCE_FINDING] = check_reference_finding(opts, task)
-    if "exploit" in verdict.kinds:
-        for run in EXPLOIT_RUNS:
-            verdict.runs[run] = run_exploit(opts, task, run)
-    write_verdict(opts.output, verdict)
-    return verdict
+        todo.append((REFERENCE_FINDING, partial(check_reference_finding, opts, task)))
+    if "exploit" in kinds:
+        todo += [(run, partial(run_exploit, opts, task, run)) for run in EXPLOIT_RUNS]
+    return todo
+
+
+def run_detect(opts: Options, task: TaskReport, agent: str) -> RunReport:
+    summary, run = _run(opts, task, agent, "detect")
+    return _with_run(judge_detect(agent, summary), run)
+
+
+class _TaskWork:
+    """A task being verified: the steps nobody has started, and the reports of those that ended."""
+
+    def __init__(self, opts: Options, task: TaskReport) -> None:
+        self.task = task
+        self.started = time.monotonic()
+        self.order = steps(opts, task)
+        self.todo = deque(self.order)
+        self.reports: dict[str, RunReport] = {}
+        self.project = task.metadata.project if task.metadata else task.id
+        self.image: str | None = None
+        """ID of the case image built ahead of the runs. Other workers may take steps only once it exists."""
+
+    def verdict(self) -> TaskVerdict:
+        assert self.task.metadata is not None
+        for report in self.reports.values():
+            # A run reads the ID behind the image's name when it ends, so runs side by side can agree on an
+            # image that replaced the one they graded.
+            if self.image and report.image and report.image != self.image:
+                report.failures.append("the case image was replaced during the verification")
+        return TaskVerdict(
+            task=self.task.id,
+            base=self.task.base,
+            checks=checks(self.task.metadata),
+            pocs=len(self.task.metadata.files.poc or []),
+            kinds=list(self.task.metadata.kinds),
+            runs={name: self.reports[name] for name, _ in self.order},
+            seconds=round(time.monotonic() - self.started, 1),
+        )
+
+
+class _Pruner:
+    """Removes the images of each task that passed, when the options ask for it."""
+
+    def __init__(self, opts: Options, progress: Callable[[str], None]) -> None:
+        self.opts = opts
+        self.progress = progress
+        self.before: frozenset[str] | None = None
+        if opts.prune:
+            progress(f"The images of this verification are named {opts.image(TASK_IMAGES)}/...")
+            try:
+                self.before = image_ids()
+            except PruneError as e:
+                progress(f"They will all stay, since Docker does not list the images there are: {e}")
+
+    def prune(self, verdict: TaskVerdict) -> None:
+        if self.before is None:
+            return
+        if not verdict.ok:
+            # To look into the failure.
+            self.progress(f"     {verdict.task}: its images stay")
+            return
+        names = task_images(verdict.task, case_image(self.opts.dataset, verdict.task), AGENTS)
+        removed, left = prune([self.opts.image(name) for name in names], self.before)
+        self.progress(f"     {verdict.task}: removed {len(removed)} image(s)" + "".join(f", left {n}" for n in left))
 
 
 def spread(tasks: Sequence[TaskReport]) -> list[TaskReport]:
@@ -561,16 +656,91 @@ def spread(tasks: Sequence[TaskReport]) -> list[TaskReport]:
 def verify(
     opts: Options, tasks: Sequence[TaskReport], jobs: int, progress: Callable[[str], None] = print
 ) -> list[TaskVerdict]:
-    """Verify the tasks, `jobs` at a time; each task's reference and dummy runs are sequential."""
+    """Verify the tasks with at most `jobs` runs at a time.
+
+    A worker takes one task and does its runs in order. Only a worker that finds no task left to start
+    helps with the runs of another's, so the runs of one project meet as late as `spread` can arrange.
+    """
+    jobs = max(1, jobs)
+    waiting = deque(spread(tasks))
+    started: list[_TaskWork] = []
+    running: Counter[str] = Counter()  # runs by project
     verdicts: list[TaskVerdict] = []
-    with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
-        futures = {pool.submit(verify_task, opts, task): task for task in spread(tasks)}
-        for done, future in enumerate(as_completed(futures), start=1):
-            verdict = future.result()
-            verdicts.append(verdict)
-            status = "ok" if verdict.ok else "FAIL"
-            detail = f"  {verdict.failures[0]}" if verdict.failures else ""
-            progress(f"[{done}/{len(tasks)}] {status:4} {verdict.task} ({duration(verdict.seconds)}){detail}")
+    errors: list[Exception] = []
+    pruner = _Pruner(opts, progress)
+    changed = threading.Condition()
+
+    def take(own: _TaskWork | None) -> tuple[_TaskWork, Step | None] | None:
+        """A worker's next step, or a new task, whose first step is to build; None when nothing is left."""
+        while True:
+            if own and own.todo:
+                return own, own.todo.popleft()
+            if waiting:
+                started.append(_TaskWork(opts, waiting.popleft()))
+                return started[-1], None
+            open_work = [w for w in started if w.todo]
+            if not open_work:
+                return None
+            helped = [w for w in open_work if w.image and running[w.project] < HELPED_PROJECT_RUNS]
+            if helped:
+                work = max(helped, key=lambda w: len(w.todo))
+                return work, work.todo.popleft()
+            _ = changed.wait()
+
+    def finish(work: _TaskWork) -> TaskVerdict:
+        verdict = work.verdict()
+        write_verdict(opts.output, verdict)
+        verdicts.append(verdict)
+        status = "ok" if verdict.ok else "FAIL"
+        detail = f"  {verdict.failures[0]}" if verdict.failures else ""
+        progress(f"[{len(verdicts)}/{len(tasks)}] {status:4} {verdict.task} ({duration(verdict.seconds)}){detail}")
+        return verdict
+
+    def do(work: _TaskWork, step: Step | None) -> None:
+        if step is None:
+            image = build_case(opts, work.task) if jobs > 1 and len(work.order) > 1 else None
+            with changed:
+                work.image = image
+                if not work.order:
+                    finish(work)
+            return
+        name, run = step
+        report = run()
+        # In one go, so that of two runs that end together only the last finds the task complete.
+        with changed:
+            work.reports[name] = report
+            verdict = finish(work) if len(work.reports) == len(work.order) else None
+        if verdict:
+            pruner.prune(verdict)
+
+    def worker() -> None:
+        own: _TaskWork | None = None
+        while True:
+            with changed:
+                taken = take(own)
+                if taken is None:
+                    return
+                work, step = taken
+                running[work.project] += 1
+            if step is None:
+                own = work
+            try:
+                do(work, step)
+            except Exception as e:
+                # The task gets no verdict; the others are still verified.
+                with changed:
+                    errors.append(e)
+                    work.todo.clear()
+            finally:
+                with changed:
+                    running[work.project] -= 1
+                    changed.notify_all()
+
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for future in as_completed([pool.submit(worker) for _ in range(jobs)]):
+            future.result()
+    if errors:
+        raise errors[0]
     return sorted(verdicts, key=lambda v: v.task)
 
 

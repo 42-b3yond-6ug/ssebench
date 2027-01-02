@@ -59,6 +59,7 @@ spec:
             - {name: SSEBENCH_K8S_IMAGE_PULL_POLICY, value: {{ .Values.runs.imagePullPolicy | quote }}}
             - {name: SSEBENCH_K8S_TTL_SECONDS, value: {{ .Values.runs.ttlSecondsAfterFinished | quote }}}
             - {name: SSEBENCH_K8S_DEADLINE_SLACK, value: {{ .Values.runs.deadlineSlackSeconds | quote }}}
+            - {name: SSEBENCH_K8S_START_TIMEOUT, value: {{ .Values.runs.startTimeoutSeconds | quote }}}
             {{- with .Values.runs.runtimeClassName }}
             - {name: SSEBENCH_K8S_RUNTIME_CLASS, value: {{ . | quote }}}
             {{- end }}

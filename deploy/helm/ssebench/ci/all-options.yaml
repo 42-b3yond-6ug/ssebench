@@ -34,6 +34,7 @@ runs:
     limits: {cpu: "8", memory: 16Gi}
   ttlSecondsAfterFinished: 600
   deadlineSlackSeconds: 900
+  startTimeoutSeconds: 7200
 serviceAccount:
   name: bench-runner
   annotations: {example.org/role: bench}
