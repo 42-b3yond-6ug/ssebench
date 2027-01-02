@@ -70,6 +70,32 @@ test("a run that has not started yet is waited for", async () => {
   expect(sent.map((m) => m.status)).toContain("ready")
 }, 20_000)
 
+test("a daemon that takes long to start is still found soon after", async () => {
+  setState(fakes, { runs: [runJson("run-slow", { state: "created" })] })
+  refreshRuns()
+  const waits: number[] = []
+  const later = globalThis.setTimeout
+  const timers = spyOn(globalThis, "setTimeout").mockImplementation(((
+    callback: () => void,
+    ms: number
+  ) => {
+    // Only the time limit of the CLI is longer than a wait
+    if (ms > 30_000) return later(callback, ms)
+    waits.push(ms)
+    return later(callback, 0)
+  }) as typeof setTimeout)
+  try {
+    const { ws } = client()
+    const connected = startSDKConnection("run-slow", ws)
+    while (waits.length < 6) await Bun.sleep(10)
+    stopSDKConnection("run-slow", ws)
+    await connected
+  } finally {
+    timers.mockRestore()
+  }
+  expect(Math.max(...waits)).toBeLessThanOrEqual(3000)
+}, 20_000)
+
 test("a run whose container cannot start shows its grade", async () => {
   const dir = join(fakes.dir, "results", "run-stuck")
   mkdirSync(dir, { recursive: true })

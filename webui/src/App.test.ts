@@ -308,6 +308,18 @@ describe("a launch that the user watches", () => {
     },
   }
 
+  test("says in the sidebar why it failed, also when it did at once", async () => {
+    await render(createElement(App))
+    await act(async () => launchSocket().accept())
+    const data = { ...status.data, status: "failed", error: "No disk space" }
+    await tell(
+      { type: "snapshot", launch_ids: ["run-new"] },
+      { ...status, data }
+    )
+    expect(text()).toContain("Launch Failed")
+    expect(text()).toContain("No disk space")
+  })
+
   test("becomes its run, also when another page has cleared it", async () => {
     await render(createElement(App))
     await act(async () => launchSocket().accept())
