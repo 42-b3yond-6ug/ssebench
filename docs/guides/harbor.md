@@ -142,8 +142,10 @@ Once the agent's phase starts, the container reaches only the hosts that
 Harbor adds for the agent's model, so the agent cannot fetch the project's
 upstream or its fix. When the phase ends, Harbor gives the container the setup's
 network again until it stops it. The task's first collect hook ends every
-process of the agent's user, once Harbor has handled the agent's logs (a
-fraction of a second after the phase with Docker in our tests). The verifier has no network,
+process the agent left and the check that may still run in the grader, which
+shares that network, once Harbor has handled the agent's logs: a
+fraction of a second after the phase with Docker in our tests, and longer
+if the agent leaves many or large logs. The verifier has no network,
 except a judged `detect` task's, which reaches the judge's host (see
 [How a task runs](#how-a-task-runs)).
 
@@ -364,9 +366,10 @@ Each trial runs three containers, all from the task's SSEBench tool image:
   of it. The host gets no address on that network (Docker's `isolated`
   gateway mode, Docker 28 or newer).
 
-When the agent has finished, a collect hook ends every process of the agent's
-user in main, Harbor stops main, then a second hook asks the grader to end the
-agent phase and capture the deliverable, as the SSEBench evaluator reads it. Harbor hands the capture to the verifier, which replays it
+When the agent has finished, a collect hook ends what still runs in main and
+has the grader end the agent phase, which ends a check that still runs there.
+Harbor then stops main, and a second hook asks the grader to capture the
+deliverable, as the SSEBench evaluator reads it. Harbor hands the capture to the verifier, which replays it
 through SSEBench's entrypoint and evaluator on a pristine tree, offline:
 
 | Kind | Deliverable | Graded as in SSEBench |
@@ -404,10 +407,11 @@ trial's `verifier/ssebench/`.
 - **Setup has the network.** An SSEBench run container does not reach the
   internet unless the run opts in (`--egress open`). The agent's container
   in a Harbor trial does while Harbor installs the agent, and again from the
-  end of the agent's phase until Harbor stops the container. A collect hook ends the agent user's processes
-  early in that second window, but a process the agent left running can reach
-  the internet until it runs: while Harbor handles the agent's logs, a
-  fraction of a second with Docker in our tests.
+  end of the agent's phase until Harbor stops the container. A collect hook
+  ends what the agent left running early in that second window, but until
+  then it can reach the internet: while Harbor handles the agent's logs, a
+  fraction of a second with Docker in our tests. An agent that fills its log
+  folder makes that longer.
 - **Names resolve in the agent's container.** Harbor's Docker egress control
   filters connections, not DNS: the agent can look up any name, though it
   cannot connect to it, so it could trade data with a DNS server of its own.

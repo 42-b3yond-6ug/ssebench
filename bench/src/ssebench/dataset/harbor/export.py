@@ -73,6 +73,8 @@ JUDGE_KEY_SECRET: Final = "ssebench-judge-key"
 ARCHIVE: Final = "/tmp/sse-archive"
 CAPTURE_DIR: Final = "/var/lib/ssebench/capture"
 HARBOR_STATE_DIR: Final = "/run/ssebench-harbor"
+HARBOR_PHASE_DIR: Final = "/run/ssebench-phase"
+"""A volume that main and the grader share and only root writes, through which main asks for the end of the phase."""
 MCP_URL: Final = "http://127.0.0.1:3000/mcp"
 AGENT_USER: Final = "model"
 # What the agent's image leaves out of the tool image: everything root-only in an SSEBench run.
@@ -298,13 +300,13 @@ def task_toml(task: ExportedTask, metadata: TaskMetadata, options: ExportOptions
     else:
         verifier["network_mode"] = "no-network"
     # Harbor runs the agent container's hooks first, before it stops that container, and the grader's after.
-    end_agent = {"service": "main", "user": AGENT_USER, "timeout_sec": 60.0, "command": END_AGENT_COMMAND}
+    end_agent = {"service": "main", "user": "root", "timeout_sec": 60.0, "command": END_AGENT_COMMAND}
     collect = {"service": "grader", "user": "root", "timeout_sec": 600.0, "command": COLLECT_COMMAND}
     environment: dict[str, Any] = {
         "build_timeout_sec": float(options.build_timeout),
         # Harbor's own agent installers need the network at setup. Harbor applies this policy to the agent's
-        # setup and again from the end of its phase until it stops the agent's container; the first collect hook
-        # ends what the agent left running.
+        # setup and again from the end of its phase until it stops the agent's container, whose network the
+        # grader shares; the first collect hook ends what the agent left running in both.
         "network_mode": "public",
         "workdir": metadata.source,
         "cpus": options.cpus,
@@ -340,8 +342,14 @@ def task_toml(task: ExportedTask, metadata: TaskMetadata, options: ExportOptions
     return "\n".join(parts)
 
 
-# As the agent's user, ends every process of that user but the hook's own shell.
-END_AGENT_COMMAND: Final = "kill -s KILL -- -1 2>/dev/null; exit 0"
+# Ends every process in the agent's container but its first and the hook's own shell, then asks the grader to end the
+# agent's phase, and with it the check that may still run there, and waits for it. Root runs it, since a process of the
+# agent's user could stop a hook that runs as that user.
+END_AGENT_COMMAND: Final = (
+    f"kill -s KILL -- -1 2>/dev/null; d={HARBOR_PHASE_DIR}; touch $d/end.request; "
+    "i=0; while [ ! -f $d/ended ]; do i=$((i+1)); [ $i -le 250 ] || exit 3; sleep 0.2; done; "
+    'r=$(cat $d/ended); [ "$r" = ok ] || { echo "ssebench: the agent phase did not end: $r" >&2; exit 1; }'
+)
 
 # Root asks the grader for the capture once Harbor has stopped the agent's container, and waits for it.
 COLLECT_COMMAND: Final = (
@@ -378,7 +386,7 @@ RUN install -d -o {AGENT_USER} -g {AGENT_USER} {AGENT_GRADLE_HOME}
 def compose_file(task: ExportedTask, metadata: TaskMetadata, options: ExportOptions) -> str:
     """The grader beside the agent. Neither service names a network: Harbor puts both in its egress sidecar's network
     namespace, so the agent reaches the MCP server on localhost and the grader's tool runs obey the agent's policy."""
-    volumes = [f"source:{metadata.source}", f"archive:{ARCHIVE}"]
+    volumes = [f"source:{metadata.source}", f"archive:{ARCHIVE}", f"phase:{HARBOR_PHASE_DIR}"]
     grader: dict[str, Any] = {
         "image": task.image,
         "command": ["--mode", "harbor"],
@@ -406,7 +414,7 @@ def compose_file(task: ExportedTask, metadata: TaskMetadata, options: ExportOpti
             "main": {"volumes": volumes, "depends_on": {"grader": {"condition": "service_healthy"}}},
             "grader": grader,
         },
-        "volumes": {"source": {}, "archive": {}},
+        "volumes": {"source": {}, "archive": {}, "phase": {}},
     }
     # JSON is YAML; it keeps the file free of YAML's implicit typing.
     return f"# {GENERATED}\n" + json.dumps(compose, indent=2) + "\n"

@@ -280,7 +280,7 @@ def test_the_agent_runs_unprivileged_and_offline_and_only_its_setup_has_the_netw
         assert config["verifier"]["environment"]["network_mode"] == "no-network"
         assert config["artifacts"] == [{"source": "/var/lib/ssebench/capture", "service": "grader"}]
         end_agent, capture = config["verifier"]["collect"]
-        assert (end_agent["service"], end_agent["user"]) == ("main", "model")
+        assert (end_agent["service"], end_agent["user"]) == ("main", "root")
         assert (capture["service"], capture["user"]) == ("grader", "root")
 
 
