@@ -52,32 +52,49 @@ function hostUrl(): string {
   return `http://127.0.0.1:${setting("LITELLM_PORT") || "4000"}`
 }
 
+/** Why a run has no assistant, in words for the user */
+export class AssistantUnavailable extends Error {}
+
 const keys = new Map<string, string>()
 
 /**
  * The provider for a container's assistant: the run's model through its
- * proxy, with a key made for the assistant. Null when the container has no
- * model (a reference run, or a sidecar run's task container) or the proxy's
- * admin key is unavailable, in which case the assistant uses the user's own
- * provider key.
+ * proxy, with a key made for the assistant.
+ *
+ * @throws {AssistantUnavailable} when there is none. A provider key of the
+ * user's is no way out: whoever controls the container could read it there.
  */
 export async function proxyProviderFor(
   containerId: string
-): Promise<AssistantProvider | null> {
+): Promise<AssistantProvider> {
   const env = await containerEnv(containerId, [
     "SSE_BASE_URL",
     "SSE_MODEL_NAME",
   ])
   const baseUrl = env?.SSE_BASE_URL
   const model = env?.SSE_MODEL_NAME
-  if (!baseUrl || !model) return null
+  if (!env) {
+    throw new AssistantUnavailable(
+      "The web UI cannot run commands in this run's container."
+    )
+  }
+  if (!baseUrl || !model) {
+    throw new AssistantUnavailable(
+      "The assistant uses the run's model, and this run's container has none."
+    )
+  }
   const master = setting("LITELLM_MASTER_KEY")
-  if (!master) return null
+  if (!master) {
+    throw new AssistantUnavailable(
+      "The assistant needs a key from the LiteLLM proxy, which the web UI makes with LITELLM_MASTER_KEY. It is not set in .env: run `just setup`, then `just launch`."
+    )
+  }
 
   let apiKey = keys.get(containerId)
   if (!apiKey) {
+    let response: Response
     try {
-      const response = await fetch(`${hostUrl()}/key/generate`, {
+      response = await fetch(`${hostUrl()}/key/generate`, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${master}`,
@@ -93,18 +110,21 @@ export async function proxyProviderFor(
         }),
         signal: AbortSignal.timeout(10_000),
       })
-      if (!response.ok) {
-        console.error(
-          `[OpenCode] The proxy refused to make an assistant key: ${response.status}`
-        )
-        return null
-      }
-      apiKey = ((await response.json()) as { key?: string }).key
     } catch (error) {
       console.error("[OpenCode] Could not reach the proxy:", error)
-      return null
+      throw new AssistantUnavailable(
+        `The LiteLLM proxy does not answer at ${hostUrl()}. Start it with \`just launch\`.`
+      )
     }
-    if (!apiKey) return null
+    const { key } = (await response.json().catch(() => ({}))) as {
+      key?: string
+    }
+    if (!response.ok || !key) {
+      throw new AssistantUnavailable(
+        `The LiteLLM proxy made no key for the assistant (HTTP ${response.status}). Check that LITELLM_MASTER_KEY is the key the proxy was started with.`
+      )
+    }
+    apiKey = key
     keys.set(containerId, apiKey)
   }
   return { baseUrl, apiKey, model }

@@ -3,8 +3,6 @@
 import { spyOn } from "bun:test"
 import { act, createElement, type ReactNode } from "react"
 import { ChatInterface } from "../components/ai/ChatInterface"
-import { SettingsPanelContext } from "../context/usePanels"
-import { SettingsProvider } from "../context/SettingsContext"
 import {
   SDKDataContext,
   type SDKDataContextValue,
@@ -23,6 +21,8 @@ export class FakeAssistant {
   readonly messages: Record<string, OpenCodeMessage[]> = {}
   /** The IDs of the stored conversations */
   sessions: string[] = []
+  /** Why the assistant cannot start, when it cannot */
+  problem?: string
   /** The HTTP status of the permission replies */
   replyStatus = 200
   /** Set to make the reads of messages wait in `heldReads` */
@@ -38,7 +38,11 @@ export class FakeAssistant {
     ): Promise<Response> => {
       const path = String(input)
       if (path.endsWith("/health")) {
-        return Response.json({ healthy: true, proxyModel: "test-model" })
+        return Response.json(
+          this.problem
+            ? { healthy: false, problem: this.problem }
+            : { healthy: true, model: "test-model" }
+        )
       }
       if (init?.method !== "POST" && /sessions(\?|$)/.test(path)) {
         return Response.json(
@@ -96,19 +100,7 @@ export class FakeAssistant {
 /** Puts a component inside the contexts that the assistant's tab provides */
 export function assistantContext(node: ReactNode): ReactNode {
   const data = { project: { source: "/src" } } as SDKDataContextValue
-  return createElement(
-    SettingsProvider,
-    null,
-    createElement(
-      SDKDataContext.Provider,
-      { value: data },
-      createElement(
-        SettingsPanelContext.Provider,
-        { value: { openSettings: () => {} } },
-        node
-      )
-    )
-  )
+  return createElement(SDKDataContext.Provider, { value: data }, node)
 }
 
 export function chat(props: { sessionId: string }): ReactNode {

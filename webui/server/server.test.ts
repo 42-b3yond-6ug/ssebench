@@ -849,7 +849,7 @@ test("an assistant's event stream that ends, or never starts, closes the client"
   })
   setState(fakes, {
     runs: [runJson("run-assistant")],
-    endpoints: { "4096": `http://127.0.0.1:${opencode.port}` },
+    endpoints: { "4098": `http://127.0.0.1:${opencode.port}` },
   })
   const server = await startServer()
   const closed = (id: string) =>
@@ -892,7 +892,7 @@ test("an assistant's event stream ends with its client", async () => {
   })
   setState(fakes, {
     runs: [runJson("run-idle")],
-    endpoints: { "4096": `http://127.0.0.1:${opencode.port}` },
+    endpoints: { "4098": `http://127.0.0.1:${opencode.port}` },
   })
   const server = await startServer()
   try {

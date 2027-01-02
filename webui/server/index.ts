@@ -402,18 +402,12 @@ app.get("/api/containers/:id/opencode/health", async (c) => {
 app.post("/api/containers/:id/opencode/sessions", async (c) => {
   const id = c.req.param("id")
   const body = await c.req.json()
-  const { title, workingDir, apiKey } = body as {
+  const { title, workingDir } = body as {
     title?: string
     workingDir?: string
-    apiKey?: string
   }
 
-  const { data, status } = await createOpenCodeSession(
-    id,
-    title,
-    workingDir,
-    apiKey
-  )
+  const { data, status } = await createOpenCodeSession(id, title, workingDir)
   return c.json(data, status as 200 | 400 | 500 | 503)
 })
 

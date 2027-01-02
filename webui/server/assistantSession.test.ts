@@ -96,7 +96,7 @@ beforeAll(() => {
       runJson("run-requests"),
       runJson("run-over", { state: "exited", exit_code: 0 }),
     ],
-    endpoints: { "4096": `http://127.0.0.1:${opencode.port}` },
+    endpoints: { "4098": `http://127.0.0.1:${opencode.port}` },
   })
   refreshRuns()
 })

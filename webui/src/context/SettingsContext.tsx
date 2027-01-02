@@ -94,7 +94,6 @@ const STORAGE_KEY = "ssebench-settings"
 
 const defaultSettings: Settings = {
   terminalTheme: "gruvbox",
-  anthropicApiKey: null,
   centerTabPosition: "top",
   // A side rail for the two or three bottom tabs wastes a column of the logs
   bottomTabPosition: "top",
@@ -111,10 +110,27 @@ function loadSettings(): Settings | null {
   }
 }
 
+/**
+ * Delete the provider key that versions before 1.3.0 kept here in clear text,
+ * and that nothing uses any more
+ */
+function forgetProviderKey() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}")
+    if (!("anthropicApiKey" in stored)) return
+    delete stored.anthropicApiKey
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(stored))
+  } catch (error) {
+    console.error("[Settings] Failed to delete the old API key:", error)
+  }
+}
+
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<Settings>(
     () => loadSettings() ?? defaultSettings
   )
+
+  useEffect(forgetProviderKey, [])
 
   // Another page of this browser changed them
   useEffect(() => {
@@ -128,7 +144,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, [])
 
   // Changes what is stored, not what this page last knew of it: another page
-  // can have saved or deleted the API key since
+  // can have changed another setting since
   const change = (changed: Partial<Settings>) => {
     const next = { ...(loadSettings() ?? settings), ...changed }
     setSettings(next)
@@ -147,17 +163,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     return terminalThemes[settings.terminalTheme]
   }
 
-  const setAnthropicApiKey = (key: string | null) => {
-    change({ anthropicApiKey: key })
-  }
-
-  const hasAnthropicApiKey = () => {
-    return (
-      settings.anthropicApiKey !== null &&
-      settings.anthropicApiKey.trim() !== ""
-    )
-  }
-
   const setCenterTabPosition = (pos: DockTabPosition) => {
     change({ centerTabPosition: pos })
   }
@@ -172,8 +177,6 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
         ...settings,
         setTerminalTheme,
         getTerminalTheme,
-        setAnthropicApiKey,
-        hasAnthropicApiKey,
         setCenterTabPosition,
         setBottomTabPosition,
       }}

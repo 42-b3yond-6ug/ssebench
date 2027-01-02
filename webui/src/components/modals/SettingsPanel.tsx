@@ -1,10 +1,10 @@
 /**
  * Settings Panel - Modal for application settings
  *
- * Allows users to configure preferences like terminal themes and API keys.
+ * Allows users to configure preferences like terminal themes.
  */
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef } from "react"
 import { useDialogFocus } from "../../hooks/useDialogFocus"
 import {
   useSettings,
@@ -21,22 +21,11 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
   const {
     terminalTheme,
     setTerminalTheme,
-    anthropicApiKey,
-    setAnthropicApiKey,
     centerTabPosition,
     setCenterTabPosition,
     bottomTabPosition,
     setBottomTabPosition,
   } = useSettings()
-  const [apiKeyInput, setApiKeyInput] = useState(anthropicApiKey || "")
-  const [showApiKey, setShowApiKey] = useState(false)
-
-  // Sync input with saved API key each time the panel opens
-  const [wasOpen, setWasOpen] = useState(isOpen)
-  if (isOpen !== wasOpen) {
-    setWasOpen(isOpen)
-    if (isOpen) setApiKeyInput(anthropicApiKey || "")
-  }
 
   // Handle Escape key
   useEffect(() => {
@@ -103,104 +92,6 @@ export function SettingsPanel({ isOpen, onClose }: SettingsPanelProps) {
 
           {/* Content */}
           <div className="max-h-[calc(100vh-10rem)] overflow-y-auto p-6">
-            {/* API Configuration Section */}
-            <section className="mb-8">
-              <h3 className="text-fg mb-3 text-base font-medium">
-                AI assistant key
-              </h3>
-
-              <div className="bg-bg-1 border-border rounded-lg border p-4">
-                <label
-                  htmlFor="api-key"
-                  className="text-fg-3 mb-2 block text-sm font-medium"
-                >
-                  Anthropic API Key
-                </label>
-                <div className="flex gap-2">
-                  <div className="relative flex-1">
-                    <input
-                      id="api-key"
-                      type={showApiKey ? "text" : "password"}
-                      value={apiKeyInput}
-                      onChange={(e) => setApiKeyInput(e.target.value)}
-                      placeholder="sk-ant-..."
-                      className="bg-bg-hard/70 border-border text-fg placeholder:text-fg-4 hover:border-fg-4/40 focus:border-gruvbox-orange/70 focus:ring-gruvbox-orange/25 h-9 w-full rounded-lg border px-3 font-mono text-sm transition-colors focus:ring-2 focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      aria-label={showApiKey ? "Hide API key" : "Show API key"}
-                      onClick={() => setShowApiKey(!showApiKey)}
-                      className="text-fg-4 hover:text-fg absolute top-1/2 right-2 -translate-y-1/2 p-1"
-                      title={showApiKey ? "Hide" : "Show"}
-                    >
-                      {showApiKey ? (
-                        <svg
-                          className="h-4 w-4"
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={2}
-                            d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21"
-                          />
-                        </svg>
-                      ) : (
-                        <svg
-                          className="h-4 w-4"
-                          fill="none"
-                          stroke="currentColor"
-                          viewBox="0 0 24 24"
-                        >
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={2}
-                            d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-                          />
-                          <path
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth={2}
-                            d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"
-                          />
-                        </svg>
-                      )}
-                    </button>
-                  </div>
-                  <button
-                    onClick={() => {
-                      const key = apiKeyInput.trim()
-                      setAnthropicApiKey(key || null)
-                      setApiKeyInput(key)
-                    }}
-                    // Nothing to save once the field holds the saved key
-                    disabled={apiKeyInput.trim() === (anthropicApiKey || "")}
-                    className="bg-gruvbox-orange hover:bg-gruvbox-orange/90 text-bg-hard disabled:bg-bg-2 disabled:text-fg-4 h-9 rounded-lg px-4 text-sm font-semibold transition-colors"
-                  >
-                    {apiKeyInput.trim() &&
-                    apiKeyInput.trim() === (anthropicApiKey || "")
-                      ? "Saved"
-                      : "Save"}
-                  </button>
-                </div>
-                <p className="text-fg-4 mt-2 text-xs">
-                  Kept in this browser; an AI session passes it to OpenCode in
-                  the run container, which keeps it there. Get one from the{" "}
-                  <a
-                    href="https://console.anthropic.com/settings/keys"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-gruvbox-aqua hover:underline"
-                  >
-                    Anthropic Console
-                  </a>
-                </p>
-              </div>
-            </section>
-
             {/* Terminal theme section */}
             <section className="mb-8">
               <h3 className="text-fg mb-3 text-base font-medium">
