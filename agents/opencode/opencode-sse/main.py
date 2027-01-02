@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import time
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any
@@ -49,8 +50,10 @@ class DialogWriter:
         self.file = open(self.log_path, "w")
 
     def _write(self, entry: dict[str, Any]):
-        self.file.write(json.dumps(entry) + "\n")
-        self.file.flush()
+        # With the disk full, OpenCode goes on without the record of its session.
+        with suppress(OSError):
+            self.file.write(json.dumps(entry) + "\n")
+            self.file.flush()
 
     def _next_seq(self) -> int:
         seq = self.seq
@@ -162,7 +165,8 @@ class DialogWriter:
         return EXIT_STATUS.get(self.status, 1)
 
     def close(self):
-        self.file.close()
+        with suppress(OSError):
+            self.file.close()
 
 
 # =============================================================================

@@ -8,13 +8,15 @@ from __future__ import annotations
 import json
 import sys
 import time
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any
 
 
 def _log(message: str) -> None:
-    print(f"[pi] dialog: {message}", file=sys.stderr, flush=True)
+    with suppress(OSError):
+        print(f"[pi] dialog: {message}", file=sys.stderr, flush=True)
 
 
 def _text(content: Any) -> str:
@@ -174,5 +176,6 @@ class PiDialog:
 
     def close(self) -> None:
         if self.file is not None:
-            self.file.close()
+            with suppress(OSError):
+                self.file.close()
             self.file = None
