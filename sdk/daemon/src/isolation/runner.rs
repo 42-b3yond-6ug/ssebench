@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 
 use super::account::Account;
-use super::exec::{kill_all_processes_of, run_captured_within};
+use super::exec::{kill_all_processes_of, kill_all_processes_of_both, run_captured_within};
 use super::fs::{
     Owner, chmod_dir, copy_file, copy_tree, remove_owned_by, remove_tree, strip_other_write,
     tree_state, write_new_file,
@@ -98,6 +98,9 @@ pub struct TaskRunner {
     tmp: PathBuf,
     gradle_template: PathBuf,
     gradle_cache: Option<PathBuf>,
+    /// The agent's user, once [`TaskRunner::seal`] has ended its work: no
+    /// check runs next to a process of it.
+    sealed: Option<Account>,
 }
 
 /// A check's private directory; removed when dropped.
@@ -181,6 +184,7 @@ impl TaskRunner {
             tmp: PathBuf::new(),
             gradle_template: PathBuf::from(GRADLE_HOME_TEMPLATE),
             gradle_cache: gradle_read_only_cache(),
+            sealed: None,
         };
         runner.new_session()?;
         Ok(runner)
@@ -201,6 +205,7 @@ impl TaskRunner {
             tmp: PathBuf::new(),
             gradle_template: PathBuf::from(GRADLE_HOME_TEMPLATE),
             gradle_cache: gradle_read_only_cache(),
+            sealed: None,
         };
         runner.new_session()?;
         Ok(runner)
@@ -311,7 +316,7 @@ impl TaskRunner {
     }
 
     /// Close the agent's directories to the runner for good, once the agent
-    /// phase has ended and the processes of `agent` are gone: remove what the
+    /// phase has ended: kill the processes of both, remove what the
     /// runner owns in `dirs`, take write access for others away below them
     /// and close each to everyone but its owner, so a check that grades can
     /// neither read, find nor leave anything there; and remove what the agent
@@ -319,11 +324,12 @@ impl TaskRunner {
     /// the runner could otherwise write to, but nothing in `dirs`, the
     /// archive among them, and the session's `TMPDIR`. Links are not
     /// followed. Checks need a new session afterwards.
-    pub fn seal(&self, dirs: &[&Path], agent: &Account) -> Result<()> {
+    pub fn seal(&mut self, dirs: &[&Path], agent: &Account) -> Result<()> {
         let Some(account) = &self.account else {
             return Ok(());
         };
-        kill_all_processes_of(account)?;
+        self.sealed = Some(agent.clone());
+        kill_all_processes_of_both(account, agent)?;
         remove_state_of(account.uid, dirs)
             .and_then(|()| remove_state_of(agent.uid, dirs))
             .context("failed to remove what the agent and the task runner left behind")?;
@@ -497,6 +503,9 @@ impl TaskRunner {
         limit: Option<std::time::Duration>,
     ) -> Result<(ScriptOutput, bool)> {
         self.check_tmp(&self.tmp)?;
+        if let (Some(account), Some(agent)) = (&self.account, &self.sealed) {
+            kill_all_processes_of_both(account, agent)?;
+        }
         let description = format!("{cmd:?}");
         let (output, timed_out) = run_captured_within(cmd, self.account.as_ref(), limit)
             .with_context(|| format!("failed to run {description}"))?;

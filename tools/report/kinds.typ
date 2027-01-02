@@ -17,18 +17,6 @@
 // The grade object of the run's kind; a summary has exactly one.
 #let grade-of(r) = r.at(result-keys.at(kind-of(r)), default: (:))
 
-// Why a run ended in an error that says nothing about the model, by the words that the CLI writes for it
-// (record_results in bench/src/ssebench/runner/runner.py).
-#let error-reasons = (
-  "No answer": "the model answered no call",
-  "Proxy restarted": "the LiteLLM proxy restarted or stopped",
-  "No credit": "the account has no credit left",
-)
-#let error-reason(r) = {
-  let message = grade-of(r).at("error_msg", default: none)
-  error-reasons.keys().find(reason => error-reasons.at(reason) in if message == none { "" } else { message })
-}
-
 // How a detect run's finding was graded, which collect.py works out; none in the other kinds.
 #let grader-of(r) = r.at("grader", default: none)
 

@@ -112,6 +112,10 @@ func runMode(name string, agentCmd []string) int {
 
 	// Before anything starts.
 	setGOMAXPROCS()
+	if err := restoreAgentUser(); err != nil {
+		logger.Error("Failed to unlock the agent's user", "err", err)
+		return 1
+	}
 	agentSettings, err := takeAgentSettings(cfg.ResultsPath)
 	if err != nil {
 		logger.Error("Invalid agent settings", "err", err)
@@ -153,7 +157,7 @@ func runMode(name string, agentCmd []string) int {
 	defer rt.logToFile()()
 
 	defer rt.awaitSpend()
-	defer rt.sm.cleanup()
+	defer rt.cleanup()
 	// Registered after cleanup, so it runs before it (defers are LIFO): a
 	// plugin that talks to the daemon still has it while it finishes.
 	defer rt.finishPlugins()

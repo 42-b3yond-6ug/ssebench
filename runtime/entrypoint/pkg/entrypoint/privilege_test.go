@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 )
@@ -22,6 +24,8 @@ func TestStatusMatchesRealEffectiveAndSavedUID(t *testing.T) {
 		{status("S (sleeping)", "0\t0\t1000\t0"), true},
 		{status("S (sleeping)", "0\t0\t0\t1000"), false},
 		{status("Z (zombie)", "1000\t1000\t1000\t1000"), false},
+		{status("Z (zombie)", "1000\t1000\t1000\t1000") + "Threads:\t1\n", false},
+		{status("Z (zombie)", "1000\t1000\t1000\t1000") + "Threads:\t2\n", true},
 		{status("S (sleeping)", "10000\t10000\t10000\t10000"), false},
 		{"Name:\tx\n", false},
 	} {
@@ -37,7 +41,10 @@ func TestProcessesOfListsChildren(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = child.Process.Kill(); _ = child.Wait() }()
-	pids := processesOf(uint32(os.Getuid()))
+	pids, err := processesOf(uint32(os.Getuid()))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !slices.Contains(pids, child.Process.Pid) || slices.Contains(pids, os.Getpid()) {
 		t.Errorf("processesOf = %v, want the child %d and not ourselves", pids, child.Process.Pid)
 	}
@@ -53,6 +60,74 @@ func TestStopUserProcessesNeedsRoot(t *testing.T) {
 	isRoot = func() bool { return true }
 	if err := stopUserProcesses("no-such-user"); err == nil {
 		t.Error("an unknown user was accepted")
+	}
+}
+
+func TestAgentUserLockHidesTheUserAndPutsItBack(t *testing.T) {
+	savedRoot, savedFile := isRoot, passwdFile
+	t.Cleanup(func() {
+		isRoot, passwdFile = savedRoot, savedFile
+		knownAccounts.Delete(agentUser)
+	})
+	isRoot = func() bool { return true }
+	passwdFile = filepath.Join(t.TempDir(), "passwd")
+	before := "root:x:0:0:root:/root:/bin/bash\nmodel:x:1000:1000::/home/model:/bin/bash\nmodels:x:1001:1001::/:/bin/sh\n"
+	if err := os.WriteFile(passwdFile, []byte(before), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := account{uid: 1000, gid: 1000, home: "/home/model"}
+	knownAccounts.Store(agentUser, want)
+
+	var lock agentUserLock
+	if err := lock.hold(); err != nil {
+		t.Fatal(err)
+	}
+	locked, _ := os.ReadFile(passwdFile)
+	if got := string(locked); got != "root:x:0:0:root:/root:/bin/bash\nmodels:x:1001:1001::/:/bin/sh\n" {
+		t.Errorf("locked user database = %q", got)
+	}
+	if got, err := lookupAccount(agentUser); err != nil || got != want {
+		t.Errorf("lookupAccount while locked = %v, %v, want %v", got, err, want)
+	}
+	if err := lock.release(); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := os.ReadFile(passwdFile); string(after) != before {
+		t.Errorf("unlocked user database = %q, want %q", after, before)
+	}
+
+	// An entrypoint that is killed while it holds the lock leaves it to the next start of the container.
+	if err := lock.hold(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := restoreAgentUser(); err != nil {
+			t.Fatal(err)
+		}
+		if after, _ := os.ReadFile(passwdFile); string(after) != before {
+			t.Errorf("user database after a new start = %q, want %q", after, before)
+		}
+	}
+}
+
+func TestOnOwnThreadNeverTakesTheMainThread(t *testing.T) {
+	var onMain, runs atomic.Int32
+	for range 200 {
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				onOwnThread(func() {
+					runs.Add(1)
+					if syscall.Gettid() == syscall.Getpid() {
+						onMain.Add(1)
+					}
+				})
+			})
+		}
+		wg.Wait()
+	}
+	if onMain.Load() != 0 || runs.Load() != 1600 {
+		t.Errorf("%d of %d runs were on the main thread, want none of 1600", onMain.Load(), runs.Load())
 	}
 }
 

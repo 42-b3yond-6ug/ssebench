@@ -39,7 +39,7 @@ impl ToolRouter {
 
     /// Close the agent's directories to the task runner; see [`Bencher::seal`].
     pub fn seal(
-        &self,
+        &mut self,
         dirs: &[&std::path::Path],
         agent: &crate::isolation::Account,
     ) -> anyhow::Result<()> {

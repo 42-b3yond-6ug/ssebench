@@ -433,8 +433,9 @@ func TestHooksRunInOrderAroundTheAgentAndGrading(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The on-agent plugin had finished and the after-agent one had not
-	// started when the daemon was told the agent phase ended.
-	want := []string{"POST /admin/agent_exited +on-agent"}
+	// started when the daemon was told the agent phase ended. It is told again
+	// after the plugin, which may have started what the agent left.
+	want := []string{"POST /admin/agent_exited +on-agent", "POST /admin/agent_exited +on-agent +after-agent"}
 	if calls := admin.Calls(); !slices.Equal(calls, want) {
 		t.Errorf("admin calls = %q, want %q", calls, want)
 	}
@@ -450,6 +451,51 @@ func TestHooksRunInOrderAroundTheAgentAndGrading(t *testing.T) {
 		if report[name].Status != "ok" {
 			t.Errorf("%s: %+v", name, report[name])
 		}
+	}
+}
+
+func TestAfterAgentPluginsFindTheAgentsUser(t *testing.T) {
+	savedRoot, savedFile, savedStop := isRoot, passwdFile, stopAgentProcesses
+	t.Cleanup(func() {
+		isRoot, passwdFile, stopAgentProcesses = savedRoot, savedFile, savedStop
+		knownAccounts.Delete(agentUser)
+	})
+	dir := t.TempDir()
+	isRoot = func() bool { return true }
+	passwdFile = filepath.Join(dir, "passwd")
+	if err := os.WriteFile(passwdFile, []byte("model:x:1000:1000::/home/model:/bin/bash\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Without root, chown only accepts our own ids.
+	knownAccounts.Store(agentUser, account{uid: uint32(os.Getuid()), gid: uint32(os.Getgid()), home: "/home/model"})
+	stops := 0
+	stopAgentProcesses = func() error { stops++; return nil }
+
+	admin := newAdminServer(t)
+	rt, archive := testRuntime(t, admin, time.Minute, "true")
+	pdir := t.TempDir()
+	writePlugin(t, pdir, "post", "cp "+passwdFile+" "+filepath.Join(dir, "seen"))
+	rt.plugins = newPluginRunner(Config{PluginsDir: pdir, ArchivePath: archive},
+		[]Plugin{{Name: "post", Hook: "after-agent", Timeout: 1}})
+	rt.shutAgentOut()
+	rt.runAfterAgentPlugins()
+
+	if seen, err := os.ReadFile(filepath.Join(dir, "seen")); err != nil || !strings.Contains(string(seen), "model:") {
+		t.Errorf("the plugin saw the user database %q, %v, want the agent's user in it", seen, err)
+	}
+	if left, err := os.ReadFile(passwdFile); err != nil || strings.Contains(string(left), "model:") {
+		t.Errorf("after the plugin the user database is %q, %v, want it without the agent's user", left, err)
+	}
+	if stops != 2 {
+		t.Errorf("the agent's processes were stopped %d times, want before and after the plugin", stops)
+	}
+	if calls := admin.Calls(); len(calls) != 2 {
+		t.Errorf("the daemon got %q, want the end of the phase before and after the plugin", calls)
+	}
+
+	rt.cleanup()
+	if after, err := os.ReadFile(passwdFile); err != nil || !strings.Contains(string(after), "model:") {
+		t.Errorf("after the cleanup the user database is %q, %v, want the agent's user back", after, err)
 	}
 }
 

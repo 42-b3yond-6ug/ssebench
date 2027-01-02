@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io::{self, Read};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
@@ -18,6 +19,14 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Rounds of killing before giving up on a user's processes.
 const KILL_ROUNDS: usize = 20;
+
+/// How often one [`kill_as`] signals each user.
+const KILL_PASSES: usize = 20;
+
+/// The real and saved uid, and the gid, of the kill helper: no account of the
+/// images has it, and it is below 65536, which a container with a user
+/// namespace maps.
+const HELPER_UID: libc::uid_t = 65533;
 
 /// Process groups of children that are still running: the daemon kills them
 /// when it stops, since it cannot wait for them.
@@ -195,22 +204,34 @@ fn kill_process_group(pgid: u32) {
 }
 
 /// Kill every process that runs as `account` and wait until none is left.
-///
-/// A helper forked as that user calls `kill(-1, SIGKILL)`, which signals all
-/// of the user's processes in one step, so none can fork its way out. The
-/// process table is then checked, and stragglers killed directly.
 pub fn kill_all_processes_of(account: &Account) -> io::Result<()> {
-    if account.is_privileged_or_self() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("refusing to kill every process of uid {}", account.uid),
-        ));
+    kill_all_processes_of_both(account, account)
+}
+
+/// Kill every process that runs as `a` or `b` and wait until none is left.
+///
+/// Two users go together, because each can run a set-user-ID file of the
+/// other's, and so leave a process of the one just killed. A round counts
+/// only if its [`kill_as`] finished and the process table then holds none of
+/// them; what the table still holds is killed directly.
+pub fn kill_all_processes_of_both(a: &Account, b: &Account) -> io::Result<()> {
+    for account in [a, b] {
+        if account.is_privileged_or_self() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("refusing to kill every process of uid {}", account.uid),
+            ));
+        }
     }
+    let mut last = String::new();
     for round in 0..KILL_ROUNDS {
-        kill_as(account);
-        let left = processes_of(account.uid)?;
-        if left.is_empty() {
-            return Ok(());
+        let signalled = kill_as(a.uid, b.uid);
+        let mut left = BTreeSet::from_iter(processes_of(a.uid)?);
+        left.extend(processes_of(b.uid)?);
+        match signalled {
+            Ok(()) if left.is_empty() => return Ok(()),
+            Ok(()) => last = format!("{left:?} are left"),
+            Err(e) => last = format!("the kill helper failed: {e}"),
         }
         for pid in left {
             // SAFETY: see kill_process_group.
@@ -220,37 +241,95 @@ pub fn kill_all_processes_of(account: &Account) -> io::Result<()> {
         }
         thread::sleep(Duration::from_millis(10 * (round as u64 + 1)));
     }
-    let left = processes_of(account.uid)?;
-    if left.is_empty() {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!(
-            "processes of uid {} survived: {left:?}",
-            account.uid
-        )))
-    }
+    Err(io::Error::other(format!(
+        "could not stop the processes of uid {} and {}: {last}",
+        a.uid, b.uid
+    )))
 }
 
-fn kill_as(account: &Account) {
+/// Signal every process of `a` and `b` with `kill(-1, SIGKILL)`, which
+/// reaches all of a user's processes in one step, so none can fork its way
+/// out.
+///
+/// The helper that calls it must not be stopped or killed by those it is
+/// about to kill. A signal is permitted by the sender's real or effective uid
+/// and refused by the target's real and saved uid, so it takes only the
+/// effective uid of `a` and `b`, and [`HELPER_UID`] for the others. It keeps
+/// `CAP_SETUID` to change between them, several times, faster than a process
+/// can change from one to the other by running a file.
+fn kill_as(a: libc::uid_t, b: libc::uid_t) -> io::Result<()> {
+    const KEEP: libc::uid_t = libc::uid_t::MAX;
     let mut helper = Command::new("true");
     helper
-        .uid(account.uid)
-        .gid(account.gid)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    // SAFETY: the closure runs in the forked child after it has switched to
-    // the account's uid, and only calls kill, which is async-signal-safe. On
-    // Linux, kill(-1) does not signal the caller itself.
+    // SAFETY: the closure runs in the forked child, makes only system calls,
+    // which are async-signal-safe, and never returns successfully. It signals
+    // nothing unless it has given up root and CAP_KILL, with which kill(-1)
+    // would reach every process. On Linux, kill(-1) does not signal the
+    // caller itself.
     unsafe {
-        helper.pre_exec(|| {
-            libc::kill(-1, libc::SIGKILL);
-            Ok(())
+        helper.pre_exec(move || {
+            let check = |result: libc::c_int| match result {
+                0 => Ok(()),
+                _ => Err(io::Error::last_os_error()),
+            };
+            check(libc::prctl(libc::PR_SET_KEEPCAPS, 1, 0, 0, 0))?;
+            check(libc::setgroups(0, std::ptr::null()))?;
+            check(libc::setresgid(HELPER_UID, HELPER_UID, HELPER_UID))?;
+            check(libc::setresuid(HELPER_UID, a, HELPER_UID))?;
+            check(keep_only_cap_setuid())?;
+            for _ in 0..KILL_PASSES {
+                for uid in [a, b] {
+                    check(libc::setresuid(KEEP, uid, KEEP))?;
+                    libc::kill(-1, libc::SIGKILL);
+                }
+            }
+            libc::_exit(0)
         });
     }
-    if let Err(e) = helper.status() {
-        log::warn!("failed to run the kill helper as uid {}: {e}", account.uid);
+    let status = helper.status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(status.to_string()))
     }
+}
+
+/// Drop every capability of the calling thread but `CAP_SETUID`.
+fn keep_only_cap_setuid() -> libc::c_int {
+    #[repr(C)]
+    struct Header {
+        version: u32,
+        pid: libc::c_int,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Data {
+        effective: u32,
+        permitted: u32,
+        inheritable: u32,
+    }
+    const VERSION_3: u32 = 0x2008_0522;
+    const CAP_SETUID: u32 = 1 << 7;
+    let header = Header {
+        version: VERSION_3,
+        pid: 0,
+    };
+    let none = Data {
+        effective: 0,
+        permitted: 0,
+        inheritable: 0,
+    };
+    let low = Data {
+        effective: CAP_SETUID,
+        permitted: CAP_SETUID,
+        inheritable: 0,
+    };
+    let data = [low, none];
+    // SAFETY: version 3 takes a header and two data structs of this layout.
+    unsafe { libc::syscall(libc::SYS_capset, &header, data.as_ptr()) as libc::c_int }
 }
 
 /// Live processes whose real, effective or saved uid is `uid`.
@@ -269,10 +348,18 @@ pub fn processes_of(uid: u32) -> io::Result<Vec<i32>> {
         if pid == own {
             continue;
         }
-        // A process can exit between the listing and the read.
-        let Ok(status) = std::fs::read_to_string(entry.path().join("status")) else {
-            continue;
+        let status = match std::fs::read(entry.path().join("status")) {
+            Ok(status) => status,
+            // It exited between the listing and the read.
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound || e.raw_os_error() == Some(libc::ESRCH) =>
+            {
+                continue;
+            }
+            Err(e) => return Err(e),
         };
+        // A process chooses its name, which need not be UTF-8.
+        let status = String::from_utf8_lossy(&status);
         if status_matches(&status, uid) {
             pids.push(pid);
         }
@@ -281,13 +368,17 @@ pub fn processes_of(uid: u32) -> io::Result<Vec<i32>> {
 }
 
 /// Whether a `/proc/<pid>/status` belongs to a live process of `uid`. Zombies
-/// no longer run and cannot be killed, so they do not count.
+/// no longer run and cannot be killed, so they do not count. A process whose
+/// main thread has exited looks like one too, but has other threads left.
 fn status_matches(status: &str, uid: u32) -> bool {
     let mut uids = None;
     let mut dead = false;
+    let mut threads = 0;
     for line in status.lines() {
         if let Some(state) = line.strip_prefix("State:") {
             dead = matches!(state.trim_start().chars().next(), Some('Z' | 'X'));
+        } else if let Some(count) = line.strip_prefix("Threads:") {
+            threads = count.trim().parse().unwrap_or(0);
         } else if let Some(rest) = line.strip_prefix("Uid:") {
             uids = Some(
                 rest.split_whitespace()
@@ -297,11 +388,15 @@ fn status_matches(status: &str, uid: u32) -> bool {
             );
         }
     }
-    !dead && uids.is_some_and(|u| u.contains(&uid))
+    (!dead || threads > 1) && uids.is_some_and(|u| u.contains(&uid))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
     use crate::isolation::account::effective_uid;
     use std::path::PathBuf;
@@ -378,6 +473,9 @@ mod tests {
             999
         ));
         assert!(!status_matches("Name:\tx\n", 999));
+        let zombie = status("Z (zombie)", "999\t999\t999\t999");
+        assert!(!status_matches(&format!("{zombie}Threads:\t1\n"), 999));
+        assert!(status_matches(&format!("{zombie}Threads:\t2\n"), 999));
     }
 
     #[test]
@@ -387,6 +485,23 @@ mod tests {
         assert!(pids.contains(&(child.id() as i32)));
         assert!(!pids.contains(&(std::process::id() as i32)));
         child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    #[test]
+    fn lists_a_process_whose_name_is_not_utf8() {
+        let tmp = tempfile::tempdir().unwrap();
+        // A process is named after the file it runs.
+        let program = tmp.path().join(OsStr::from_bytes(b"\xff\xfe"));
+        std::fs::write(&program, "#!/bin/sh\nread -r _\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut child = Command::new(&program)
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pids = processes_of(effective_uid()).unwrap();
+        assert!(pids.contains(&(child.id() as i32)));
+        drop(child.stdin.take());
         child.wait().unwrap();
     }
 }

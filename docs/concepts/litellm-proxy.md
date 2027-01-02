@@ -32,6 +32,40 @@ with two services:
 | `litellm` | `$SSEBENCH_REGISTRY/litellm:<version>`, built from `images/litellm/` | The proxy. It publishes port 4000 on the host as `LITELLM_PORT` (default 4000), on `127.0.0.1` unless `LITELLM_BIND` says otherwise. |
 | `litellm_db` | `postgres:16` | LiteLLM's database: the per-run keys, their budgets and their spend. Its data is in the `postgres_data` volume, which `down` keeps. |
 
+The proxy image changes four things in LiteLLM, with
+`images/litellm/ssebench_proxy.py` and `MAX_IMAGE_URL_DOWNLOAD_SIZE_MB=0`:
+
+- **It takes no URL of an image or a document,** and downloads none itself. The
+  proxy or the provider would open it, so an agent without internet could read
+  pages or send data out. Send the content itself, as a `data:` URL.
+- **It takes only model calls it knows.** A call to `/chat/completions`,
+  `/v1/messages` or `/responses` may have the fields and the tool types that
+  `CALLS` in that file lists: what the bundled agents send, and what else a plain
+  call needs. To any other, such as a list of fallback models or a web search at
+  the provider, it answers 403 and names the field. It ignores the query and
+  every header that LiteLLM would read a setting from, and refuses WebSocket
+  connections.
+- **It counts a key's open calls together.** LiteLLM sets aside what an open call
+  may cost, by the output limit that the call names. A key can have one open call
+  that names none. To the others the proxy adds the model's own output limit; for
+  a model whose limit LiteLLM does not know, they wait for the first to end. A
+  call for which the budget has no room only because of other open calls of the
+  key waits for them, so an agent whose subagents call side by side is slowed
+  down and not refused. An agent that makes one call at a time sees no
+  difference. A call for several answers (`n`) is refused.
+- **It limits the size of requests.** A model call may have 32 MiB and any other
+  request 1 MiB. Requests that are open at the same time may take about 768 MiB
+  of memory for one client, which is an address and not a key, and 2 GiB in all.
+  Others wait up to a minute and then get a 503. The longest session that a
+  context of a million tokens can hold fits. The Compose file and the Helm chart
+  give the container 4 GiB.
+
+**Your own LiteLLM proxy needs the same file.** Without it, SSEBench cannot hold a
+run to its model, its budget and its network policy there, and one run can disturb
+the others. Put the file on the proxy's `PYTHONPATH`, and set
+`LITELLM_WORKER_STARTUP_HOOKS=ssebench_proxy:install` and
+`MAX_IMAGE_URL_DOWNLOAD_SIZE_MB=0` in its environment.
+
 The proxy reads `LITELLM_MASTER_KEY` and the Postgres password from the
 environment, and the provider keys from `.env` in the repository root.
 `just setup` generates the two secrets; you add the provider keys. See
@@ -39,10 +73,9 @@ environment, and the provider keys from `.env` in the repository root.
 
 The Compose project is `COMPOSE_PROJECT_NAME` (default `ssebench`). Its
 containers, networks and volume carry that name, so stacks with different
-names and ports run side by side on one host. The proxy is on two networks of
-the project: `<project>_default`, a normal bridge through which it reaches the
-providers, and `<project>_agents`, an internal network that run containers
-join by default. See [Integrity and egress](/deployment/integrity-and-egress).
+names and ports run side by side on one host. The proxy is on
+`<project>_default`, a normal bridge through which it reaches the providers, and on
+the network of every run, which is internal by default. See [Integrity and egress](/deployment/integrity-and-egress).
 
 ## Starting and stopping
 
@@ -116,7 +149,23 @@ Before each run, `ssebench run` uses the master key to:
    the proxy starts with `Unknown model '<name>'` and the list of defined
    models; and the proxy must list it (`GET /models`);
 2. create a new LiteLLM user that may use **only that model**, with a budget of
-   10 US dollars, and take the key LiteLLM returns for it (`POST /user/new`).
+   10 US dollars (`POST /user/new`), and a key for it with the same limits that
+   may call **only the routes agents need** (`POST /key/generate`).
+
+LiteLLM has many more routes, and some of them lead out of a run that has no
+internet: they download a URL for the caller, hand a request to a provider as it
+is, or serve other things than model calls. The run's key may call these:
+
+| Route | For |
+|---|---|
+| `/v1/chat/completions`, `/chat/completions` | The OpenAI Chat Completions API |
+| `/v1/responses`, `/responses` | The OpenAI Responses API |
+| `/v1/messages` | The Anthropic Messages API, with `/v1/messages/count_tokens` |
+| `/v1/models`, `/v1/model/info` | The run's model, and the provider's model behind it |
+
+Every other route that needs a key answers 403, except the key's own spend log.
+If the proxy does not confirm the list when it makes the key, the run stops
+before it starts.
 
 The key goes into the run container; the master key never does. After the run,
 the CLI reads the user's spend (`GET /user/info`) and records it as `spend` in
@@ -136,8 +185,8 @@ ended normally. Before SSEBench
 graded quickly can miss the calls of its last seconds.
 
 A `detect` run graded by the judge (`--detect-grader judge`) has a second
-user and key, for the judge. It may use only the judge model (`--judge-model`) and has its own
-budget (`--judge-budget`, 0.50 US dollars by default). The agent never gets
+user and key, for the judge. It may use only the judge model (`--judge-model`), may
+call only `/chat/completions`, and has its own budget (`--judge-budget`, 0.50 US dollars by default). The agent never gets
 this key: the CLI hands it to the evaluator alone, through a root-only file
 (see [The judge's key](/concepts/integrity#the-judge-s-key)). Its cost is
 recorded apart from the run's, as `judge_spend`.
