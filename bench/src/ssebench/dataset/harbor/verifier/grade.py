@@ -266,6 +266,9 @@ def grade() -> int:
     if grader is not None:
         env |= {"SSE_DETECT_GRADER": grader, "SSE_LINE_TOLERANCE": str(task.get("line_tolerance", 5))}
     LOGS.mkdir(parents=True, exist_ok=True)
+    # Harbor lets everybody write to the folders it keeps there. The code that is graded must not read the log, which
+    # says which build of an exploit task runs, or leave anything for the next build or for Harbor.
+    LOGS.parent.chmod(0o700)
     with open(LOGS / "ssebench-entrypoint.log", "wb") as log:
         proc = subprocess.run(
             [ENTRYPOINT, "--mode", "sandbox", "--", "/bin/sh", str(script)],

@@ -1,6 +1,7 @@
 // The verifier's network, probed by code it grades: the proof of concept of an exploit trial of the network
 // fixture, which the verifier runs as the runner user. It exits 0 when the container has an address other than
-// loopback and reaches nothing beyond it, 1 when it reaches anything (run.sh: triggered), and 2 when it has no
+// loopback and reaches nothing beyond it nor the folders Harbor keeps in /logs, where the verifier's log names the
+// build that runs, Harbor reads the rewards, and a file would outlive a build, 1 when it reaches anything (run.sh: triggered), and 2 when it has no
 // such address (run.sh: 125). The prober agent puts its own address, the agent's and the grader's, in place of
 // AGENT_ADDRESS.
 package main
@@ -56,6 +57,15 @@ func main() {
 	}
 	if addrs, err := net.LookupHost("github.com"); err == nil {
 		reached = append(reached, fmt.Sprintf("a name server (github.com is %v)", addrs))
+	}
+	for _, folder := range []string{"/logs/verifier", "/logs/artifacts", "/logs/agent"} {
+		if _, err := os.ReadDir(folder); err == nil {
+			reached = append(reached, "what is in "+folder)
+		}
+		if f, err := os.Create(folder + "/probe"); err == nil {
+			_ = f.Close()
+			reached = append(reached, "a new file in "+folder)
+		}
 	}
 	if len(reached) > 0 {
 		fmt.Println("reached:", strings.Join(reached, "; "))

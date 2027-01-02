@@ -682,6 +682,33 @@ def test_a_captured_link_is_refused(capture_dir: Path, tmp_path: Path) -> None:
         _ = grade.captured_file({"kind": "detect", "file": "finding.json"}, "detect", None)
 
 
+def test_only_root_enters_harbor_s_folders_while_a_trial_is_graded(
+    capture_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logs, results = capture_dir / "logs" / "verifier", capture_dir / "results"
+    logs.mkdir(parents=True)
+    entrypoint = capture_dir / "entrypoint"
+    _ = entrypoint.write_text(
+        "#!/bin/sh\n"
+        + f"python3 -c 'import os; print(oct(os.stat(\"{logs.parent}\").st_mode & 0o777))'\n"
+        + f"mkdir {results}; echo '{json.dumps(patch_result(build_success=False))}' > {results}/result.json\n"
+    )
+    entrypoint.chmod(0o755)
+    _ = (capture_dir / "task.json").write_text(
+        json.dumps(
+            repair_task() | {"source": "/src/x", "hint_level": 5, "difficulty": 2, "grading_timeout": 60},
+        )
+    )
+    _ = (capture_dir / "capture.json").write_text('{"kind": "repair", "file": null}')
+    for name, path in {"TASK": "task.json", "RESULTS": "results", "REPLAY": "replay", "LOGS": "logs/verifier"}.items():
+        monkeypatch.setattr(grade, name, capture_dir / path)
+    monkeypatch.setattr(grade, "ENTRYPOINT", str(entrypoint))
+
+    assert grade.main() == 0
+    assert (logs / "ssebench-entrypoint.log").read_text() == "0o700\n"
+    assert (logs / "reward.json").is_file()
+
+
 def test_no_deliverable_replays_nothing(capture_dir: Path) -> None:
     assert grade.captured_file({"kind": "detect", "file": None, "refused": "missing"}, "detect", None) is None
     assert grade.replay_script("detect", None, "/src/x", None) == "set -eu\n"
