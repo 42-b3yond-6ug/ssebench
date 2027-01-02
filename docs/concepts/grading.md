@@ -209,6 +209,20 @@ See [Results format](/concepts/results#result-json).
 each check; it counts the latest run of each task, or every run if you ask, see
 [Reports](/concepts/results#reports).
 
+## Out of memory
+
+When a machine has no memory left, the kernel kills a large process, often a
+compiler. A check that loses a process that way fails, and the run is `failed`:
+a patch that makes the build or the tests use up the memory looks the same, and
+it must not count as an `error`. The last line of `error_log` says so when the
+check was the first that failed. If the patch does not explain it, free some
+memory, or run fewer tasks at the same time, and run the task again. The
+[reference agent](/concepts/results#reference-runs) shows whether the known fix
+passes on the machine.
+
+SSEBench reads the kernel's counters of the container (`memory.events`), which
+need cgroup v2. Without them the log says nothing about it.
+
 ## Time limit
 
 The evaluator gets the same time limit as the agent, `TIMEOUT` (`--timeout`,
