@@ -85,6 +85,12 @@ def test_the_sockets_are_off_the_writable_archive() -> None:
         assert f"SSE_DAEMON_SOCKET={SIDECAR_DAEMON_SOCKET}" in pairs(options, "-e")
 
 
+def test_no_container_lets_a_process_gain_privileges() -> None:
+    sandbox = BACKEND.agent_options(make_spec(mode="sandbox", sidecar=None))
+    for options in (*both(make_spec()), sandbox):
+        assert pairs(options, "--security-opt") == ["no-new-privileges"]
+
+
 def test_the_daemon_gets_the_difficulty_and_the_network() -> None:
     for options in both(make_spec()):
         assert "SSE_DIFFICULTY=4" in pairs(options, "-e")
