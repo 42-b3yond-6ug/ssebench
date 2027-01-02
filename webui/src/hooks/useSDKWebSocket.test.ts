@@ -7,6 +7,7 @@ import {
   type ContainerContextValue,
 } from "../context/useContainers"
 import { FakeWebSocket, installDom, render, renderHook } from "../testing/dom"
+import { useContainerLogs } from "./useContainerLogs"
 import { useSDKWebSocket } from "./useSDKWebSocket"
 
 installDom()
@@ -193,6 +194,20 @@ describe("the live view of a run", () => {
     expect(FakeWebSocket.live.map((ws) => ws.url)).toEqual([
       "ws://localhost/api/containers/run-b/sdk-ws",
     ])
+  })
+
+  test("its socket opens before those of the components in it", async () => {
+    const Logs = () => {
+      useContainerLogs("run-a")
+      return null
+    }
+    const Run = () => {
+      useSDKWebSocket("run-a")
+      return createElement(Logs)
+    }
+    await render(createElement(Run))
+    const paths = FakeWebSocket.all.map((ws) => ws.url.split("/").pop())
+    expect(paths).toEqual(["sdk-ws", "logs-ws"])
   })
 
   test("leaving a run closes a socket that is still connecting", async () => {

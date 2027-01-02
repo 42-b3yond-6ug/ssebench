@@ -164,6 +164,25 @@ def run_dir(agent: str = "dummy") -> Path:
 # ==================== the runner and the interface ====================
 
 
+def test_a_run_records_the_task_files_that_its_images_were_built_from(task: LocalTask, tmp_path: Path) -> None:
+    built_from = task.files_sha256()
+
+    class SlowBuild(FakeBackend):
+        @override
+        def prepare_images(self, request: ImageRequest) -> Images:
+            with (tmp_path / "pilot" / TASK / "sse" / "test.sh").open("a") as script:
+                _ = script.write("exit 1\n")
+            return super().prepare_images(request)
+
+    runner = sandbox(task, SlowBuild())
+    runner.build()
+    runner.run()
+
+    summary = json.loads((run_dir() / "summary.json").read_text())
+    assert built_from is not None and task.files_sha256() != built_from
+    assert summary["task_files_sha256"] == built_from
+
+
 def test_the_grade_reaches_the_run_directory_through_collect_results(task: LocalTask) -> None:
     backend = FakeBackend()
     runner = sandbox(task, backend)

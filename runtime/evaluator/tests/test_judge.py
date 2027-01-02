@@ -7,12 +7,23 @@ import re
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from sse import verdict
 
 from judge.evidence import MAX_LINE, location_check, parse_span, render_reference
 from judge.grade import grade_detect, load_judge_settings
-from judge.judge import Case, JudgeConfig, JudgeError, Usage, call_cost, judge_finding, parse_submission
+from judge.judge import (
+    Case,
+    JudgeConfig,
+    JudgeError,
+    LLMError,
+    Usage,
+    call_cost,
+    http_client,
+    judge_finding,
+    parse_submission,
+)
 from judge.rubric import load_rubric
 from judge.tree import LocalTree, TreeError
 
@@ -485,3 +496,36 @@ def test_the_transcript_records_a_cost_derived_from_tokens(tree: LocalTree, tmp_
     records = [json.loads(line) for line in (tmp_path / "judge.jsonl").read_text().splitlines()]
     costs = [r["cost_usd"] for r in records if r["type"] == "response"]
     assert costs == [pytest.approx(100 * 1e-6 + 10 * 2e-6)]
+
+
+def provider(monkeypatch: pytest.MonkeyPatch, status: int, down_for: float) -> list[float]:
+    """A provider that refuses calls with `status` for `down_for` seconds of a clock that only sleeping moves."""
+    now = 0.0
+    calls: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    def post(_url: str, **_: object) -> httpx.Response:
+        calls.append(now)
+        return httpx.Response(status if now < down_for else 200, json={"choices": [{}]})
+
+    monkeypatch.setattr("judge.judge.time.sleep", sleep)
+    monkeypatch.setattr("judge.judge.httpx.post", post)
+    return calls
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_the_judge_outlasts_a_provider_that_is_down_for_a_minute(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
+    _ = provider(monkeypatch, status, down_for=60)
+
+    assert http_client(cfg())({})[0] == {"choices": [{}]}
+
+
+def test_the_judge_does_not_repeat_a_call_with_a_wrong_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = provider(monkeypatch, 401, down_for=60)
+
+    with pytest.raises(LLMError, match="HTTP 401"):
+        _ = http_client(cfg())({})
+    assert calls == [0]

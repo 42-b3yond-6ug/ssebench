@@ -34,6 +34,10 @@ time limit: the wrapper stops it 30 seconds (a tenth of `TIMEOUT` if less)
 before `TIMEOUT`, so that the dialog and the session end properly, and exits
 with 124. The proxy's budget for the run applies as for every agent.
 
+When a model call fails because the provider is overloaded or the proxy
+restarts, pi tries it again up to 6 times, over about two minutes, and then
+ends with an error. Each try counts as a model call.
+
 One more limit is off unless the run sets it with `--agent-setting`;
 `agent.yaml` declares it:
 
@@ -76,9 +80,9 @@ In the run's `archive/`:
 
 ## Node.js
 
-pi runs on a Node.js of its own, in `/opt/pi`, built on
-`node:24.22.3-bookworm-slim` pinned by digest. It is not on `PATH`, so the
-commands the agent runs see the task's toolchain only, Node.js included.
+pi runs on a Node.js of its own, in `/opt/pi`, from the Node image that the
+`Dockerfile` pins by digest. It is not on `PATH`, so the commands the agent runs
+see the task's toolchain only, Node.js included.
 
 ## Bump pi
 

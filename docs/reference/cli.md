@@ -65,10 +65,10 @@ uv run ssebench run --local datasets/pilot --task <task-id> --agent <agent> --mo
 ssebench run [-h] [--model NAME] --agent NAME --task ID [--local DIR]
              [--catalog PATH|URL] [--build] [--mode MODE] [--backend NAME] [--prebuilt]
              [--tool-layer NAME] [--plugin NAME] [--run-id ID] [--require-pass]
-             [--timeout SECONDS] [--agent-setting NAME=VALUE] [--difficulty LEVEL]
-             [--task-kind KIND] [--detect-grader GRADER] [--line-tolerance LINES]
-             [--judge-model MODEL] [--judge-budget USD] [--hint-level LEVEL]
-             [--keep-container] [--egress POLICY]
+             [--skip-graded] [--timeout SECONDS] [--agent-setting NAME=VALUE]
+             [--difficulty LEVEL] [--task-kind KIND] [--detect-grader GRADER]
+             [--line-tolerance LINES] [--judge-model MODEL] [--judge-budget USD]
+             [--hint-level LEVEL] [--keep-container] [--egress POLICY]
 ```
 
 | Option | Default | Description |
@@ -86,6 +86,7 @@ ssebench run [-h] [--model NAME] --agent NAME --task ID [--local DIR]
 | `--plugin NAME` | `[]` | Run a plugin in this run (repeatable), instead of those `plugins.yaml` enables; sandbox mode only |
 | `--run-id ID` |  | Name the run: its directory is `results/TASK/MODEL/AGENT/ID`, and its containers get the label `ssebench.run-id=ID`, so a tool that starts the run can find them. 1 to 64 letters, digits, '.', '_' or '-', and not `latest`. The run is refused if that directory exists. Default: the UTC time the command started and six random hex digits, such as 20260929-153012-a1b2c3 |
 | `--require-pass` | off | Exit with status 1 unless the run's grade is passed, which needs every check the task has to pass; without it the command exits 0 whatever the grade. The grade is printed either way |
+| `--skip-graded` | off | Do nothing if the run that the report counts for this task, model and agent is graded passed or failed, and its task files and the settings in its summary are the same as now. It does not notice a change of `--judge-budget`, `--backend`, `--prebuilt`, the agent's image, the model's definition in `models/` or SSEBench itself. `just run-all` passes it on, which continues a batch that was stopped without paying twice |
 | `--timeout SECONDS` | `3600` | How long the agent may run |
 | `--agent-setting NAME=VALUE` | `[]` | Give the agent a value for a setting that its `agent.yaml` declares (repeatable), such as `PI_MAX_CALLS` of the pi agent. The value must have the setting's type and bounds. The agent reads it from `/run/ssebench-agent/agent-settings.json`, never from its environment or arguments; the run's summary records it in `config.agent_settings` |
 | `--difficulty LEVEL` | 2 = `NO_FUTURE_TEST` | Which checks the agent's `test_patch` tool may run, from 0 (all) to 4 (none). One of 0, 1, 2, 3, 4 |
@@ -735,7 +736,7 @@ ssebench proxy [-h] [--volumes] [--rebuild] [--force] ACTION
 | `ACTION` | *(required)* | up: build the proxy image if it is missing or older than `models/`, start the stack and wait until the proxy is healthy; build: only build the image, if it is missing or older than `models/`; down: stop the stack and keep its database volume |
 | `--volumes` | off | With down, also remove the database volume: the next start creates a new database with the `POSTGRES_PASSWORD` of .env, and the proxy's stored keys and spend records are gone |
 | `--rebuild` | off | With up or build, rebuild the proxy image even if it is current |
-| `--force` | off | With up, restart a proxy whose configuration changed at once; without it, up waits for the runs in progress, whose model calls would fail |
+| `--force` | off | With up, restart a proxy whose configuration changed at once; without it, up waits for the runs in progress, whose model calls would fail. With down, stop the stack although runs in progress use it |
 
 <!-- end generated -->
 

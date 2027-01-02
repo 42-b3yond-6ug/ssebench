@@ -214,6 +214,7 @@ comes from the CLI. For the dummy run (the task config shortened):
   "judge_spend": 0.0,
   "run_id": "20260929-153012-a1b2c3",
   "started_at": "2026-09-29T15:30:12.418613Z",
+  "task_files_sha256": "5c2f0f0b8f3a4a5f6f0c1f0d9f5f7f4f0a3b1c9e8d7c6b5a4f3e2d1c0b9a8f7e",
   "plugin_results": []
 }
 ```
@@ -241,6 +242,7 @@ comes from the CLI. For the dummy run (the task config shortened):
 | `judge_spend` | What the judge's calls cost, in US dollars, in a `detect` run; 0 in the other kinds. `spend` stays the agent's. |
 | `run_id` | The run's ID, the name of its directory. |
 | `started_at` | When the run's container was started, in UTC. It orders the runs of one task, model and agent; [the report](#reports) takes the latest. |
+| `task_files_sha256` | One SHA-256 for all files of the task when the run started, by which `--skip-graded` notices a changed task; `null` when they were not known. |
 | `plugin_results` | How each [plugin](/concepts/plugins-and-hooks#outcomes) that ran ended: `name`, `hook`, `status` (`ok`, `skipped`, `failed`, `timeout` or `error`), `exit_code`, `duration_seconds`, `reason` for a skipped one and `error` for one that failed. Empty when none ran. |
 
 When the container leaves `result.json` empty, for example because it failed to
