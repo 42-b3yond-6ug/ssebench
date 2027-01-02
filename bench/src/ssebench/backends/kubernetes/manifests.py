@@ -23,6 +23,7 @@ from ssebench.backends.base import (
     RUN_ID_LABEL,
     Mount,
     RunSpec,
+    grading_timeout,
 )
 from ssebench.backends.kubernetes.config import KubernetesConfig, proxy_port
 
@@ -150,7 +151,7 @@ def job(spec: RunSpec, config: KubernetesConfig, name: str, artifacts: Mapping[s
     """
     labels = run_labels(spec)
     annotations = run_annotations(spec)
-    on_node = PULL_SECONDS + spec.timeout + config.deadline_slack
+    on_node = PULL_SECONDS + spec.timeout + grading_timeout(spec.timeout) + config.deadline_slack
 
     volumes: list[dict[str, Any]] = [
         {"name": "results", "emptyDir": {"sizeLimit": VOLUME_SIZE_LIMIT}},

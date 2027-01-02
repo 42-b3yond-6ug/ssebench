@@ -368,12 +368,17 @@ async fn agent_facing_listeners_never_run_grading_checks() {
             .configure(configure_routes),
     )
     .await;
-    let request = actix_test::TestRequest::post()
-        .uri("/tool/bencher?action=build")
-        .set_json(serde_json::json!({ "grading": true }))
-        .to_request();
-    let response = actix_test::call_service(&app, request).await;
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    for argument in [
+        serde_json::json!({ "grading": true }),
+        serde_json::json!({ "time_limit": 60 }),
+    ] {
+        let request = actix_test::TestRequest::post()
+            .uri("/tool/bencher?action=build")
+            .set_json(argument)
+            .to_request();
+        let response = actix_test::call_service(&app, request).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
 }
 
 #[actix_web::test]

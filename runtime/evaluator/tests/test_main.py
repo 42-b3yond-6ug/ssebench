@@ -54,6 +54,25 @@ def test_an_exception_is_an_error() -> None:
     assert not timed_out
 
 
+def test_the_checks_have_their_own_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    limits: list[float] = []
+
+    def grade(time_limit: float) -> SDKPatchResult:
+        limits.append(time_limit)
+        return SDKPatchResult(build_success=True)
+
+    monkeypatch.setattr(evaluator, "grade", grade)
+    # The agent's limit shortens neither grading nor its checks.
+    monkeypatch.setenv("TIMEOUT", "90")
+    monkeypatch.delenv("SSE_GRADING_TIMEOUT", raising=False)
+    for timeout in (3600, 7200):
+        assert evaluator.grading_timeout() == timeout
+        _ = evaluator.grader_for("repair")()
+        monkeypatch.setenv("SSE_GRADING_TIMEOUT", "7200")
+
+    assert limits == [3240, 6480]
+
+
 RUNTIME = evaluator.RuntimeResult(agent_duration=0, agent_timeout=False, evaluator_timeout=False)
 
 

@@ -102,7 +102,7 @@ class KubernetesConfig:
     ttl_seconds: int = 3600
     """How long a finished Job, its pod and its logs stay, before the cluster removes them."""
     deadline_slack: int = 1800
-    """Seconds on top of the agent's timeout before the cluster ends a run that has started: grading and reading it."""
+    """Seconds on top of the time for the agent and for grading before the cluster ends a run that has started."""
     start_timeout: int = 86400
     """Seconds a run may wait for a node with room before it fails."""
     capabilities: tuple[str, ...] = CAPABILITIES

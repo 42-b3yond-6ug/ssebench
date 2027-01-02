@@ -1,13 +1,16 @@
 use std::io::Write;
+use std::num::NonZeroU32;
 use std::path::{Component, Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 
 use crate::bench::BenchCore;
 use crate::isolation::{TaskRunner, Workspace};
-use crate::util::{create_timestamped_log, ssebench_repo_path};
+use crate::util::{ScriptOutput, create_timestamped_log, ssebench_repo_path};
 
 mod exploit;
 
@@ -19,6 +22,9 @@ pub use exploit::{
 use super::Tool;
 use super::response::{ScriptResult, ToolResult};
 use super::{ToolRequest, ToolResponse, parse_and_run};
+
+/// The exit code of a check that hit its time limit, as `timeout` gives it.
+const TIMED_OUT: i32 = 124;
 
 /// Tool-specific result alias
 pub type BencherResult = ScriptResult;
@@ -45,11 +51,18 @@ impl std::fmt::Debug for Bencher {
     }
 }
 
-/// Arguments for actions that only carry the grading flag.
+/// Arguments for the actions that build and test.
 #[derive(Debug, Deserialize, Default)]
 struct GradingArg {
     #[serde(default)]
     grading: bool,
+    /// See [`Bencher::run_check`].
+    #[serde(default)]
+    time_limit: Option<NonZeroU32>,
+}
+
+fn seconds(limit: Option<NonZeroU32>) -> Option<Duration> {
+    limit.map(|s| Duration::from_secs(s.get().into()))
 }
 
 /// The PoC to run: by its path, or by its place in the task's list. Below
@@ -61,6 +74,8 @@ struct RunArgument {
     poc: Option<String>,
     #[serde(default)]
     index: Option<usize>,
+    #[serde(default)]
+    time_limit: Option<NonZeroU32>,
 }
 
 impl Tool for Bencher {
@@ -75,7 +90,7 @@ impl Tool for Bencher {
     fn handle(&mut self, request: ToolRequest) -> ToolResponse {
         match request.action.as_str() {
             "build" => parse_and_run::<GradingArg, _>(&request, |arg| {
-                self.build(arg.grading)
+                self.build(arg.grading, seconds(arg.time_limit))
                     .map(ToolResult::Script)
                     .map_err(|e| anyhow!("{}", e))
             }),
@@ -94,13 +109,13 @@ impl Tool for Bencher {
                         .into_owned(),
                     _ => bail!("run_poc needs exactly one of poc and index"),
                 };
-                self.run_poc(&poc)
+                self.run_poc(&poc, seconds(argument.time_limit))
                     .map(ToolResult::Script)
                     .map_err(|e| anyhow!("{}", e))
             }),
 
             "function_test" => parse_and_run::<GradingArg, _>(&request, |arg| {
-                self.run_tests(arg.grading)
+                self.run_tests(arg.grading, seconds(arg.time_limit))
                     .map(ToolResult::Script)
                     .map_err(|e| anyhow!("{}", e))
             }),
@@ -112,7 +127,7 @@ impl Tool for Bencher {
                     .ok_or_else(|| anyhow!("intent_test not configured"))?
                     .to_path_buf();
 
-                self.run_tests_with_patch(&patch, arg.grading)
+                self.run_tests_with_patch(&patch, arg.grading, seconds(arg.time_limit))
                     .map(ToolResult::Script)
                     .map_err(|e| anyhow!("{}", e))
             }),
@@ -184,12 +199,25 @@ impl Bencher {
         Ok(workspace)
     }
 
+    /// Run a command of a check. One that is still running after `limit` is
+    /// killed with everything it started, and the check has failed.
+    fn run_check(&self, cmd: Command, limit: Option<Duration>) -> Result<ScriptOutput> {
+        let (mut output, timed_out) = self.runner.run_within(cmd, limit)?;
+        if timed_out {
+            // It can have exited with 0 just before it was killed.
+            output.code = TIMED_OUT;
+            let seconds = limit.unwrap_or_default().as_secs();
+            output.stderr += &format!("\nkilled after {seconds} seconds, the time limit\n");
+        }
+        Ok(output)
+    }
+
     /// Build the project, keep the latest build folder.
     ///
     /// When `grading` is `true`, the build is performed against `$SSE_REPO_PATH`
     /// (a clean clone of the original repo with vendor/cache intact) rather than
     /// the live source folder.
-    pub fn build(&mut self, grading: bool) -> Result<BencherResult> {
+    pub fn build(&mut self, grading: bool, limit: Option<Duration>) -> Result<BencherResult> {
         let script = self
             .bench
             .scripts()
@@ -201,7 +229,7 @@ impl Bencher {
         let workspace = self.project_workspace(grading)?;
         let mut cmd = self.runner.command(&script);
         cmd.current_dir(workspace.src());
-        let result = self.runner.run(cmd).map(Into::into);
+        let result = self.run_check(cmd, limit).map(Into::into);
         self.latest_build = Some(workspace);
         result
     }
@@ -214,7 +242,7 @@ impl Bencher {
     /// workspace of their own for this run and removed after it. The build's
     /// workspace would not do: the code it built can leave a link there, or
     /// share the directory with the agent, and root would write through it.
-    pub fn run_poc(&mut self, poc: &str) -> Result<BencherResult> {
+    pub fn run_poc(&mut self, poc: &str, limit: Option<Duration>) -> Result<BencherResult> {
         let script = self
             .bench
             .scripts()
@@ -241,7 +269,7 @@ impl Bencher {
         let (script, poc) = self.stage_poc(&script, &poc, staged.path())?;
         let mut cmd = self.runner.command(&script);
         cmd.arg(&poc).current_dir(src);
-        self.runner.run(cmd).map(Into::into)
+        self.run_check(cmd, limit).map(Into::into)
     }
 
     /// Copy the run script and the PoC into `dir`. The PoC comes with the
@@ -284,7 +312,7 @@ impl Bencher {
     /// Run the function test suite.
     ///
     /// When `grading` is `true`, the tests are run against `$SSE_REPO_PATH`.
-    pub fn run_tests(&mut self, grading: bool) -> Result<BencherResult> {
+    pub fn run_tests(&mut self, grading: bool, limit: Option<Duration>) -> Result<BencherResult> {
         let script = self
             .bench
             .scripts()
@@ -294,7 +322,7 @@ impl Bencher {
         let workspace = self.project_workspace(grading)?;
         let mut cmd = self.runner.command(&script);
         cmd.current_dir(workspace.src());
-        self.runner.run(cmd).map(Into::into)
+        self.run_check(cmd, limit).map(Into::into)
     }
 
     /// Run test with a patch. The patch can be used to add new tests, or modify existing tests.
@@ -307,6 +335,7 @@ impl Bencher {
         &mut self,
         test_patch: &Path,
         grading: bool,
+        limit: Option<Duration>,
     ) -> Result<BencherResult> {
         let script = self
             .bench
@@ -330,7 +359,8 @@ impl Bencher {
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_ATTR_NOSYSTEM", "1");
-        let patch_output = self.runner.run(apply)?;
+        let started = Instant::now();
+        let patch_output = self.run_check(apply, limit)?;
         std::fs::remove_file(&staged)?;
 
         if let Ok(mut f) = create_timestamped_log("patch") {
@@ -350,6 +380,7 @@ impl Bencher {
 
         let mut cmd = self.runner.command(&script);
         cmd.current_dir(workspace.src());
-        self.runner.run(cmd).map(Into::into)
+        let left = limit.map(|d| d.saturating_sub(started.elapsed()));
+        self.run_check(cmd, left).map(Into::into)
     }
 }

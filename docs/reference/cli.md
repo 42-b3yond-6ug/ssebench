@@ -701,7 +701,7 @@ ssebench dataset verify [-h] [--dir DIR] [--changed-since REV] [--list] [-j JOBS
 | `--detect-grader GRADER` | `vulngym` | How detect runs are graded: vulngym (the location match, no model) or judge |
 | `--judge-model MODEL` |  | With `--detect-grader` judge, the judge of the reference agent's detect run, which must pass; without it, a detect task's reference finding is checked against the case image but not judged. The dummy's detect run makes no judge call |
 | `--difficulty DIFFICULTY` | `2` | Difficulty level of the runs |
-| `--timeout TIMEOUT` | `3600` | Time limit of each run's agent and grading |
+| `--timeout TIMEOUT` | `3600` | Time limit of each run's agent, and of its grading if over an hour |
 | `--retries RETRIES` | `0` | Times to repeat a run that ends without a result, as when a build loses the network |
 | `--prune` | off | Remove the images that verifying a task built as soon as it passes, and keep those of a task that fails. They are built under names of this call's own, so `dataset publish` does not find them |
 | `--summarize` | off | Write the summary of the task results already in `OUTPUT/tasks/`; run nothing |

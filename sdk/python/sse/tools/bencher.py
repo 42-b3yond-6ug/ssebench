@@ -5,11 +5,15 @@
 level. Each function raises :class:`~sse.error.SDKError` when the task does not support the check,
 when the daemon refuses it, or when the daemon fails; a check that fails is a result with a
 non-zero exit code.
+
+The evaluator also gives each check a ``time_limit`` in whole seconds, which the agent-facing socket
+refuses. A check that is still running then is killed, keeps its output, and has exit code 124.
 """
 
 from __future__ import annotations
 
 import base64
+from collections.abc import Mapping
 from typing import Any, Literal, cast
 
 from sse.daemon import Daemon
@@ -18,6 +22,13 @@ from sse.exploit import ExploitRun
 from sse.helper import ScriptResult, wrap_result
 
 _caps_cache: dict[str, object] = {}
+
+
+def _limited(
+    argument: Mapping[str, object], time_limit: float | None
+) -> dict[str, object]:
+    limit = {} if time_limit is None else {"time_limit": int(time_limit)}
+    return {**argument, **limit}
 
 
 def _capabilities() -> dict[str, object]:
@@ -35,18 +46,18 @@ def _check(cap_key: str, action: str) -> None:
 
 
 @wrap_result(ScriptResult)
-def build(*, grading: bool = False):
+def build(*, grading: bool = False, time_limit: float | None = None):
     """Build the project, and keep the build for :func:`run_poc`.
 
     With ``grading``, build the clean copy of the repository that ``POST /prepare_grading``
     applied the agent's diff to, instead of the source tree the agent edits.
     """
     _check("can_build", "build")
-    return Daemon().tool("bencher", "build", {"grading": grading})
+    return Daemon().tool("bencher", "build", _limited({"grading": grading}, time_limit))
 
 
 @wrap_result(ScriptResult)
-def run_poc(poc, *, grading: bool = False):
+def run_poc(poc, *, grading: bool = False, time_limit: float | None = None):
     """Run the proof of concept ``poc``, a path or an index into the task's list, against the last
     :func:`build`.
 
@@ -55,17 +66,21 @@ def run_poc(poc, *, grading: bool = False):
     """
     _check("can_run_poc", "run_poc")
     argument = {"index": poc} if isinstance(poc, int) else {"poc": str(poc)}
-    return Daemon().tool("bencher", "run_poc", argument)
+    return Daemon().tool("bencher", "run_poc", _limited(argument, time_limit))
 
 
 @wrap_result(ScriptResult)
-def function_test(*, grading: bool = False):
+def function_test(*, grading: bool = False, time_limit: float | None = None):
     """Run the project's tests on a copy of the source tree, or with ``grading`` of the graded copy."""
     _check("has_function_test", "function_test")
-    return Daemon().tool("bencher", "function_test", {"grading": grading})
+    return Daemon().tool(
+        "bencher", "function_test", _limited({"grading": grading}, time_limit)
+    )
 
 
-def intent_test(*, grading: bool = False) -> ScriptResult:
+def intent_test(
+    *, grading: bool = False, time_limit: float | None = None
+) -> ScriptResult:
     """Apply the hidden tests of the fix to a copy of the source tree and run the project's tests.
 
     With ``grading``, the copy is of the graded repository. Hidden tests that do not apply to the
@@ -83,7 +98,9 @@ def intent_test(*, grading: bool = False) -> ScriptResult:
     # All other SDKErrors (network issues, malformed responses, etc.) are re-raised
     # so they are not silently swallowed.
     try:
-        data = Daemon().tool("bencher", "intent_test", {"grading": grading})
+        data = Daemon().tool(
+            "bencher", "intent_test", _limited({"grading": grading}, time_limit)
+        )
     except SDKError as e:
         if not e.message.startswith("git apply failed"):
             raise

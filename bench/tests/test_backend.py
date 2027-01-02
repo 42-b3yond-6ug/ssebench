@@ -216,6 +216,8 @@ def test_a_sandbox_spec_describes_the_whole_run(task: LocalTask) -> None:
     assert spec.network.egress == "open" and spec.keep and spec.timeout == 60
     assert spec.platform == task.platform
     assert spec.env["SSE_KEEP_ALIVE"] == "1" and spec.env["SSE_PLUGINS"] == "a" and spec.env["TIMEOUT"] == "60"
+    # A short limit for the agent leaves its checks their time.
+    assert spec.env["SSE_GRADING_TIMEOUT"] == "3600"
     assert spec.labels[RUN_ID_LABEL] == "r1" and spec.labels[RESULTS_LABEL] == str(results)
     assert spec.labels["ssebench.task-id"] == TASK and spec.labels["ssebench.agent"] == "dummy"
     assert spec.artifacts == ()
@@ -233,7 +235,7 @@ def test_a_sidecar_spec_carries_the_pair(task: LocalTask) -> None:
     assert spec.sidecar is not None
     assert spec.sidecar.environment_image == "built/env"
     assert spec.sidecar.source_dir == "/src/demo" and spec.sidecar.difficulty == 2 and spec.sidecar.keep_alive
-    assert set(spec.env) == {"SSE_API_KEY", "SSE_BASE_URL", "SSE_MODEL_NAME", "TIMEOUT"}
+    assert set(spec.env) == {"SSE_API_KEY", "SSE_BASE_URL", "SSE_MODEL_NAME", "TIMEOUT", "SSE_GRADING_TIMEOUT"}
 
 
 @pytest.mark.parametrize(

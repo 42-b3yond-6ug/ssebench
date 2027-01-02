@@ -236,6 +236,12 @@ class SidecarPair:
         ]
 
 
+def grading_timeout(agent_timeout: int) -> int:
+    """How long the grading of a run may take, in seconds: an hour, or as long as the agent if that is longer, so
+    that `--timeout` also makes room for the checks of a slow project."""
+    return max(agent_timeout, 3600)
+
+
 @dataclass(frozen=True, kw_only=True)
 class RunSpec:
     """Everything a backend needs to start a run.

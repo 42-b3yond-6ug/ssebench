@@ -211,9 +211,19 @@ each check; it counts the latest run of each task, or every run if you ask, see
 
 ## Time limit
 
-The evaluator gets the same time limit as the agent, `TIMEOUT` (`--timeout`,
-3600 seconds by default). When grading takes longer, the result has
-`evaluator_timeout: true` and `error_msg: "Timeout (<seconds>s)"`.
+Grading may take an hour, or as long as the agent if `--timeout` is longer. A
+short `--timeout` does not shorten it.
+
+The checks share 90% of that time. Each one may take an equal part of what is
+left when it starts: in an hour, the first of four checks has 13.5 minutes, and a
+check that needs less leaves its time to the later ones. A check that is still
+running at its limit is killed with every process it started and has failed, so a
+patch that hangs the project is a `failed` patch. `error_log` keeps the output up
+to then and ends with `killed after <seconds> seconds, the time limit`.
+
+The other 10% is for what goes on around the checks, such as copying the
+project. When grading as a whole takes too long, the run is not graded: its status
+is `error`, with `evaluator_timeout: true` and `error_msg: "Timeout (<seconds>s)"`.
 
 ## Grading and `test_patch`
 

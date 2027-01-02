@@ -295,6 +295,7 @@ and report unrelated problems you find instead of fixing them in passing.
   | `SSE_ARCHIVE` | the agent's writable archive directory inside the container |
   | `SSE_RESULTS` | root-only results directory (grade, graded patch, logs) |
   | `TIMEOUT` | agent time limit in seconds |
+  | `SSE_GRADING_TIMEOUT` | time limit of grading in seconds; the checks share 90% of it |
   | `SSE_DAEMON_SOCKET` | agent-facing daemon Unix socket, 0666 (default `/tmp/sse.sock`) |
   | `SSE_ADMIN_SOCKET` | privileged daemon Unix socket, 0600 root-only (default `/run/ssebench/admin.sock`); the only listener that serves `GET /reference/patch` |
   | `SSE_KEEP_ALIVE`, `SSE_DEBUG` | keep the container after the run; verbose entrypoint logs |

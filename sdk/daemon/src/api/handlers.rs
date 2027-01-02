@@ -101,7 +101,9 @@ async fn tool(
             "error": "the argument must be a JSON object"
         })));
     }
-    if !access.privileged && arg.get("grading").and_then(Value::as_bool) == Some(true) {
+    let for_grading = arg.get("grading").and_then(Value::as_bool) == Some(true)
+        || arg.get("time_limit").is_some();
+    if !access.privileged && for_grading {
         return Ok(HttpResponse::Forbidden().json(json!({
             "error": "this argument is only accepted on the admin socket"
         })));

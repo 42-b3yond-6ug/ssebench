@@ -1,6 +1,7 @@
 mod bencher {
     use std::fs;
     use std::sync::Arc;
+    use std::time::Duration;
 
     use serde_json::json;
 
@@ -54,15 +55,35 @@ mod bencher {
     }
 
     #[test]
+    fn a_check_that_hits_its_time_limit_has_failed() {
+        let (dir, mut bencher) = bencher();
+        let script = dir.path().join("task/scripts/build.sh");
+        fs::write(
+            script,
+            "#!/bin/sh\ntrap 'exit 0' TERM\necho so far\nsleep 300\n",
+        )
+        .unwrap();
+        let out = bencher.build(false, Some(Duration::from_secs(1))).unwrap();
+        assert_eq!(out.code, 124);
+        assert_eq!(out.stdout, "so far\n");
+        assert!(out.stderr.contains("killed after 1 seconds"), "{out:?}");
+    }
+
+    #[test]
     fn a_poc_runs_in_the_build_with_its_directory_staged() {
         let (dir, mut bencher) = bencher();
-        assert!(bencher.build(false).unwrap().success());
+        assert!(bencher.build(false, None).unwrap().success());
         let poc = dir.path().join("task/pocs/data/poc.bin");
-        let out = bencher.run_poc(poc.to_str().unwrap()).unwrap();
+        let out = bencher.run_poc(poc.to_str().unwrap(), None).unwrap();
         assert!(out.success(), "{out:?}");
         assert_eq!(out.stdout, "built\ncrash me\nhelper.txt\npoc.bin\n");
         // The relative spelling names the same PoC.
-        assert!(bencher.run_poc("pocs/data/poc.bin").unwrap().success());
+        assert!(
+            bencher
+                .run_poc("pocs/data/poc.bin", None)
+                .unwrap()
+                .success()
+        );
     }
 
     /// The build runs the agent's code, which can leave anything next to its
@@ -78,8 +99,8 @@ mod bencher {
                 "#!/bin/sh\necho built > out\nfor name in poc script files exploit; do {plant}; done\n"
             );
             fs::write(dir.path().join("task/scripts/build.sh"), build).unwrap();
-            assert!(bencher.build(false).unwrap().success());
-            let out = bencher.run_poc("pocs/data/poc.bin").unwrap();
+            assert!(bencher.build(false, None).unwrap().success());
+            let out = bencher.run_poc("pocs/data/poc.bin", None).unwrap();
             assert_eq!(out.stdout, "built\ncrash me\nhelper.txt\npoc.bin\n");
             let written: Vec<_> = fs::read_dir(&outside).unwrap().collect();
             assert!(written.is_empty(), "staged through a link: {written:?}");
@@ -111,22 +132,22 @@ echo '*.c filter=x' > "$HOME/.config/git/attributes"
             "--- a/main.c\n+++ b/main.c\n@@ -1 +1,2 @@\n int main(void) { return 0; }\n+// hidden test\n",
         )
         .unwrap();
-        assert_eq!(bencher.build(false).unwrap().code, 0);
-        let result = bencher.run_tests_with_patch(&patch, false).unwrap();
+        assert_eq!(bencher.build(false, None).unwrap().code, 0);
+        let result = bencher.run_tests_with_patch(&patch, false, None).unwrap();
         assert!(result.stdout.contains("hidden test"), "{}", result.stdout);
     }
 
     #[test]
     fn run_poc_refuses_anything_but_a_configured_poc() {
         let (dir, mut bencher) = bencher();
-        assert!(bencher.build(false).unwrap().success());
+        assert!(bencher.build(false, None).unwrap().success());
         let answer = dir.path().join("task/diffs/patch.diff");
         for poc in [
             answer.to_str().unwrap(),
             "diffs/patch.diff",
             "pocs/../diffs/patch.diff",
         ] {
-            let err = bencher.run_poc(poc).unwrap_err();
+            let err = bencher.run_poc(poc, None).unwrap_err();
             assert!(err.to_string().contains("not a PoC"), "{poc}: {err}");
         }
     }
@@ -147,7 +168,7 @@ echo '*.c filter=x' > "$HOME/.config/git/attributes"
     #[test]
     fn run_poc_takes_a_poc_by_path_or_by_index() {
         let (_dir, mut bencher) = bencher();
-        assert!(bencher.build(false).unwrap().success());
+        assert!(bencher.build(false, None).unwrap().success());
         let by_path = json!({"poc": "pocs/data/poc.bin"});
         assert_eq!(run_poc_request(&mut bencher, by_path).unwrap(), 0);
         assert_eq!(
@@ -187,17 +208,17 @@ echo '*.c filter=x' > "$HOME/.config/git/attributes"
 
         let mut agent = vec![];
         for _ in 0..2 {
-            agent.push(bencher.build(false).unwrap().stdout);
-            agent.push(bencher.run_tests(false).unwrap().stdout);
+            agent.push(bencher.build(false, None).unwrap().stdout);
+            agent.push(bencher.run_tests(false, None).unwrap().stdout);
             // The PoC runs in the build, at the path it was built at.
-            agent.push(bencher.run_poc("pocs/data/poc.bin").unwrap().stdout);
+            agent.push(bencher.run_poc("pocs/data/poc.bin", None).unwrap().stdout);
         }
         assert!(agent.iter().all(|path| *path == agent[0]), "{agent:?}");
 
         bencher.start_grading().unwrap();
-        let build = bencher.build(true).unwrap().stdout;
-        let tests = bencher.run_tests(true).unwrap().stdout;
-        let poc = bencher.run_poc("pocs/data/poc.bin").unwrap().stdout;
+        let build = bencher.build(true, None).unwrap().stdout;
+        let tests = bencher.run_tests(true, None).unwrap().stdout;
+        let poc = bencher.run_poc("pocs/data/poc.bin", None).unwrap().stdout;
         assert_eq!(poc, build);
         assert_ne!(tests, build);
         assert!(build != agent[0] && tests != agent[0]);
@@ -206,9 +227,9 @@ echo '*.c filter=x' > "$HOME/.config/git/attributes"
     #[test]
     fn grading_discards_the_agent_phase_build() {
         let (_dir, mut bencher) = bencher();
-        assert!(bencher.build(false).unwrap().success());
+        assert!(bencher.build(false, None).unwrap().success());
         bencher.start_grading().unwrap();
-        let out = bencher.run_poc("pocs/data/poc.bin").unwrap();
+        let out = bencher.run_poc("pocs/data/poc.bin", None).unwrap();
         assert_eq!(out.code, -1, "{out:?}");
     }
 }

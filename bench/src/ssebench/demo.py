@@ -29,6 +29,7 @@ from pydantic import ValidationError
 
 from ssebench import arch, doctor, paths, run_networks, settings, stack
 from ssebench.agents.agent import get_agent_path
+from ssebench.backends.base import grading_timeout
 from ssebench.doctor import Status
 from ssebench.middleware.tools import RUNTIME_IMAGE_ENV, runtime_image
 from ssebench.models import NO_MODEL
@@ -58,7 +59,7 @@ IMAGES = ("catalog", "webui")
 PROJECT_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]*")
 POLL_SECONDS = 1.0
 START_SLACK_SECONDS = 1800
-"""How long the demo waits for a run beyond the agent's timeout: building the task's images."""
+"""How long the demo waits for a run beyond the time for the agent and for grading: building the task's images."""
 
 
 class DemoError(RuntimeError):
@@ -518,7 +519,8 @@ def wait_for_run(plan: Plan, process: subprocess.Popen[bytes], log: Path, starte
     """
     tail = LogTail(log)
     began = time.monotonic()
-    deadline = began + plan.timeout + START_SLACK_SECONDS
+    limit = plan.timeout + grading_timeout(plan.timeout) + START_SLACK_SECONDS
+    deadline = began + limit
     while True:
         tail.show()
         result = grade(plan.result_file, started)
@@ -532,7 +534,7 @@ def wait_for_run(plan: Plan, process: subprocess.Popen[bytes], log: Path, starte
                 return result
             raise DemoError(f"The run ended with exit code {code} and no grade. Its log is {log}.")
         if time.monotonic() > deadline:
-            raise DemoError(f"The run did not finish within {plan.timeout + START_SLACK_SECONDS}s. Its log is {log}.")
+            raise DemoError(f"The run did not finish within {limit}s. Its log is {log}.")
         tail.heartbeat(began)
         time.sleep(POLL_SECONDS)
 
