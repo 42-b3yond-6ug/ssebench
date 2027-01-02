@@ -407,25 +407,26 @@ impl TaskRunner {
     }
 
     /// Close the directories of `users`, the agent and whoever else worked in
-    /// its phase, to the runner for good, once that phase has ended: kill the
-    /// processes of all of them, remove what the
+    /// its phase, to the runner for good, once that phase has ended and the
+    /// processes of all of them and of the runner are gone: remove what the
     /// runner owns in `dirs`, take write access for others away below them
     /// and close each to everyone but its owner, so a check that grades can
     /// neither read, find nor leave anything there; and remove what the users
     /// left in the shared temporary directories and their IPC objects, which
     /// the runner could otherwise write to, but nothing in `dirs`, the
-    /// archive among them, and the session's `TMPDIR`. Links are not
-    /// followed. Checks need a new session afterwards.
-    pub fn seal(&mut self, dirs: &[&Path], users: &[&Account]) -> Result<()> {
+    /// archive among them, or in `kept`, which the runner cannot enter, and
+    /// the session's `TMPDIR`. Links are not followed. Checks need a new
+    /// session afterwards.
+    pub fn seal(&mut self, dirs: &[&Path], kept: &[&Path], users: &[&Account]) -> Result<()> {
         let Some(account) = &self.account else {
             return Ok(());
         };
         self.sealed = users.iter().map(|&user| user.clone()).collect();
         let everyone: Vec<_> = iter::once(account).chain(users.iter().copied()).collect();
-        kill_all_processes_of(&everyone)?;
         self.cut_deep_folders_in(dirs);
+        let kept: Vec<_> = dirs.iter().chain(kept).copied().collect();
         for user in everyone {
-            remove_state_of(user.uid, dirs)
+            remove_state_of(user.uid, &kept)
                 .with_context(|| format!("failed to remove what {} left behind", user.name))?;
         }
         self.remove_tmp()?;

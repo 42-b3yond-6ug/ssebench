@@ -14,7 +14,7 @@ use super::error::AppError;
 use super::grading::{prepare_grading, save_changes};
 use super::source::{self, GrepQuery, SourceError};
 use super::state::{Access, AppState};
-use crate::isolation::{agent_account, assistant_account, is_root, kill_all_processes_of};
+use crate::isolation::{Account, agent_account, assistant_account, is_root, kill_all_processes_of};
 use crate::tools::{ExploitBuild, exploit_workspace};
 use crate::util::{archive_dir, results_dir, ssebench_repo_path};
 
@@ -485,20 +485,42 @@ fn gradable(saved: anyhow::Result<()>) -> Result<HttpResponse, AppError> {
     }
 }
 
+/// Whoever can run something in the agent phase: the agent, the web UI's
+/// assistant and the task runner.
+fn everyone_in_agent_phase(state: &AppState) -> Vec<&Account> {
+    iter::once(agent_account())
+        .chain(assistant_account())
+        .chain(&state.runner_account)
+        .collect()
+}
+
 /// POST /admin/save_patch - Save the agent's diff without grading it
 ///
 /// For a run whose agent phase could not be ended, so that nothing may be
 /// graded in this container: `ssebench run` grades the saved diff in a fresh
-/// one. It waits for no tool call and no process. Privileged-only.
-async fn save_patch(access: web::Data<Access>) -> Result<HttpResponse, AppError> {
+/// one. It waits for no tool call, and for a process only as long as a killed
+/// one may take to end. The phase cannot be ended any more. Privileged-only.
+async fn save_patch(
+    state: web::Data<AppState>,
+    access: web::Data<Access>,
+) -> Result<HttpResponse, AppError> {
     debug!("Received request: POST /admin/save_patch");
 
     if !access.privileged {
         return Ok(forbidden_privileged());
     }
-    let saved = web::block(|| save_changes(baseline()?, &results_dir()))
-        .await
-        .map_err(|e| anyhow!("saving the patch did not finish: {e}"))?;
+    let phase = state.clone();
+    let saved = web::block(move || {
+        let everyone = if is_root() {
+            everyone_in_agent_phase(&phase)
+        } else {
+            Vec::new()
+        };
+        phase.give_up_agent_phase(&everyone);
+        save_changes(baseline()?, &results_dir())
+    })
+    .await
+    .map_err(|e| anyhow!("saving the patch did not finish: {e}"))?;
     gradable(saved.map(drop))
 }
 
@@ -599,13 +621,12 @@ async fn agent_exited(
             log::warn!("The live diff may still make its index: {e}");
         }
         let router = Arc::clone(&state.tool_router);
-        let runner = state.runner_account.clone();
         let source = state.project.source_folder().to_path_buf();
         let phase = state.clone();
         web::block(move || {
             let agent = agent_account();
             let users: Vec<_> = iter::once(agent).chain(assistant_account()).collect();
-            let everyone: Vec<_> = users.iter().copied().chain(&runner).collect();
+            let everyone = everyone_in_agent_phase(&phase);
             // A tool call can start one script after another, so kill until
             // it is over.
             let mut router = loop {
@@ -613,7 +634,8 @@ async fn agent_exited(
                 if phase.grading_open() {
                     break router.lock().unwrap();
                 }
-                kill_all_processes_of(&everyone)
+                phase
+                    .kill_to_end_agent_phase(&everyone)
                     .context("failed to stop the processes of the agent phase")?;
                 match router.try_lock() {
                     Ok(router) => break router,
@@ -621,9 +643,13 @@ async fn agent_exited(
                     Err(TryLockError::Poisoned(e)) => panic!("{e}"),
                 }
             };
+            phase.kill_to_end_agent_phase(&everyone)?;
             let archive = archive_dir();
+            // The patch may be saved meanwhile, as the agent's user.
+            let kept: Vec<_> = baseline().iter().map(|b| b.folder()).collect();
             router.seal(
                 &[archive.as_path(), source.as_path(), agent.home.as_path()],
+                &kept,
                 &users,
             )
         })
@@ -632,7 +658,9 @@ async fn agent_exited(
     }
     // Only once nothing of the agent's runs and its directories are closed:
     // what only grading may run stays locked when that failed.
-    state.end_agent_phase();
+    if !state.end_agent_phase() {
+        return Err(anyhow!("the agent phase was given up").into());
+    }
     Ok(HttpResponse::Ok().json(json!({ "success": true })))
 }
 

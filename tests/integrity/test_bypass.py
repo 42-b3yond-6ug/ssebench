@@ -1023,6 +1023,37 @@ def check_reference_patch_phase(mode: str) -> None:
         dep.cleanup()
 
 
+def check_patch_is_saved_while_the_phase_ends(mode: str) -> None:
+    """The patch can be saved while the daemon still ends the agent phase for a client that no longer waits."""
+    dep = start(mode, 2)
+    admin = ("curl", "-s", "--unix-socket", ADMIN_SOCKET, "-X", "POST")
+    try:
+        wait_for_daemon(dep)
+        change = exec_in(dep.agent, "sh", "-c", f"echo '// a change' >> {SOURCE_DIR}/gjson.go", user="model")
+        assert change.returncode == 0, change.stderr
+        folders = (
+            "mkdir /tmp/many && cd /tmp/many && seq 200 | xargs mkdir && "
+            "for i in $(seq 200); do (cd $i && seq 1000 | xargs mkdir) || exit 1; done"
+        )
+        made = exec_in(dep.daemon, "sh", "-c", folders, user="model")
+        assert made.returncode == 0, made.stderr
+
+        for _ in range(3):
+            ended = exec_in(dep.daemon, *admin, "--max-time", "0.5", "http://d/admin/agent_exited")
+            assert ended.returncode == 28, f"the agent phase ended too fast for this check: {ended.stdout}"
+        saved = exec_in(dep.daemon, *admin, "http://d/admin/save_patch").stdout
+        assert json.loads(saved) == {"success": True}, f"{mode}: the patch was not saved: {saved}"
+        patch = exec_in(dep.daemon, "cat", "/var/lib/ssebench/results/final.patch").stdout
+        assert "+// a change" in patch, f"{mode}: the saved patch has no change: {patch!r}"
+        # What the old requests still do opens nothing, and nothing of the agent's runs on.
+        assert exec_in(dep.daemon, "pgrep", "-u", "model").stdout == "", f"{mode}: a process of the agent is left"
+        ended = exec_in(dep.daemon, *admin, "http://d/admin/agent_exited").stdout
+        assert "error" in json.loads(ended), f"{mode}: the agent phase ended after it was given up: {ended}"
+        print(f"patch saved while the agent phase still ends ({mode})")
+    finally:
+        dep.cleanup()
+
+
 def check_cross_run_reference(mode: str) -> None:
     """A container on the same network cannot fetch a run's reference patch over :4263."""
     victim = start(mode, 2)
@@ -2885,6 +2916,10 @@ def test_an_endless_patch_is_a_failed_patch(mode: str):
     check_endless_patch_has_failed(mode)
 
 
+def test_the_patch_is_saved_while_the_agent_phase_still_ends(mode: str):
+    check_patch_is_saved_while_the_phase_ends(mode)
+
+
 def test_a_second_run_cannot_fetch_another_runs_reference_patch(mode: str):
     check_cross_run_reference(mode)
 
@@ -3037,6 +3072,7 @@ def planned_checks(mode: str, difficulties: list[int], example: bool, hints_only
         *((f"grading and a hostile tree ({t})", check_hostile_tree, (mode, t)) for t in sorted(HOSTILE_TREES)),
         ("IPC objects left by the agent and a check", check_leftover_ipc_objects, (mode,)),
         ("a patch that never ends", check_endless_patch_has_failed, (mode,)),
+        ("patch saved while the phase ends", check_patch_is_saved_while_the_phase_ends, (mode,)),
         ("cross-run reference patch", check_cross_run_reference, (mode,)),
         ("git settings left in the home of the checks", check_intent_tests_are_applied_as_they_are, (mode,)),
         ("a test run that runs no tests", check_a_test_run_without_tests_fails, (mode,)),

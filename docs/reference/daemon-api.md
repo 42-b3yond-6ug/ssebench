@@ -286,7 +286,7 @@ Served on: admin socket only.
 
 Save the agent's diff without grading it.
 
-Writes the agent's diff to `final.patch` in the results directory, as `POST /prepare_grading` does, and changes nothing else. The evaluator calls it in place of that one when the agent phase could not be ended, so that `ssebench run` can grade the diff in a fresh container. It may take ten minutes.
+Writes the agent's diff to `final.patch` in the results directory, as `POST /prepare_grading` does, and changes nothing else. The evaluator calls it in place of that one when the agent phase could not be ended, so that `ssebench run` can grade the diff in a fresh container. The agent phase can no longer be ended afterwards. It may take ten minutes.
 
 Served on: admin socket only.
 
@@ -309,7 +309,7 @@ Served on: admin socket only.
 |---|---|---|
 | `200` | [Success](#success) | The agent phase has ended. |
 | `403` | [Error](#error) | The request came from an agent-facing listener. |
-| `500` | [Error](#error) | A process of the agent's user could not be killed, or the agent's directories could not be closed; the builds that only grading may run stay refused. |
+| `500` | [Error](#error) | A process of the agent's user could not be killed, or the agent's directories could not be closed, or `POST /admin/save_patch` was called before; the builds that only grading may run stay refused. |
 
 ### `GET /reference/patch`
 
