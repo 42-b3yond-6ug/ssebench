@@ -19,6 +19,7 @@ RUN git clone https://github.com/dgrijalva/jwt-go.git /src/jwt-go && \
     go mod verify
 
 COPY sse/config.yaml /ssebench/config.yaml
+COPY sse/interface.yaml /ssebench/interface.yaml
 COPY sse/build.sh /ssebench/scripts/build.sh
 COPY sse/run.sh /ssebench/scripts/run.sh
 COPY sse/test.sh /ssebench/scripts/test.sh

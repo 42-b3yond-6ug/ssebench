@@ -1,0 +1,4 @@
+- package: github.com/dgrijalva/jwt-go/v4
+  name: ClaimStrings
+  signature: type ClaimStrings []string
+  meaning: Decodes from a JSON string, an array of strings, or null (to nil). Any other value or element returns a *json.UnsupportedTypeError for its decoded Go type, and the result stays nil.
