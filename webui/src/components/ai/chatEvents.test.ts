@@ -126,6 +126,21 @@ describe("an answer", () => {
   })
 })
 
+describe("a question from another page", () => {
+  test("is shown as a question while the assistant answers", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await assistant.emit("message.updated", {
+      sessionID: "ses_a",
+      info: { id: "msg_1", role: "user", time: { created: 1 } },
+    })
+    await part("prt_q", "text", "Why does it crash?", "msg_1")
+    await part("prt_1", "text", "Because")
+    expect(count("Why does it crash?")).toBe(1)
+    expect(count("You")).toBe(1)
+    expect(count("OpenCode")).toBe(2) // the connection and the answer
+  })
+})
+
 /** A tool call that the assistant makes in message msg_2 */
 const toolPart = (status: string, output?: string) => ({
   type: "tool",

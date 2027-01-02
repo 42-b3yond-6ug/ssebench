@@ -148,6 +148,9 @@ export function useOpenCodeSession({
   const [pendingUserMessage, setPendingUserMessage] = useState<string | null>(
     null
   )
+  // When the questions in the stream were asked, by message ID. Nothing else in
+  // it tells them from answers, and another page's question is only there.
+  const [questions, setQuestions] = useState<Map<string, number>>(new Map())
   // When the stream last changed; dates the messages that exist only in it
   const [lastStreamUpdate, setLastStreamUpdate] = useState(0)
 
@@ -369,6 +372,10 @@ export function useOpenCodeSession({
     [sessionId, refreshMessagesInternal]
   )
 
+  const handleQuestion = useCallback((messageId: string, created: number) => {
+    setQuestions((prev) => new Map(prev).set(messageId, created))
+  }, [])
+
   // Memoize event callbacks to prevent unnecessary reconnections
   const handleSessionStatus = useCallback(
     (status: "idle" | "busy" | "retry", detail?: SessionRetryDetail) => {
@@ -490,6 +497,7 @@ export function useOpenCodeSession({
     enabled: !!sessionId && isHealthy,
     onMessagePartUpdate: handleMessagePartUpdate,
     onMessageComplete: handleMessageComplete,
+    onQuestion: handleQuestion,
     onSessionStatus: handleSessionStatus,
     onSessionError: handleSessionError,
     onToolUpdate: handleToolUpdate,
@@ -806,8 +814,8 @@ export function useOpenCodeSession({
           info: {
             id: messageId,
             sessionID: sessionId || "",
-            role: "assistant" as const,
-            time: { created: lastStreamUpdate },
+            role: questions.has(messageId) ? "user" : "assistant",
+            time: { created: questions.get(messageId) ?? lastStreamUpdate },
           },
           parts,
         })
@@ -822,6 +830,7 @@ export function useOpenCodeSession({
     toolsByMessage,
     sessionId,
     pendingUserMessage,
+    questions,
     lastStreamUpdate,
   ])
 
