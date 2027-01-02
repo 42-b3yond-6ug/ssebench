@@ -162,7 +162,7 @@ The log is the standard output and standard error of the check named in the reas
 
 ### Long Logs
 
-When the log is longer than 10,000 words, the server writes the full log to a file the agent can read, in `MCP_LOG_DIR` (default `/tmp/mcp/logs`), and returns only its tail: the last 100 lines or the last 10,000 words, whichever is shorter.
+When the log is longer than 10,000 words, the server writes the full log to a file the agent can read, in `MCP_LOG_DIR` (default `/tmp/mcp/logs`), and returns only its tail: the last 100 lines or the last 10,000 words, whichever is shorter. The server makes that folder before the agent starts, lets only the agent's group into it, and saves no log in a folder that belongs to another user.
 
 ```
 test_patch result: FAILED. <reason>
@@ -176,7 +176,7 @@ Truncated log (<check>):
 Full log available at /tmp/mcp/logs/<uuid>.txt
 ```
 
-If the file cannot be written, the last line reads `(Full log could not be saved due to an internal error)` instead.
+If the log cannot be saved, the last line reads `(Full log could not be saved due to an internal error)` instead.
 
 ### Internal Errors
 

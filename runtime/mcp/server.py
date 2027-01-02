@@ -8,6 +8,7 @@ from sse.finding import check_finding as check_finding_format
 from config import McpConfig, TestConfig, load_mcp_config
 from evaluator import test_patch_internal
 from exploit_report import test_exploit_internal
+from patch_report import prepare_log_folder
 
 INTERNAL_ERROR_PROMPT = "An internal testing failure occurred. Your patch is not responsible for this failure."
 INTERNAL_EXPLOIT_ERROR_PROMPT = (
@@ -111,6 +112,8 @@ def build_mcp(config: McpConfig):
 
 async def main():
     config = load_mcp_config()
+    # The entrypoint starts the agent once this server answers.
+    prepare_log_folder()
 
     server = build_mcp(config)
     try:

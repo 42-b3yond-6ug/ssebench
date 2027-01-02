@@ -7,7 +7,9 @@ text says so instead of calling the patch valid or telling the agent to stop.
 
 from __future__ import annotations
 
+import logging
 import os
+import pwd
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,6 +17,8 @@ from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from config import TestConfig
+
+logger = logging.getLogger(__name__)
 
 BUILD = "build"
 POCS = "PoCs"
@@ -41,9 +45,60 @@ REASONS = {
     ),
 }
 
+AGENT_USER = "model"
 LOG_FOLDER = Path(os.getenv("MCP_LOG_DIR", "/tmp/mcp/logs"))
 MAXIMUM_FULL_LOG_WORD_COUNT = 10_000
 TRUNCATED_LOG_LINES = 100
+
+
+def prepare_log_folder() -> None:
+    """Make the folder of the full logs. Call it before the agent starts, which could otherwise make it first.
+
+    Only the agent's group can enter it. The agent decides what a failing check prints, so a log that the checks of
+    the grading could read would hand them something that is not in the patch.
+    """
+    try:
+        group = pwd.getpwnam(AGENT_USER).pw_gid if os.geteuid() == 0 else -1
+        try:
+            LOG_FOLDER.mkdir(mode=0o750, parents=True)
+        except FileExistsError:
+            return  # MCP_LOG_DIR can name a folder that others use too
+        folder = _open_log_folder()
+        try:
+            os.fchown(folder, -1, group)
+            os.fchmod(folder, 0o750)
+        finally:
+            os.close(folder)
+    except (OSError, KeyError) as e:
+        logger.warning(f"Full logs will not be saved: {e}")
+
+
+def _open_log_folder() -> int:
+    """Open the folder, which must be the server's own and no link."""
+    folder = os.open(LOG_FOLDER, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    owner = os.fstat(folder).st_uid
+    if owner != os.geteuid():
+        os.close(folder)
+        raise PermissionError(f"{LOG_FOLDER} belongs to uid {owner}")
+    return folder
+
+
+def save_log(log: str) -> Path:
+    """Write a full log where the agent can read it.
+
+    The server runs as root, and the folder is under /tmp: in a folder of the agent's, the file could be swapped for
+    a link while root works on it. So the folder must be the server's own, and nothing here goes by path after that.
+    """
+    folder = _open_log_folder()
+    try:
+        name = f"{uuid.uuid4()}.txt"
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+        with open(fd, "w") as file:
+            _ = file.write(log)
+            os.fchmod(fd, 0o644)
+    finally:
+        os.close(folder)
+    return LOG_FOLDER / name
 
 
 @dataclass(frozen=True)
@@ -172,21 +227,17 @@ class PatchResult:
         if len(log.split()) <= MAXIMUM_FULL_LOG_WORD_COUNT:
             return f"Full log ({name}):\n{log}"
 
-        logfile = LOG_FOLDER / f"{uuid.uuid4()}.txt"
-        log_saved = False
         try:
-            LOG_FOLDER.mkdir(mode=0o755, parents=True, exist_ok=True)
-            _ = logfile.write_text(log)
-            logfile.chmod(0o644)
-            log_saved = True
-        except OSError:
-            pass  # The agent is told below that the full log is gone.
+            logfile = save_log(log)
+        except OSError as e:
+            logger.warning(f"Could not save the full log: {e}")
+            logfile = None
 
         # The shorter of the last lines and the last words keeps the result inside the agent's context.
         truncated_by_lines = "\n".join(log.split("\n")[-TRUNCATED_LOG_LINES:])
         truncated_by_words = " ".join(log.split()[-MAXIMUM_FULL_LOG_WORD_COUNT:])
         truncated = truncated_by_lines if len(truncated_by_lines) <= len(truncated_by_words) else truncated_by_words
 
-        if log_saved:
+        if logfile is not None:
             return f"Truncated log ({name}):\n{truncated}\n\nFull log available at {logfile}"
         return f"Truncated log ({name}):\n{truncated}\n\n(Full log could not be saved due to an internal error)"

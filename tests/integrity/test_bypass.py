@@ -507,6 +507,12 @@ def check_bypasses(mode: str, difficulty: int) -> None:
     dep = start(mode, difficulty)
     try:
         wait_for_daemon(dep)
+        # The MCP server is up by then, as it is for a real agent.
+        wait_for_log(dep, 'msg="Agent started"')
+        if mode == "sandbox":
+            # The MCP server's long logs hold output that the agent chose; graded code must not find it there.
+            logs = exec_in(dep.agent, "ls", "/tmp/mcp/logs", user="sse-runner")
+            assert "Permission denied" in logs.stderr, f"the runner can list the MCP server's logs: {logs}"
         result = run_fake_agent(dep, difficulty)
         print(result.stdout)
         if result.returncode != 0:
