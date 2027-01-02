@@ -1,5 +1,6 @@
 # The web UI server tests (bun test), which fake docker and the CLI. The
-# catalog tests read the bundled pilot manifest.
+# catalog tests read the bundled pilot manifest, and the assistant's tests run
+# the start script of the images.
 { pkgs, flake, ... }:
 let
   inherit (pkgs) lib;
@@ -14,6 +15,7 @@ pkgs.stdenvNoCC.mkDerivation {
       (root + "/package.json")
       (root + "/webui")
       (root + "/datasets/pilot/manifest.json")
+      (root + "/images/sandbox/assistant/start.sh")
     ]) (root + "/webui/pty-proxy");
   };
 
