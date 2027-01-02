@@ -47,8 +47,18 @@ function setting(name: string): string {
   return ""
 }
 
-/** The proxy's address from the host, where this server runs */
+/**
+ * The proxy's address as this server reaches it, chosen as the CLI chooses it
+ * (`host_url` of the Kubernetes backend). Never one from a run's container:
+ * the master key goes there.
+ */
 function hostUrl(): string {
+  if (setting("SSEBENCH_BACKEND") === "kubernetes") {
+    const url =
+      setting("SSEBENCH_K8S_PROXY_HOST_URL") ||
+      (process.env.KUBERNETES_SERVICE_HOST && setting("SSEBENCH_K8S_PROXY_URL"))
+    if (url) return url.replace(/\/+$/, "")
+  }
   return `http://127.0.0.1:${setting("LITELLM_PORT") || "4000"}`
 }
 

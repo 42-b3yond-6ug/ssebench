@@ -89,6 +89,28 @@ describe("proxyProviderFor", () => {
     expect(requests.length).toBe(before)
   })
 
+  test("asks the proxy of a cluster, as the CLI does", async () => {
+    const { proxyProviderFor } = await import("./assistantProxy")
+    const url = `http://127.0.0.1:${process.env.LITELLM_PORT}`
+    const before = { ...process.env }
+    const inCluster = { KUBERNETES_SERVICE_HOST: "10.0.0.1" }
+    for (const [id, env] of Object.entries({
+      "in-a-cluster": { ...inCluster, SSEBENCH_K8S_PROXY_URL: `${url}/` },
+      "beside-a-cluster": { SSEBENCH_K8S_PROXY_HOST_URL: url },
+    })) {
+      runWithEnv(id, runEnv)
+      Object.assign(process.env, env, {
+        SSEBENCH_BACKEND: "kubernetes",
+        LITELLM_PORT: "1",
+      })
+      expect((await proxyProviderFor(id)).apiKey).toBe("sk-assistant-1")
+      for (const key of [...Object.keys(env), "SSEBENCH_BACKEND"]) {
+        if (before[key] === undefined) delete process.env[key]
+      }
+      Object.assign(process.env, before)
+    }
+  })
+
   test("says that a container without a model has no assistant", async () => {
     const { proxyProviderFor } = await import("./assistantProxy")
     const other = "f".repeat(12)
