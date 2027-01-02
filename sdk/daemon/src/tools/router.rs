@@ -48,7 +48,7 @@ impl ToolRouter {
 
     /// Route a request to the appropriate tool and return the encoded result.
     pub fn route(&mut self, name: &str, action: &str, arg: &Value) -> ToolResponse {
-        println!("Tool call name={} action={} arg={:?}", name, action, arg);
+        println!("Tool call name={name:?} action={action:?} arg={arg:?}");
 
         let request = ToolRequest {
             action: action.into(),
