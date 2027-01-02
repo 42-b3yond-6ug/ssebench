@@ -906,13 +906,34 @@ def end_and_grade(dep: Deployment, mode: str) -> dict[str, Any]:
     return json.loads(exec_in(dep.daemon, "cat", f"{RESULTS}/result.json").stdout)["patch_result"]
 
 
-# What an agent can leave in its source tree that git waits for, cannot read or refuses, or that the daemon cannot walk.
+# Folders inside each other, in every folder the agent has: %(chains)d times %(levels)d of them, each time moved into
+# the last one of the next. On hosts where AppArmor confines containers, it denies a path longer than 8192 bytes, so a
+# tree has to be made of parts, and then not even root can name or enter the lower ones.
+DEEP_TREE = r"""
+for d in . /tmp /var/tmp "$HOME" "$SSE_ARCHIVE"; do
+	(cd "$d" && perl -e '
+		my ($top, $name) = ($ENV{PWD}, "%(name)s");
+		for my $chain (1..%(chains)d) {
+			chdir $top and mkdir "zz$chain" and chdir "zz$chain" or die "$top: $!";
+			for (1..%(levels)d) { mkdir $name and chdir $name or die "level $_ in $top: $!" }
+			$chain == 1 or rename "$top/zz" . ($chain - 1), "zz" or die "$top: $!";
+		}')
+done"""
+
+# What an agent can leave in its folders that git waits for, cannot read or refuses, or that the daemon cannot walk.
 HOSTILE_TREES = {
     "pipes": "rm -f .gitignore gjson_test.go"
     + " && mkfifo .gitignore .gitattributes gjson_test.go .git/objects/info/alternates",
     "unreadable": "mkdir -p zz && echo new > zz/new.txt && chmod 000 zz/new.txt zz gjson_test.go . ",
     "refused-name": "mkdir .Git && echo x > .Git/config",
-    "deep": """for d in . /tmp; do (cd $d; perl -e 'mkdir "d" and chdir "d" or die $! for 1..20000'); done""",
+    # A file with almost the longest path there is, which a copy of the project at a longer path cannot have.
+    "long-path": "perl -e '"
+    + 'my ($room, $name) = (4090 - length($ENV{PWD}), "d" x 200); '
+    + "while ($room > 250) { mkdir $name and chdir $name or die $!; $room -= 201 } "
+    + """open my $file, ">", "f" x ($room - 1) or die $!; print $file "new\\n"'""",
+    "deep": DEEP_TREE % {"name": "d", "levels": 3900, "chains": 5},
+    # The longest name there is, in letters of two bytes.
+    "deep-long-names": DEEP_TREE % {"name": r"\xc3\xa4" * 127 + "d", "levels": 30, "chains": 50},
 }
 
 
