@@ -874,10 +874,10 @@ components:
           description: The exit status of `run.sh`; `null` when it did not run or timed out.
         stdout:
           type: string
-          description: Standard output of `run.sh`, or of the build when it failed.
+          description: Standard output of `run.sh`, or of the build when it failed. Of more than 8 MiB, the middle is left out.
         stderr:
           type: string
-          description: Standard error of `run.sh`, or of the build when it failed.
+          description: Standard error of `run.sh`, or of the build when it failed. Of more than 8 MiB, the middle is left out.
     ExploitWorkspace:
       type: object
       required: [poc, files]
@@ -933,10 +933,10 @@ components:
           description: Exit code; -1 for `run_poc` before any `build`.
         stdout:
           type: string
-          description: Standard output.
+          description: Standard output. Of more than 8 MiB, the middle is left out.
         stderr:
           type: string
-          description: Standard error.
+          description: Standard error. Of more than 8 MiB, the middle is left out.
     Diff:
       type: object
       required: [diff]

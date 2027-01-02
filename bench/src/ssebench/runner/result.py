@@ -269,13 +269,13 @@ MAX_ERROR_LOG_CHARS = 1_000_000
 
 
 def shorten_log[G: Grade](grade: G | None) -> G | None:
-    """`grade` with the middle of a very long `error_log` left out. A failed build or test can print without limit."""
+    """`grade` with the middle of a very long `error_log` left out. A failed build or test can print up to 16 MiB."""
     log = grade.error_log if grade is not None else None
     if grade is None or log is None or len(log) <= MAX_ERROR_LOG_CHARS:
         return grade
     half = MAX_ERROR_LOG_CHARS // 2
     left_out = len(log) - 2 * half
-    marker = f"\n\n[... {left_out} characters left out; result.json has all of them ...]\n\n"
+    marker = f"\n\n[... {left_out} characters left out; result.json has more of them ...]\n\n"
     return grade.model_copy(update={"error_log": log[:half] + marker + log[-half:]})
 
 

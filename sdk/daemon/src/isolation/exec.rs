@@ -1,9 +1,9 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::io::{self, Read};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,13 @@ use crate::util::ScriptOutput;
 /// How long to keep reading output after the processes are gone. Only a
 /// process that escaped every kill below can hold a pipe open that long.
 const OUTPUT_GRACE: Duration = Duration::from_secs(10);
+
+/// How much of each of a command's two streams is kept, in bytes. The agent's
+/// code can print without end, and the daemon, the evaluator and the CLI hold
+/// the output in memory. No grade depends on what is left out: a script that
+/// looks for something in a program's output reads it before the daemon does,
+/// and answers with its exit status.
+const OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
 
 /// How often a command with a time limit is checked for having exited.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -100,7 +107,8 @@ fn spawn(cmd: &mut Command) -> io::Result<(Child, TrackedGroup)> {
     }
 }
 
-/// Run `cmd` to completion and capture its output.
+/// Run `cmd` to completion and capture its output, without the middle of a
+/// stream longer than [`OUTPUT_LIMIT`].
 ///
 /// The command runs in a new process group with stdin closed. Once it exits,
 /// everything it left behind is killed before the output is collected: its
@@ -156,41 +164,69 @@ pub fn run_captured_within(
     Ok((output, timed_out))
 }
 
-enum Chunk {
-    Data(Vec<u8>),
-    Done,
+/// The beginning and the end of a stream, each at most half of
+/// [`OUTPUT_LIMIT`].
+#[derive(Default)]
+struct Kept {
+    beginning: Vec<u8>,
+    end: VecDeque<u8>,
+    left_out: usize,
 }
 
-/// Read a pipe on a thread, forwarding what arrives.
-fn drain<R: Read + Send + 'static>(mut pipe: R) -> mpsc::Receiver<Chunk> {
-    let (tx, rx) = mpsc::channel();
+impl Kept {
+    fn push(&mut self, data: &[u8]) {
+        let half = OUTPUT_LIMIT / 2;
+        let room = half - self.beginning.len();
+        let (beginning, rest) = data.split_at(room.min(data.len()));
+        self.beginning.extend_from_slice(beginning);
+        self.end.extend(rest);
+        let excess = self.end.len().saturating_sub(half);
+        self.end.drain(..excess);
+        self.left_out += excess;
+    }
+
+    fn text(&mut self) -> String {
+        let mut text = String::from_utf8_lossy(&self.beginning).into_owned();
+        if self.left_out > 0 {
+            text += &format!("\n\n[... {} bytes left out ...]\n\n", self.left_out);
+        }
+        text + &String::from_utf8_lossy(self.end.make_contiguous())
+    }
+}
+
+/// A pipe that a thread reads until nobody holds its other end, or until this
+/// is dropped.
+struct Stream {
+    kept: Arc<Mutex<Kept>>,
+    ended: mpsc::Receiver<()>,
+}
+
+fn drain<R: Read + Send + 'static>(mut pipe: R) -> Stream {
+    let kept = Arc::new(Mutex::new(Kept::default()));
+    let (tx, ended) = mpsc::channel();
+    let shared = Arc::downgrade(&kept);
     thread::spawn(move || {
         let mut buf = [0u8; 64 * 1024];
-        loop {
-            match pipe.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    if tx.send(Chunk::Data(buf[..n].to_vec())).is_err() {
-                        return;
-                    }
-                }
-            }
+        while let Ok(n @ 1..) = pipe.read(&mut buf) {
+            let Some(kept) = shared.upgrade() else {
+                return;
+            };
+            kept.lock().unwrap().push(&buf[..n]);
         }
-        let _ = tx.send(Chunk::Done);
+        let _ = tx.send(());
     });
-    rx
+    Stream { kept, ended }
 }
 
-fn collect(rx: Option<mpsc::Receiver<Chunk>>, deadline: Instant) -> String {
-    let mut out = Vec::new();
-    if let Some(rx) = rx {
-        while let Ok(Chunk::Data(data)) =
-            rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        {
-            out.extend_from_slice(&data);
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
+fn collect(stream: Option<Stream>, deadline: Instant) -> String {
+    let Some(stream) = stream else {
+        return String::new();
+    };
+    let _ = stream
+        .ended
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    let mut kept = stream.kept.lock().unwrap();
+    kept.text()
 }
 
 fn kill_process_group(pgid: u32) {
@@ -413,6 +449,27 @@ mod tests {
         assert_eq!(out.code, 3);
         assert_eq!(out.stdout, "out\n");
         assert_eq!(out.stderr, "err\n");
+    }
+
+    #[test]
+    fn a_long_stream_keeps_its_beginning_and_its_end() {
+        let size = 3 * OUTPUT_LIMIT;
+        let print = format!("echo first; head -c {size} /dev/zero; echo last");
+        let out = run_captured(sh(&format!("({print}); ({print}) >&2; exit 3")), None).unwrap();
+        assert_eq!(out.code, 3);
+        for stream in [out.stdout, out.stderr] {
+            let left_out = size + "first\nlast\n".len() - OUTPUT_LIMIT;
+            let marker = format!("\n\n[... {left_out} bytes left out ...]\n\n");
+            assert!(stream.starts_with("first\n") && stream.ends_with("last\n"));
+            assert_eq!(stream.find(&marker), Some(OUTPUT_LIMIT / 2));
+            assert_eq!(stream.len(), OUTPUT_LIMIT + marker.len());
+        }
+    }
+
+    #[test]
+    fn a_stream_at_the_limit_is_kept_whole() {
+        let out = run_captured(sh(&format!("head -c {OUTPUT_LIMIT} /dev/zero")), None).unwrap();
+        assert!(out.stdout.len() == OUTPUT_LIMIT && out.stdout.bytes().all(|b| b == 0));
     }
 
     #[test]
