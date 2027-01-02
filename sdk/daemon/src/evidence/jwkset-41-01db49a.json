@@ -1,0 +1,59 @@
+{
+ "files": {
+  "scripts/build.sh": "3bd1fdd8cb8606a630100c60a806826463feffd99050a71a6c1a088a2cf477db",
+  "scripts/test.sh": "90a367e9af857c00f93511fbd74f3d12a4f0da744ad7e6a5ab5aecb76dbacdcf",
+  "diffs/test.diff": "1ad7ee23e2d8d1052e6229652f29975da7725d3f365d70dff2c5fcec18613da5"
+ },
+ "arch": "amd64",
+ "tests": "go",
+ "env": {
+  "GOFLAGS": "-v"
+ },
+ "both": [
+  "github.com/MicahParks/jwkset.TestALG",
+  "github.com/MicahParks/jwkset.TestCRV",
+  "github.com/MicahParks/jwkset.TestClient",
+  "github.com/MicahParks/jwkset.TestClientError",
+  "github.com/MicahParks/jwkset.TestClientJSON",
+  "github.com/MicahParks/jwkset.TestDefaultGetX5U",
+  "github.com/MicahParks/jwkset.TestJSON",
+  "github.com/MicahParks/jwkset.TestJWK_Validate",
+  "github.com/MicahParks/jwkset.TestJWK_Validate_Padding",
+  "github.com/MicahParks/jwkset.TestKEYOPS",
+  "github.com/MicahParks/jwkset.TestKTY",
+  "github.com/MicahParks/jwkset.TestLoadCertificate",
+  "github.com/MicahParks/jwkset.TestLoadCertificates",
+  "github.com/MicahParks/jwkset.TestLoadECPrivate",
+  "github.com/MicahParks/jwkset.TestLoadPKCS1Private",
+  "github.com/MicahParks/jwkset.TestLoadPKCS1Public",
+  "github.com/MicahParks/jwkset.TestLoadPKCS8PrivateUnsupportedKey",
+  "github.com/MicahParks/jwkset.TestLoadPKIXPublicUnsupportedKey",
+  "github.com/MicahParks/jwkset.TestLoadX509KeyInfer",
+  "github.com/MicahParks/jwkset.TestMarshalECDH",
+  "github.com/MicahParks/jwkset.TestMarshalECDSA",
+  "github.com/MicahParks/jwkset.TestMarshalEdDSA",
+  "github.com/MicahParks/jwkset.TestMarshalOct",
+  "github.com/MicahParks/jwkset.TestMarshalRSA",
+  "github.com/MicahParks/jwkset.TestMarshalUnsupported",
+  "github.com/MicahParks/jwkset.TestMemoryKeyDelete",
+  "github.com/MicahParks/jwkset.TestMemoryKeyRead",
+  "github.com/MicahParks/jwkset.TestMemoryKeyReadAll",
+  "github.com/MicahParks/jwkset.TestMemoryKeyWrite",
+  "github.com/MicahParks/jwkset.TestNewJWKFromRawJSON",
+  "github.com/MicahParks/jwkset.TestNewJWKFromX5C",
+  "github.com/MicahParks/jwkset.TestStorageError",
+  "github.com/MicahParks/jwkset.TestThumbprint",
+  "github.com/MicahParks/jwkset.TestUSE",
+  "github.com/MicahParks/jwkset.TestUnmarshalECDH",
+  "github.com/MicahParks/jwkset.TestUnmarshalECDSA",
+  "github.com/MicahParks/jwkset.TestUnmarshalEdDSA",
+  "github.com/MicahParks/jwkset.TestUnmarshalOct",
+  "github.com/MicahParks/jwkset.TestUnmarshalRSA",
+  "github.com/MicahParks/jwkset.TestUnmarshalUnsupported"
+ ],
+ "function_test": [],
+ "intent_test": [
+  "github.com/MicahParks/jwkset.TestClientCacheReplacement",
+  "github.com/MicahParks/jwkset.TestRefreshRevokedKeyNotReadableOnceNewKeysAppear"
+ ]
+}

@@ -1,0 +1,23 @@
+{
+ "files": {
+  "scripts/build.sh": "bb8967c10704961edd8696ca3bcfdd9f14ce8e1e2f4067e9e422e7b7710ec6f6",
+  "scripts/test.sh": "57246f43272c76e4f0c065a817db4204ac990891948575197768c652a221525f",
+  "diffs/test.diff": "a546080854dafb8abef0992453a425c7a8aec238009e78129ce60444809a9613"
+ },
+ "arch": "amd64",
+ "tests": "go",
+ "env": {
+  "GOFLAGS": "-v"
+ },
+ "both": [
+  "github.com/submariner-io/submariner-operator/controllers/apply.TestApply",
+  "github.com/submariner-io/submariner-operator/controllers/servicediscovery.TestSubmariner",
+  "github.com/submariner-io/submariner-operator/controllers/submariner.TestSubmariner",
+  "github.com/submariner-io/submariner-operator/pkg/crd.TestCRDs",
+  "github.com/submariner-io/submariner-operator/pkg/discovery/globalnet.TestGlobalnet",
+  "github.com/submariner-io/submariner-operator/pkg/discovery/network.TestOpenShift4NetworkDiscovery",
+  "github.com/submariner-io/submariner-operator/pkg/images.TestParseOperatorImage"
+ ],
+ "function_test": [],
+ "intent_test": []
+}

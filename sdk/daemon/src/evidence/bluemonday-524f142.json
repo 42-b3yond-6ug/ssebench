@@ -1,0 +1,60 @@
+{
+ "files": {
+  "scripts/build.sh": "6a98860426b23a02bc5d4122320ae20c4fe544730698a59afa1acd854d7c1dd5",
+  "scripts/test.sh": "5cffed59dc08f755d513c0fd165356078647b08428b4b87fd27053332c982cfb",
+  "diffs/test.diff": "23335eef703469a121981c78e52beb401afef9b53544b1f01e8f4951776d94cf"
+ },
+ "arch": "amd64",
+ "tests": "go",
+ "env": {
+  "GOFLAGS": "-v"
+ },
+ "both": [
+  "github.com/microcosm-cc/bluemonday.ExampleNewPolicy",
+  "github.com/microcosm-cc/bluemonday.ExamplePolicy_AllowStyles",
+  "github.com/microcosm-cc/bluemonday.ExamplePolicy_Sanitize",
+  "github.com/microcosm-cc/bluemonday.ExamplePolicy_SanitizeBytes",
+  "github.com/microcosm-cc/bluemonday.ExamplePolicy_SanitizeReader",
+  "github.com/microcosm-cc/bluemonday.ExampleStrictPolicy",
+  "github.com/microcosm-cc/bluemonday.ExampleUGCPolicy",
+  "github.com/microcosm-cc/bluemonday.TestAddSpaces",
+  "github.com/microcosm-cc/bluemonday.TestAllowDataURIImages",
+  "github.com/microcosm-cc/bluemonday.TestAllowElementsContent",
+  "github.com/microcosm-cc/bluemonday.TestAllowElementsMatching",
+  "github.com/microcosm-cc/bluemonday.TestAllowNoAttrs",
+  "github.com/microcosm-cc/bluemonday.TestAntiSamy",
+  "github.com/microcosm-cc/bluemonday.TestAttrOnElementMatching",
+  "github.com/microcosm-cc/bluemonday.TestDataAttributes",
+  "github.com/microcosm-cc/bluemonday.TestDataUri",
+  "github.com/microcosm-cc/bluemonday.TestDefaultHandlers",
+  "github.com/microcosm-cc/bluemonday.TestEmpty",
+  "github.com/microcosm-cc/bluemonday.TestEmptyAttributes",
+  "github.com/microcosm-cc/bluemonday.TestIssue18",
+  "github.com/microcosm-cc/bluemonday.TestIssue23",
+  "github.com/microcosm-cc/bluemonday.TestIssue3",
+  "github.com/microcosm-cc/bluemonday.TestIssue51",
+  "github.com/microcosm-cc/bluemonday.TestIssue55ScriptTags",
+  "github.com/microcosm-cc/bluemonday.TestIssue85NoReferrer",
+  "github.com/microcosm-cc/bluemonday.TestIssue9",
+  "github.com/microcosm-cc/bluemonday.TestLinkTargets",
+  "github.com/microcosm-cc/bluemonday.TestLinks",
+  "github.com/microcosm-cc/bluemonday.TestMatchingHandler",
+  "github.com/microcosm-cc/bluemonday.TestRegexpVars",
+  "github.com/microcosm-cc/bluemonday.TestSignatureBehaviour",
+  "github.com/microcosm-cc/bluemonday.TestSkipElementsContent",
+  "github.com/microcosm-cc/bluemonday.TestStrictPolicy",
+  "github.com/microcosm-cc/bluemonday.TestStyleBlockHandler",
+  "github.com/microcosm-cc/bluemonday.TestStyleOnElementMatching",
+  "github.com/microcosm-cc/bluemonday.TestStyling",
+  "github.com/microcosm-cc/bluemonday.TestTagSkipClosingTagNested",
+  "github.com/microcosm-cc/bluemonday.TestTargetBlankNoOpener",
+  "github.com/microcosm-cc/bluemonday.TestUGCPolicy",
+  "github.com/microcosm-cc/bluemonday.TestUnicodePoints",
+  "github.com/microcosm-cc/bluemonday.TestXSS",
+  "github.com/microcosm-cc/bluemonday.TestXSSGo18"
+ ],
+ "function_test": [],
+ "intent_test": [
+  "github.com/microcosm-cc/bluemonday.TestIssue111ScriptTags"
+ ]
+}

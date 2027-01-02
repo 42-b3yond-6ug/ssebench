@@ -1,0 +1,43 @@
+{
+ "files": {
+  "scripts/build.sh": "0bf5aa64b40eec5260131365e37e223e65545b202e6f4045eb34cc03936e7b5b",
+  "scripts/test.sh": "a260d40f4d4a88784170311142df2442ece1f968a844f89f821558fd7af72c7a",
+  "diffs/test.diff": "cb06fd4e00289aa5352bae57d15f3999b5e5d78df326d97121bdd8b8b196d99f"
+ },
+ "arch": "amd64",
+ "tests": "^(?:PASS|SKIP|XFAIL): (\\S+)$",
+ "both": [
+  "bug_fix",
+  "callback_each_match",
+  "callout",
+  "count",
+  "echo",
+  "encode",
+  "listcap",
+  "names",
+  "regset",
+  "scan",
+  "simple",
+  "sql",
+  "syntax",
+  "test_back",
+  "test_options",
+  "test_regset",
+  "test_syntax",
+  "test_utf8",
+  "testc",
+  "testcu",
+  "tests/base64test",
+  "tests/jqtest",
+  "tests/manonigtest",
+  "tests/mantest",
+  "tests/onigtest",
+  "tests/optionaltest",
+  "tests/shtest",
+  "tests/uritest",
+  "tests/utf8test",
+  "user_property"
+ ],
+ "function_test": [],
+ "intent_test": []
+}

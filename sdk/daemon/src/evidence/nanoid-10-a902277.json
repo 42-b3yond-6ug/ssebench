@@ -1,0 +1,19 @@
+{
+ "files": {
+  "scripts/build.sh": "c5d39275a61551ffa0af9030274624828b574ac5a7ba639c4f1bf6fea4ce34db",
+  "scripts/test.sh": "1aae2ca0fe82ce109f1c9802bd426ed096ff7b5546af483f18992d16bd4eca8f",
+  "diffs/test.diff": "1136c77a49fd58b76bad72577e93cb7c38b5cd4bd33361ffc4695040785e1b1a"
+ },
+ "arch": "amd64",
+ "tests": "^test (\\S+)(?: - should panic)? \\.\\.\\. (?:ok|ignored)",
+ "both": [
+  "tests::generates_base58",
+  "tests::generates_base62",
+  "tests::generates_base64",
+  "tests::generates_uid"
+ ],
+ "function_test": [],
+ "intent_test": [
+  "symbols"
+ ]
+}

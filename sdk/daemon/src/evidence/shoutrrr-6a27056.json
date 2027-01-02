@@ -1,0 +1,45 @@
+{
+ "files": {
+  "scripts/build.sh": "e85e3a740e3873a48f63962959273c8f2f1b3dad093ac43497b8e29b1c63d418",
+  "scripts/test.sh": "5cffed59dc08f755d513c0fd165356078647b08428b4b87fd27053332c982cfb",
+  "diffs/test.diff": "62ea2a1c9221179cdefd16937c67301dac7a7b580fdb9e0fcd1e9e02411977bd"
+ },
+ "arch": "amd64",
+ "tests": "go",
+ "env": {
+  "GOFLAGS": "-v"
+ },
+ "both": [
+  "github.com/containrrr/shoutrrr/internal/testutils.TestTestUtils",
+  "github.com/containrrr/shoutrrr/pkg/format.TestFormat",
+  "github.com/containrrr/shoutrrr/pkg/router.ExampleNew",
+  "github.com/containrrr/shoutrrr/pkg/router.ExampleServiceRouter_Enqueue",
+  "github.com/containrrr/shoutrrr/pkg/router.TestRouter",
+  "github.com/containrrr/shoutrrr/pkg/services.TestServices",
+  "github.com/containrrr/shoutrrr/pkg/services/bark.TestBark",
+  "github.com/containrrr/shoutrrr/pkg/services/discord.TestDiscord",
+  "github.com/containrrr/shoutrrr/pkg/services/generic.TestGeneric",
+  "github.com/containrrr/shoutrrr/pkg/services/googlechat.TestGooglechat",
+  "github.com/containrrr/shoutrrr/pkg/services/gotify.TestGotify",
+  "github.com/containrrr/shoutrrr/pkg/services/ifttt.TestIFTTT",
+  "github.com/containrrr/shoutrrr/pkg/services/join.TestJoin",
+  "github.com/containrrr/shoutrrr/pkg/services/logger.TestLogger",
+  "github.com/containrrr/shoutrrr/pkg/services/matrix.TestMatrix",
+  "github.com/containrrr/shoutrrr/pkg/services/mattermost.TestMattermost",
+  "github.com/containrrr/shoutrrr/pkg/services/opsgenie.TestOpsGenie",
+  "github.com/containrrr/shoutrrr/pkg/services/pushbullet.TestPushbullet",
+  "github.com/containrrr/shoutrrr/pkg/services/pushover.TestPushover",
+  "github.com/containrrr/shoutrrr/pkg/services/rocketchat.TestRocketchat",
+  "github.com/containrrr/shoutrrr/pkg/services/slack.TestSlack",
+  "github.com/containrrr/shoutrrr/pkg/services/smtp.TestSMTP",
+  "github.com/containrrr/shoutrrr/pkg/services/standard.TestStandard",
+  "github.com/containrrr/shoutrrr/pkg/services/teams.TestTeams",
+  "github.com/containrrr/shoutrrr/pkg/services/telegram.TestTelegram",
+  "github.com/containrrr/shoutrrr/pkg/services/zulip.TestZulip",
+  "github.com/containrrr/shoutrrr/pkg/util.TestUtil",
+  "github.com/containrrr/shoutrrr/pkg/util/generator.TestGenerator",
+  "github.com/containrrr/shoutrrr/pkg/util/jsonclient.TestJSONClient"
+ ],
+ "function_test": [],
+ "intent_test": []
+}
