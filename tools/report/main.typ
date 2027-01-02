@@ -17,7 +17,8 @@
 // A run with the status `error` was not graded, or its agent failed for want of
 // the model, the proxy or the provider's credit: it says nothing about the
 // model, so it is listed but never scored.
-#let all-results = json(case_result_json_file)
+#let input = json(case_result_json_file)
+#let all-results = input.runs
 #let model-runs = all-results.filter(r => not r.config.at("reference_run", default: false))
 #let reference-runs = all-results.len() - model-runs.len()
 #let is-error(r) = grade-of(r).at("status", default: none) == "error"
@@ -55,6 +56,14 @@ This report is automatically generated
 by evaluating #(agents.len()) agents (#agents.join(", "))
 using #models.len() large language models (#models.join(", "))
 over #tasks.len() testcases.
+#if input.dataset_versions != ("unknown",) [
+  The tasks are of dataset version #input.dataset_versions.join(", ", last: " and ").
+]
+#if input.left_out.len() > 0 [
+  Runs of other dataset versions are left out, since some tasks measure
+  something else there:
+  #input.left_out.pairs().map(((name, count)) => [#count of #name]).join(", ").
+]
 #if reference-runs > 0 [
   #reference-runs reference runs, which apply the known fix of each task
   instead of a model's patch, are left out.

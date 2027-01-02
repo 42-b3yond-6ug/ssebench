@@ -35,6 +35,7 @@ from ssebench.models import NoModel
 from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner
 from ssebench.runner.reference import REFERENCE_AGENT
 from ssebench.tasks import LocalTask
+from ssebench.version import VERSION
 
 from .conftest import FakeDocker, FakePopen
 
@@ -165,6 +166,7 @@ def run_dir(agent: str = "dummy") -> Path:
 
 
 def test_a_run_records_the_task_files_that_its_images_were_built_from(task: LocalTask, tmp_path: Path) -> None:
+    _ = (tmp_path / "pilot" / "dataset.yaml").write_text("version: demo-v1\n")
     built_from = task.files_sha256()
 
     class SlowBuild(FakeBackend):
@@ -181,6 +183,7 @@ def test_a_run_records_the_task_files_that_its_images_were_built_from(task: Loca
     summary = json.loads((run_dir() / "summary.json").read_text())
     assert built_from is not None and task.files_sha256() != built_from
     assert summary["task_files_sha256"] == built_from
+    assert (summary["dataset_version"], summary["ssebench_version"]) == ("demo-v1", VERSION)
 
 
 def test_the_grade_reaches_the_run_directory_through_collect_results(task: LocalTask) -> None:

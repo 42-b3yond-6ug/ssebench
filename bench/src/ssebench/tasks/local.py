@@ -4,11 +4,19 @@ import subprocess
 from pathlib import Path
 from typing import final, override
 
+import yaml
 from pydantic import ValidationError
 
 from ssebench.arch import Arch, platform_args
 from ssebench.pipe import REGISTRY, TASK_IMAGES
-from ssebench.tasks.manifest import READ_CONTEXT, Manifest, case_image_name, task_files_digest
+from ssebench.tasks.manifest import (
+    DATASET_INFO,
+    READ_CONTEXT,
+    DatasetInfo,
+    Manifest,
+    case_image_name,
+    task_files_digest,
+)
 from ssebench.tasks.metadata import TaskMetadata, load_task_metadata
 
 from .task import Task
@@ -78,6 +86,10 @@ class LocalTask(Task):
         return task_files_digest(self.task_path)
 
     @override
+    def dataset_version(self) -> str | None:
+        return dataset_version(self.task_path.parent)
+
+    @override
     def case_image_matches(self) -> bool | None:
         """Compare the label of the existing case image with the digest of the task folder now."""
         result = subprocess.run(
@@ -121,6 +133,14 @@ def get_task_path(benchmark_dir: Path, name: str) -> Path:
         return benchmark_dir / name
     else:
         raise FileNotFoundError(f"Benchmark task {name} does not exist.")
+
+
+def dataset_version(dataset: Path) -> str | None:
+    """The version in a dataset's `dataset.yaml`; None when the file is missing or not valid."""
+    try:
+        return DatasetInfo.model_validate(yaml.safe_load((dataset / DATASET_INFO).read_text())).version
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
 
 
 def manifest_arches(manifest: Path) -> dict[str, list[Arch]]:

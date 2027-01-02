@@ -123,10 +123,10 @@ launch:
 stop *args:
     uv run ssebench proxy down {{args}}
 
-# Build the PDF report from results/ (presets: default, anonymous; runs: latest, all)
+# Build the PDF report from results/ (presets: default, anonymous; runs: latest, all; version: latest, all, a dataset version)
 [group('run')]
-report preset="default" runs="latest":
-    uv run tools/report/collect.py --runs {{runs}} --output tools/report/result.json
+report preset="default" runs="latest" version="latest":
+    uv run tools/report/collect.py --runs {{runs}} --dataset-version {{version}} --output tools/report/result.json
     cd tools/report && typst compile main.typ --input preset={{preset}}
 
 # Choose a task, model, agent and mode with fzf and run them; `just pick remote` uses the catalog

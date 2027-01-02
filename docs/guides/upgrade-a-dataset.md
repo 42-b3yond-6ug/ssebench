@@ -209,8 +209,6 @@ upgrade are therefore not comparable with runs after it.
 
 Bumping the dataset version keeps the two apart where SSEBench tracks the
 version: the manifest records it, published case images are tagged with it,
-and a lock for another version is ignored. A run's summary does not record
-it, and [`just report`](/concepts/results#reports) counts the latest run of
-each task, model, agent, kind, hint level and difficulty level, where an
-earlier run still counts until a new one replaces it. Keep earlier runs out of the results directory
-you report from.
+a lock for another version is ignored, and a run's summary records it, so
+[`just report`](/concepts/results#dataset-versions) counts the runs of one
+version only.

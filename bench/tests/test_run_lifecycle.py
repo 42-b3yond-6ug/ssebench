@@ -156,6 +156,7 @@ def started(task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
             run_id=runner.run_id,
             started_at=datetime(2027, 1, 1, 12, len(runs), tzinfo=UTC),
             task_files_sha256=runner.task.files_sha256(),
+            dataset_version=runner.task.dataset_version(),
         )
         _ = (directory / "summary.json").write_text(summary.model_dump_json())
         return RunOutcome(directory, summary)
@@ -204,6 +205,17 @@ def test_skip_graded_runs_a_task_whose_files_changed(started: Started, tmp_path:
     assert cli.cmd_run(run_args(**options)) == 0
     script = tmp_path / "pilot" / TASK / "sse" / "test.sh"
     _ = script.write_text("#!/bin/sh\nexit 1\n")
+
+    assert cli.cmd_run(run_args(**options)) == 0
+    assert cli.cmd_run(run_args(**options)) == 0
+
+    assert len(started) == 2
+
+
+def test_skip_graded_runs_a_task_of_a_new_dataset_version(started: Started, tmp_path: Path) -> None:
+    options: dict[str, Any] = {"local": str(tmp_path / "pilot"), "skip_graded": True}
+    assert cli.cmd_run(run_args(**options)) == 0
+    _ = (tmp_path / "pilot" / "dataset.yaml").write_text("version: demo-v2\n")
 
     assert cli.cmd_run(run_args(**options)) == 0
     assert cli.cmd_run(run_args(**options)) == 0
