@@ -315,7 +315,6 @@ describe("commands in a run", () => {
         user: "model",
         tty: true,
         stdin: true,
-        envNames: ["OPENCODE_CONFIG_CONTENT"],
       })
     ).toEqual([
       ...runnerCommand(),
@@ -325,8 +324,6 @@ describe("commands in a run", () => {
       "model",
       "--tty",
       "--stdin",
-      "--env",
-      "OPENCODE_CONFIG_CONTENT",
       RUN_ID,
       "--",
       "opencode",

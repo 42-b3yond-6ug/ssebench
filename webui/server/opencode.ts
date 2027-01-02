@@ -1,67 +1,16 @@
 /**
- * OpenCode SDK Integration - Manages OpenCode SDK clients for containers
- *
- * The assistant is an OpenCode server of its own inside the container, on port
- * 4098, started with the run's model through the LiteLLM proxy. The server that
- * the entrypoint runs on port 4096 starts without it, and configuring that one
- * at runtime writes a config file, with the key in it, into the project's
- * source tree.
- * This module provides type-safe SDK access to containerized OpenCode servers.
- *
- * Features:
- * - SDK client management: Creates and caches SDK clients per container
- * - Auto-start: Automatically starts OpenCode server in containers if not running
- * - Process management: Tracks spawned OpenCode processes (not detached)
- * - Lifecycle management: Cleans up processes on shutdown
+ * The assistant's conversations: what the web UI asks its OpenCode server
  */
 
-import { endpointOf, execCommand, listRuns, runnerEnv } from "./runner"
-import { resolveRun } from "./runs"
-import { isHosted } from "./security"
-import { ssebenchPath } from "./config"
+import { listRuns } from "./runner"
 import { readLines } from "./lines"
-import {
-  AssistantUnavailable,
-  buildAssistantConfig,
-  proxyProviderFor,
-  type AssistantProvider,
-} from "./assistantProxy"
-import { spawn } from "bun"
+import { AssistantUnavailable } from "./assistantProxy"
+import { assistantServer, type AssistantServer } from "./assistantServer"
 import {
   createOpencodeClient,
   type Event,
   type OpencodeClient,
 } from "@opencode-ai/sdk"
-
-/**
- * OpenCode process info - tracks a spawned OpenCode server process
- */
-interface OpenCodeProcess {
-  containerId: string
-  process: ReturnType<typeof spawn>
-  startedAt: Date
-}
-
-/** The port of the assistant's server in the container */
-const ASSISTANT_PORT = 4098
-/** How long a start that failed is not tried again, unless the user asks */
-const FAILURE_TTL_MS = 30_000
-
-/** The model of each container's assistant, once it has started */
-const providers = new Map<string, AssistantProvider>()
-
-/** Why each container's assistant did not start, and when it was tried */
-const failures = new Map<string, { problem: string; at: number }>()
-
-/**
- * In-memory map to track OpenCode processes per container
- */
-const openCodeProcesses = new Map<string, OpenCodeProcess>()
-
-/**
- * In-memory map to cache SDK clients per container
- */
-const sdkClients = new Map<string, OpencodeClient>()
 
 /**
  * In-memory map to track which directory each session was created in
@@ -71,366 +20,35 @@ const sdkClients = new Map<string, OpencodeClient>()
 const sessionDirectories = new Map<string, string | undefined>()
 
 /**
- * Check if OpenCode server is running for a container
- *
- * Checks network connectivity first (works for both tracked and orphaned processes).
- * Falls back to process state check for tracked processes.
- *
- * @param containerId Container ID
- * @returns true if OpenCode is responding to requests
- */
-async function isOpenCodeRunning(containerId: string): Promise<boolean> {
-  // First, try network check - this works for both tracked and orphaned processes
-  try {
-    const openCodeUrl = await getOpenCodeUrl(containerId)
-    if (!openCodeUrl) return false
-
-    // The limit covers the body, too
-    const response = await fetch(`${openCodeUrl}/session`, {
-      method: "GET",
-      signal: AbortSignal.timeout(2000),
-    })
-
-    // Must be 200 OK
-    if (!response.ok) return false
-
-    // Must return valid JSON (array of sessions)
-    try {
-      const data = await response.json()
-      if (Array.isArray(data)) {
-        // OpenCode is running! If we don't have it tracked, it's orphaned
-        const processInfo = openCodeProcesses.get(containerId)
-        if (!processInfo) {
-          const logPrefix = `[OpenCode:${containerId.substring(0, 12)}]`
-          console.log(
-            `${logPrefix} Detected orphaned OpenCode process, will reuse it`
-          )
-        }
-        return true
-      }
-    } catch {
-      // Not valid JSON - OpenCode might still be initializing
-      return false
-    }
-  } catch {
-    // Network check failed - OpenCode not responding
-  }
-
-  // Network check failed, check if we have a tracked process that's starting up
-  const processInfo = openCodeProcesses.get(containerId)
-  if (!processInfo) return false
-
-  // Check if tracked process is still alive
-  if (processInfo.process.killed || processInfo.process.exitCode !== null) {
-    // Process died, clean up
-    openCodeProcesses.delete(containerId)
-    return false
-  }
-
-  // Alive, but not answering (yet)
-  return false
-}
-
-/**
- * Stream output from subprocess to console
- */
-async function streamOutput(
-  stream: ReadableStream | null,
-  containerId: string,
-  type: "stdout" | "stderr"
-) {
-  if (!stream || typeof stream === "number") return
-
-  const logPrefix = `[OpenCode:${containerId.substring(0, 12)}]`
-  const reader = stream.getReader()
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-
-      const text = new TextDecoder().decode(value)
-      const lines = text.split("\n").filter((l) => l.trim())
-
-      for (const line of lines) {
-        console.log(`${logPrefix}[${type}] ${line}`)
-      }
-    }
-  } catch (error) {
-    // Stream closed or error
-    console.error(`${logPrefix} Stream error:`, error)
-  }
-}
-
-/**
- * Start OpenCode server in a container using Bun.spawn
- *
- * Runs the server through the runner backend's exec, and keeps the process so it can be managed.
- * If OpenCode is already running in the container (orphaned), connects to it.
- *
- * @param containerId Container ID
- * @throws {AssistantUnavailable} when it does not start
- */
-async function startOpenCode(containerId: string): Promise<void> {
-  const logPrefix = `[OpenCode:${containerId.substring(0, 12)}]`
-
-  // Check if OpenCode is already running in container (orphaned process)
-  try {
-    const openCodeUrl = await getOpenCodeUrl(containerId)
-    if (openCodeUrl) {
-      const response = await fetch(`${openCodeUrl}/session`, {
-        signal: AbortSignal.timeout(2000),
-      })
-      if (response.ok) {
-        const data = await response.json()
-        if (Array.isArray(data)) {
-          console.log(
-            `${logPrefix} Detected existing OpenCode server, connecting...`
-          )
-          // Don't track this process since we didn't spawn it
-          // The next health check will detect it's running
-          return
-        }
-      }
-    }
-  } catch {
-    // No existing server, proceed with spawn
-  }
-
-  // The assistant runs commands in the container, which a hosted server never allows
-  if (isHosted()) {
-    throw new AssistantUnavailable("The assistant is off on a hosted server.")
-  }
-  const container = await resolveRun(containerId)
-  if (!container || container.source !== "container") {
-    throw new AssistantUnavailable("This run has no container.")
-  }
-
-  try {
-    console.log(`${logPrefix} Starting OpenCode server...`)
-
-    const provider = await proxyProviderFor(container.id)
-    console.log(
-      `${logPrefix} Assistant model: ${provider.model} through the LiteLLM proxy`
-    )
-    // The configuration goes in the environment of the docker client, not in
-    // its arguments, because it holds a key.
-    const env = runnerEnv()
-    env.OPENCODE_CONFIG_CONTENT = JSON.stringify(buildAssistantConfig(provider))
-    providers.set(containerId, provider)
-
-    // The server listens on the run network, which other containers share,
-    // so it gets the agent's privileges, not root's.
-    const proc = spawn({
-      cmd: execCommand(
-        container.id,
-        [
-          "opencode",
-          "serve",
-          "--port",
-          String(ASSISTANT_PORT),
-          "--hostname",
-          "0.0.0.0",
-          "--print-logs",
-        ],
-        {
-          user: "model",
-          // Keep stdin open (even though we don't use it)
-          stdin: true,
-          envNames: ["OPENCODE_CONFIG_CONTENT"],
-        }
-      ),
-      cwd: ssebenchPath(),
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      env,
-    })
-
-    // Store process info
-    const processInfo: OpenCodeProcess = {
-      containerId,
-      process: proc,
-      startedAt: new Date(),
-    }
-    openCodeProcesses.set(containerId, processInfo)
-
-    // Stream stdout to console
-    streamOutput(proc.stdout, containerId, "stdout")
-
-    // Stream stderr to console
-    streamOutput(proc.stderr, containerId, "stderr")
-
-    // Handle process exit
-    proc.exited.then((code) => {
-      console.log(`${logPrefix} Process exited with code ${code}`)
-      // Another one may have taken its place
-      if (openCodeProcesses.get(containerId) === processInfo) {
-        openCodeProcesses.delete(containerId)
-      }
-    })
-
-    console.log(`${logPrefix} Process spawned (PID: ${proc.pid})`)
-
-    // Poll for readiness - OpenCode needs time to initialize
-    const maxWait = 30000 // 30 seconds max, for a busy host
-    const pollInterval = 1000 // Check every 1 second
-    const startTime = Date.now()
-
-    while (Date.now() - startTime < maxWait) {
-      await new Promise((resolve) => setTimeout(resolve, pollInterval))
-
-      const isResponding = await isOpenCodeRunning(containerId)
-
-      if (isResponding) {
-        const elapsed = Math.floor((Date.now() - startTime) / 1000)
-        console.log(
-          `${logPrefix} OpenCode server started successfully (ready after ${elapsed}s)`
-        )
-        return
-      }
-
-      // Check if process died during startup
-      if (proc.killed || proc.exitCode !== null) {
-        throw new AssistantUnavailable(
-          "OpenCode ended while it started in the run's container. The web UI's log says why."
-        )
-      }
-    }
-
-    // Timeout - process is running but not responding
-    proc.kill()
-    throw new AssistantUnavailable(
-      `OpenCode did not answer within ${maxWait / 1000} seconds of its start.`
-    )
-  } catch (error) {
-    openCodeProcesses.delete(containerId)
-    throw error
-  }
-}
-
-/** The checks and starts that are under way, by container */
-const starts = new Map<string, Promise<boolean>>()
-
-/**
- * As checkOrStart, with one check and start at a time per container. A start
- * that failed is tried again after a while, or when the user asks.
- */
-function ensureOpenCodeRunning(
-  containerId: string,
-  isAsked = false
-): Promise<boolean> {
-  const underWay = starts.get(containerId)
-  if (underWay) return underWay
-  const failure = failures.get(containerId)
-  if (failure && !isAsked && Date.now() - failure.at < FAILURE_TTL_MS) {
-    return Promise.resolve(false)
-  }
-  failures.delete(containerId)
-  const start = checkOrStart(containerId)
-    .then(
-      () => true,
-      (error) => {
-        console.error(
-          `[OpenCode:${containerId.substring(0, 12)}] Failed to start OpenCode:`,
-          error
-        )
-        const problem =
-          error instanceof AssistantUnavailable
-            ? error.message
-            : "OpenCode did not start. The web UI's log says why."
-        failures.set(containerId, { problem, at: Date.now() })
-        return false
-      }
-    )
-    .finally(() => starts.delete(containerId))
-  starts.set(containerId, start)
-  return start
-}
-
-/**
- * Ensure OpenCode server is running in container, starting it if necessary
- *
- * Checks if process exists and is alive. Starts if not running.
- *
- * @param containerId Container ID
- * @throws {AssistantUnavailable} when it does not start
- */
-async function checkOrStart(containerId: string): Promise<void> {
-  const logPrefix = `[OpenCode:${containerId.substring(0, 12)}]`
-
-  // Check if already running
-  const isRunning = await isOpenCodeRunning(containerId)
-
-  if (isRunning) return
-
-  // The one started here is alive, so it is busy: its answer comes late, and a
-  // second server could not have its port
-  if (openCodeProcesses.has(containerId)) return
-
-  // Not running - attempt to start
-  console.log(`${logPrefix} Starting OpenCode server...`)
-  await startOpenCode(containerId)
-}
-
-/**
- * Get the URL of the assistant's server in a container
- */
-function getOpenCodeUrl(containerId: string): Promise<string | null> {
-  return endpointOf(containerId, ASSISTANT_PORT)
-}
-
-/**
- * Get or create SDK client for a container with optional working directory
- *
- * Auto-starts OpenCode server if not already running.
- * Caches SDK clients per (container + directory) for reuse.
+ * An SDK client for a run's assistant, which is started when it does not run
  *
  * @param containerId Container ID
  * @param directory Optional working directory for OpenCode operations
- * @param isAsked Whether to try again at once after a start that failed
- * @returns Configured OpenCode SDK client, or null if unavailable
+ * @returns The client, or null when there is no assistant
  */
 async function getSDKClient(
   containerId: string,
-  directory?: string,
-  isAsked = false
+  directory?: string
 ): Promise<OpencodeClient | null> {
-  const logPrefix = `[OpenCode:${containerId.substring(0, 12)}]`
-  const cacheKey = directory ? `${containerId}:${directory}` : containerId
-
-  // Always ensure OpenCode is running before returning client (even if cached)
-  // This handles the case where OpenCode was stopped after the client was created
-  const isRunning = await ensureOpenCodeRunning(containerId, isAsked)
-  if (!isRunning) {
-    // Clear cached client if OpenCode isn't running
-    sdkClients.delete(cacheKey)
+  try {
+    return await clientOf(await assistantServer(containerId), directory)
+  } catch {
+    // Logged where it failed to start
     return null
   }
+}
 
-  // Return cached client if exists
-  if (sdkClients.has(cacheKey)) {
-    return sdkClients.get(cacheKey)!
-  }
-
-  // Get OpenCode URL (reuses existing getOpenCodeUrl)
-  const openCodeUrl = await getOpenCodeUrl(containerId)
-  if (!openCodeUrl) {
-    console.error(`${logPrefix} URL not accessible`)
-    return null
-  }
-
-  // Create SDK client with optional directory
-  // The directory is sent as x-opencode-directory header on all requests
-  const client = createOpencodeClient({
-    baseUrl: openCodeUrl,
-    directory: directory,
+/** The directory is sent as x-opencode-directory header on all requests */
+async function clientOf(
+  server: AssistantServer,
+  directory?: string
+): Promise<OpencodeClient> {
+  return createOpencodeClient({
+    baseUrl: await server.url(),
+    fetch: server.fetch as typeof fetch,
+    directory,
     throwOnError: false, // Handle errors ourselves for consistency
   })
-
-  // Cache it
-  sdkClients.set(cacheKey, client)
-  return client
 }
 
 /**
@@ -771,13 +389,9 @@ export async function listSessions(
 }
 
 /**
- * Health check for OpenCode server
- *
- * Returns detailed status including process information.
- * Uses session.list() as health check since SDK has no dedicated health endpoint.
+ * Whether a run's assistant answers, after starting it when it does not run
  *
  * @param containerId Container ID
- * @returns Health status with process details
  */
 export async function checkHealth(containerId: string): Promise<{
   healthy: boolean
@@ -790,60 +404,33 @@ export async function checkHealth(containerId: string): Promise<{
   pid?: number
   uptime?: number
 }> {
-  const processInfo = openCodeProcesses.get(containerId)
-
-  // Calculate uptime if process exists
-  const uptime = processInfo
-    ? Math.floor((Date.now() - processInfo.startedAt.getTime()) / 1000)
-    : undefined
-
-  // Try to get SDK client (will auto-start if needed)
-  const client = await getSDKClient(containerId, undefined, true)
-  if (!client) {
-    return {
-      healthy: false,
-      problem: failures.get(containerId)?.problem,
-      processRunning: !!processInfo && !processInfo.process.killed,
-      pid: processInfo?.process.pid,
-      uptime,
-    }
+  let server: AssistantServer
+  let client: OpencodeClient
+  try {
+    server = await assistantServer(containerId, true)
+    client = await clientOf(server)
+  } catch (error) {
+    const problem =
+      error instanceof AssistantUnavailable
+        ? error.message
+        : "The assistant did not start. The web UI's log says why."
+    return { healthy: false, problem, processRunning: false }
   }
 
-  // Use session.list() as health check (SDK has no global.health())
+  const status = {
+    model: server.model,
+    processRunning: true,
+    pid: server.process.pid,
+    uptime: Math.floor((Date.now() - server.startedAt) / 1000),
+  }
   try {
-    const result = await client.session.list()
-
-    // If we get data without error, OpenCode is healthy
-    const isHealthy = !result.error && result.data !== undefined
-
-    // Extract version if available from first session
-    const version =
-      Array.isArray(result.data) && result.data.length > 0
-        ? result.data[0].version
-        : undefined
-
-    // If OpenCode is healthy, it means a process is running (tracked or orphaned)
-    const isProcessRunning =
-      isHealthy || (!!processInfo && !processInfo.process.killed)
-
-    const model = providers.get(containerId)?.model
-
-    return {
-      healthy: isHealthy,
-      ...(model ? { model } : {}),
-      version,
-      processRunning: isProcessRunning,
-      pid: processInfo?.process.pid,
-      uptime,
-    }
+    // The SDK has no request for the server's health
+    const { data, error } = await client.session.list()
+    if (error || !data) return { healthy: false, ...status }
+    return { healthy: true, version: data[0]?.version, ...status }
   } catch (error) {
     console.error("Health check error:", error)
-    return {
-      healthy: false,
-      processRunning: !!processInfo && !processInfo.process.killed,
-      pid: processInfo?.process.pid,
-      uptime,
-    }
+    return { healthy: false, ...status }
   }
 }
 
@@ -921,23 +508,21 @@ export async function replyToPermission(
  * would never learn of them while the turn waits.
  */
 async function openPermissionRequests(
-  containerId: string,
+  server: AssistantServer,
   directory?: string
 ): Promise<Event[]> {
   try {
-    const url = new URL("/permission", (await getOpenCodeUrl(containerId))!)
-    if (directory) url.searchParams.set("directory", directory)
-    const response = await fetch(url, { signal: AbortSignal.timeout(5000) })
+    const query = directory ? `?${new URLSearchParams({ directory })}` : ""
+    const response = await server.fetch(`/permission${query}`, {
+      signal: AbortSignal.timeout(5000),
+    })
     const requests = (await response.json()) as unknown[]
     return requests.map(
       (properties) =>
         ({ type: "permission.asked", properties }) as unknown as Event
     )
   } catch (error) {
-    console.warn(
-      `[OpenCode:${containerId.substring(0, 12)}] Cannot list the open permission requests:`,
-      error
-    )
+    console.warn("[OpenCode] Cannot list the open permission requests:", error)
     return []
   }
 }
@@ -980,19 +565,16 @@ async function sessionStatus(
  * a promise that nobody can handle, which ends the server.
  */
 async function openEventStream(
-  containerId: string,
+  server: AssistantServer,
   directory?: string,
   signal?: AbortSignal
 ): Promise<Response> {
-  const response = await fetch(
-    new URL("/event", (await getOpenCodeUrl(containerId))!),
-    {
-      headers: directory
-        ? { "x-opencode-directory": encodeURIComponent(directory) }
-        : {},
-      signal,
-    }
-  )
+  const response = await server.fetch("/event", {
+    headers: directory
+      ? { "x-opencode-directory": encodeURIComponent(directory) }
+      : {},
+    signal,
+  })
   if (!response.ok) throw new Error(`No event stream: ${response.status}`)
   return response
 }
@@ -1031,19 +613,15 @@ export async function streamSessionEvents(
 ): Promise<AsyncGenerator<Event> | null> {
   const logPrefix = `[OpenCode:${containerId.substring(0, 12)}]`
 
-  // Get SDK client with working directory
-  const client = await getSDKClient(containerId, directory)
-  if (!client) {
-    console.error(`${logPrefix} Cannot stream events - SDK client unavailable`)
-    return null
-  }
-
   try {
+    const server = await assistantServer(containerId)
+    const client = await clientOf(server, directory)
+
     console.log(
       `${logPrefix} Subscribing to event stream${sessionId ? ` (session: ${sessionId})` : ""}${directory ? ` (directory: ${directory})` : ""}`
     )
 
-    const response = await openEventStream(containerId, directory, signal)
+    const response = await openEventStream(server, directory, signal)
 
     console.log(`${logPrefix} Event stream created successfully`)
 
@@ -1052,8 +630,8 @@ export async function streamSessionEvents(
         yield event
         // Only now does the stream deliver, so no request falls in between
         if ((event as { type: string }).type === "server.connected") {
-          if (sessionId) yield* await sessionStatus(client!, sessionId)
-          yield* await openPermissionRequests(containerId, directory)
+          if (sessionId) yield* await sessionStatus(client, sessionId)
+          yield* await openPermissionRequests(server, directory)
         }
       }
     }
@@ -1084,7 +662,7 @@ export async function streamSessionEvents(
               eventSessionId !== sessionId &&
               !(
                 event.type.startsWith("permission.") &&
-                (await isSubagentOf(client!, eventSessionId, sessionId))
+                (await isSubagentOf(client, eventSessionId, sessionId))
               )
             ) {
               continue
@@ -1105,46 +683,4 @@ export async function streamSessionEvents(
     console.error(`${logPrefix} Failed to subscribe to events:`, error)
     return null
   }
-}
-
-/**
- * Cleanup OpenCode processes on shutdown
- *
- * Kills all tracked OpenCode processes gracefully.
- */
-export async function shutdownOpenCode(): Promise<void> {
-  console.log(`[OpenCode] Shutting down ${openCodeProcesses.size} processes...`)
-
-  const killPromises: Promise<void>[] = []
-
-  for (const [containerId, processInfo] of openCodeProcesses.entries()) {
-    const logPrefix = `[OpenCode:${containerId.substring(0, 12)}]`
-
-    try {
-      console.log(
-        `${logPrefix} Terminating process (PID: ${processInfo.process.pid})`
-      )
-      processInfo.process.kill()
-
-      // Wait for process to exit (with timeout)
-      const exitPromise = Promise.race([
-        processInfo.process.exited,
-        new Promise((resolve) => setTimeout(resolve, 5000)), // 5s timeout
-      ]).then(() => {
-        console.log(`${logPrefix} Process terminated`)
-      })
-
-      killPromises.push(exitPromise as Promise<void>)
-    } catch (error) {
-      console.error(`${logPrefix} Failed to kill process:`, error)
-    }
-  }
-
-  await Promise.all(killPromises)
-  openCodeProcesses.clear()
-
-  // Clear SDK client cache
-  sdkClients.clear()
-
-  console.log("[OpenCode] Shutdown complete")
 }

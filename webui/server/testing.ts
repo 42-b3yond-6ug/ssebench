@@ -4,7 +4,13 @@
  * minimal SSEBench checkout.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -184,6 +190,96 @@ export async function invocations(logFile: string): Promise<string[][]> {
     }
   }
   return calls
+}
+
+/** The port that the stand-in OpenCode says it listens on */
+const ASSISTANT_PORT = 41000
+
+/** A start of the stand-in OpenCode: what it was given */
+export interface AssistantStart {
+  password: string
+  config: { model?: string; [key: string]: unknown }
+  args: string
+}
+
+/**
+ * What a run needs for an assistant: a LiteLLM proxy, a model, and an OpenCode
+ * in its container, whose requests `answer` gets. Requests without the
+ * password of the last start are refused, as by the real one.
+ */
+export function fakeAssistant(
+  fakes: Fakes,
+  answer: (req: Request) => Response | Promise<Response>
+) {
+  const startsLog = join(fakes.runnerDir, "opencode.log")
+  /** What the container's OpenCode does once it has noted its start */
+  const setOpenCode = (script: string) =>
+    writeFileSync(
+      join(fakes.runnerDir, "opencode"),
+      `#!/bin/sh
+printf '%s\\n' "$OPENCODE_SERVER_PASSWORD" "$OPENCODE_CONFIG_CONTENT" "$*" >> '${startsLog}'
+${script}
+`,
+      { mode: 0o755 }
+    )
+  const listens = `echo "opencode server listening on http://0.0.0.0:${ASSISTANT_PORT}"\nexec sleep 600`
+  setOpenCode(listens)
+
+  const starts = (): AssistantStart[] => {
+    if (!existsSync(startsLog)) return []
+    const lines = readFileSync(startsLog, "utf-8").trimEnd().split("\n")
+    return Array.from({ length: lines.length / 3 }, (_, i) => ({
+      password: lines[i * 3],
+      config: JSON.parse(lines[i * 3 + 1]) as AssistantStart["config"],
+      args: lines[i * 3 + 2],
+    }))
+  }
+
+  const opencode = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (req) =>
+      req.headers.get("authorization") ===
+      `Basic ${btoa(`opencode:${starts().at(-1)?.password}`)}`
+        ? answer(req)
+        : new Response(null, { status: 401 }),
+  })
+  const proxy = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => Response.json({ key: "sk-assistant" }),
+  })
+
+  return {
+    starts,
+    setOpenCode,
+    /** Makes OpenCode say where it listens, and wait */
+    listens,
+    env: {
+      LITELLM_PORT: String(proxy.port),
+      LITELLM_MASTER_KEY: "sk-master",
+    },
+    /** The state of the CLI in which the runs with these IDs have assistants */
+    state: (...ids: string[]): Partial<FakeState> => ({
+      runs: ids.map((id) => runJson(id)),
+      endpoints: {
+        [ASSISTANT_PORT]: `http://127.0.0.1:${opencode.port}`,
+      },
+      env: Object.fromEntries(
+        ids.map((id) => [
+          id,
+          {
+            SSE_BASE_URL: "http://litellm:4000",
+            SSE_MODEL_NAME: "model-x",
+          },
+        ])
+      ),
+    }),
+    stop: () => {
+      opencode.stop(true)
+      proxy.stop(true)
+    },
+  }
 }
 
 /** Wait until `done` is true, and fail naming `what` if it never is */

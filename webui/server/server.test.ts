@@ -26,6 +26,7 @@ import type { Subprocess } from "bun"
 import { version } from "../package.json"
 import {
   createFakes,
+  fakeAssistant,
   injectionPayloads,
   invocations,
   pastJson,
@@ -834,24 +835,15 @@ describe("the built client", () => {
 })
 
 test("an assistant's event stream that ends, or never starts, closes the client", async () => {
-  const opencode = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: (req) =>
-      new URL(req.url).pathname === "/event"
-        ? new Response(
-            'data: {"type":"server.connected","properties":{}}\n\n',
-            {
-              headers: { "content-type": "text/event-stream" },
-            }
-          )
-        : Response.json([]),
-  })
-  setState(fakes, {
-    runs: [runJson("run-assistant")],
-    endpoints: { "4098": `http://127.0.0.1:${opencode.port}` },
-  })
-  const server = await startServer()
+  const assistant = fakeAssistant(fakes, (req) =>
+    new URL(req.url).pathname === "/event"
+      ? new Response('data: {"type":"server.connected","properties":{}}\n\n', {
+          headers: { "content-type": "text/event-stream" },
+        })
+      : Response.json([])
+  )
+  setState(fakes, assistant.state("run-assistant"))
+  const server = await startServer(assistant.env)
   const closed = (id: string) =>
     new Promise((resolve) => {
       const ws = new WebSocket(
@@ -865,36 +857,27 @@ test("an assistant's event stream that ends, or never starts, closes the client"
     ).toEqual([1011, 1011])
   } finally {
     await server.stop()
-    opencode.stop(true)
+    assistant.stop()
   }
 })
 
 test("an assistant's event stream ends with its client", async () => {
   let open = 0
-  const opencode = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch(req) {
-      if (new URL(req.url).pathname !== "/event") return Response.json([])
-      open++
-      req.signal.addEventListener("abort", () => open--)
-      // Like a conversation where nothing happens: no event after the first
-      const body = new ReadableStream({
-        start: (stream) =>
-          stream.enqueue(
-            'data: {"type":"server.connected","properties":{}}\n\n'
-          ),
-      })
-      return new Response(body, {
-        headers: { "content-type": "text/event-stream" },
-      })
-    },
+  const assistant = fakeAssistant(fakes, (req) => {
+    if (new URL(req.url).pathname !== "/event") return Response.json([])
+    open++
+    req.signal.addEventListener("abort", () => open--)
+    // Like a conversation where nothing happens: no event after the first
+    const body = new ReadableStream({
+      start: (stream) =>
+        stream.enqueue('data: {"type":"server.connected","properties":{}}\n\n'),
+    })
+    return new Response(body, {
+      headers: { "content-type": "text/event-stream" },
+    })
   })
-  setState(fakes, {
-    runs: [runJson("run-idle")],
-    endpoints: { "4098": `http://127.0.0.1:${opencode.port}` },
-  })
-  const server = await startServer()
+  setState(fakes, assistant.state("run-idle"))
+  const server = await startServer(assistant.env)
   try {
     const ws = new WebSocket(
       `${server.wsBase}/api/containers/run-idle/opencode/events-ws?sessionId=ses_a`
@@ -912,6 +895,6 @@ test("an assistant's event stream ends with its client", async () => {
     expect((await fetch(`${server.base}/api/health`)).status).toBe(200)
   } finally {
     await server.stop()
-    opencode.stop(true)
+    assistant.stop()
   }
 })

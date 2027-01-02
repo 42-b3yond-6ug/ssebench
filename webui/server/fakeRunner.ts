@@ -12,6 +12,7 @@
  *                SIGTERM; `chatty`, which prints until `done` is there; or
  *                `pieces`, which prints lines in pieces that end inside a word
  *                and inside a character
+ *   opencode     what a run's container has for OpenCode (see fakeAssistant)
  *   hold         while it exists, no `runs` command answers
  *   hold.help    while it exists, `run --help` does not answer
  */
@@ -178,6 +179,17 @@ switch (command) {
       process.exit(1)
     }
     const words = rest.slice(separator + 1)
+    // The assistant's start script, with a stand-in for the container's OpenCode
+    if (words[0] === "/bin/sh") {
+      const child = Bun.spawn({
+        cmd: words.map((word) =>
+          word === "/usr/local/bin/opencode" ? join(dir, "opencode") : word
+        ),
+        env: { ...process.env, ...state.env[run.run_id] },
+        stdio: ["inherit", "inherit", "inherit"],
+      })
+      process.exit(await child.exited)
+    }
     // `sh -c 'for name ...' sh NAME...`: print the variables asked for
     if (words[0] === "sh" && words[1] === "-c") {
       for (const name of words.slice(4)) {
