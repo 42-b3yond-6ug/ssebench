@@ -51,9 +51,15 @@ class DialogWriter:
 
     def _write(self, entry: dict[str, Any]):
         # With the disk full, OpenCode goes on without the record of its session.
-        with suppress(OSError):
+        try:
             self.file.write(json.dumps(entry) + "\n")
             self.file.flush()
+        except OSError as e:
+            with suppress(OSError):  # the log can be on the same disk
+                print(
+                    f"[opencode] dialog: cannot write {self.log_path}: {e}",
+                    file=sys.stderr,
+                )
 
     def _next_seq(self) -> int:
         seq = self.seq
