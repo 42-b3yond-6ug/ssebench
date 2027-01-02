@@ -1,4 +1,4 @@
-#import "kinds.typ": fmt-avg-spend, fmt-mean, fmt-percent, grade-of
+#import "kinds.typ": error-reason, error-reasons, fmt-avg-spend, fmt-mean, fmt-percent, grade-of
 
 #let c-header = gray.lighten(40%)
 
@@ -60,6 +60,23 @@
     ),
     ..headers,
     ..rows.flatten(),
+  )
+}
+
+// How many of each model and agent's runs ended in an error, and why.
+#let error-table(runs, error-runs) = {
+  let reasons = error-reasons.keys()
+  let headers = ("Model", "Agent", "Runs", "Errors", ..reasons, "Other")
+  table(
+    columns: headers.len(),
+    align: (col, row) => (if row != 0 and col == 0 { left } else { center }) + horizon,
+    ..headers.map(t => table.cell(fill: c-header)[*#t*]),
+    ..for (model, agent) in runs.map(r => (r.config.model, r.config.agent)).dedup().sorted() {
+      let of(rs) = rs.filter(r => (r.config.model, r.config.agent) == (model, agent))
+      let found = of(error-runs).map(error-reason)
+      let counts = (of(runs).len(), found.len(), ..(..reasons, none).map(reason => found.filter(f => f == reason).len()))
+      (cell-model(model), agent, ..counts.map(n => [#n]))
+    },
   )
 }
 

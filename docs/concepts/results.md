@@ -158,7 +158,7 @@ above produces:
 | `patch_result.func_test_success` | bool or null | The project's own tests passed. |
 | `patch_result.intent_test_success` | bool or null | The tests of the upstream fix passed. |
 | `patch_result.error_msg` | string or null | The first failure: `Build failed`, `PoC failed: <poc>`, `Function test failed`, `Intent test failed` or `Patch apply failed`; or, with `status` `error`, why the run was not graded or says nothing about the model: `Timeout (<n>s)`, `Exception: <message>`, `No check ran`, or `The agent exited with status <n> and ...` with what went wrong: `the model answered no call`, `the LiteLLM proxy restarted or stopped during the run` or `the provider refused its model calls because the account has no credit left`. |
-| `patch_result.error_log` | string or null | The output of the check that failed first. |
+| `patch_result.error_log` | string or null | The output of the check that failed first. Its last line says when the kernel killed a process of the check because [memory ran out](/concepts/grading#out-of-memory). |
 | `runtime_result.agent_duration` | int | Seconds the agent ran. |
 | `runtime_result.agent_timeout` | bool | The agent reached `--timeout` and was stopped, or exited with 124 to say it stopped itself at the limit. |
 | `runtime_result.agent_exit_code` | int or null | The agent's exit status, 124 after a timeout. `null` when the container did not record one, as with a runtime that predates the field. |
@@ -484,7 +484,8 @@ intent tests, followed by a table of every task. It leaves
 [reference runs](#reference-runs) out and says how many it left out. It also
 leaves out runs with `status` `error`, which were not graded, never got an
 answer from the model or lost the proxy, and lists them, since they say nothing
-about the model.
+about the model. A table counts them for each model and agent by the reason: the
+model never answered, the proxy restarted, or another.
 `just report anonymous` replaces the task IDs with short hashes.
 
 A task, model and agent can have many runs, so the report needs a rule for
