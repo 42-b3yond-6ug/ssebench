@@ -203,6 +203,11 @@ var stopAgentProcesses = func() error {
 	return stopUserProcesses(names...)
 }
 
+// killLimit is how long the killed processes of a user may take to end. One that
+// waits for the disk, in the middle of a write, ends only when the disk has
+// answered.
+const killLimit = time.Minute
+
 // stopUserProcesses kills every process of the named users and waits until
 // none is left: [killAllOf] signals them, then the process table is checked
 // and stragglers are killed directly. Users go together, because each can run
@@ -223,22 +228,23 @@ func stopUserProcesses(names ...string) error {
 		}
 		uids = append(uids, a.uid)
 	}
-	var problem error
-	for round := 1; round <= 20; round++ {
+	deadline := time.Now().Add(killLimit)
+	for pause := 10 * time.Millisecond; ; pause = min(pause+10*time.Millisecond, 250*time.Millisecond) {
 		left, err := killRound(uids)
 		if err == nil && len(left) == 0 {
 			return nil
 		}
-		problem = err
-		if err == nil {
-			problem = fmt.Errorf("survived: %v", left)
+		if time.Now().After(deadline) {
+			if err == nil {
+				err = fmt.Errorf("survived: %v", left)
+			}
+			return fmt.Errorf("processes of %s: %w", strings.Join(names, " and "), err)
 		}
 		for _, pid := range left {
 			_ = syscall.Kill(pid, syscall.SIGKILL)
 		}
-		time.Sleep(time.Duration(round) * 10 * time.Millisecond)
+		time.Sleep(pause)
 	}
-	return fmt.Errorf("processes of %s: %w", strings.Join(names, " and "), problem)
 }
 
 // killRound signals every process of uids, then returns those that are left.

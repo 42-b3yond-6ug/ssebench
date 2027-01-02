@@ -24,8 +24,9 @@ const OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
 /// How often a command with a time limit is checked for having exited.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-/// Rounds of killing before giving up on a user's processes.
-const KILL_ROUNDS: usize = 20;
+/// How long the killed processes of a user may take to end. One that waits for
+/// the disk, in the middle of a write, ends only when the disk has answered.
+const KILL_LIMIT: Duration = Duration::from_secs(60);
 
 /// How often one [`kill_as`] signals each user.
 const KILL_PASSES: usize = 20;
@@ -256,29 +257,33 @@ pub fn kill_all_processes_of(accounts: &[&Account]) -> io::Result<()> {
         }
     }
     let uids: Vec<_> = accounts.iter().map(|account| account.uid).collect();
-    let mut last = String::new();
-    for round in 0..KILL_ROUNDS {
+    let deadline = Instant::now() + KILL_LIMIT;
+    let mut pause = Duration::from_millis(10);
+    loop {
         let signalled = kill_as(&uids);
         let mut left = BTreeSet::new();
         for &uid in &uids {
             left.extend(processes_of(uid)?);
         }
-        match signalled {
+        let problem = match signalled {
             Ok(()) if left.is_empty() => return Ok(()),
-            Ok(()) => last = format!("{left:?} are left"),
-            Err(e) => last = format!("the kill helper failed: {e}"),
-        }
+            Ok(()) => format!("{left:?} are left"),
+            Err(e) => format!("the kill helper failed: {e}"),
+        };
         for pid in left {
             // SAFETY: see kill_process_group.
             unsafe {
                 libc::kill(pid, libc::SIGKILL);
             }
         }
-        thread::sleep(Duration::from_millis(10 * (round as u64 + 1)));
+        if Instant::now() >= deadline {
+            return Err(io::Error::other(format!(
+                "could not stop the processes of uids {uids:?}: {problem}"
+            )));
+        }
+        thread::sleep(pause);
+        pause = (pause + Duration::from_millis(10)).min(Duration::from_millis(250));
     }
-    Err(io::Error::other(format!(
-        "could not stop the processes of uids {uids:?}: {last}"
-    )))
 }
 
 /// Signal every process of `uids` with `kill(-1, SIGKILL)`, which
