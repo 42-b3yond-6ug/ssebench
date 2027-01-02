@@ -254,9 +254,10 @@ export function readGradeStatus(dir: string): GradeStatus | undefined {
 
 /**
  * A grade with what only the run's directory says. The CLI writes the summary
- * after grading. When the agent failed because the model never answered, the
- * summary has an error in place of the grade, while the result.json of a kept
- * container stays as it was. A detect grade gets what the judge said, from
+ * after grading, while the result.json of a kept container stays as it was.
+ * The summary has an error in place of the grade when the agent failed because
+ * the model never answered, and the new grade of a run that ended in an error
+ * and was graded again. A detect grade gets what the judge said, from
  * judge.json, and what it cost, from the summary, and a repair grade what the
  * scan of its patch found. The daemon's /result has none of this, nor how the
  * agent ended. Other grades are returned as they are.
@@ -266,9 +267,11 @@ export function withSummary(
   dir: string
 ): EvaluationResultResponse {
   const exitCode = grade.runtime_result?.agent_exit_code ?? agentExitCode(dir)
+  const key = GRADE_KEYS.find((name) => isObject(grade[name]))
+  const notGraded = !!key && grade[key]?.status === "error"
   const summary = readJson(dir, "summary.json")
   const scan = grade.patch_result && readPatchScan(summary?.patch_scan)
-  if (!grade.detect_result && !scan && !exitCode) return grade
+  if (!grade.detect_result && !scan && !exitCode && !notGraded) return grade
   const result = { ...grade }
   if (scan) result.patch_scan = scan
   if (exitCode) {
@@ -276,12 +279,14 @@ export function withSummary(
       ...(grade.runtime_result as RuntimeResult),
       agent_exit_code: exitCode,
     }
-    const key = GRADE_KEYS.find((name) => isObject(grade[name]))
+  }
+  if (exitCode || notGraded) {
     const recorded = key && summary?.[key]
-    if (isObject(recorded) && recorded.status === "error") {
+    const regrade = isObject(summary?.regrade) ? summary.regrade : null
+    if (isObject(recorded) && (recorded.status === "error" || regrade)) {
       Object.assign(result, { [key!]: recorded })
     }
-    if (summary) result.recorded = true
+    if (summary && regrade?.finished !== false) result.recorded = true
   }
   if (!grade.detect_result) return result
   const judgment = readJudgment(dir)
@@ -326,7 +331,9 @@ export function awaitsSummary(grade: EvaluationResultResponse | null): boolean {
   if (!grade) return false
   return (
     (!!grade.detect_result && grade.judge_spend === undefined) ||
-    (!!grade.runtime_result?.agent_exit_code && !grade.recorded)
+    (!grade.recorded &&
+      (!!grade.runtime_result?.agent_exit_code ||
+        GRADE_KEYS.some((name) => grade[name]?.status === "error")))
   )
 }
 

@@ -537,6 +537,43 @@ describe("gradeOf for a detect run with a daemon", () => {
     expect(awaitsSummary(await look())).toBe(false)
   })
 
+  test("a run without a grade shows what grading it again gave", async () => {
+    const result = (status: string, error_msg: string) => ({
+      patch_result: { status, error_msg },
+      runtime_result: { agent_duration: 1, agent_exit_code: 0 },
+    })
+    const fromDaemon = {
+      available: true,
+      ...result("error", "daemon unreachable"),
+    } as never
+    const dir = runDir("graded-again")
+    const summary = (value: object) =>
+      writeFileSync(join(dir, "summary.json"), JSON.stringify(value))
+    const look = () => gradeOf("graded-again", fromDaemon, dir)
+
+    expect(awaitsSummary(await look())).toBe(true)
+
+    summary({
+      ...result("error", "grading it again was not finished"),
+      regrade: { step: "grading", finished: false },
+    })
+    expect(await look()).toMatchObject(
+      result("error", "grading it again was not finished")
+    )
+    expect(awaitsSummary(await look())).toBe(true)
+
+    summary({
+      ...result("failed", "counts as failed"),
+      regrade: { step: "grading", finished: true },
+    })
+    expect(await look()).toMatchObject(result("failed", "counts as failed"))
+    expect(awaitsSummary(await look())).toBe(false)
+
+    // A run that is not graded again, since its model never answered
+    summary(result("error", "daemon unreachable"))
+    expect(awaitsSummary(await look())).toBe(false)
+  })
+
   test("a detect grade waits for the judge's spend until the summary has it", () => {
     expect(awaitsSummary({ available: true, detect_result: {} } as never)).toBe(
       true
