@@ -182,7 +182,8 @@ def job(spec: RunSpec, config: KubernetesConfig, name: str, artifacts: Mapping[s
         "name": TASK_CONTAINER,
         "image": spec.image,
         "imagePullPolicy": config.image_pull_policy,
-        "envFrom": [{"secretRef": {"name": name}}],
+        # Not `envFrom`: it would put the files of the Secret into the environment as well.
+        "env": [{"name": key, "valueFrom": {"secretKeyRef": {"name": name, "key": key}}} for key in spec.env],
         "resources": {key: dict(value) for key, value in config.resources.items()},
         "securityContext": _security_context(config.capabilities),
         "volumeMounts": task_mounts,

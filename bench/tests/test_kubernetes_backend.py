@@ -216,7 +216,8 @@ def test_the_environment_is_in_a_secret_and_not_in_the_job(
 
     secret = kube.objects[("secret", handle.name)]
     assert base64.b64decode(secret["data"]["SSE_API_KEY"]) == b"sk-secret-key"
-    assert container(job_of(kube), "task")["envFrom"] == [{"secretRef": {"name": handle.name}}]
+    reference = {"secretKeyRef": {"name": handle.name, "key": "SSE_API_KEY"}}
+    assert {"name": "SSE_API_KEY", "valueFrom": reference} in container(job_of(kube), "task")["env"]
     assert "sk-secret-key" not in str(job_of(kube))
     assert "sk-secret-key" not in repr(make_spec(tmp_path))
 
@@ -235,6 +236,8 @@ def test_the_reference_patch_is_a_read_only_file_from_the_secret(
     assert {"name": "files", "mountPath": "/reference/patch.diff", "subPath": "artifact-0", "readOnly": True} in mounts
     files = next(v for v in job_of(kube)["spec"]["template"]["spec"]["volumes"] if v["name"] == "files")
     assert files["secret"]["defaultMode"] == 0o444
+    task = container(job_of(kube), "task")
+    assert "envFrom" not in task and [variable["name"] for variable in task["env"]] == list(spec.env)
 
 
 def test_labels_are_on_the_job_and_pod_and_the_results_path_is_an_annotation(
