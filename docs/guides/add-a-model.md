@@ -118,6 +118,7 @@ Each file holds a list of models:
 | `litellm_params.api_version` | API version, for providers that need one | No |
 | `litellm_params.temperature`, `max_tokens`, ... | Default request parameters | No |
 | `model_info.input_cost_per_token`, `output_cost_per_token`, `cache_read_input_token_cost` | Prices, in US dollars per token, that the proxy charges each run's key | For a model LiteLLM has no prices for, and the input and output prices for a judge model; see [below](#costs-and-the-budget) |
+| `model_info.max_input_tokens`, `max_output_tokens` | The longest prompt and the longest answer, in tokens. pi fits its context window to them | For a model LiteLLM does not know; pi then assumes 128,000 and 32,768 |
 
 The entries are LiteLLM model definitions; the
 [LiteLLM documentation](https://docs.litellm.ai/docs/proxy/configs) describes

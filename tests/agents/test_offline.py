@@ -161,9 +161,20 @@ CASES = [
             and compacted(run)
         ),
     ),
+    # A model that pi's catalog has, but not for Chat Completions, gets its real context window.
+    Case(
+        "pi",
+        "claude-sonnet-4-6",
+        lambda run: (
+            "limits: context 1000000 tokens, answer 32768 tokens" in (run / "agent.log").read_text()
+            and last_dialog_entry(run).get("status") == "success"
+            and compacted(run)
+        ),
+        sidecar=False,
+    ),
 ]
 PARAMS = [
-    pytest.param(case, mode, id=f"{case.agent}-{mode}")
+    pytest.param(case, mode, id=f"{case.agent}-{case.model}-{mode}")
     for case in CASES
     for mode in ("sandbox", "sidecar")
     if mode == "sandbox" or case.sidecar
