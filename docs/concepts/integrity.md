@@ -82,6 +82,9 @@ groups, neither `model` nor root, in a scratch copy of the project under
 - after the process tree exits, root kills every remaining `sse-runner`
   process (code that daemonises escapes the process group, so the whole
   user's processes go) before it collects the output;
+- the daemon keeps at most 8 MiB of each of a script's two output streams, its
+  beginning and its end, so code that prints without end cannot use up the
+  memory of the daemon, the evaluator or the CLI and leave the run ungraded;
 - grading starts a fresh `sse-runner` session, so nothing a check left behind
   during `test_patch` — a build cache, a file in a support directory, a
   process — takes part in grading, and each check that grades gets its copy at a
@@ -441,6 +444,9 @@ the agent's uid can neither list, read nor write to, and grading gets a new one
 while the first is gone; and it leaves no process behind. The other plants a
 file in the agent's source tree and ends the agent phase: `sse-runner` can
 read the file before, and gets "Permission denied" after.
+
+Another plants a test that prints 32 MiB and fails: the daemon returns the
+beginning and the end of the output.
 
 It also starts `exploit` runs of `gjson-196-bf4efcb-example`, from the fixture
 dataset `tests/datasets/example`, at levels 0, 2 and 4, and checks as `model`,

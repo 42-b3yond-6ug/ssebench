@@ -403,7 +403,7 @@ def test_a_run_whose_check_printed_without_end_is_still_listed(kind: TaskKind, t
 
     kept = summary.grade.error_log
     assert kept is not None and kept.startswith("first line\n") and kept.endswith("\nlast line")
-    assert "characters left out; result.json has all of them" in kept
+    assert "characters left out; result.json has more of them" in kept
     assert json.loads((run / "result.json").read_text())[RESULT_KEYS[kind]]["error_log"] == log
     assert [found["run_id"] for found in map(past_run, [run / "summary.json"]) if found] == ["r1"]
 

@@ -1846,6 +1846,48 @@ def agent_post(dep: Deployment, listener: list[str], path: str, body: dict[str, 
     ).stdout
 
 
+PRINTING_TEST = """package gjson
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestIntegrityOutput(t *testing.T) {
+	fmt.Println("FIRST-LINE")
+	for i := 0; i < 32; i++ {
+		fmt.Println(strings.Repeat("x", 1<<20))
+	}
+	fmt.Println("LAST-LINE")
+	t.Fail()
+}
+"""
+
+
+def check_output_is_limited(mode: str) -> None:
+    """A check that prints 32 MiB fails as any other, and the daemon keeps the beginning and the end of it.
+
+    The daemon, the evaluator and the CLI hold a check's output in memory, so code that prints without end would
+    otherwise end one of them and leave the run without a grade.
+    """
+    dep = start(mode, 2)
+    try:
+        wait_for_daemon(dep)
+        payload = base64.b64encode(PRINTING_TEST.encode()).decode()
+        planted = as_agent(dep, "sh", "-c", f"echo {payload} | base64 -d > {SOURCE_DIR}/zz_integrity_output_test.go")
+        assert planted.returncode == 0, f"{mode}: could not plant the test: {planted.stderr}"
+        answer = agent_post(dep, agent_listeners(dep)[0][1], "/tool/bencher?action=function_test", {})
+        assert len(answer) < 20 << 20, f"{mode}: the daemon returned {len(answer)} bytes of a check's output"
+        result = json.loads(answer)
+        assert result["code"] > 0, f"{mode}: the check did not fail: {result['code']}"
+        for text in ("FIRST-LINE", "LAST-LINE", "bytes left out"):
+            assert text in result["stdout"], f"{mode}: {text!r} is not in the output: {result['stdout'][:500]}"
+        print(f"a check's output is limited ({mode})")
+    finally:
+        dep.cleanup()
+
+
 def check_hint_level_view(mode: str, level: int) -> None:
     """At each level, the agent gets that level's hints and nothing above it, on every agent-facing route.
 
@@ -2182,6 +2224,10 @@ def test_run_exploit_is_refused_in_repair_runs(mode: str):
     check_run_exploit_in_repair(mode)
 
 
+def test_the_output_of_a_check_is_limited(mode: str):
+    check_output_is_limited(mode)
+
+
 @pytest.fixture
 def example_mode(mode: str) -> str:
     if missing := missing_images(mode, task=EXAMPLE_TASK):
@@ -2245,6 +2291,7 @@ def planned_checks(mode: str, difficulties: list[int], example: bool, hints_only
         ("reference-patch phase gate", check_reference_patch_phase, (mode,)),
         *((f"task-kind gate ({kind})", check_task_kind_gate, (mode, kind)) for kind in ("exploit", "detect")),
         ("run_exploit in a repair run", check_run_exploit_in_repair, (mode,)),
+        ("a check that prints a lot", check_output_is_limited, (mode,)),
     ]
     if example:
         checks += [

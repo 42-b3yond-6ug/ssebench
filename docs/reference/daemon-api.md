@@ -499,8 +499,8 @@ The argument of `run_exploit`.
 | `build_success` | `boolean` | yes | Whether the pristine build succeeded; the proof of concept runs only if it did. |
 | `verdict` | `triggered` \| `not_triggered` \| `error` \| `timeout` \| `None` | yes | By the exit status of `run.sh`: 1 `triggered`, 0 `not_triggered`, any other `error`, and `timeout` when it was killed at `exploit.timeout`; `null` when it did not run. |
 | `exit_code` | `integer` \| `null` | yes | The exit status of `run.sh`; `null` when it did not run or timed out. |
-| `stdout` | `string` | yes | Standard output of `run.sh`, or of the build when it failed. |
-| `stderr` | `string` | yes | Standard error of `run.sh`, or of the build when it failed. |
+| `stdout` | `string` | yes | Standard output of `run.sh`, or of the build when it failed. Of more than 8 MiB, the middle is left out. |
+| `stderr` | `string` | yes | Standard error of `run.sh`, or of the build when it failed. Of more than 8 MiB, the middle is left out. |
 
 ### ExploitWorkspace
 
@@ -532,8 +532,8 @@ The argument of `bash`.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `code` | `integer` | yes | Exit code; -1 for `run_poc` before any `build`. |
-| `stdout` | `string` | yes | Standard output. |
-| `stderr` | `string` | yes | Standard error. |
+| `stdout` | `string` | yes | Standard output. Of more than 8 MiB, the middle is left out. |
+| `stderr` | `string` | yes | Standard error. Of more than 8 MiB, the middle is left out. |
 
 ### Diff
 
