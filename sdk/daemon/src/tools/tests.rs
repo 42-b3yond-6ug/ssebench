@@ -64,6 +64,27 @@ mod bencher {
         assert!(bencher.run_poc("pocs/data/poc.bin").unwrap().success());
     }
 
+    /// The build runs the agent's code, which can leave anything next to its
+    /// source; root must not write the run script or the PoC through it.
+    #[test]
+    fn a_poc_is_not_staged_where_the_build_can_plant_something() {
+        let (dir, mut bencher) = bencher();
+        let outside = dir.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        let link = format!("ln -s {} \"../$name\"", outside.display());
+        for plant in [link.as_str(), "echo x > \"../$name\""] {
+            let build = format!(
+                "#!/bin/sh\necho built > out\nfor name in poc script files exploit; do {plant}; done\n"
+            );
+            fs::write(dir.path().join("task/scripts/build.sh"), build).unwrap();
+            assert!(bencher.build(false).unwrap().success());
+            let out = bencher.run_poc("pocs/data/poc.bin").unwrap();
+            assert_eq!(out.stdout, "built\ncrash me\nhelper.txt\npoc.bin\n");
+            let written: Vec<_> = fs::read_dir(&outside).unwrap().collect();
+            assert!(written.is_empty(), "staged through a link: {written:?}");
+        }
+    }
+
     #[test]
     fn run_poc_refuses_anything_but_a_configured_poc() {
         let (dir, mut bencher) = bencher();
@@ -251,6 +272,28 @@ mod exploit {
             run.stdout, "built\nvulnerable\ngo.mod\nlib\npoc.sh\nmine\n",
             "the agent's tree, the second reference PoC and the report are not there"
         );
+    }
+
+    #[test]
+    fn the_poc_is_not_staged_where_the_build_can_plant_something() {
+        let (dir, bench) = task(30);
+        let outside = dir.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        executable(
+            &dir.path().join("task/scripts/build.sh"),
+            &format!(
+                "#!/bin/sh\necho built > out\n\
+                 for name in exploit script files; do ln -s {} \"../$name\"; done\n",
+                outside.display()
+            ),
+        );
+        let mut bencher = bencher(&dir, bench);
+        let run = bencher
+            .run_exploit(b"exit 1\n", ExploitBuild::Vulnerable, false)
+            .unwrap();
+        assert_eq!(run.verdict, Some(ExploitVerdict::Triggered), "{run:?}");
+        let written: Vec<_> = fs::read_dir(&outside).unwrap().collect();
+        assert!(written.is_empty(), "staged through a link: {written:?}");
     }
 
     #[test]

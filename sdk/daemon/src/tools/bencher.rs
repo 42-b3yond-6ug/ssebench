@@ -6,7 +6,7 @@ use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 
 use crate::bench::BenchCore;
-use crate::isolation::{TaskRunner, Workspace, remove_tree};
+use crate::isolation::{TaskRunner, Workspace};
 use crate::util::{create_timestamped_log, ssebench_repo_path};
 
 mod exploit;
@@ -210,8 +210,10 @@ impl Bencher {
     ///
     /// Always uses the folder produced by the last `build` call, regardless of
     /// the `grading` flag (the build already copied the right source). The run
-    /// script and the proof of concept are root-only; they are copied into
-    /// the build's workspace for this run and removed after it.
+    /// script and the proof of concept are root-only; they are copied into a
+    /// workspace of their own for this run and removed after it. The build's
+    /// workspace would not do: the code it built can leave a link there, or
+    /// share the directory with the agent, and root would write through it.
     pub fn run_poc(&mut self, poc: &str) -> Result<BencherResult> {
         let script = self
             .bench
@@ -227,7 +229,7 @@ impl Bencher {
         if let Some(build) = &mut self.latest_build {
             self.runner.put_back(build)?;
         }
-        let Some(build) = &self.latest_build else {
+        let Some(src) = self.latest_build.as_ref().map(Workspace::src) else {
             return Ok(BencherResult::new(
                 -1,
                 String::new(),
@@ -235,16 +237,11 @@ impl Bencher {
             ));
         };
 
-        let staged = build.path().join("poc");
-        let result = self
-            .stage_poc(&script, &poc, &staged)
-            .and_then(|(script, poc)| {
-                let mut cmd = self.runner.command(&script);
-                cmd.arg(&poc).current_dir(build.src());
-                self.runner.run(cmd)
-            });
-        remove_tree(&staged)?;
-        result.map(Into::into)
+        let staged = self.runner.workspace()?;
+        let (script, poc) = self.stage_poc(&script, &poc, staged.path())?;
+        let mut cmd = self.runner.command(&script);
+        cmd.arg(&poc).current_dir(src);
+        self.runner.run(cmd).map(Into::into)
     }
 
     /// Copy the run script and the PoC into `dir`. The PoC comes with the
