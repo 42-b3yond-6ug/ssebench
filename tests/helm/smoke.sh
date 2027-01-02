@@ -18,6 +18,9 @@
 #   IMAGE_PULL_POLICY  pull policy of the run pods (default IfNotPresent)
 #   PROBE_IMAGE        an image with python3, for the network policy check; without
 #                      it the check is skipped
+#   ASSISTANT_MODEL    a model of the proxy, for the check of the web UI's assistant, which
+#                      calls no model; the `dummy` agent's prebuilt image of the task must be
+#                      on the nodes. Without it the check is skipped
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -137,9 +140,33 @@ api "http://127.0.0.1:$webui_port/api/containers/$launch_id/result" | jq -e '.pa
 	fail "the run launched from the web UI did not pass $task"
 echo "web UI launch: $task passed"
 
-step "Clean up the launched run"
-api -X POST "http://127.0.0.1:$webui_port/api/containers/$launch_id/stop" >/dev/null
-api -X POST "http://127.0.0.1:$webui_port/api/containers/$launch_id/remove" >/dev/null
+launched=("$launch_id")
+step "The web UI's assistant"
+if [ -n "${ASSISTANT_MODEL:-}" ]; then
+	launch="{\"task\":\"$task\",\"agent\":\"dummy\",\"model\":\"$ASSISTANT_MODEL\",\"mode\":\"sandbox\",\"source\":\"remote\"}"
+	launch_id=$(api -X POST -H 'Content-Type: application/json' -d "$launch" "http://127.0.0.1:$webui_port/api/launch" | jq -re .launch_id)
+	launched+=("$launch_id")
+	echo "launched $launch_id"
+	# It starts in the kept container once the run is graded.
+	assistant="http://127.0.0.1:$webui_port/api/containers/$launch_id/opencode" health=""
+	for _ in $(seq 1 60); do
+		if api "http://127.0.0.1:$webui_port/api/containers/$launch_id/result" | jq -e .available >/dev/null 2>&1; then
+			health=$(api "$assistant/health" || true)
+			jq -e .healthy <<<"$health" >/dev/null 2>&1 && break
+		fi
+		sleep 5
+	done
+	jq -e '.healthy and .model == "'"$ASSISTANT_MODEL"'"' <<<"$health" >/dev/null || fail "no assistant after 5 minutes: $health"
+	api -X POST -H 'Content-Type: application/json' -d '{"title":"smoke"}' "$assistant/sessions" | jq -re .id
+else
+	echo "ASSISTANT_MODEL is not set; skipped"
+fi
+
+step "Clean up the launched runs"
+for launch_id in "${launched[@]}"; do
+	api -X POST "http://127.0.0.1:$webui_port/api/containers/$launch_id/stop" >/dev/null
+	api -X POST "http://127.0.0.1:$webui_port/api/containers/$launch_id/remove" >/dev/null
+done
 for _ in $(seq 1 30); do
 	[ -z "$(kubectl -n "$runs_ns" get jobs -o name)" ] && break
 	sleep 2
