@@ -1,0 +1,46 @@
+{
+ "files": {
+  "scripts/build.sh": "e85e3a740e3873a48f63962959273c8f2f1b3dad093ac43497b8e29b1c63d418",
+  "scripts/test.sh": "5cffed59dc08f755d513c0fd165356078647b08428b4b87fd27053332c982cfb",
+  "diffs/test.diff": "794a66fcc3effe7b6adc5a5c7fa3911f5dbe0339567cdcf878ad7c898e0d77ce"
+ },
+ "arch": "amd64",
+ "tests": "go",
+ "env": {
+  "GOFLAGS": "-v"
+ },
+ "both": [
+  "github.com/dgrijalva/jwt-go/v4.ExampleNewWithClaims_customClaimsType",
+  "github.com/dgrijalva/jwt-go/v4.ExampleNewWithClaims_standardClaims",
+  "github.com/dgrijalva/jwt-go/v4.ExampleNew_hmac",
+  "github.com/dgrijalva/jwt-go/v4.ExampleParseWithClaims_customClaimsType",
+  "github.com/dgrijalva/jwt-go/v4.ExampleParse_errorChecking",
+  "github.com/dgrijalva/jwt-go/v4.ExampleParse_hmac",
+  "github.com/dgrijalva/jwt-go/v4.Example_getTokenViaHTTP",
+  "github.com/dgrijalva/jwt-go/v4.Example_useTokenViaHTTP",
+  "github.com/dgrijalva/jwt-go/v4.TestClaimValidExpired",
+  "github.com/dgrijalva/jwt-go/v4.TestECDSASign",
+  "github.com/dgrijalva/jwt-go/v4.TestECDSAVerify",
+  "github.com/dgrijalva/jwt-go/v4.TestHMACSign",
+  "github.com/dgrijalva/jwt-go/v4.TestHMACVerify",
+  "github.com/dgrijalva/jwt-go/v4.TestNoneSign",
+  "github.com/dgrijalva/jwt-go/v4.TestNoneVerify",
+  "github.com/dgrijalva/jwt-go/v4.TestParser_Parse",
+  "github.com/dgrijalva/jwt-go/v4.TestParser_ParseUnverified",
+  "github.com/dgrijalva/jwt-go/v4.TestRSAKeyParsing",
+  "github.com/dgrijalva/jwt-go/v4.TestRSAPSSSign",
+  "github.com/dgrijalva/jwt-go/v4.TestRSAPSSVerify",
+  "github.com/dgrijalva/jwt-go/v4.TestRSASign",
+  "github.com/dgrijalva/jwt-go/v4.TestRSAVerify",
+  "github.com/dgrijalva/jwt-go/v4.TestRSAVerifyWithPreParsedPrivateKey",
+  "github.com/dgrijalva/jwt-go/v4.TestRSAWithPreParsedPrivateKey",
+  "github.com/dgrijalva/jwt-go/v4/request.ExampleArgumentExtractor",
+  "github.com/dgrijalva/jwt-go/v4/request.ExampleHeaderExtractor",
+  "github.com/dgrijalva/jwt-go/v4/request.TestExtractor",
+  "github.com/dgrijalva/jwt-go/v4/request.TestParseRequest"
+ ],
+ "function_test": [],
+ "intent_test": [
+  "github.com/dgrijalva/jwt-go/v4.TestClaimStrings"
+ ]
+}

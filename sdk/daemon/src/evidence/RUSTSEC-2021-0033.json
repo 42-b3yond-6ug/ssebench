@@ -1,0 +1,25 @@
+{
+ "files": {
+  "scripts/build.sh": "bff2298b8e234409b47d7e0c8ce843e3bd54108ed59a61770ab5b1c06d0d630c",
+  "scripts/test.sh": "db60052f6b14719b2d48755966bfe61bd1c8c8e35cbcf56745591ab9755c1d35",
+  "diffs/test.diff": "644e47de87b2f1ba0b74f93b25b35613153111adeb78302dcd90e89913b34113"
+ },
+ "arch": "amd64",
+ "tests": "^test (\\S+)(?: - should panic)? \\.\\.\\. (?:ok|ignored)",
+ "both": [
+  "closure",
+  "destructors",
+  "ensure_drop",
+  "limits",
+  "many_instances",
+  "option",
+  "oversize",
+  "slices",
+  "strings",
+  "trivial_type"
+ ],
+ "function_test": [],
+ "intent_test": [
+  "slice_push_panic_safety"
+ ]
+}

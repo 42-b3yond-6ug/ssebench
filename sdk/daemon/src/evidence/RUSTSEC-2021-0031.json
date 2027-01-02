@@ -1,0 +1,37 @@
+{
+ "files": {
+  "scripts/build.sh": "72213cd99b7533fda27222edb1eeb62ab0526167eb9ef8998cf18635f3de2003",
+  "scripts/test.sh": "db60052f6b14719b2d48755966bfe61bd1c8c8e35cbcf56745591ab9755c1d35",
+  "diffs/test.diff": "16f85d7ee23c556caf72859853a015bdc507881c729e6fbb09a6c294d66fa962"
+ },
+ "arch": "amd64",
+ "tests": "^test (\\S+)(?: - should panic)? \\.\\.\\. (?:ok|ignored)",
+ "both": [
+  "tests::alloc_with_idx",
+  "tests::apply_ordering",
+  "tests::arena_length",
+  "tests::cloned_index_should_equal",
+  "tests::convert_to_vec",
+  "tests::get_mut",
+  "tests::getting_by_index",
+  "tests::index_should_be_hashable",
+  "tests::iter",
+  "tests::mut_iter",
+  "tests::position",
+  "tests::remove",
+  "tests::remove_should_remove_last_value",
+  "tests::retain",
+  "tests::should_construct_default",
+  "tests::should_construct_with_capacity",
+  "tests::split_at",
+  "tests::swap_indexes",
+  "tests::swap_remove",
+  "tests::truncate",
+  "tests::turn_iterator_into_vector"
+ ],
+ "function_test": [],
+ "intent_test": [
+  "compare_should_work_for_idx",
+  "splitting_should_be_safe"
+ ]
+}

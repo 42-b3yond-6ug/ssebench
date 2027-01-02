@@ -1,0 +1,18 @@
+{
+ "files": {
+  "scripts/build.sh": "e85e3a740e3873a48f63962959273c8f2f1b3dad093ac43497b8e29b1c63d418",
+  "scripts/test.sh": "f08a60fa17cbdee72a16aa1f81eb003a49f862279d28bf44c9c1c322f95b356b",
+  "diffs/test.diff": "3b56398a96bbb7048c8e6f65d1b304edb08d64834474d29f0c33613acaeb9d0b"
+ },
+ "arch": "amd64",
+ "tests": "go",
+ "env": {
+  "GOFLAGS": "-v"
+ },
+ "both": [
+  "gopkg.in/yaml.v2.ExampleUnmarshal_embedded",
+  "gopkg.in/yaml.v2.Test"
+ ],
+ "function_test": [],
+ "intent_test": []
+}

@@ -1,0 +1,43 @@
+{
+ "files": {
+  "scripts/build.sh": "f23141f5c285f3168da20ab4c3e6ce6c1a053bbd3d21fb932b83923968510b70",
+  "scripts/test.sh": "a70982c94dbe499e491f6b3e6cc87d092c7e9420c9dde9967c572aca8a7f6c9a",
+  "diffs/test.diff": "eaf60fdcc1c8eab24a969291add31275fa5cc0ca39b93807a8ee91205016424f"
+ },
+ "arch": "amd64",
+ "tests": "go",
+ "env": {
+  "GOFLAGS": "-v"
+ },
+ "both": [
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestCacheFilename",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestFileCacheProvider_Retrieve_CacheHit",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestFileCacheProvider_Retrieve_NoExpirer",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestFileCacheProvider_Retrieve_WithExpirer_Unlockable",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestFileCacheProvider_Retrieve_WithExpirer_Unwritable",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestFileCacheProvider_Retrieve_WithExpirer_Writable",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestFormatJson",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestNewFileCacheProvider_BadPermissions",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestNewFileCacheProvider_Empty",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestNewFileCacheProvider_ExistingARN",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestNewFileCacheProvider_ExistingCluster",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestNewFileCacheProvider_Missing",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestNewFileCacheProvider_Unlockable",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestNewFileCacheProvider_Unparseable",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestNewFileCacheProvider_Unreadable",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestSTSEndpoints",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestVerifyBodyReadError",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestVerifyCanonicalARN",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestVerifyHTTP403",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestVerifyHTTPError",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestVerifyInvalidCanonicalARNError",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestVerifyInvalidUserIDError",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestVerifyNoRedirectsFollowed",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestVerifyNoSession",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestVerifySessionName",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestVerifyTokenPreSTSValidations",
+  "sigs.k8s.io/aws-iam-authenticator/pkg/token.TestVerifyUnmarshalJSONError"
+ ],
+ "function_test": [],
+ "intent_test": []
+}

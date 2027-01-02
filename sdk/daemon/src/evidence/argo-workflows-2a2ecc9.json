@@ -1,0 +1,25 @@
+{
+ "files": {
+  "scripts/build.sh": "a0a3a8fb285e9e07ee8d2dcf7f5c348628ec289342c1b8f4a5a33fb9025e1d36",
+  "scripts/test.sh": "07dca00e3ce0370da88f5f4a8eca2c606abd357eecffc35a66fbc17b2c31f4c9",
+  "diffs/test.diff": "0e0e175415072ad919a0bbdca3e39bfd0a7783932382dd95fd7875f965950452"
+ },
+ "arch": "amd64",
+ "tests": "go",
+ "env": {
+  "GOFLAGS": "-v"
+ },
+ "both": [
+  "github.com/argoproj/argo-workflows/v3/util/template.Test_ResolveVar",
+  "github.com/argoproj/argo-workflows/v3/util/template.Test_Validate",
+  "github.com/argoproj/argo-workflows/v3/util/template.Test_hasRetries",
+  "github.com/argoproj/argo-workflows/v3/util/template.Test_parseTag"
+ ],
+ "function_test": [],
+ "intent_test": [
+  "github.com/argoproj/argo-workflows/v3/util/template.TestNestedReplaceString",
+  "github.com/argoproj/argo-workflows/v3/util/template.TestReplaceStringWithWhiteSpace",
+  "github.com/argoproj/argo-workflows/v3/util/template.Test_Replace",
+  "github.com/argoproj/argo-workflows/v3/util/template.Test_Template_Replace"
+ ]
+}

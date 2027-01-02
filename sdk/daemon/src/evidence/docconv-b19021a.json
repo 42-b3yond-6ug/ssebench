@@ -1,0 +1,31 @@
+{
+ "files": {
+  "scripts/build.sh": "db2bcf14ba5b198b187edf0da7be510d81fb43d273b5e357304d8826baf6d2dd",
+  "scripts/test.sh": "2a5a81d0c1693bdcb1d39038a5ecf9c54edc6f06fa705ff000dcfa8cbbeb1909",
+  "diffs/test.diff": "821bd10de19096a117b41bf6555d54346e3a0550aa4b1ec322b773125cf4ee19"
+ },
+ "arch": "amd64",
+ "tests": "go",
+ "env": {
+  "GOFLAGS": "-v"
+ },
+ "both": [
+  "code.sajari.com/docconv.TestConvertImage",
+  "code.sajari.com/docconv.TestConvertTrimsSpace",
+  "code.sajari.com/docconv.TestNewLocalFile",
+  "code.sajari.com/docconv/docx_test.TestConvertDocx",
+  "code.sajari.com/docconv/docx_test.TestConvertDocxWithUncommonValidStructure",
+  "code.sajari.com/docconv/pptx_test.TestConvertPptx",
+  "code.sajari.com/docconv/snappy.TestEmpty",
+  "code.sajari.com/docconv/snappy.TestFramingFormat",
+  "code.sajari.com/docconv/snappy.TestReaderReset",
+  "code.sajari.com/docconv/snappy.TestSmallCopy",
+  "code.sajari.com/docconv/snappy.TestSmallRand",
+  "code.sajari.com/docconv/snappy.TestSmallRegular",
+  "code.sajari.com/docconv/snappy.TestWriterReset"
+ ],
+ "function_test": [],
+ "intent_test": [
+  "code.sajari.com/docconv.TestPDFHasImage_CannotExecuteCode"
+ ]
+}
