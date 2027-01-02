@@ -201,7 +201,8 @@ and the LiteLLM proxy crashed, restarted or was replaced before the run had its
 grade. The agent may have given up because of the proxy. A run that passed all
 the same stays `passed`, and so does every grade of an agent that exited with 0.
 The CLI compares the proxy's container from before the run with the one
-afterwards, so this covers the local proxy, not one in a Kubernetes cluster.
+afterwards, so this covers the local proxy, not one in a Kubernetes cluster. If
+Docker does not tell, or the stack is gone by then, the run stays `failed`.
 See [Results format](/concepts/results#result-json).
 
 `just report` shows, for each agent and model, the share of runs that passed

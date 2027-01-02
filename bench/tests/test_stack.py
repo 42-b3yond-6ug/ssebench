@@ -421,11 +421,15 @@ def proxy(id: str = "old", created: int = 0, started: int = 0, finished: int = 0
         ([proxy(finished=10, status="exited")], True),
         ([proxy(finished=10, status="restarting")], True),
         ([proxy("new", created=10, started=10)], True),
-        ([], True),
-        # A launch that waited for this run to be graded, at 12:20, replaces the proxy.
+        # The run was graded at 12:20. A launch that waited for it replaces the proxy.
+        ([proxy(started=21, finished=21)], False),
         ([proxy(finished=21, status="exited")], False),
         ([proxy("new", created=21, started=21)], False),
         ([proxy("new", created=21, status="created")], False),
+        # Somebody took the stack down before a kept container ended.
+        ([], False),
+        (["old not-a-date not-a-date not-a-date exited"], False),
+        (["something else"], False),
     ],
 )
 def test_the_proxy_broke_only_if_it_did_so_before_the_grade(
@@ -446,6 +450,20 @@ def test_the_proxy_broke_only_if_it_did_so_before_the_grade(
 
     graded_at = datetime(2027, 1, 2, 12, 20, tzinfo=UTC).timestamp()
     assert stack.proxy_broke(before, graded_at) is broke
+
+
+@pytest.mark.parametrize("answer", [FileNotFoundError("docker"), subprocess.TimeoutExpired("docker", 30), 1])
+def test_docker_that_does_not_answer_does_not_say_that_the_proxy_broke(
+    answer: Exception | int, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def docker(cmd: list[str], *, timeout: float, **_: object) -> subprocess.CompletedProcess[str]:
+        if isinstance(answer, Exception):
+            raise answer
+        return subprocess.CompletedProcess(cmd, answer, "", "Cannot connect to the Docker daemon")
+
+    monkeypatch.setattr(subprocess, "run", docker)
+    assert stack.proxy_container() is None
+    assert not stack.proxy_broke(stack.ProxyContainer(*proxy().split()), 1e12)
 
 
 def test_down_leaves_the_proxy_to_the_runs_that_use_it_unless_forced(running: RunningStack) -> None:

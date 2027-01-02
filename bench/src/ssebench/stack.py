@@ -316,6 +316,9 @@ def is_healthy(timeout: float = 2.0) -> bool:
         return False
 
 
+DOCKER_ANSWER_SECONDS = 30
+
+
 class ProxyContainer(NamedTuple):
     """The container of the proxy at one moment, with the times as Docker prints them."""
 
@@ -347,19 +350,14 @@ def _docker_output(*args: str) -> str:
     return (result.stdout + result.stderr).strip() if result.returncode == 0 else ""
 
 
+def _ps_service(service: str) -> list[str]:
+    labels = (f"project={settings.compose_project()}", f"service={service}")
+    return ["ps", "--all", *(a for label in labels for a in ("--filter", f"label=com.docker.compose.{label}"))]
+
+
 def _service_container(service: str) -> tuple[str, str] | None:
     """The ID and state (`running`, `exited`, ...) of a service's container in the stack, if it has one."""
-    project = settings.compose_project()
-    out = _docker_output(
-        "ps",
-        "--all",
-        "--filter",
-        f"label=com.docker.compose.project={project}",
-        "--filter",
-        f"label=com.docker.compose.service={service}",
-        "--format",
-        "{{.ID}} {{.State}}",
-    )
+    out = _docker_output(*_ps_service(service), "--format", "{{.ID}} {{.State}}")
     line = out.splitlines()[0].split() if out else []
     return (line[0], line[1]) if len(line) == 2 else None
 
@@ -368,18 +366,26 @@ def _docker_time(text: str) -> float:
     return datetime.fromisoformat(text).timestamp()
 
 
+def _ask_docker(*args: str) -> list[str]:
+    """The words that `docker` answers; none when it fails, is missing or hangs."""
+    try:
+        result = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=DOCKER_ANSWER_SECONDS)
+    except (OSError, subprocess.SubprocessError) as e:
+        logger.warning(f"Docker did not say how the LiteLLM proxy is: {e}")
+        return []
+    return result.stdout.split() if result.returncode == 0 else []
+
+
 def _inspect_proxy(container: str) -> ProxyContainer | None:
     fields = "{{.Id}} {{.Created}} {{.State.StartedAt}} {{.State.FinishedAt}} {{.State.Status}}"
-    result = subprocess.run(
-        ["docker", "container", "inspect", "--format", fields, container], capture_output=True, text=True
-    )
-    answer = result.stdout.split()
-    return ProxyContainer(*answer) if result.returncode == 0 and len(answer) == 5 else None
+    answer = _ask_docker("container", "inspect", "--format", fields, container)
+    return ProxyContainer(*answer) if len(answer) == 5 else None
 
 
 def proxy_container() -> ProxyContainer | None:
-    """The proxy's container as it is now, to ask `proxy_broke` later; None when the stack has none."""
-    found = _service_container(SERVICE)
+    """The proxy's container as it is now, to ask `proxy_broke` later; None when the stack has none or Docker
+    does not say."""
+    found = _ask_docker(*_ps_service(SERVICE), "--format", "{{.ID}}")
     return _inspect_proxy(found[0]) if found else None
 
 
@@ -389,14 +395,22 @@ def proxy_broke(before: ProxyContainer, until: float) -> bool:
     A launch that waits for the runs in progress replaces the proxy as soon as they have their grades, while
     their containers still end, so the moment counts. Docker's restart count does not tell: it begins again
     when a stopped container is started, and a new container has its own.
+
+    Without a proxy, or an answer from Docker, nothing shows that it broke: a kept container can be stopped
+    days after its run, when somebody has long taken the stack down.
     """
-    now = _inspect_proxy(before.id)
+    now = _inspect_proxy(before.id) or proxy_container()
     if now is None:
-        new = proxy_container()
-        return new is None or _docker_time(new.created) < until
-    if now.started_at != before.started_at:
-        return _docker_time(now.started_at) < until
-    return now.status != "running" and _docker_time(now.finished_at) < until
+        return False
+    try:
+        if now.id != before.id:
+            return _docker_time(now.created) < until
+        if now.started_at != before.started_at:
+            return _docker_time(now.started_at) < until
+        return now.status != "running" and _docker_time(now.finished_at) < until
+    except ValueError as e:
+        logger.warning(f"Docker did not say when the LiteLLM proxy started: {e}")
+        return False
 
 
 def _log_tail(service: str) -> str:

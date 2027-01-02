@@ -1,6 +1,8 @@
 """A run whose agent failed and whose model answered no call is an error, not a failed patch."""
 
 import json
+import os
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -8,10 +10,14 @@ from typing import Any
 import httpx
 import pytest
 
+from ssebench import stack
+from ssebench.agents import Agent
+from ssebench.backends import Images
 from ssebench.models import Model
 from ssebench.models import model as model_module
+from ssebench.runner import runner as runner_module
 from ssebench.runner.result import EvaluationResult, RunConfig, model_never_answered
-from ssebench.runner.runner import record_results
+from ssebench.runner.runner import BenchmarkSandboxRunner, record_results
 from ssebench.tasks import LocalTask
 from ssebench.tasks.metadata import TaskKind
 
@@ -246,3 +252,69 @@ def test_a_failed_run_whose_agent_failed_while_the_proxy_broke_is_an_error(
     for record_ in (result, summary):
         assert record_["patch_result"]["status"] == status
         assert ("the LiteLLM proxy restarted" in (record_["patch_result"]["error_msg"] or "")) is (status == "error")
+
+
+def test_the_proxy_counts_until_the_time_of_the_grade(task: LocalTask, tmp_path: Path) -> None:
+    asked: list[float] = []
+    evaluator_file = tmp_path / "result.json"
+    _ = evaluator_file.write_text(grade(1).model_dump_json())
+    os.utime(evaluator_file, (1000, 1000))
+    config = RunConfig(agent="claude-code", model="m", mode="sandbox", timeout=60, difficulty=2)
+
+    def proxy_broke(graded_at: float) -> bool:
+        asked.append(graded_at)
+        return False
+
+    _ = record_results(task, config, 0.02, evaluator_file, settled_spend=lambda: 0.02, proxy_broke=proxy_broke)
+
+    assert asked == [1000]
+
+
+@pytest.mark.parametrize(
+    ("keep", "own_stack", "answers", "status"),
+    [
+        (False, True, [True], "error"),
+        (False, True, [False], "failed"),
+        # The proxy of another backend is no container of the stack.
+        (False, False, [], "failed"),
+        # By the time somebody stops the kept container, the proxy can have been replaced once more.
+        (True, True, [True, False], "error"),
+        (True, True, [False, False], "failed"),
+    ],
+)
+def test_a_run_asks_whether_its_proxy_broke(
+    keep: bool,
+    own_stack: bool,
+    answers: list[bool],
+    status: str,
+    task: LocalTask,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before = stack.ProxyContainer("old", "", "", "", "running")
+    asked: list[stack.ProxyContainer] = []
+
+    def proxy_broke(container: stack.ProxyContainer, until: float) -> bool:
+        asked.append(container)
+        return answers[len(asked) - 1]
+
+    def execute(backend: object, spec: object, results: Path) -> int:
+        _ = (results / "result.json").write_text(grade(1).model_dump_json())
+        deadline = time.monotonic() + 10
+        while keep and not (results / "summary.json").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return 1
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(stack, "proxy_container", lambda: before)
+    monkeypatch.setattr(stack, "proxy_broke", proxy_broke)
+    monkeypatch.setattr(runner_module, "execute", execute)
+    monkeypatch.setattr(runner_module, "GRADE_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(runner_module, "SPEND_SETTLE_SECONDS", 0)
+    model = proxy_model(lambda _: httpx.Response(200, json={"user_id": "user", "user_info": {"spend": 0.02}}))
+    model.model_name, model.api_key, model.service_url, model.uses_stack = "m", "key", "http://proxy.test", own_stack
+    runner = BenchmarkSandboxRunner(model, Agent("dummy", task_name=task.name), task, 60, 2, keep, run_id="r1")
+    runner.images = Images(agent="built/agent")
+
+    assert runner.run().summary.grade.status == status
+    assert set(asked) == ({before} if own_stack else set())
