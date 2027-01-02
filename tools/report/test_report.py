@@ -286,6 +286,28 @@ def test_a_run_clearly_over_its_budget_is_marked(tmp_path: Path):
 
 
 @needs_typst
+def test_a_run_that_failed_only_for_missing_tests_is_listed(tmp_path: Path):
+    results = tmp_path / "results"
+    shutil.copytree(FIXTURE_RESULTS, results)
+    path = next(results.glob("bluemonday-524f142/claude-sonnet-4-6/claude-code/*/summary.json"))
+    summary = json.loads(path.read_text())
+    reason = "exit status 0, but 1 of 9 expected tests were not reported: p.Test_#1"
+    summary["patch_result"] |= {
+        "status": "failed",
+        "func_test_success": False,
+        "error_msg": f"Function test failed: {reason}",
+    }
+    path.write_text(json.dumps(summary))
+
+    _ = render(tmp_path, "default", results=results)
+
+    assert TYPST is not None
+    command = [TYPST, "query", "main.typ", "list", "--input", "preset=default"]
+    listed = subprocess.run(command, cwd=tmp_path / "report", check=True, capture_output=True, text=True).stdout
+    assert reason in listed
+
+
+@needs_typst
 def test_a_passed_run_with_a_flagged_patch_is_listed_and_still_counts(tmp_path: Path):
     results = tmp_path / "results"
     shutil.copytree(FIXTURE_RESULTS, results)
