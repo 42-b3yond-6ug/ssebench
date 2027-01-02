@@ -35,8 +35,10 @@ proxy maps to the provider's own parameter, and these limits:
 
 For the models in `models/`, that is a context window of 1,000,000 tokens for
 Claude (200,000 for Haiku 4.5), 1,048,576 for Gemini, 500,000 for Grok 4.7 and
-272,000 for GPT. Most GPT models take longer prompts, but OpenAI charges twice
-as much for each token of a prompt above 272,000, and pi's catalog stops there.
+272,000 for GPT. GPT is the exception: most of its models take longer prompts, but
+OpenAI charges twice as much for each token of a prompt above 272,000, and pi's
+own catalog stops there. Grok 4.7 and Gemini 3.1 Pro also cost more above 200,000
+tokens, but pi's catalog has their full window, which OpenCode uses as well.
 The wrapper writes the limits to `agent.log`. LiteLLM loads the newest version
 of its table when the proxy starts, so a limit can change without a change here.
 
