@@ -72,6 +72,7 @@ beforeEach(() => {
   prompts = []
   rmSync(stored, { force: true })
   rmSync(join(resultsDir, "result.json"), { force: true })
+  setProcesses(["S (sleeping)", 0, 1])
   setRun()
 })
 
@@ -107,6 +108,31 @@ function setRun(more: Partial<FakeState> = {}) {
   refreshRuns()
 }
 
+/** The container's processes: the state, the uid and the number of threads */
+function setProcesses(...processes: [string, number, number][]) {
+  const proc = join(fakes.runnerDir, "proc")
+  rmSync(proc, { recursive: true, force: true })
+  processes.forEach(([state, uid, threads], index) => {
+    const pid = String(index + 1)
+    mkdirSync(join(proc, pid), { recursive: true })
+    writeFileSync(
+      join(proc, pid, "status"),
+      [
+        "Name:\tnode",
+        "Umask:\t0022",
+        `State:\t${state}`,
+        `Pid:\t${pid}`,
+        `Uid:\t${[uid, uid, uid, uid].join("\t")}`,
+        `Gid:\t${[uid, uid, uid, uid].join("\t")}`,
+        "Groups:\t ",
+        `Threads:\t${threads}`,
+        "SigQ:\t0/127198",
+        "",
+      ].join("\n")
+    )
+  })
+}
+
 const grade = () => writeFileSync(join(resultsDir, "result.json"), "{}")
 const send = (message: string) => sendMessage("run-patch", "ses_a", message)
 
@@ -132,8 +158,14 @@ test("the assistant gets no reference patch before the run is graded", async () 
 
 test("nor while something runs as the agent in a container kept after the grade", async () => {
   grade()
-  setRun({ agentUid: process.getuid!() })
-  await expectHeldBack(/still runs as the agent/)
+  const init: [string, number, number] = ["S (sleeping)", 0, 1]
+  for (const uid of [1000, 999]) {
+    setProcesses(init, ["S (sleeping)", uid, 1], init)
+    await expectHeldBack(/still runs as the agent/)
+    // Its first thread has ended, and others run on
+    setProcesses(init, ["Z (zombie)", uid, 2], init)
+    await expectHeldBack(/still runs as the agent/)
+  }
 })
 
 test("nor when the container does not say how far the run is", async () => {
@@ -146,6 +178,12 @@ test("nor when the container does not say how far the run is", async () => {
 
 test("after that it gets the patch as a file that only it can read", async () => {
   grade()
+  // What has ended, and waits for its parent, holds nothing back
+  setProcesses(
+    ["S (sleeping)", 0, 4],
+    ["Z (zombie)", 1000, 1],
+    ["Z (zombie)", 999, 1]
+  )
   expect((await send(COMPARE)).status).toBe(200)
   expect(prompts).toEqual([COMPARE])
   expect(readFileSync(stored, "utf-8")).toBe(PATCH)

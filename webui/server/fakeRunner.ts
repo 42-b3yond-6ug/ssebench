@@ -13,6 +13,8 @@
  *                `pieces`, which prints lines in pieces that end inside a word
  *                and inside a character
  *   opencode     what a run's container has for OpenCode (see fakeAssistant)
+ *   proc         the /proc of a run's container, where the agent's user has the
+ *                uid 1000 and the runner's 999
  *   hold         while it exists, no `runs` command answers
  *   hold.help    while it exists, `run --help` does not answer
  */
@@ -54,8 +56,6 @@ interface State {
   runHelp?: string
   /** Why no container has the assistant's user; every one has it when absent */
   assistantUser?: "hidden" | "missing"
-  /** The uid of the agent's user; one that no process has when absent */
-  agentUid?: number
   /** Left out of `runs list` when absent, as an older CLI does */
   supports_agent_settings?: boolean
 }
@@ -206,11 +206,11 @@ switch (command) {
     }
     // A script of assistantPatch.ts, with this machine's stand-ins
     if (words[0] === "/bin/sh") {
-      const unused = 4242424
       const script = words[2]
         .replace("PATH=/usr/bin:/bin", `PATH=${process.env.PATH}`)
-        .replace("id -u model", `echo ${state.agentUid ?? unused}`)
-        .replace("id -u sse-runner", `echo ${unused}`)
+        .replace("/proc/", join(dir, "proc/"))
+        .replace("id -u model", "echo 1000")
+        .replace("id -u sse-runner", "echo 999")
       const home = (word: string) =>
         word.replace("/home/sse-assistant", join(dir, "home"))
       const child = Bun.spawn({
