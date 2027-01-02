@@ -64,7 +64,11 @@ interface StreamedPart {
 }
 
 interface MessageUpdatedProperties {
-  info?: { id: string; time?: { created?: number; completed?: number } }
+  info?: {
+    id: string
+    role?: string
+    time?: { created?: number; completed?: number }
+  }
 }
 
 // Older servers send the status as a string, newer ones as an object
@@ -112,6 +116,8 @@ interface UseOpenCodeEventsOptions {
     fullText: string
   ) => void
   onMessageComplete?: (messageId: string) => void
+  /** A message is a question, which another page can have asked */
+  onQuestion?: (messageId: string, created: number) => void
   onSessionStatus?: (
     status: "idle" | "busy" | "retry",
     detail?: SessionRetryDetail
@@ -139,6 +145,7 @@ export function useOpenCodeEvents({
   enabled = true,
   onMessagePartUpdate,
   onMessageComplete,
+  onQuestion,
   onSessionStatus,
   onSessionError,
   onToolUpdate,
@@ -161,6 +168,7 @@ export function useOpenCodeEvents({
   const callbacksRef = useRef({
     onMessagePartUpdate,
     onMessageComplete,
+    onQuestion,
     onSessionStatus,
     onSessionError,
     onToolUpdate,
@@ -177,6 +185,7 @@ export function useOpenCodeEvents({
     callbacksRef.current = {
       onMessagePartUpdate,
       onMessageComplete,
+      onQuestion,
       onSessionStatus,
       onSessionError,
       onToolUpdate,
@@ -190,6 +199,7 @@ export function useOpenCodeEvents({
   }, [
     onMessagePartUpdate,
     onMessageComplete,
+    onQuestion,
     onSessionStatus,
     onSessionError,
     onToolUpdate,
@@ -347,6 +357,12 @@ export function useOpenCodeEvents({
               const props = eventData.properties as
                 MessageUpdatedProperties | undefined
 
+              if (props?.info?.role === "user") {
+                callbacksRef.current.onQuestion?.(
+                  props.info.id,
+                  props.info.time?.created ?? Date.now()
+                )
+              }
               if (
                 callbacksRef.current.onMessageComplete &&
                 props?.info?.time?.completed
