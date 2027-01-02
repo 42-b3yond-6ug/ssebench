@@ -25,15 +25,22 @@ run *args:
     esac
     exec uv run ssebench run "$@"
 
-# Run one agent x model on every pilot task: `just run-all --agent <agent> --model <model>`
+# Run one agent x model on every pilot task: `just run-all --agent <agent> --model <model> [--skip-graded] [--keep-going]`
 [group('run')]
 run-all *args:
     #!/usr/bin/env bash
     set -uo pipefail
     if [ $# -eq 0 ]; then
-        echo "usage: just run-all --agent <agent> --model <model> [ssebench run options]" >&2
+        echo "usage: just run-all --agent <agent> --model <model> [--keep-going] [ssebench run options]" >&2
         exit 2
     fi
+    # Runs in a row without a valid result after which the rest would most likely end the same way.
+    limit=3
+    options=()
+    for arg in "$@"; do
+        if [ "$arg" = --keep-going ]; then limit=0; else options+=("$arg"); fi
+    done
+    set -- "${options[@]}"
     # Only the tasks that declare the run's task kind and support its hint level; the others are skipped.
     kind=repair
     level=5
@@ -58,30 +65,53 @@ run-all *args:
     fi
     failed=()
     grades=
+    ran=0
+    graded=0
+    in_a_row=0
+    unmet=0
     output=$(mktemp)
     trap 'rm -f "$output"' EXIT
     # Ctrl+C ends the run in progress, which still records its results and can exit with 0.
     trap 'echo "Interrupted; the remaining tasks are not run" >&2; exit 130' INT TERM
     for task in "${tasks[@]}"; do
+        if [ "$limit" -gt 0 ] && [ "$in_a_row" -eq "$limit" ]; then break; fi
         echo ">>> $task"
         uv run ssebench run --local datasets/pilot --task "$task" "$@" | tee -i "$output"
         status=${PIPESTATUS[0]}
+        # A run prints more than this one line, whatever its agent prints.
+        if [ "$(wc -l <"$output")" -eq 1 ] && grep -q '^Skipped: already graded ' "$output"; then
+            graded=$((graded + 1))
+            # With --require-pass, a task whose earlier run failed.
+            if [ "$status" -ne 0 ]; then unmet=1; fi
+            continue
+        fi
+        ran=$((ran + 1))
         # A run that was graded `error` says nothing about the model, yet the command exits with 0.
         grade=$(sed -n 's/^Grade: \([a-z]*\).*/\1/p' "$output" | tail -n 1)
         grade=${grade:-not recorded}
         grades+="$grade"$'\n'
         if [ "$status" -ne 0 ] || [ "$grade" = error ]; then failed+=("$task"); fi
+        # With --require-pass, a run that was graded failed ends with status 1 too.
+        case "$grade" in passed | failed) in_a_row=0 ;; *) in_a_row=$((in_a_row + 1)) ;; esac
     done
     counts=
     for grade in passed failed error "not recorded"; do
         count=$(grep -cx "$grade" <<<"$grades")
         if [ "$count" -gt 0 ]; then counts+=", $count $grade"; fi
     done
-    echo "Ran ${#tasks[@]} tasks: ${counts#, }"
+    left=$((${#tasks[@]} - ran - graded))
+    if [ "$left" -gt 0 ]; then
+        echo "Stopped after $limit runs in a row without a valid result; $left tasks are not run." >&2
+        echo "Check the provider's credit, Docker and the free disk space, then run the same command with --skip-graded to continue." >&2
+        echo "If only these tasks fail, for example because their images do not build, add --keep-going." >&2
+    fi
+    if [ "$graded" -gt 0 ]; then echo "Skipped $graded tasks that already have a grade"; fi
+    echo "Ran $ran tasks${counts:+: ${counts#, }}"
     if [ ${#failed[@]} -gt 0 ]; then
         echo "No valid result: ${failed[*]}" >&2
-        exit 1
     fi
+    if [ ${#failed[@]} -gt 0 ] || [ "$left" -gt 0 ]; then exit 1; fi
+    exit "$unmet"
 
 # Start the LiteLLM proxy; its image is rebuilt first when models/ changed
 [group('run')]

@@ -54,7 +54,16 @@ from ssebench.extensions import DEFAULT_BACKEND, DEFAULT_TOOL_LAYER, get_backend
 from ssebench.models import Model, NoModel
 from ssebench.models.model import SPEND_SETTLE_SECONDS
 from ssebench.runner.judge import Judge
-from ssebench.runner.layout import RESULTS_DIR, SUMMARY_FILE, mark_latest, new_run_id, run_dir, staging_dir
+from ssebench.runner.layout import (
+    LATEST,
+    RESULTS_DIR,
+    SUMMARY_FILE,
+    group_dir,
+    mark_latest,
+    new_run_id,
+    run_dir,
+    staging_dir,
+)
 from ssebench.runner.lifecycle import execute
 from ssebench.runner.plugin_report import read_plugin_report
 from ssebench.runner.reference import (
@@ -297,6 +306,7 @@ def record_results(
     settled_spend: Callable[[], float | None] | None = None,
     judge: Judge | None = None,
     container_over: bool = True,
+    task_files_sha256: str | None = None,
 ) -> PerTaskEvaluationResult:
     """Complete the run's result.json with the run settings, write the summary beside it, and return it.
 
@@ -360,6 +370,7 @@ def record_results(
         crs=container_result,
         run_id=run_id,
         started_at=started_at,
+        task_files_sha256=task_files_sha256,
     )
     per_task_result.plugin_results = read_plugin_report(evaluator_file.parent / ARCHIVE_DIR)
     summary_file, summary = evaluator_file.with_name(SUMMARY_FILE), per_task_result.model_dump_json()
@@ -428,11 +439,14 @@ class BenchmarkRunner(ABC):
         """In a detect reference run, the finding the reference agent submits, while the run lasts."""
         self.hint_level = hint_level
         self.images: Images | None = None
+        self.task_files: str | None = None
 
     def build(self):
         """Make the images of the run available: build the layers, or with `prebuilt` pull the published ones."""
         if not self.prebuilt and not self.backend.builds_images:
             raise UserError(f"The {self.backend.name} backend cannot build images; use prebuilt images")
+        # Before the images, which hold these files: they can change during a build.
+        self.task_files = self.task.files_sha256()
         self.images = self.backend.prepare_images(self.image_request())
 
     @abstractmethod
@@ -443,6 +457,33 @@ class BenchmarkRunner(ABC):
 
     @abstractmethod
     def _run_config(self) -> RunConfig: ...
+
+    def graded_run(self) -> tuple[Path, str] | None:
+        """The earlier run that makes this one needless, and its grade, passed or failed.
+
+        It is the run that the report counts for this task, model and agent: the latest with the same settings
+        that change what a run measures. Its other settings and the task's files must be the same too.
+        """
+        config, files = self._run_config(), self.task.files_sha256()
+        measured = {"task_kind", "hint_level", "difficulty", "detect_grader", "line_tolerance"}
+        runs: list[tuple[datetime, str, PerTaskEvaluationResult]] = []
+        directory = group_dir(self.task.name, self.agent.agent_name, self.model.model_name)
+        for path in directory.glob(f"*/{SUMMARY_FILE}"):
+            try:
+                earlier = PerTaskEvaluationResult.model_validate_json(path.read_text())
+            except (OSError, ValueError):
+                continue
+            if path.parent.name != LATEST and earlier.config.model_dump(include=measured) == config.model_dump(
+                include=measured
+            ):
+                runs.append((earlier.started_at or datetime.min.replace(tzinfo=UTC), path.parent.name, earlier))
+        if files is None or not runs:
+            return None
+        _, run_id, latest = max(runs, key=lambda run: run[:2])
+        status = latest.grade.status
+        if status not in ("passed", "failed") or latest.config != config or latest.task_files_sha256 != files:
+            return None
+        return directory / run_id, status
 
     @abstractmethod
     def _report_exit(self, status: int, evaluator_file: Path) -> None: ...
@@ -510,6 +551,7 @@ class BenchmarkRunner(ABC):
                 settled_spend=None if isinstance(self.model, NoModel) else self.model.settled_spend,
                 judge=self.judge,
                 container_over=container_over,
+                task_files_sha256=self.task_files,
             )
 
         # A prebuilt run has no case image; the image it runs holds the same task files.

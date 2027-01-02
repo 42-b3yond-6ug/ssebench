@@ -74,6 +74,10 @@ class LocalTask(Task):
         return self.task_path
 
     @override
+    def files_sha256(self) -> str | None:
+        return task_files_digest(self.task_path)
+
+    @override
     def case_image_matches(self) -> bool | None:
         """Compare the label of the existing case image with the digest of the task folder now."""
         result = subprocess.run(
