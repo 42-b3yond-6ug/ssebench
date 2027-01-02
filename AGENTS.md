@@ -303,6 +303,7 @@ and report unrelated problems you find instead of fixing them in passing.
   | daemon HTTP port | 4263 (agent-facing) |
   | MCP server | port 3000, path `/mcp` |
   | OpenCode server | port 4096, when the agent image includes OpenCode |
+  | `/usr/local/bin/ssebench-assistant`, user `sse-assistant` | sandbox tool image: starts the web UI's assistant apart from the agent; password and configuration on standard input, port on standard output |
   | `dialog.jsonl` | the agent dialog in the archive directory, read by the web UI |
   | `/reference/patch.diff` | the task's reference patch, mounted read-only for the `reference` agent only |
   | `$SSE_ARCHIVE/finding.json`, MCP tool `check_finding` | the `detect` deliverable, and its format check |
