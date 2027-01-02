@@ -1,5 +1,5 @@
 #import "kinds.typ": grade-of, kind-of, kind-titles, kinds, setting-of
-#import "summary.typ": error-table, summary-row, summary-table
+#import "summary.typ": error-table, many-errors, summary-row, summary-table
 #import "task-table.typ": get-short-hash, task-table
 
 #let case_result_json_file = sys.inputs.at(
@@ -71,11 +71,20 @@ over #tasks.len() testcases.
 
 #if error-runs.len() > 0 [
   #error-runs.len() runs ended in an error and are left out of the scores,
-  since they say nothing about the model:
+  since nothing shows that the model is the reason:
   #list(..error-runs.map(r => [
     #r.task.id, #r.config.model, #r.config.agent:
     #grade-of(r).at("error_msg", default: none)
   ]))
+]
+
+#if model-runs.len() > 0 [
+  An agent can cause an error too, so this table has the share of each model and
+  agent's runs that ended in one. A share above #(many-errors / 1%)% is marked. Look at
+  the runs in "Ended early" first: their containers ended while the agent was
+  still working, and nothing shows whether the agent or the machine was the
+  reason. The last column counts the runs that failed because what they left
+  behind could not be graded while the untouched project could.
 
   #error-table(model-runs, error-runs)
 ]
