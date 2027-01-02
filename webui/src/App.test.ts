@@ -243,3 +243,42 @@ describe("the list of runs", () => {
     expect(text()).toContain("Question in run-a")
   })
 })
+
+describe("a launch that the user watches", () => {
+  const launchSocket = () =>
+    FakeWebSocket.live.find((s) => s.url.endsWith("/api/launch/ws"))!
+  const tell = (...messages: unknown[]) =>
+    act(async () => {
+      for (const message of messages) launchSocket().receive(message)
+    })
+  const status = {
+    type: "status",
+    launch_id: "run-new",
+    data: {
+      launch_id: "run-new",
+      status: "launching",
+      command: "",
+      taskId: "task of run-new",
+      startTime: "2026-01-01T00:00:00Z",
+    },
+  }
+
+  test("becomes its run, also when another page has cleared it", async () => {
+    await render(createElement(App))
+    await act(async () => launchSocket().accept())
+    await tell({ type: "snapshot", launch_ids: ["run-new"] }, status)
+    const card = [...document.querySelectorAll<HTMLElement>("span")].find(
+      (e) => e.textContent === "Launching..."
+    )
+    await act(async () => card!.click())
+    expect(text()).toContain("Cancel")
+    // This page was away while the run started, and another one was not
+    listing = { containers: [...listing.containers, run("run-new")] }
+    await tell({ type: "snapshot", launch_ids: [] })
+    await act(() => Bun.sleep(20))
+    expect(text()).not.toContain("Launch not found")
+    expect(
+      FakeWebSocket.live.some((s) => s.url.endsWith("run-new/sdk-ws"))
+    ).toBe(true)
+  })
+})
