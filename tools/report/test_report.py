@@ -260,3 +260,30 @@ def test_a_run_clearly_over_its_budget_is_marked(tmp_path: Path):
     _, _, _, _, tasks, *_ = render(tmp_path, "default", results=results)
 
     assert [row[1] for row in tasks][1:3] == ["$80.64 (over budget)", "$0.42"]
+
+
+@needs_typst
+def test_a_passed_run_with_a_flagged_patch_is_listed_and_still_counts(tmp_path: Path):
+    results = tmp_path / "results"
+    shutil.copytree(FIXTURE_RESULTS, results)
+    reason = {"level": "review", "rule": "exit", "path": "#a.go", "line": 1, "detail": "*os.Exit(0)*"}
+    scan = {"version": 1, "reasons": [reason], "left_out": 0}
+    paths = list(results.glob("*/claude-sonnet-4-6/claude-code/*/summary.json"))
+    for path in paths:
+        path.write_text(json.dumps({**json.loads(path.read_text()), "patch_scan": scan}))
+
+    before = render(tmp_path / "before", "default")
+    after = render(tmp_path / "after", "default", results=results)
+
+    assert after == before
+    assert TYPST is not None
+    listed = subprocess.run(
+        [TYPST, "query", "main.typ", "list", "--input", "preset=default"],
+        cwd=tmp_path / "after" / "report",
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    for run in collect(results):
+        if run["run_id"] in {path.parent.name for path in paths} and "patch_result" in run:
+            assert (run["task"]["id"] in listed) == (run["patch_result"]["status"] == "passed")

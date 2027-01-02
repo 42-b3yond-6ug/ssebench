@@ -23,9 +23,11 @@ import type {
   GradeStatus,
   JudgeDimension,
   Judgment,
+  PatchScan,
   ProjectInfo,
   ReviewResponse,
   RuntimeResult,
+  ScanReason,
 } from "../src/types/container"
 import { runCli, runSettings } from "./runner"
 
@@ -42,6 +44,7 @@ export interface PastRun {
   task_kind?: string | null
   hint_level?: number | null
   difficulty?: number | null
+  needs_review?: boolean
   started_at: string | null
   /** The run directory, absolute */
   dir: string
@@ -124,6 +127,7 @@ export function pastToContainer(run: PastRun): DockerContainer {
     source: "results",
     ...runSettings(run.task_kind, run.hint_level, run.difficulty),
     ...(grade ? { grade } : {}),
+    ...(run.needs_review ? { needsReview: true as const } : {}),
   }
 }
 
@@ -253,17 +257,20 @@ export function readGradeStatus(dir: string): GradeStatus | undefined {
  * after grading. When the agent failed because the model never answered, the
  * summary has an error in place of the grade, while the result.json of a kept
  * container stays as it was. A detect grade gets what the judge said, from
- * judge.json, and what it cost, from the summary. The daemon's /result has
- * none of this, nor how the agent ended. Other grades are returned as they are.
+ * judge.json, and what it cost, from the summary, and a repair grade what the
+ * scan of its patch found. The daemon's /result has none of this, nor how the
+ * agent ended. Other grades are returned as they are.
  */
 export function withSummary(
   grade: EvaluationResultResponse,
   dir: string
 ): EvaluationResultResponse {
   const exitCode = grade.runtime_result?.agent_exit_code ?? agentExitCode(dir)
-  if (!grade.detect_result && !exitCode) return grade
-  const result = { ...grade }
   const summary = readJson(dir, "summary.json")
+  const scan = grade.patch_result && readPatchScan(summary?.patch_scan)
+  if (!grade.detect_result && !scan && !exitCode) return grade
+  const result = { ...grade }
+  if (scan) result.patch_scan = scan
   if (exitCode) {
     result.runtime_result = {
       ...(grade.runtime_result as RuntimeResult),
@@ -284,6 +291,27 @@ export function withSummary(
     result.judge_spend = spend
   }
   return result
+}
+
+/** The scan in a summary; null when there is none or it is not one */
+function readPatchScan(value: unknown): PatchScan | null {
+  if (!isObject(value) || !Array.isArray(value.reasons)) return null
+  const reasons = value.reasons.filter(
+    (reason): reason is ScanReason =>
+      isObject(reason) &&
+      (reason.level === "review" || reason.level === "note") &&
+      typeof reason.rule === "string" &&
+      typeof reason.path === "string" &&
+      typeof reason.line === "number" &&
+      typeof reason.detail === "string"
+  )
+  const leftOut = value.left_out
+  return {
+    reasons,
+    ...(typeof leftOut === "number" && leftOut > 0
+      ? { left_out: leftOut }
+      : {}),
+  }
 }
 
 /** How the agent ended, from result.json */

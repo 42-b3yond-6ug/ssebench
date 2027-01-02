@@ -218,7 +218,12 @@ comes from the CLI. For the dummy run (the task config shortened):
   "run_id": "20260929-153012-a1b2c3",
   "started_at": "2026-09-29T15:30:12.418613Z",
   "task_files_sha256": "5c2f0f0b8f3a4a5f6f0c1f0d9f5f7f4f0a3b1c9e8d7c6b5a4f3e2d1c0b9a8f7e",
-  "plugin_results": []
+  "plugin_results": [],
+  "patch_scan": {
+    "version": 1,
+    "reasons": [{ "level": "review", "rule": "empty-patch", "path": "", "line": 0, "detail": "empty patch" }],
+    "left_out": 0
+  }
 }
 ```
 
@@ -247,6 +252,7 @@ comes from the CLI. For the dummy run (the task config shortened):
 | `run_id` | The run's ID, the name of its directory. |
 | `started_at` | When the run's container was started, in UTC. It orders the runs of one task, model and agent; [the report](#reports) takes the latest. |
 | `task_files_sha256` | One SHA-256 for all files of the task when the run started, by which `--skip-graded` notices a changed task; `null` when they were not known. |
+| `patch_scan` | What the [patch scan](#patch-scan) found in the patch of a `repair` run; `null` when the patch was not scanned. |
 | `plugin_results` | How each [plugin](/concepts/plugins-and-hooks#outcomes) that ran ended: `name`, `hook`, `status` (`ok`, `skipped`, `failed`, `timeout` or `error`), `exit_code`, `duration_seconds`, `reason` for a skipped one and `error` for one that failed. Empty when none ran. |
 
 When the container leaves `result.json` empty, for example because it failed to
@@ -478,6 +484,45 @@ and the grader, so the results say so wherever they go:
   UI marks its evaluation result as a reference run;
 - `just report` leaves reference runs out of the scores.
 
+## Patch scan
+
+The checks run the program that the patch changed, so a patch can make them
+pass without fixing the bug. After grading, the CLI reads `final.patch` of each
+`repair` run and lists in `patch_scan` what a person should look at. **The scan
+never changes the grade**, and the agent does not see it.
+
+Each of the `reasons` has a `rule`, the `path` and `line` in the patched file
+(0 for the whole file, and the line before the patch for something removed), a
+`detail` to read, and a `level`:
+
+- `review` flags the run. The patch ends the process, runs code at start-up,
+  starts a program, reads the environment, handles signals or crashes, looks as
+  if it tells a test from another run, uses a trick of the build, changes or
+  deletes an existing test, changes a build file, adds a binary file, a link or
+  a file in an unusual place, or changes nothing at all.
+- `note` flags nothing. It helps whoever looks at the run, for example with a
+  new source or test file.
+
+A run that passed and is flagged shows up in four places: a warning of
+`ssebench run`, `needs_review` in `ssebench runs results --json`, a list in
+[the report](#reports), and a mark on the run in the web UI with the reasons on
+its [grade](/webui/run-view#evaluation-result).
+
+Read a flag as a request to read the patch, not as a verdict:
+
+- **Honest fixes are flagged too.** The reference patches of 6 of the 55 pilot
+  tasks are, for example because the fix changes an existing test or a
+  dependency.
+- **No flag proves nothing.** The rules look for plain patterns in the changed
+  lines. They do not understand the code, and a patch written to avoid them is
+  not flagged. To rely on a result, read the patch.
+
+There are rules for C and C++, Go and Rust; the patch of a task in another
+language is not scanned. A patch of more than 4 MiB, one that takes longer than
+20 seconds to scan and one that the scan fails on are flagged for that alone, as
+`not-scanned`. At most 100 reasons are kept, the `review` ones first, and `left_out`
+counts the `review` reasons beyond them. `version` changes with the rules.
+
 ## Reports
 
 `just report` collects the `summary.json` of the runs in `results/` and builds a
@@ -491,6 +536,9 @@ answer from the model, or lost the proxy or the provider's credit, and lists
 them, since they say nothing about the model. A table counts them for each model
 and agent by the reason: the model never answered, the proxy restarted, the
 credit ran out, or another.
+It also lists the runs that passed with a patch that the
+[patch scan](#patch-scan) flags, and scans the patches of runs from before the
+scan itself; they count like any other run.
 `just report anonymous` replaces the task IDs with short hashes.
 
 A task, model and agent can have many runs, so the report needs a rule for

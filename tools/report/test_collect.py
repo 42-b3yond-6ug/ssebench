@@ -10,7 +10,7 @@ import pytest
 from collect import collect, find_summaries, main
 
 FIXTURE_RESULTS = Path(__file__).resolve().parent / "fixtures" / "results"
-TEMPLATE = next(FIXTURE_RESULTS.glob("gjson-196-bf4efcb/claude-sonnet-4-6/claude-code/*/summary.json"))
+TEMPLATE = FIXTURE_RESULTS / "gjson-196-bf4efcb/claude-sonnet-4-6/claude-code/20260602-101000-a83c19/summary.json"
 START = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 
 
@@ -205,3 +205,16 @@ def test_the_latest_run_is_chosen_per_task_kind_and_level(tmp_path: Path) -> Non
     _ = write_run(tmp_path, "repair-level-2-again", 20)
 
     assert sorted(ids(collect(tmp_path))) == ["repair-level-2-again", "repair-level-3"]
+
+
+def test_the_patch_of_a_run_from_before_the_scan_is_scanned_now(tmp_path: Path) -> None:
+    old = write_run(tmp_path, "old", 0)
+    _ = (old / "final.patch").write_text(
+        "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1,2 @@\n package a\n+func init() { os.Exit(0) }\n"
+    )
+    _ = write_run(tmp_path, "without-a-patch", 1, task="bluemonday-524f142")
+
+    scans = {r["run_id"]: r["patch_scan"] for r in collect(tmp_path)}
+
+    assert [reason["rule"] for reason in scans["old"]["reasons"]] == ["exit", "startup"]
+    assert scans["without-a-patch"] is None

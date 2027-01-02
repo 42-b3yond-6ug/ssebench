@@ -345,6 +345,7 @@ function ContainerCard({
         `Run ${container.runId}  (J / K: next, previous run)`,
         container.createdAt && new Date(container.createdAt).toLocaleString(),
         ...settings.map((setting) => setting.long),
+        outcome.hint,
       ]
         .filter(Boolean)
         .join("\n")}

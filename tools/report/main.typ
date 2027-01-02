@@ -1,6 +1,6 @@
 #import "kinds.typ": grade-of, kind-of, kind-titles, kinds, setting-of
 #import "summary.typ": error-table, summary-row, summary-table
-#import "task-table.typ": task-table
+#import "task-table.typ": get-short-hash, task-table
 
 #let case_result_json_file = sys.inputs.at(
   "result",
@@ -69,6 +69,22 @@ over #tasks.len() testcases.
   ]))
 
   #error-table(model-runs, error-runs)
+]
+
+// The patch scan names what a person should look at; a failed run needs no second look.
+#let review-reasons(r) = {
+  let scan = r.at("patch_scan", default: none)
+  if scan == none { () } else { scan.reasons.filter(reason => reason.level == "review") }
+}
+#let to-review = results.filter(r => grade-of(r).status == "passed" and review-reasons(r).len() > 0)
+#if to-review.len() > 0 [
+  #to-review.len() runs passed with a patch that a person should look at.
+  The scan that names them has no part in the grade, and an honest fix can have
+  the same traits:
+  #list(..to-review.map(r => [
+    #get-short-hash(r.task.id, preset: preset), #r.config.model, #r.config.agent, run #r.run_id:
+    #review-reasons(r).map(reason => reason.rule).dedup().join(", ")
+  ]))
 ]
 
 #if results.any(r => r.at("trials", default: 1) > 1) [

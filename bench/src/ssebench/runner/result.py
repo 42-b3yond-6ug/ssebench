@@ -8,6 +8,7 @@ from sse.verdict import DEFAULT_TASK_KIND, RESULT_KEYS, DetectGrader, ExploitVer
 
 from ssebench.models.model import OVER_BUDGET
 from ssebench.runner.plugin_report import PluginOutcome
+from ssebench.runner.scan import PatchScan
 from ssebench.tasks.metadata import TaskMetadata, read_leniently
 
 
@@ -311,6 +312,14 @@ class PerTaskEvaluationResult(_OneGrade):
     task_files_sha256: str | None = None
     # How each plugin that ran ended, from the container's plugin report.
     plugin_results: list[PluginOutcome] = []
+    # What a person should look at in the patch of a repair run; it has no part in the grade. None when it was not
+    # scanned, as in the other kinds.
+    patch_scan: PatchScan | None = None
+
+    @property
+    def needs_review(self) -> bool:
+        """The run passed with a patch that the scan flags. A failed run needs no second look."""
+        return self.grade.status == "passed" and self.patch_scan is not None and self.patch_scan.flagged
 
     @classmethod
     def build(

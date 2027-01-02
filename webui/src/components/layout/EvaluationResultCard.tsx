@@ -23,6 +23,7 @@ import type {
   Judgment,
   LocationMatchEnd,
   PatchResult,
+  PatchScan,
 } from "../../types/container"
 
 // =============================================================================
@@ -271,6 +272,10 @@ function ResultCard({
           />
         ))}
 
+      {result.patch_scan && status === "passed" && (
+        <PatchScanReasons scan={result.patch_scan} />
+      )}
+
       {/* Runtime Stats: only what tells something; the duration is the session card's */}
       {runtime_result &&
         ((typeof runtime_result.agent_exit_code === "number" &&
@@ -331,6 +336,44 @@ function ResultCard({
         </div>
       )}
     </div>
+  )
+}
+
+// =============================================================================
+// Repair: what a person should look at in a patch that passed
+// =============================================================================
+
+/** The paths and details are the agent's text, so they are shown as text only */
+function PatchScanReasons({ scan }: { scan: PatchScan }) {
+  const reasons = scan.reasons.filter((reason) => reason.level === "review")
+  if (reasons.length === 0) return null
+  const count = reasons.length + (scan.left_out ?? 0)
+  return (
+    <details className="bg-gruvbox-yellow/10 mt-2 rounded px-2 py-1.5 text-xs">
+      <summary className="text-gruvbox-yellow cursor-pointer">
+        <span className="font-medium">Look at this patch:</span>{" "}
+        {count === 1 ? "1 reason" : `${count} reasons`}
+      </summary>
+      <p className="text-fg-3 mt-1.5">
+        An honest fix can have the same traits. This does not change the grade.
+      </p>
+      <ul className="mt-1.5 max-h-40 space-y-1 overflow-auto">
+        {reasons.map((reason, i) => (
+          <li key={i} className="text-fg-3 break-words">
+            {reason.path && (
+              <span className="text-fg-2 font-mono break-all">
+                {reason.path}
+                {reason.line > 0 && `:${reason.line}`}{" "}
+              </span>
+            )}
+            {reason.detail}
+          </li>
+        ))}
+      </ul>
+      {!!scan.left_out && (
+        <p className="text-fg-4 mt-1">{scan.left_out} more are not listed.</p>
+      )}
+    </details>
   )
 }
 

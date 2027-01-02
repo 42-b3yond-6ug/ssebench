@@ -193,6 +193,11 @@ A `repair` run shows the checks of the
 | **Security** | How many of the task's proofs of concept the patch defeats, as passed over total |
 | **Intent** | Whether the tests of the upstream fix pass |
 
+A `repair` run that passed with a patch that the
+[patch scan](/concepts/results#patch-scan) flags has a **⚑** after its grade in
+the lists of runs, and its card lists the reasons, each with the file and line.
+The flag asks a person to read the patch; the grade stays **Passed**.
+
 An `exploit` run shows the file that was graded and, for each build the
 proof of concept ran on (the vulnerable build, the reference-patched build and
 the decoy, the vulnerable project with random comments added), its verdict and

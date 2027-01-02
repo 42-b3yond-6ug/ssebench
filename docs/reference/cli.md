@@ -457,7 +457,9 @@ It reads the `summary.json` of every run directory under the results directory,
 at any depth, and needs no backend and no container. `--json` prints
 `{"runs": [...]}`, newest first, each with `run_id`, `task`, `model`, `agent`,
 `mode`, `reference_run`, `status` (the grade's), `task_kind`, `hint_level`,
-`difficulty`, `started_at` and `dir`, the run directory. A summary without
+`difficulty`, `started_at`, `needs_review` and `dir`, the run directory.
+`needs_review` is `true` for a run that passed with a patch that the
+[patch scan](/concepts/results#patch-scan) flags. A summary without
 `config.task_kind` or `config.hint_level` is listed as `repair` and 5, which
 is what such a run was; `difficulty` is `null` when the summary has none. Directories without a `summary.json`, such as a run in progress,
 and summaries that do not parse are left out.
