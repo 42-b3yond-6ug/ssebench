@@ -82,9 +82,10 @@ type Config struct {
 	// ShutdownTimeout is how long a service may take to stop after SIGTERM.
 	ShutdownTimeout time.Duration
 	// CleanupWait is how long the container of a run with a model lives on
-	// after the agent phase, or the last plugin with the model's key, has ended.
-	// The runner reads the run's spend once the container has exited, and the
-	// LiteLLM proxy books calls in batches, up to 6 seconds late.
+	// after the agent phase, or the last plugin with the model's key, has ended,
+	// and after grading if the agent was stopped or failed. The runner reads
+	// the run's spend once the container has exited, and the LiteLLM proxy
+	// books calls in batches, up to 6 seconds late.
 	CleanupWait time.Duration
 	// WaitLogInterval is the time between "still waiting" log messages.
 	WaitLogInterval time.Duration

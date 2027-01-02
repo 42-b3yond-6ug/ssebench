@@ -334,8 +334,10 @@ admin socket, at any time.
 
 The container of a run with a model stays until `Config.CleanupWait` (10
 seconds) after the end of the agent phase, so that the
-[proxy has booked its calls](/concepts/litellm-proxy#one-key-per-run). In a mode
-that never ends the agent phase, the wait starts when the mode returns.
+[proxy has booked its calls](/concepts/litellm-proxy#one-key-per-run). The wait
+starts after grading if the `AgentResult` passed to `Evaluate` says that the
+agent was stopped at its time limit or failed, and when the mode returns if it
+never ends the agent phase.
 
 ### Modes that own stdio or take no command
 

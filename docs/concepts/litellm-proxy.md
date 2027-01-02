@@ -121,7 +121,11 @@ minute and a half, `spend` is `null`: unknown, not free.
 The proxy books the cost of finished calls every few seconds. So that `spend`
 includes the last ones, the container of a run with a model stays until 10
 seconds after the agent, or the last plugin with `llm: true`, has ended. Grading
-counts towards that, and a run without a model does not wait. Before SSEBench
+counts towards that, and a run without a model does not wait. An agent that was
+stopped at its time limit, or that failed, can leave a call behind, which the
+proxy books only when the provider has finished it. In such a run the 10 seconds
+start after grading. `spend` can miss a call that an agent left behind and then
+ended normally. Before SSEBench
 1.3 the proxy took up to about 20 seconds, so the `spend` of a run that was
 graded quickly can miss the calls of its last seconds.
 

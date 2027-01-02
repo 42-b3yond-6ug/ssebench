@@ -31,8 +31,9 @@ type Runtime struct {
 	archiveOwner *[2]int
 
 	endPhase sync.Once
-	// agentEnded is when the agent phase ended, zero before that.
-	agentEnded time.Time
+	// modelUsedUntil is when the agent could last have used its model, zero
+	// before the agent phase has ended.
+	modelUsedUntil time.Time
 
 	// hasJudge is whether the CLI gave a judge, now kept in [Config.JudgePath].
 	hasJudge bool
@@ -545,7 +546,7 @@ func (rt *Runtime) EndAgentPhase() {
 			}
 		}
 		rt.returnArchive()
-		rt.agentEnded = time.Now()
+		rt.modelUsedUntil = time.Now()
 	})
 }
 
@@ -609,6 +610,12 @@ func (rt *Runtime) Evaluate(result AgentResult) {
 
 	rt.sm.stopLogTail(tailProc)
 	logger.Info("Evaluators complete.")
+	if result.TimedOut || result.ExitStatus != 0 {
+		// Such an agent can leave a call behind that it did not read to its
+		// end. The proxy books it when the provider has finished, so the wait
+		// for the spend starts only here.
+		rt.modelUsedUntil = time.Now()
+	}
 }
 
 // KeepAlive blocks forever when [Config.KeepAlive] is set, so the web UI can
@@ -638,7 +645,7 @@ func (rt *Runtime) awaitSpend() {
 	if !hasModel() {
 		return
 	}
-	last := rt.agentEnded
+	last := rt.modelUsedUntil
 	if last.IsZero() {
 		// A mode that never ends the agent phase may have called it until now.
 		last = time.Now()

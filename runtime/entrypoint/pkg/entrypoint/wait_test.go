@@ -2,6 +2,7 @@ package entrypoint
 
 import (
 	"net"
+	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -58,6 +59,61 @@ func TestWaitForHTTPFailsAtOnceWhenTheServiceHasExited(t *testing.T) {
 	}
 }
 
+func TestStartMCPServerFailsAtOnceWhenTheServerHasExited(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "uv"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	rt, dir := testRuntime(t, newAdminServer(t), time.Minute, "true")
+	rt.cfg.MCPServerPath = dir
+	rt.cfg.MCPHealthURL = "http://127.0.0.1:1/"
+	rt.cfg.MCPTimeout = 20 * time.Second
+
+	start := time.Now()
+	if err := rt.StartMCPServer(); err == nil {
+		t.Fatal("no error for a server that exited")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("took %v, want an error once the server has exited", elapsed)
+	}
+}
+
+// The proxy books a call that was read to its end up to 6 seconds late.
+func TestTheDefaultWaitCoversTheProxysDelay(t *testing.T) {
+	if wait := defaultConfig().CleanupWait; wait < 8*time.Second {
+		t.Errorf("CleanupWait = %v, want more than the 6 seconds the proxy needs", wait)
+	}
+}
+
+func TestAnAgentThatDidNotEndWellMovesTheWaitBehindGrading(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		result AgentResult
+		moves  bool
+	}{
+		{name: "stopped at its time limit", result: AgentResult{ExitStatus: 124, TimedOut: true}, moves: true},
+		{name: "failed", result: AgentResult{ExitStatus: 1}, moves: true},
+		{name: "ended by itself", result: AgentResult{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt, _ := testRuntime(t, newAdminServer(t), time.Minute, "true")
+			graded := filepath.Join(t.TempDir(), "graded")
+			useEvaluator(t, "sleep 0.1; touch "+graded)
+
+			rt.Evaluate(tc.result)
+
+			info, err := os.Stat(graded)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if moved := !rt.modelUsedUntil.Before(info.ModTime()); moved != tc.moves {
+				t.Errorf("the model counts as used until %v, grading ended at %v", rt.modelUsedUntil, info.ModTime())
+			}
+		})
+	}
+}
+
 func TestTheContainerOutlivesTheLastModelCall(t *testing.T) {
 	const settle = 400 * time.Millisecond
 	ago := func(d time.Duration) time.Time { return time.Now().Add(-d) }
@@ -77,7 +133,7 @@ func TestTheContainerOutlivesTheLastModelCall(t *testing.T) {
 			t.Setenv("SSE_API_KEY", tc.key)
 			rt := &Runtime{cfg: Config{CleanupWait: settle}, plugins: &pluginRunner{}}
 			if tc.agent > 0 {
-				rt.agentEnded = ago(tc.agent)
+				rt.modelUsedUntil = ago(tc.agent)
 			}
 			if tc.plugin > 0 {
 				rt.plugins.modelEnd = ago(tc.plugin)
