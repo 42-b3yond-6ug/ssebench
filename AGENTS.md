@@ -63,7 +63,7 @@ datasets/pilot/        the pilot dataset, one folder per task, with dataset.yaml
 datasets/schema/       JSON Schemas of the task config, dataset.yaml, the manifest and the images lock, exported from bench/src/ssebench/tasks/
 tools/bear/            compile_commands.json generation for C tasks
 tools/check/           check.sh: runs the light checks side by side for `just check`, `just test` and `just lint`
-tools/dataset/         third_party.py: generates datasets/pilot/THIRD_PARTY.md from third_party.json and the task configs, or checks it with --check
+tools/dataset/         third_party.py: generates datasets/pilot/THIRD_PARTY.md from third_party.json and the task configs, or checks it with --check; check_images.py: checks built tool images for other releases of the project and copies of the fix
 tools/docs/            reference.py: regenerates the generated parts of docs/reference/, or checks them with --check
 tools/release/         bump.py: sets the version everywhere, or checks for drift with --check
 tools/report/          Typst report from results/
