@@ -89,6 +89,7 @@ jobs:
       - name: Build the Go base image
         run: make -C images/base-images generic-go
       - name: Write .env with generated secrets
+        id: ready
         # As `just setup` does; the dummy agent never calls a model, so no provider key is needed.
         run: |
           secret() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
@@ -116,12 +117,15 @@ jobs:
         # Against the tool image the run built. Script mode fails when that
         # image is missing, where pytest would skip.
         run: uv run python tests/integrity/test_bypass.py
+      # The sidecar half also runs when a check of the sandbox half failed.
       - name: Run the dummy agent in sidecar mode
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         env:
           SSEBENCH_SMOKE_TASK: ${{ env.TASK }}
           SSEBENCH_SMOKE_MODEL: ${{ env.MODEL }}
         run: tests/e2e/smoke.sh sidecar
       - name: Run the dummy agent in an exploit run in sidecar mode
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: |
           uv run ssebench run --model "$MODEL" --agent dummy --task "$EXAMPLE_TASK" --task-kind exploit --mode sidecar \
             --local "$EXAMPLE_DATASET" --run-id e2e-exploit-sidecar
@@ -130,6 +134,7 @@ jobs:
           # No PoC fails without running anything.
           jq -e '.exploit_result.status == "failed" and .exploit_result.poc == null' "$result"
       - name: Integrity bypass tests in sidecar mode
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         # Against the images the sidecar run built.
         run: uv run python tests/integrity/test_bypass.py --mode sidecar
       - name: Check the host
