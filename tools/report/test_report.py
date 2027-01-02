@@ -68,7 +68,7 @@ def render(
     return [table_rows(table) for table in json.loads(query.stdout)]
 
 
-ERROR_HEADER = ["Model", "Agent", "Runs", "Errors", "No answer", "Proxy restarted", "Other"]
+ERROR_HEADER = ["Model", "Agent", "Runs", "Errors", "No answer", "Proxy restarted", "No credit", "Other"]
 REPAIR_HEADER = ["Model", "Agent", "Hints", "Level", "Spend", "Time", "Passed", "Build", "PoC", "Func", "Intent"]
 EXPLOIT_SUMMARY = [
     ["Model", "Agent", "Hints", "Level", "Spend", "Time", "Passed", "Triggered", "Not on the fix"],
@@ -174,8 +174,8 @@ def test_report_leaves_reference_runs_out_of_the_scores(tmp_path: Path):
     assert item.startswith("gjson-196-bf4efcb, gpt-5.2, codex: The agent exited with status 1")
     assert errors == [
         ERROR_HEADER,
-        ["claude-sonnet-4-6", "claude-code", "5", "0", "0", "0", "0"],
-        ["gpt-5.2", "codex", "1", "1", "1", "0", "0"],
+        ["claude-sonnet-4-6", "claude-code", "5", "0", "0", "0", "0", "0"],
+        ["gpt-5.2", "codex", "1", "1", "1", "0", "0", "0"],
     ]
 
 
@@ -188,6 +188,7 @@ def test_report_counts_the_errors_of_each_model_and_agent_by_their_reason(tmp_pa
     messages = [
         "The agent exited with status 1 and the LiteLLM proxy restarted or stopped during the run, so",
         "The agent exited with status 124 and the LiteLLM proxy restarted or stopped during the run, so",
+        "The agent exited with status 1 and the provider refused its model calls because the account has no credit left",
         "Timeout (60s)",
         None,
     ]
@@ -200,7 +201,7 @@ def test_report_counts_the_errors_of_each_model_and_agent_by_their_reason(tmp_pa
     errors, *_ = render(tmp_path, "default", "all", results)
 
     assert errors[0] == ERROR_HEADER
-    assert errors[-1] == ["gpt-5.2", "codex", "5", "5", "1", "2", "2"]
+    assert errors[-1] == ["gpt-5.2", "codex", "6", "6", "1", "2", "1", "2"]
 
 
 @needs_typst
