@@ -342,8 +342,9 @@ keeps the settings in `/run/ssebench/judge.json`, mode 0600 in the root-only
 `/run/ssebench`; it tells the evaluator alone where the file is
 (`SSE_JUDGE_FILE`), and deletes it after grading. The CLI deletes a settings
 file that a failed run left behind. Only the evaluator reads the settings,
-after the agent phase. Even a leaked key could call only the judge model, within the judge's
-budget, and its spend shows up as `judge_spend`.
+after the agent phase. Even a leaked key could call only the judge model, on
+`/chat/completions` and within the judge's budget, and its spend shows up as
+`judge_spend`.
 
 ### Agent settings
 
@@ -388,13 +389,12 @@ reach:
   root processes, so it is contained by ordinary Unix permissions, not
   sandboxed. The difficulty gate decides which checks the agent may ask for,
   not what that code does once a check runs it.
-- **The model is outside the container.** The network policy stops the
-  container from reaching the internet, not the model: requests to the proxy
-  go to the provider, and a provider-hosted tool that a request turns on runs
-  outside the container. The agents that ship with SSEBench turn on none; see
-  [Agents work without web search](/deployment/integrity-and-egress#agents-work-without-web-search).
-  A model may also know the upstream fix from its training data. SSEBench does
-  not detect either.
+- **The model is outside the container.** The network policy stops the container
+  from reaching the internet, not the model: requests to the proxy go to the
+  provider. SSEBench's own proxy [refuses](/concepts/litellm-proxy#the-stack)
+  what would make the provider open a page for the model, such as web search or
+  the URL of a document; with your own proxy, it works. A model may also know
+  the upstream fix from its training data, which SSEBench does not detect.
 - **Runs share the proxy.** It is on the network of every run, so what an agent
   can make the proxy do is not limited to its own run. Give each experiment its
   own Compose project, and so its own proxy, if that matters.
@@ -540,6 +540,10 @@ uv run ssebench run --local tests/datasets/example --task gjson-196-bf4efcb-exam
 uv run ssebench run --local tests/datasets/example --task gjson-196-bf4efcb-example --agent dummy --model claude-sonnet-4-6 --task-kind exploit --mode sidecar
 uv run pytest tests/integrity -m integrity
 ```
+
+`tests/integrity/test_run_key.py` checks what a run's proxy key and the judge's key
+open in the proxy image, and, while the proxy runs (`ssebench proxy up`), tries
+both keys on it.
 
 `uv run python tests/integrity/test_bypass.py [--mode sidecar] [--hints-only] [--jobs N] [LEVEL ...]`
 runs the same checks as a script. `SSEBENCH_INTEGRITY_IMAGE` selects another

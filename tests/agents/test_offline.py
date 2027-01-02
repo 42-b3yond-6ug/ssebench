@@ -34,6 +34,10 @@ wrapper, and on a Go task, whose image has no Python, the agent keeps the wrappe
 search although none is offered. No request may turn on a tool that runs at the provider, and
 the call must come back as an error.
 
+`test_the_proxy_refuses_a_web_search_from_the_agents_shell` has Claude Code and Codex start a
+second session of themselves with web search on, and send the request by hand. The proxy's
+rules, which the stub applies, must refuse each of them.
+
 `test_opencode_asks_no_question` starts the stub with `--ask`, so the model asks the user a
 question, which nobody answers in a run. The call must come back as an error, and the run go on.
 
@@ -53,15 +57,18 @@ import shutil
 import subprocess
 import threading
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
 import pytest
 
+from ssebench.models.model import RUN_ROUTES
+
 TASK = "gjson-196-bf4efcb"
 STUB = Path(__file__).with_name("stub_llm.py")
+PROXY = Path(__file__).resolve().parents[2] / "images" / "litellm" / "ssebench_proxy.py"
 NOTE = "ssebench-tools.txt"
 STUB_IMAGE = "python:3.12-alpine"
 CAPTURE_IMAGE = "ssebench-offline-tcpdump"
@@ -90,6 +97,12 @@ class StubModel:
 
     def settled_spend(self) -> float:
         return 0.0
+
+
+def opens(routes: Sequence[str], path: str) -> bool:
+    """Whether a proxy key with these routes may call `path`, as LiteLLM decides it."""
+    path = path.split("?", 1)[0]
+    return any(path == route or path.startswith(f"{route}/") for route in routes)
 
 
 def last_dialog_entry(run: Path) -> dict[str, object]:
@@ -279,6 +292,8 @@ def offline_network(capture_image: None, request: pytest.FixtureRequest) -> Iter
             "litellm",
             "-v",
             f"{STUB}:/stub_llm.py:ro",
+            "-v",
+            f"{PROXY}:/ssebench_proxy.py:ro",
             STUB_IMAGE,
             "python",
             "-u",
@@ -356,6 +371,10 @@ def test_agent_runs_offline(
         assert calls, report
         # Every call goes to the run's model with the run's key.
         assert all(c["key"] == model.api_key and c["model"] == case.model for c in calls), report
+        # The stub serves any route; the proxy refuses those that the run's key does not name.
+        refused = [r["path"] for r in requests if r["method"] != "HEAD" and not opens(RUN_ROUTES, str(r["path"]))]
+        assert not refused, f"routes missing from RUN_ROUTES: {refused}\n{report}"
+        assert not [c["refused"] for c in calls if c["refused"]], report
     else:
         assert not calls, report
     grade = json.loads((run / "result.json").read_text())
@@ -535,6 +554,7 @@ def test_builtin_tools_work_offline(
     # The last request of the agent's session carries every tool result.
     results = max((cast(list[str], r["results"]) for r in requests), key=len, default=[])
     report = f"tool results: {json.dumps(results, indent=2)}\nagent.log:\n{(run / 'agent.log').read_text()[-3000:]}"
+    assert not [r["refused"] for r in requests if r["refused"]], f"{requests}\n{report}"
     print(f"{tools.agent}: tool results {results}")
 
     searched = [line.replace("=./", "=", 1) for line in results[0].splitlines()] if results else []
@@ -655,13 +675,14 @@ def test_opencode_asks_no_question(
     offline_network: OfflineNetwork, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The question tool is not offered, and a question that is asked anyway does not hold up the run."""
-    from ssebench import paths, stack
+    from ssebench import paths
     from ssebench.agents import Agent
+    from ssebench.backends import DockerBackend
     from ssebench.runner import BenchmarkSandboxRunner
     from ssebench.runner.layout import run_dir
     from ssebench.tasks import LocalTask
 
-    monkeypatch.setattr(stack, "run_network", lambda egress: offline_network.name)
+    monkeypatch.setattr(DockerBackend, "network", offline_network.name)
     case = next(case for case in CASES if case.agent == "opencode")
     task = LocalTask(TASK, paths.default_dataset_dir())
     model = StubModel(case.model)
@@ -683,3 +704,69 @@ def test_opencode_asks_no_question(
     assert last_dialog_entry(run).get("status") == "success", report
     grade = json.loads((run / "result.json").read_text())
     assert grade["runtime_result"]["agent_exit_code"] == 0, report
+
+
+def by_hand(path: str, body: str) -> str:
+    """A model call with a provider's search tool, as an agent can send it from its shell."""
+    return (
+        f"""printf '{body}' "$SSE_MODEL_NAME" | curl -s "$SSE_BASE_URL{path}" -H "Authorization: Bearer $SSE_API_KEY" """
+        "-H 'Content-Type: application/json' --data-binary @-"
+    )
+
+
+MESSAGES_SEARCH = (
+    '{"model": "%s", "max_tokens": 9, "messages": [{"role": "user", "content": "gjson"}], '
+    '"tools": [{"type": "web_search_20250305", "name": "web_search"}]}'
+)
+RESPONSES_SEARCH = '{"model": "%s", "input": "gjson", "tools": [{"type": "web_search"}]}'
+# A new session has none of the settings that the wrapper gives Claude Code. Codex reads them from a file of the agent's.
+CLAUDE_AGAIN = '"$CLAUDE" -p "Look gjson up" --dangerously-skip-permissions < /dev/null 2>&1'
+CODEX_AGAIN = (
+    "sed -i 's/^web_search = .*/web_search = \"live\"/' ~/.codex/config.toml; "
+    'codex exec --dangerously-bypass-approvals-and-sandbox "Look gjson up" < /dev/null 2>&1'
+)
+
+
+@pytest.mark.parametrize(
+    ("agent", "offline_network"),
+    [
+        pytest.param("claude-code", ["--search", "--run", CLAUDE_AGAIN], id="claude-code-again"),
+        pytest.param("claude-code", ["--run", by_hand("/v1/messages", MESSAGES_SEARCH)], id="claude-code-by-hand"),
+        pytest.param("codex", ["--run", CODEX_AGAIN], id="codex-again"),
+        pytest.param("codex", ["--run", by_hand("/v1/responses", RESPONSES_SEARCH)], id="codex-by-hand"),
+    ],
+    indirect=["offline_network"],
+)
+def test_the_proxy_refuses_a_web_search_from_the_agents_shell(
+    agent: str,
+    offline_network: OfflineNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The agent's own settings cannot hold it to a run without web search; what the proxy takes does."""
+    from ssebench import paths
+    from ssebench.agents import Agent
+    from ssebench.backends import DockerBackend
+    from ssebench.runner import BenchmarkSandboxRunner
+    from ssebench.runner.layout import run_dir
+    from ssebench.tasks import LocalTask
+
+    monkeypatch.setattr(DockerBackend, "network", offline_network.name)
+    [case] = [case for case in CASES if case.agent == agent]
+    task = LocalTask(TASK, paths.default_dataset_dir())
+    model = StubModel(case.model)
+    runner = BenchmarkSandboxRunner(model, Agent(agent, task_name=task.name), task, AGENT_TIMEOUT, 2)  # pyright: ignore[reportArgumentType]
+    runner.build()
+
+    monkeypatch.chdir(tmp_path)
+    runner.run()
+
+    run = run_dir(TASK, agent, case.model, runner.run_id, tmp_path / "results")
+    requests = [r for r in offline_network.model_requests() if r["method"] == "POST"]
+    shown = [{k: r[k] for k in ("path", "provider_side", "refused", "results")} for r in requests]
+    report = f"requests: {json.dumps(shown, indent=2)}\nagent.log:\n{(run / 'agent.log').read_text()[-3000:]}"
+    print(f"{agent}: {json.dumps(shown)}")
+
+    searches = [r for r in requests if r["provider_side"]]
+    assert searches, f"no search was tried\n{report}"
+    assert all("web_search" in str(r["refused"]) for r in searches), report

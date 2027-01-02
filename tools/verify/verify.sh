@@ -206,12 +206,15 @@ part_e2e() {
 	build_base_image generic-go
 	uv run ssebench proxy up
 	# Not in a condition: that would turn off `set -e` in the lanes.
-	printf '%s\t%s\n' sandbox e2e_sandbox sidecar e2e_sidecar java e2e_java csharp e2e_csharp python e2e_python |
+	printf '%s\t%s\n' keys e2e_keys sandbox e2e_sandbox sidecar e2e_sidecar java e2e_java csharp e2e_csharp python e2e_python |
 		bounded "${VERIFY_E2E_JOBS:-3}"
 }
 
 # The bypass tests of each mode create and remove a network, so each lane has its own.
 e2e_bypass() { SSEBENCH_INTEGRITY_NETWORK=$(integrity_network "$1") uv run python tests/integrity/test_bypass.py --mode "$1"; }
+
+# What a run's key opens in the proxy that part_e2e started.
+e2e_keys() { uv run pytest tests/integrity/test_run_key.py -m integrity -ra; }
 
 e2e_sandbox() {
 	local sandbox

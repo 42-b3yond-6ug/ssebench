@@ -136,11 +136,14 @@ comparable.
 
 ### What the restricted policy does not cover
 
-- **Requests through the proxy.** The proxy forwards the agent's requests to
-  the model provider. A provider-hosted tool that a request turns on runs at
-  the provider, outside this network; the agents in `agents/` turn on none. The
-  per-run key limits which model the agent may use and how much it may spend,
-  not which features of the provider's API it uses.
+- **Requests through the proxy.** The proxy forwards the agent's requests to the
+  model provider, outside this network. The per-run key limits which model the
+  agent may use, how much it may spend and [which routes of the
+  proxy](/concepts/litellm-proxy#one-key-per-run) it may call. SSEBench's own
+  proxy also [refuses](/concepts/litellm-proxy#the-stack) a request that turns
+  on a tool of the provider, such as web search, or that names an image or a
+  document by its URL. Your own proxy forwards both, unless you add that check
+  to it.
 - **The shared proxy.** All runs of a Compose project use one proxy, which is on
   the network of each. What an agent can make the proxy do can therefore affect
   other runs, for example by overloading it. Use a separate Compose project for

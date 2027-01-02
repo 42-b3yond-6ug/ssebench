@@ -318,3 +318,13 @@ def test_a_run_asks_whether_its_proxy_broke(
 
     assert runner.run().summary.grade.status == status
     assert set(asked) == ({before} if own_stack else set())
+
+
+@pytest.mark.parametrize(("spend", "over"), [(None, None), (9.99, None), (16.4, None), (20.0, None), (20.5, True)])
+def test_only_a_spend_clearly_over_the_budget_is_marked(
+    task: LocalTask, tmp_path: Path, spend: float | None, over: bool | None
+) -> None:
+    _, summary = record(task, tmp_path, grade(0), spend, None)
+
+    assert summary["spend"] == spend
+    assert summary.get("over_budget") is over

@@ -559,8 +559,11 @@ text, usage = body["choices"][0]["message"]["content"], body["usage"]
 ```
 
 `httpx` is a dependency of the SDK. The run's key can use only the selected
-model, `GET $SSE_BASE_URL/models` lists just that one, and each run has a budget
-of 10 US dollars. The CLI records what the run spent as `spend` in the
+model, `GET $SSE_BASE_URL/v1/models` lists just that one, and each run has a budget
+of 10 US dollars. The key opens these APIs and
+[no other route](/concepts/litellm-proxy#one-key-per-run) of the proxy, and a call
+may have only [the fields and tool types that the proxy knows](/concepts/litellm-proxy#the-stack).
+The CLI records what the run spent as `spend` in the
 [summary](/concepts/results#the-summary). An agent that wraps another CLI points
 it at the proxy the way the bundled agents do; the table in
 [LiteLLM proxy](/concepts/litellm-proxy#what-the-agent-gets) lists their settings.
@@ -665,7 +668,8 @@ The [web UI](/webui/), which lists kept containers, shows the session too.
   only with `--egress open`, it installs something at run time.
   `tests/agents/` runs each bundled agent on an internal Docker network with no
   internet and a stub model, as `uv run pytest tests/agents -m agents`; add a
-  case to `CASES` in `tests/agents/test_offline.py` for a new agent, and, to
+  case to `CASES` in `tests/agents/test_offline.py` for a new agent, which also
+  checks that the proxy would take its requests, and, to
   check its built-in tools, a script to `scripts()` in `tests/agents/stub_llm.py`
   and a case to `test_builtin_tools_work_offline`.
 - **Difficulty.** `--difficulty 0` lets the agent's checks run everything, `4`
@@ -681,6 +685,7 @@ The [web UI](/webui/), which lists kept containers, shows the session too.
 
 | Symptom | Cause and fix |
 |---|---|
+| `SSEBench's proxy does not take the field '<name>'`, or a tool type | The agent's request has something the proxy does not know. Turn it off in the agent, or add it to `CALLS` in `images/litellm/ssebench_proxy.py` if it makes neither LiteLLM nor the provider call another model or address. |
 | `Unknown agent '<name>'. Available agents: ...` | No folder `agents/<name>`; the message lists the agents there are. |
 | `agents/<name>/agent.yaml is not a valid agent config: <key>: Extra inputs are not permitted` | `agent.yaml` has a key that is not `name`, `version` or `settings`. The message also reports a missing `name` and text that is not YAML. |
 | `Building the image of agent '<name>' failed: ...` | The agent's `docker build` failed; Docker's output is above the message. |

@@ -225,7 +225,7 @@ A proxy that changes the `Host` header needs `webui.corsOrigins`.
 | `litellm.image.name`, `litellm.image.tag` | `litellm`, empty | The proxy's image; an empty tag is `image.tag` |
 | `litellm.providerKeySecrets` | none | Secrets whose entries become the proxy's environment: the provider keys, by the names the models use (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_API_KEY`, `XAI_API_KEY`, `OPENROUTER_API_KEY`) |
 | `litellm.config` | none | A LiteLLM configuration that replaces the one in the image, which lists `models/`. It must set `master_key: os.environ/LITELLM_MASTER_KEY` |
-| `litellm.resources` | 100m CPU and 512Mi to 2Gi | Requests and limits of the proxy |
+| `litellm.resources` | 100m CPU and 512Mi to 4Gi | Requests and limits of the proxy. With less than 4Gi, a run can [crash the proxy](/concepts/litellm-proxy#the-stack) with large requests |
 | `postgres.enabled` | `true` | `false` uses your own database instead of the chart's |
 | `postgres.image` | `postgres:16` | The database's image |
 | `postgres.persistence.enabled`, `postgres.persistence.size`, `postgres.persistence.storageClass` | `true`, `5Gi`, cluster default | The database's volume. Without persistence the keys of the runs are lost when its pod restarts |

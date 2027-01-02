@@ -31,6 +31,7 @@ dev = [
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-xdist", specifier = ">=3.8.0" },
     { name = "ruff", specifier = ">=0.17.3" },
+    { name = "websockets", specifier = ">=17.1" },
 ]
 
 [[package]]
