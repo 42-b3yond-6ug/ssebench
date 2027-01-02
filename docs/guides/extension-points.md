@@ -356,7 +356,7 @@ entrypoint starts its services with no stdin and with their output in log files.
 A mode that runs no agent sets `AgentCommandOptional`, and its image needs no
 command after `--`.
 
-Log files, in the results directory and under `plugins/`, are appended to and
+Log files, in the results directory and under `plugins/` there, are appended to and
 never truncated, so a second run of the entrypoint in the same container keeps
 what the first one wrote. The relay of a service's log starts at the point where
 that run's output begins.

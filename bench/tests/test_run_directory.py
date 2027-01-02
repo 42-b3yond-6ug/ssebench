@@ -5,6 +5,7 @@ import errno
 import json
 import os
 import shutil
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -408,15 +409,16 @@ def test_a_run_whose_check_printed_without_end_is_still_listed(kind: TaskKind, t
     assert [found["run_id"] for found in map(past_run, [run / "summary.json"]) if found] == ["r1"]
 
 
-def record_with_plugin_report(task: LocalTask, run_dir: Path, report: str | None) -> dict[str, Any]:
+def record_with_plugin_report(task: LocalTask, run_dir: Path, report: str | bytes | None) -> dict[str, Any]:
     result = run_dir / "result.json"
     _ = result.write_text(
         '{"patch_result": {"build_success": true}, '
         '"runtime_result": {"agent_duration": 1, "agent_timeout": false, "evaluator_timeout": false}}'
     )
     if report is not None:
-        (run_dir / "archive" / "plugins").mkdir(parents=True)
-        _ = (run_dir / "archive" / "plugins" / "results.json").write_text(report)
+        (run_dir / "plugins").mkdir()
+        content = report if isinstance(report, bytes) else report.encode()
+        _ = (run_dir / "plugins" / "results.json").write_bytes(content)
     config = RunConfig(agent="dummy", model="none", mode="sandbox", timeout=60, difficulty=2)
     record_results(task, config, 0.0, result)
     return json.loads((run_dir / "summary.json").read_text())
@@ -446,13 +448,33 @@ def test_the_summary_records_a_skipped_plugin_with_its_reason(task: LocalTask, t
     assert plugin["reason"] == "No LLM configured (SSE_API_KEY, SSE_BASE_URL unset)"
 
 
-@pytest.mark.parametrize("report", [None, "not json"])
+@pytest.mark.parametrize("report", [None, "not json", '{"name": "oracle"}', b"\xff"])
 def test_a_missing_or_unreadable_plugin_report_leaves_the_summary_without_plugin_results(
-    task: LocalTask, tmp_path: Path, report: str | None
+    task: LocalTask, tmp_path: Path, report: str | bytes | None
 ) -> None:
     (tmp_path / "archive").mkdir()
 
     assert record_with_plugin_report(task, tmp_path, report)["plugin_results"] == []
+
+
+@pytest.mark.parametrize("planted", ["fifo", "link", "forged", "not UTF-8"])
+def test_the_summary_ignores_a_plugin_report_that_the_agent_wrote(
+    task: LocalTask, tmp_path: Path, planted: str
+) -> None:
+    forged = '[{"name": "oracle", "hook": "after-grading", "status": "ok"}]'
+    report = tmp_path / "archive" / "plugins" / "results.json"
+    report.parent.mkdir(parents=True)
+    if planted == "fifo":
+        os.mkfifo(report)
+        # Without a writer, a reader of the FIFO would hang this test instead of failing it.
+        threading.Thread(target=report.write_text, args=(forged,), daemon=True).start()
+    elif planted == "link":
+        _ = (tmp_path / "elsewhere.json").write_text(forged)
+        report.symlink_to(tmp_path / "elsewhere.json")
+    else:
+        _ = report.write_bytes(forged.encode() if planted == "forged" else b"\xff")
+
+    assert record_with_plugin_report(task, tmp_path, None)["plugin_results"] == []
 
 
 def test_both_sidecar_containers_mount_the_results(

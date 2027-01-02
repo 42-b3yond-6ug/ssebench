@@ -26,9 +26,10 @@ results/
         ├── agent.log  daemon.log  mcp.log  evaluator.log  opencode.log
         ├── scriptrunner-<ms>.log        one per script the daemon ran
         ├── patch-<ms>.log               one per test diff the daemon applied
+        ├── plugins/                     plugin logs and outcomes, when plugins ran
         └── archive/                     the agent's own directory (SSE_ARCHIVE)
             ├── dialog.jsonl             the agent's session
-            └── plugins/                 plugin logs and outcomes, when plugins ran
+            └── plugins/                 a copy of ../plugins/, when plugins ran
 ```
 
 A run of the `dummy` agent on `gjson-196-bf4efcb` with `claude-sonnet-4-6`
@@ -109,7 +110,9 @@ container exits, so the `artifact` plugin's manifest does not list them.
 | `opencode.log` | entrypoint | The OpenCode server's log; empty unless the image has OpenCode. |
 | `scriptrunner-<ms>.log` | daemon | The command line, exit code, standard output and standard error of one task script, named by the time it started in milliseconds. There is one for each check `test_patch` ran during the run, followed by those of grading. |
 | `patch-<ms>.log` | daemon | The result of applying the hidden tests before an intent test. |
-| `archive/plugins/<name>.log`, `archive/plugins/results.json` | entrypoint | The output of each [plugin](/concepts/plugins-and-hooks) and how it ended; only when plugins ran. Each plugin writes its own output in a folder of the archive named after it, such as `archive/artifact/manifest.json`. |
+| `plugins/<name>.log`, `plugins/results.json` | entrypoint | The output of each [plugin](/concepts/plugins-and-hooks) and how it ended; only when plugins ran. `archive/plugins/` has a copy, where versions before 1.3 wrote them. |
+| `archive/<plugin>/` | the plugin | A plugin's own output, such as `archive/artifact/manifest.json`. |
+| `archive/<name>.moved-<random>` | the agent | What the agent had left in the place of a plugin's output. The entrypoint renames it; it has no other use, so it is worth a look. |
 
 The MCP server also writes the full log of a long check result to
 `/tmp/mcp/logs` inside the container; that directory is not part of the

@@ -1,8 +1,10 @@
 package entrypoint
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/user"
@@ -331,13 +333,60 @@ func statusMatches(status string, uid uint32) bool {
 	return matched && !statusDead(status)
 }
 
-// chownTree gives every entry under root to uid and gid, following no link.
-// Only for trees that nobody else changes while it runs.
-func chownTree(root string, uid, gid int) error {
-	return filepath.WalkDir(root, func(path string, _ fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+// maxOwnedPath is the longest path, in bytes, to a directory that [chownTree]
+// enters: twice PATH_MAX. Every open directory keeps its whole path, so without
+// a limit an agent could fill the memory with nested directories.
+const maxOwnedPath = 8192
+
+// chownTree gives dir and everything under it to uid and gid, as far as it can,
+// and returns the first error. It follows no link, and never leaves dir, even if
+// someone swaps a directory for a link meanwhile.
+func chownTree(dir string, uid, gid int) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return cmp.Or(root.Lchown(".", uid, gid), chownEntries(root, uid, gid))
+}
+
+// chownEntries opens each directory from its parent, so that a path may be
+// longer than PATH_MAX.
+func chownEntries(dir *os.Root, uid, gid int) error {
+	f, err := dir.Open(".")
+	if err != nil {
+		return err
+	}
+	var subs []string
+	for {
+		// In parts, since the agent chooses how many entries there are.
+		entries, readErr := f.ReadDir(1024)
+		for _, entry := range entries {
+			err = cmp.Or(err, dir.Lchown(entry.Name(), uid, gid))
+			if entry.IsDir() {
+				subs = append(subs, entry.Name())
+			}
 		}
-		return os.Lchown(path, uid, gid)
-	})
+		if readErr != nil {
+			if readErr != io.EOF {
+				err = cmp.Or(err, readErr)
+			}
+			break
+		}
+	}
+	f.Close()
+	for _, name := range subs {
+		if len(dir.Name())+len(name) >= maxOwnedPath {
+			err = cmp.Or(err, fmt.Errorf("directories nested over %d bytes of path keep their owner", maxOwnedPath))
+			continue
+		}
+		sub, openErr := dir.OpenRoot(name)
+		if openErr != nil {
+			err = cmp.Or(err, openErr)
+			continue
+		}
+		err = cmp.Or(err, chownEntries(sub, uid, gid))
+		sub.Close()
+	}
+	return err
 }

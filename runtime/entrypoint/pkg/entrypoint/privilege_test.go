@@ -4,7 +4,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -182,6 +184,59 @@ func TestReturnArchiveRestoresTheOwnerWithoutFollowingLinks(t *testing.T) {
 	}
 	if st := info.Sys().(*syscall.Stat_t); int(st.Gid) == gid {
 		t.Error("the link was followed")
+	}
+}
+
+// nest makes depth directories with names of nameLen bytes, each in the one before.
+func nest(t *testing.T, top string, depth, nameLen int) {
+	t.Helper()
+	dir, err := os.OpenRoot(top)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := strings.Repeat("d", nameLen)
+	for range depth {
+		if err := dir.Mkdir(name, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		sub, err := dir.OpenRoot(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir.Close()
+		dir = sub
+	}
+	dir.Close()
+}
+
+func TestChownTreeGetsPastWhatIsTooDeepForAPath(t *testing.T) {
+	top := t.TempDir()
+	// Longer in all than PATH_MAX, 4096 bytes.
+	nest(t, top, 30, 200)
+
+	// Without root, chown only accepts our own ids.
+	if err := chownTree(top, os.Getuid(), os.Getgid()); err != nil {
+		t.Error(err)
+	}
+	if err := chownTree(filepath.Join(top, "missing"), os.Getuid(), os.Getgid()); err == nil {
+		t.Error("a missing directory was accepted")
+	}
+}
+
+func TestChownTreeTakesLittleMemoryForNestedDirectories(t *testing.T) {
+	top := t.TempDir()
+	nest(t, top, 1000, 255)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+
+	err := chownTree(top, os.Getuid(), os.Getgid())
+
+	runtime.ReadMemStats(&after)
+	if err == nil || !strings.Contains(err.Error(), "keep their owner") {
+		t.Errorf("err = %v, want one that names the limit", err)
+	}
+	if used := after.TotalAlloc - before.TotalAlloc; used > 16<<20 {
+		t.Errorf("allocated %d MiB", used>>20)
 	}
 }
 

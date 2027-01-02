@@ -152,7 +152,7 @@ func newTestRunner(t *testing.T, plugins ...Plugin) (*pluginRunner, string, stri
 			writePlugin(t, pdir, p.Name, "true")
 		}
 	}
-	r := newPluginRunner(Config{PluginsDir: pdir, ArchivePath: archive}, plugins)
+	r := newPluginRunner(Config{PluginsDir: pdir, ArchivePath: archive, ResultsPath: t.TempDir()}, plugins)
 	return r, pdir, archive
 }
 
@@ -219,13 +219,13 @@ func TestSkipReasonIgnoresASymlink(t *testing.T) {
 
 func TestSkipFileIsRemovedAfterTheRun(t *testing.T) {
 	r, pdir, archive := newTestRunner(t)
-	writePlugin(t, pdir, "where", `echo "$SSE_PLUGIN_SKIP_FILE" > `+filepath.Join(archive, "where"))
+	writePlugin(t, pdir, "where", `echo "$SSE_PLUGIN_SKIP_FILE" > `+filepath.Join(archive, "skip-path"))
 	r.byHook[Hook{After, PhaseGrading}] = []Plugin{{Name: "where", Hook: "after-grading", Timeout: 1}}
 
 	r.runBlocking(Hook{After, PhaseGrading})
 	r.finish()
 
-	data, err := os.ReadFile(filepath.Join(archive, "where"))
+	data, err := os.ReadFile(filepath.Join(archive, "skip-path"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,14 +236,14 @@ func TestSkipFileIsRemovedAfterTheRun(t *testing.T) {
 }
 
 func TestPluginLogIsAppendedWhenThePluginRunsAgain(t *testing.T) {
-	r, pdir, archive := newTestRunner(t)
+	r, pdir, _ := newTestRunner(t)
 	writePlugin(t, pdir, "a", "echo ran")
 	r.byHook[Hook{After, PhaseGrading}] = []Plugin{{Name: "a", Hook: "after-grading", Timeout: 1}}
 
 	r.runBlocking(Hook{After, PhaseGrading})
 	r.runBlocking(Hook{After, PhaseGrading})
 
-	if got := readFile(filepath.Join(archive, "plugins", "a.log")); got != "ran\nran\n" {
+	if got := readFile(filepath.Join(r.results, "plugins", "a.log")); got != "ran\nran\n" {
 		t.Errorf("plugin log = %q, want the output of both runs", got)
 	}
 }
@@ -421,7 +421,7 @@ func TestHooksRunInOrderAroundTheAgentAndGrading(t *testing.T) {
 	writePlugin(t, pdir, "watch", "sleep 0.3; touch "+mark("on-agent"))
 	writePlugin(t, pdir, "post", "touch "+mark("after-agent"))
 	writePlugin(t, pdir, "graded", "test -f "+mark("grader-saw-after-agent")+" && touch "+mark("after-grading"))
-	rt.plugins = newPluginRunner(Config{PluginsDir: pdir, ArchivePath: archive}, []Plugin{
+	rt.plugins = newPluginRunner(Config{PluginsDir: pdir, ArchivePath: archive, ResultsPath: t.TempDir()}, []Plugin{
 		{Name: "pre", Hook: "before-agent", Timeout: 1},
 		{Name: "watch", Hook: "on-agent", Timeout: 1},
 		{Name: "post", Hook: "after-agent", Timeout: 1},
@@ -506,7 +506,7 @@ func TestFailingPluginDoesNotChangeTheRun(t *testing.T) {
 
 	pdir := t.TempDir()
 	writePlugin(t, pdir, "broken", "exit 7")
-	rt.plugins = newPluginRunner(Config{PluginsDir: pdir, ArchivePath: archive}, []Plugin{
+	rt.plugins = newPluginRunner(Config{PluginsDir: pdir, ArchivePath: archive, ResultsPath: t.TempDir()}, []Plugin{
 		{Name: "broken", Hook: "before-agent", Timeout: 1},
 		{Name: "missing", Hook: "after-grading", Timeout: 1}, // no folder installed
 	})

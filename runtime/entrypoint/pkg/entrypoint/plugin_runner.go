@@ -1,8 +1,11 @@
 package entrypoint
 
 import (
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -26,6 +29,13 @@ type pluginResult struct {
 	Reason string `json:"reason,omitempty"`
 }
 
+// pluginsDir holds the plugin logs and the report: in the results directory,
+// which the agent cannot reach, and as a copy in the archive.
+const pluginsDir = "plugins"
+
+// maxSkipReason bounds what is read of the reason a plugin gives for skipping.
+const maxSkipReason = 4096
+
 // pluginRunner runs the enabled plugins at their hooks. A plugin never affects
 // the grade or the run's exit status: its outcome is only logged and recorded.
 //
@@ -34,18 +44,30 @@ type pluginResult struct {
 // more than the agent can (never the root-only task files or the admin socket),
 // and a plugin hooked to grading runs as root, next to the evaluator, once the
 // agent has exited. See docs/concepts/plugins-and-hooks.md.
+//
+// The agent owns the archive until the agent phase ends, and what it left there
+// stays, so the runner opens nothing in it by path: its logs and its report go
+// to the results directory, and a plugin that runs as root gets a new folder in
+// the archive (see [claimFolder]).
 type pluginRunner struct {
 	dir     string
 	archive string
+	results string
 	logDir  string
 
 	byHook map[Hook][]Plugin
 
 	mu      sync.Mutex
 	running []*inflight
-	results []pluginResult
 	// modelEnd is when the last plugin that got the model's key ended.
 	modelEnd time.Time
+	ended    []pluginResult
+	// reported is how many of ended the last report had.
+	reported int
+
+	// claim makes the archive's plugins folder, with claimErr as its outcome.
+	claim    sync.Once
+	claimErr error
 }
 
 // inflight is a plugin started at an "on" hook, awaited before the container
@@ -83,7 +105,8 @@ func newPluginRunner(cfg Config, selected []Plugin) *pluginRunner {
 	r := &pluginRunner{
 		dir:     cfg.PluginsDir,
 		archive: cfg.ArchivePath,
-		logDir:  filepath.Join(cfg.ArchivePath, "plugins"),
+		results: cfg.ResultsPath,
+		logDir:  filepath.Join(cfg.ResultsPath, pluginsDir),
 		byHook:  map[Hook][]Plugin{},
 	}
 	for _, p := range selected {
@@ -160,8 +183,21 @@ func (r *pluginRunner) await(h Hook) {
 	}
 }
 
+// refuse records every plugin at the hooks of phase as one that could not run.
+func (r *pluginRunner) refuse(phase Phase, reason error) {
+	for _, w := range []When{Before, On, After} {
+		h := Hook{When: w, Phase: phase}
+		for _, p := range r.byHook[h] {
+			logger.Warn("Plugin not run", "plugin", p.Name, "err", reason)
+			r.record(pluginResult{Name: p.Name, Hook: h.String(), Status: "error", Error: reason.Error()})
+		}
+	}
+}
+
 // finish waits for every "on" plugin still running (each already bounded by its
-// timeout) and records its outcome, then writes the plugin report.
+// timeout) and records its outcome, then writes the plugin report. The
+// entrypoint calls it again on its way out; without a new outcome, that does
+// nothing.
 func (r *pluginRunner) finish() {
 	r.mu.Lock()
 	running := r.running
@@ -171,22 +207,27 @@ func (r *pluginRunner) finish() {
 	for _, f := range running {
 		r.record(<-f.done)
 	}
-	r.writeReport()
-	r.handOver()
-}
 
-// handOver gives the owner of the results directory everything under it.
-// Plugins run as root or model and create directories there; the host user
-// that owns the results directory must be able to delete them when the next
-// run empties it. Lchown and WalkDir do not follow symlinks.
-func (r *pluginRunner) handOver() {
 	r.mu.Lock()
-	ran := len(r.results) > 0
+	ended := append([]pluginResult(nil), r.ended...)
+	news := len(ended) > r.reported
+	r.reported = len(ended)
 	r.mu.Unlock()
-	if !ran {
+	if !news {
 		return
 	}
-	info, err := os.Stat(r.archive)
+	r.writeReport(ended)
+	if err := r.copyToArchive(); err != nil {
+		logger.Warn("Failed to copy the plugin logs to the archive", "err", err)
+	}
+	// The host user must be able to delete what root and model wrote.
+	giveToOwnerOf(r.results, r.logDir)
+	giveToOwnerOf(r.archive, r.archive)
+}
+
+// giveToOwnerOf gives tree and everything under it to the owner of dir.
+func giveToOwnerOf(dir, tree string) {
+	info, err := os.Stat(dir)
 	if err != nil {
 		return
 	}
@@ -194,12 +235,93 @@ func (r *pluginRunner) handOver() {
 	if !ok {
 		return
 	}
-	_ = filepath.WalkDir(r.archive, func(path string, _ fs.DirEntry, err error) error {
-		if err == nil && path != r.archive {
-			_ = os.Lchown(path, int(st.Uid), int(st.Gid))
+	if err := chownTree(tree, int(st.Uid), int(st.Gid)); err != nil {
+		logger.Warn("Failed to give plugin output to its owner", "dir", tree, "err", err)
+	}
+}
+
+// claimFolder makes name in the archive a new, empty folder of the
+// entrypoint's user, so that a plugin that runs as root can write into it by
+// path. Whatever the agent left under that name, such as a link to the grade,
+// is renamed: never followed, and kept for whoever looks into the run. The
+// agent's processes must be gone, since the archive itself is not root's.
+func claimFolder(archive, name string) error {
+	top, err := os.OpenRoot(archive)
+	if err != nil {
+		return err
+	}
+	defer top.Close()
+	if _, err := top.Lstat(name); err == nil {
+		aside := name + ".moved-" + strings.ToLower(rand.Text()[:8])
+		if err := top.Rename(name, aside); err != nil {
+			return err
 		}
-		return nil
-	})
+		logger.Warn("Moved what was in the place of plugin output", "name", name, "to", aside)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := top.Mkdir(name, 0o755); err != nil {
+		return err
+	}
+	return settleDir(top, name, 0o755, -1, -1)
+}
+
+// claimLogFolder claims the archive's plugins folder once: before the first
+// plugin that runs as root, so that one which lists the archive sees the names
+// that stay, or else before the copy.
+func (r *pluginRunner) claimLogFolder() error {
+	r.claim.Do(func() { r.claimErr = claimFolder(r.archive, pluginsDir) })
+	return r.claimErr
+}
+
+// copyToArchive copies the plugin logs and the report into the archive's
+// plugins folder, where readers of earlier versions look for them.
+func (r *pluginRunner) copyToArchive() error {
+	entries, err := os.ReadDir(r.logDir)
+	if err != nil {
+		return err
+	}
+	if err := r.claimLogFolder(); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(r.archive)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, entry := range entries {
+		if err := copyNewFile(root, filepath.Join(pluginsDir, entry.Name()), filepath.Join(r.logDir, entry.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// maxLogCopy bounds the copy of a log. A plugin that runs as the agent's user
+// can run what the agent wrote, and that can make the log a sparse file of any
+// size, which takes disk space only in the copy.
+const maxLogCopy = 64 << 20
+
+// copyNewFile copies the file source, up to maxLogCopy, to a new file name in
+// root, in the place of one that is there.
+func copyNewFile(root *os.Root, name, source string) error {
+	in, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := root.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	out, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := io.CopyN(out, in, maxLogCopy); err != nil && err != io.EOF {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 // run executes one plugin's run.sh and returns its outcome. It never returns an
@@ -228,16 +350,29 @@ func (r *pluginRunner) run(p Plugin, h Hook) pluginResult {
 	}
 	defer logFile.Close()
 
-	skipDir, skipFile, err := newSkipDir()
+	asModel := h.Phase == PhaseAgent
+	skipDir, skipFile, err := newSkipDir(asModel)
 	if err != nil {
 		logger.Warn("Failed to create plugin skip directory", "plugin", p.Name, "err", err)
 		res.Status = "error"
 		res.Error = err.Error()
 		return res
 	}
-	defer os.RemoveAll(skipDir)
+	if !asModel {
+		// Next to a plugin of the agent phase, the agent could add files for as
+		// long as this removes them; the daemon removes those directories when
+		// it ends the phase.
+		defer os.RemoveAll(skipDir)
+		if err := errors.Join(r.claimLogFolder(), claimFolder(r.archive, p.Name)); err != nil {
+			logger.Warn("Failed to make the plugin's folder in the archive", "plugin", p.Name, "err", err)
+			res.Status = "error"
+			res.Error = err.Error()
+			return res
+		}
+		// Removes nothing but an empty folder.
+		defer os.Remove(filepath.Join(r.archive, p.Name))
+	}
 
-	asModel := h.Phase == PhaseAgent
 	cmd := pluginCommand(asModel, filepath.Join(r.dir, p.Name), script)
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
@@ -297,35 +432,44 @@ func (r *pluginRunner) run(p Plugin, h Hook) pluginResult {
 }
 
 // newSkipDir creates the directory of the file through which a plugin reports
-// that it chose not to run, and returns it with the file's path. The directory
-// is outside the results directory, which a plugin that runs as model cannot
-// write to, and is not sticky, so the plugin can create the file whichever user
-// it runs as.
-func newSkipDir() (dir, file string, err error) {
+// that it chose not to run, and returns it with the file's path. Only the user
+// the plugin runs as can write there, so nobody else can leave a link for root
+// to write through.
+func newSkipDir(asModel bool) (dir, file string, err error) {
 	dir, err = os.MkdirTemp("", "sse-plugin-skip-")
 	if err != nil {
 		return "", "", err
 	}
-	if err := os.Chmod(dir, 0o777); err != nil {
-		os.RemoveAll(dir)
-		return "", "", err
+	if asModel && isRoot() {
+		agent, err := lookupAccount(agentUser)
+		if err == nil {
+			err = os.Chown(dir, int(agent.uid), int(agent.gid))
+		}
+		if err != nil {
+			os.RemoveAll(dir)
+			return "", "", err
+		}
 	}
 	return dir, filepath.Join(dir, "skip"), nil
 }
 
-// skipReason returns what a plugin wrote to its skip file, without surrounding
-// whitespace, or "" when it wrote nothing. A plugin that runs as model can
+// skipReason returns what a plugin wrote to its skip file, on one line, or ""
+// when it wrote nothing. Next to a plugin that runs as model, the agent can
 // replace the file, so anything but a regular file is ignored.
 func skipReason(path string) string {
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return ""
-	}
-	data, err := os.ReadFile(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(data))
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxSkipReason))
+	if err != nil {
+		return ""
+	}
+	return strings.Join(strings.Fields(string(data)), " ")
 }
 
 // pluginEnv builds a plugin's environment. It starts from the entrypoint's own
@@ -346,21 +490,13 @@ func (r *pluginRunner) pluginEnv(p Plugin) []string {
 
 func (r *pluginRunner) record(res pluginResult) {
 	r.mu.Lock()
-	r.results = append(r.results, res)
+	r.ended = append(r.ended, res)
 	r.mu.Unlock()
 }
 
 // writeReport writes the outcome of every plugin to plugins/results.json in the
-// results directory.
-func (r *pluginRunner) writeReport() {
-	r.mu.Lock()
-	results := make([]pluginResult, len(r.results))
-	copy(results, r.results)
-	r.mu.Unlock()
-
-	if len(results) == 0 {
-		return
-	}
+// results directory, where `ssebench run` reads it.
+func (r *pluginRunner) writeReport(results []pluginResult) {
 	if err := os.MkdirAll(r.logDir, 0o755); err != nil {
 		logger.Warn("Failed to create plugin log directory", "err", err)
 		return

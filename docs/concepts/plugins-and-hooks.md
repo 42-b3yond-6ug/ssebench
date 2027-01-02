@@ -87,14 +87,27 @@ including a third-party one, runs plugins.
 | `before-agent`, `on-agent`, `after-agent` | `model` | They run around the agent and next to it. As the agent's own user they can reach nothing the agent cannot: not the task files in `/ssebench`, not `/ssebench-repo`, not the admin socket. A plugin in the agent phase therefore has no hidden material it could leak into the agent's workspace. |
 | `before-grading`, `on-grading`, `after-grading` | root | Grading starts after the agent has exited, so there is no agent left to leak to, and post-run tooling needs what grading needs: the task files and the reference patch. |
 
-Two more rules keep plugins from changing the grade:
+Three more rules keep plugins from changing the grade:
 
 - The runtime waits for an `on-agent` plugin before it ends the agent phase,
   because ending the phase kills every process of `model`. A plugin that runs
   as `model` owns the source tree that grading reads, so none of its processes
   may outlive the phase.
+- What an `after-agent` plugin leaves running is killed before grading starts,
+  and what it leaves in `/tmp` is removed, for the same reason.
 - The plugin code in the image is owned by root and not writable by `model`,
   so the agent cannot change a plugin that later runs as root.
+
+And two keep the agent from using a plugin that runs as root. The agent can
+leave anything in its archive directory, such as a link to the grade in the
+place where a plugin will write:
+
+- A grading plugin gets a new, empty folder of its own, `<name>/` in the archive
+  directory, just before it starts. What the agent left under that name is renamed to
+  `<name>.moved-<random>` and never followed. The logs and the report go to the
+  results directory, which the agent cannot reach.
+- If the agent phase does not end safely, because a process of the agent cannot
+  be stopped, no grading plugin runs, and each is recorded as `error`.
 
 ## The contract
 
@@ -105,7 +118,7 @@ an executable file; its shebang line picks the interpreter:
 |---|---|
 | Working directory | The plugin's folder, `/plugins/<name>` in the tool image |
 | User | See [above](#which-user-a-plugin-runs-as) |
-| Standard output and error | `plugins/<name>.log` in the archive directory |
+| Standard output and error | `plugins/<name>.log` in the results directory, copied to `plugins/` in the archive directory when the plugins are done |
 | Time limit | `timeout` minutes, after which its whole process group is killed |
 | Environment | The entrypoint's own environment, plus `SSE_PLUGIN_NAME`, `SSE_PLUGIN_HOOK` (such as `after-grading`) and `SSE_PLUGIN_SKIP_FILE` (see [Skipping](#skipping)); a plugin that runs as `model` has `HOME=/home/model`, `USER` and `LOGNAME` set to `model` |
 
@@ -119,9 +132,11 @@ unless the plugin declares `llm: true`, so a plugin only gets the run's model
 key when it asks for it. Its model calls use the run's key, so they count
 towards the run's `spend` in the summary.
 
-A plugin writes its output under `SSE_ARCHIVE`, by convention in a folder
-named after the plugin; the shipped plugins write to `artifact/` and
-`oracle/`. When the plugins are done, the entrypoint gives the owner of the
+A plugin writes its output under `SSE_ARCHIVE`, in a folder named after the
+plugin; the shipped plugins write to `artifact/` and `oracle/`. A grading plugin
+must write nowhere else there: only its own folder is free of links that the
+agent left, and it finds that folder empty. No plugin can be named `exploit` or
+`plugins`, which are folders of the archive already. When the plugins are done, the entrypoint gives the owner of the
 results directory everything in it, so the files plugins wrote as root or
 `model` can be removed on the host.
 
@@ -150,9 +165,11 @@ is `failed` whatever the file holds.
 
 ## Outcomes
 
-The entrypoint records every plugin run in `plugins/results.json` in the run's
-`archive/` directory, and `ssebench run` copies the outcomes into
-`plugin_results` of the [run summary](/concepts/results#the-summary):
+The entrypoint records every plugin run in `plugins/results.json` in the run
+directory, and `ssebench run` copies the outcomes into `plugin_results` of the
+[run summary](/concepts/results#the-summary). `archive/plugins/` has a copy of
+the report and the logs, for readers of the layout before 1.3; do not trust it
+in a run without plugins, where only the agent can have written it.
 
 ```json
 [
@@ -173,7 +190,7 @@ The entrypoint records every plugin run in `plugins/results.json` in the run's
 | `skipped` | `run.sh` exited with 0 after [saying it skipped itself](#skipping); `reason` has why |
 | `failed` | It exited with another status; `exit_code` has it and `error` the reason |
 | `timeout` | It ran longer than `timeout` minutes and was killed; `exit_code` is 124 |
-| `error` | It could not start, for example because its folder or `run.sh` is missing from the image |
+| `error` | It could not start, for example because its folder or `run.sh` is missing from the image, or because the agent phase did not end safely |
 
 None of these changes `result.json` or the container's exit status, which is
 the agent's.

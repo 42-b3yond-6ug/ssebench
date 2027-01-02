@@ -407,7 +407,7 @@ def record_results(
         started_at=started_at,
         task_files_sha256=task_files_sha256,
     )
-    per_task_result.plugin_results = read_plugin_report(evaluator_file.parent / ARCHIVE_DIR)
+    per_task_result.plugin_results = read_plugin_report(evaluator_file.parent)
     summary_file, summary = evaluator_file.with_name(SUMMARY_FILE), per_task_result.model_dump_json()
     try:
         replace_file(summary_file, summary)

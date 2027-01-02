@@ -72,8 +72,8 @@ The CLI installs the plugin in the tool image and enables it for this run. In
 the run directory, `results/gjson-196-bf4efcb/none/reference/latest/`:
 
 - `archive/diffstat/diffstat.txt` is the plugin's output;
-- `archive/plugins/diffstat.log` has its standard output and error;
-- `archive/plugins/results.json` records how it ended:
+- `plugins/diffstat.log` has its standard output and error;
+- `plugins/results.json` records how it ended:
 
 ```json
 [
@@ -146,6 +146,8 @@ why.
   change the project's source tree before grading has finished.
 - In the agent phase, do not give the agent anything it could not reach itself;
   running as `model` already keeps the task files out of reach.
-- Write only under `SSE_ARCHIVE`, in a folder named after the plugin.
+- Write only under `SSE_ARCHIVE`, in a folder named after the plugin. The
+  entrypoint makes that folder anew for a grading plugin; anywhere else in the
+  archive, the agent can have left a link that root would follow.
 - Exit with 0 when there is nothing to do, after writing the reason to
   `SSE_PLUGIN_SKIP_FILE`; a non-zero status is recorded as a failure.
