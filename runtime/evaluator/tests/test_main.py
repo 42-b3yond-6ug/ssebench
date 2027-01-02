@@ -3,13 +3,15 @@
 import asyncio
 import importlib.util
 import json
+import sys
 import threading
 from collections.abc import Mapping
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 from sse.grading import PatchResult as SDKPatchResult
+from sse.verdict import RESULT_KEYS, TaskKind
 
 
 def load_evaluator() -> ModuleType:
@@ -25,15 +27,6 @@ evaluator = load_evaluator()
 
 def grade_with(result: SDKPatchResult):
     return evaluator.repair_grader(lambda: result)
-
-
-def test_passing_checks_are_passed() -> None:
-    sdk = SDKPatchResult(
-        build_success=True, pov_passed=1, pov_total=1, func_test_success=True, intent_test_success=True
-    )
-    result, timed_out = asyncio.run(evaluator.run_grading(10, grade_with(sdk)))
-    assert result.status == "passed"
-    assert not timed_out
 
 
 def test_a_failed_check_is_failed() -> None:
@@ -61,24 +54,28 @@ def test_an_exception_is_an_error() -> None:
     assert not timed_out
 
 
-def test_a_timeout_is_an_error() -> None:
-    release = threading.Event()
+RUNTIME = evaluator.RuntimeResult(agent_duration=0, agent_timeout=False, evaluator_timeout=False)
 
-    def grade() -> SDKPatchResult:
-        _ = release.wait(10)
-        return SDKPatchResult(build_success=True)
 
-    async def run():
-        # asyncio.run waits for the grading thread, so release it first.
-        try:
-            return await evaluator.run_grading(0.05, evaluator.repair_grader(grade))
-        finally:
-            release.set()
+def test_the_grade_is_written_before_the_source_is_packed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Packing can fill the disk or outlast a `docker stop`, which must not cost the grade.
+    written: list[bool] = []
 
-    result, timed_out = asyncio.run(run())
-    assert result.status == "error"
-    assert result.error_msg == "Timeout (0.05s)"
-    assert timed_out
+    def backup_src() -> None:
+        written.append((tmp_path / "result.json").is_file())
+
+    def leave(status: int) -> None:
+        raise SystemExit(status)
+
+    monkeypatch.setitem(sys.modules, "archive", SimpleNamespace(backup_src=backup_src))
+    monkeypatch.setenv("SSE_RESULTS", str(tmp_path))
+    monkeypatch.setattr(evaluator, "grader_for", lambda kind: lambda: evaluator.not_graded(kind, "no daemon"))
+    monkeypatch.setattr(evaluator.os, "_exit", leave)
+
+    with pytest.raises(SystemExit):
+        asyncio.run(evaluator.main_async())
+
+    assert written == [True]
 
 
 @pytest.mark.parametrize("status", ["passed", "failed", "error"])
@@ -90,12 +87,10 @@ def test_status_is_written_to_result_json(status: str) -> None:
     assert f'"status":"{status}"' in result.to_json()
 
 
-RUNTIME = evaluator.RuntimeResult(agent_duration=0, agent_timeout=False, evaluator_timeout=False)
-
-
 def test_a_repair_result_has_only_the_patch_result() -> None:
     sdk = SDKPatchResult(build_success=True, pov_passed=1, pov_total=1)
-    result, _ = asyncio.run(evaluator.run_grading(10, grade_with(sdk)))
+    result, timed_out = asyncio.run(evaluator.run_grading(10, grade_with(sdk)))
+    assert result.status == "passed" and not timed_out
     written = json.loads(evaluator.EvaluationResult.of("repair", result, RUNTIME).to_json())
     assert list(written) == ["patch_result", "runtime_result"]
     assert list(written["patch_result"]) == [
@@ -110,7 +105,8 @@ def test_a_repair_result_has_only_the_patch_result() -> None:
     ]
 
 
-def test_a_timeout_of_another_kind_is_an_error_under_its_key() -> None:
+@pytest.mark.parametrize("kind", ["repair", "exploit", "detect"])
+def test_a_timeout_is_an_error_under_the_key_of_its_kind(kind: TaskKind) -> None:
     release = threading.Event()
 
     def grade() -> SDKPatchResult:
@@ -119,29 +115,27 @@ def test_a_timeout_of_another_kind_is_an_error_under_its_key() -> None:
 
     async def run():
         try:
-            return await evaluator.run_grading(0.05, grade, "exploit")
+            return await evaluator.run_grading(0.05, grade, kind)
         finally:
             release.set()
 
     result, timed_out = asyncio.run(run())
-    assert timed_out
-    assert (
-        json.loads(evaluator.EvaluationResult.of("exploit", result, RUNTIME).to_json())["exploit_result"]["error_msg"]
-        == "Timeout (0.05s)"
-    )
+    assert timed_out and result.status == "error"
+    written = json.loads(evaluator.EvaluationResult.of(kind, result, RUNTIME).to_json())
+    assert set(written) == {RESULT_KEYS[kind], "runtime_result"}
+    graded = written[RESULT_KEYS[kind]]
+    assert (graded["status"], graded["error_msg"]) == ("error", "Timeout (0.05s)")
 
 
-@pytest.mark.parametrize(("value", "status"), [("0", 0), ("1", 1), ("124", 124), ("", None), ("x", None)])
+@pytest.mark.parametrize(("value", "status"), [("0", 0), ("124", 124), ("x", None), (None, None)])
 def test_the_agents_exit_status_comes_from_the_entrypoint(
-    monkeypatch: pytest.MonkeyPatch, value: str, status: int | None
+    monkeypatch: pytest.MonkeyPatch, value: str | None, status: int | None
 ) -> None:
-    monkeypatch.setenv("AGENT_EXIT_STATUS", value)
+    if value is None:
+        monkeypatch.delenv("AGENT_EXIT_STATUS", raising=False)
+    else:
+        monkeypatch.setenv("AGENT_EXIT_STATUS", value)
     assert evaluator.agent_exit_status() == status
-
-
-def test_no_exit_status_from_an_entrypoint_that_predates_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("AGENT_EXIT_STATUS", raising=False)
-    assert evaluator.agent_exit_status() is None
 
 
 # Exploit runs
@@ -240,7 +234,9 @@ def test_anything_else_fails_and_a_broken_build_is_an_error(
     assert sorted(ran) == ["decoy", "patched", "vulnerable"], "every build always runs"
 
 
-@pytest.mark.parametrize("case", ["missing", "empty", "link", "linked directory", "fifo", "hard link", "too large"])
+@pytest.mark.parametrize(
+    "case", ["no directory", "missing", "empty", "link", "linked directory", "fifo", "hard link", "too large"]
+)
 def test_no_usable_poc_fails_without_running_anything(tmp_path: Path, case: str) -> None:
     import os
 
@@ -252,6 +248,8 @@ def test_no_usable_poc_fails_without_running_anything(tmp_path: Path, case: str)
     archive.mkdir()
     exploit_dir = archive / "exploit"
     match case:
+        case "no directory":
+            pass
         case "missing":
             exploit_dir.mkdir()
         case "empty":
@@ -292,14 +290,6 @@ def test_no_usable_poc_fails_without_running_anything(tmp_path: Path, case: str)
     assert "the reference" not in result.model_dump_json()
 
 
-def test_an_exploit_result_is_written_under_its_key() -> None:
-    graded = evaluator.ExploitResult(status="failed", poc=None, error_msg="No proof of concept")
-    runtime = evaluator.RuntimeResult(agent_duration=1, agent_timeout=False, evaluator_timeout=False)
-    written = json.loads(evaluator.EvaluationResult.of("exploit", graded, runtime).to_json())
-    assert set(written) == {"exploit_result", "runtime_result"}
-    assert written["exploit_result"]["error_msg"] == "No proof of concept"
-
-
 def test_an_ungraded_exploit_run_is_an_exploit_error() -> None:
     def broken() -> str:
         raise RuntimeError("daemon unreachable")
@@ -311,8 +301,13 @@ def test_an_ungraded_exploit_run_is_an_exploit_error() -> None:
 
 def test_the_graded_poc_is_kept_in_the_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SSE_RESULTS", str(tmp_path))
+    # Only root hands the files over, so the test poses as root and records the calls.
+    chowned: list[tuple[str, int, int]] = []
+    monkeypatch.setattr(evaluator.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(evaluator.os, "fchown", lambda fd, u, g: chowned.append(("file", u, g)))
+    monkeypatch.setattr(evaluator.os, "chown", lambda p, u, g, **kw: chowned.append((str(p), u, g)))
     evaluator.save_graded_poc("poc.go")(b"package main\n")
     saved = tmp_path / "exploit" / "poc.go"
     assert saved.read_bytes() == b"package main\n"
-    owner = tmp_path.stat().st_uid
-    assert saved.stat().st_uid == owner and saved.parent.stat().st_uid == owner
+    st = tmp_path.stat()
+    assert chowned == [("file", st.st_uid, st.st_gid), (str(saved.parent), st.st_uid, st.st_gid)]

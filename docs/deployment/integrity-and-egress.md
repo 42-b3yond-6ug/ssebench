@@ -106,13 +106,32 @@ at test time. The agent can then reach the upstream project, its history and its
 fix, so results from open runs are not comparable with restricted ones; filter
 on `config.egress` when you aggregate results.
 
+### Agents work without web search
+
+A run measures what the agent does with the repository, so the agents in
+`agents/` have no web search, under both policies:
+
+| Agent | Turned off | Setting |
+|---|---|---|
+| Claude Code | `WebSearch`, `WebFetch` | `permissions.deny` |
+| Codex | web search | `web_search = "disabled"` |
+| OpenCode | `webfetch`, `websearch` | `permission` |
+| pi | nothing; it has no web tool | |
+
+`tests/agents` checks the requests of each agent: none may turn on a tool that
+runs at the provider, and a model that calls a search anyway gets an error.
+
+Up to SSEBench 1.2, the web tools of Claude Code, Codex and OpenCode were on,
+so results of these agents from before and after the change are not fully
+comparable.
+
 ### What the restricted policy does not cover
 
 - **Requests through the proxy.** The proxy forwards the agent's requests to
-  the model provider. A provider-hosted tool that a request turns on, such as
-  web search, runs at the provider, outside this network. The per-run key
-  limits which model the agent may use and how much it may spend, not which
-  features of the provider's API it uses.
+  the model provider. A provider-hosted tool that a request turns on runs at
+  the provider, outside this network; the agents in `agents/` turn on none. The
+  per-run key limits which model the agent may use and how much it may spend,
+  not which features of the provider's API it uses.
 - **Other runs.** Run containers of one Compose project share
   `<project>_agents` and can connect to each other. The daemon's HTTP port,
   4263, listens on all interfaces, so one run can reach another's public view

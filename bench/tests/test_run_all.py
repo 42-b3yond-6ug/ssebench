@@ -1,6 +1,8 @@
 """The `just run-all` recipe, run as the Bash script it is, with a stand-in for `uv`."""
 
 import os
+import shutil
+import signal
 import subprocess
 import textwrap
 from pathlib import Path
@@ -8,10 +10,13 @@ from pathlib import Path
 import pytest
 
 CHECKOUT = Path(__file__).parents[2]
+# A Nix build has no /usr/bin/env.
+BASH = shutil.which("bash") or "bash"
 
 # Lists two tasks. A run notes its task and ends as $OUTCOMES says for it: a grade, or an exit status.
-GRADING_UV = """\
-#!/usr/bin/env bash
+GRADING_UV = (
+    f"#!{BASH}\n"
+    + """\
 case "$*" in
     "run ssebench tasks list"*) printf 'TASK\\nfirst\\nsecond\\nthird\\n' ;;
     "run ssebench run"*)
@@ -25,11 +30,13 @@ case "$*" in
         ;;
 esac
 """
+)
 
 # Lists two tasks. A run notes its task, then gets Ctrl+C with the whole process group and, like
 # `ssebench run`, still ends with status 0.
-UV = """\
-#!/usr/bin/env bash
+UV = (
+    f"#!{BASH}\n"
+    + """\
 case "$*" in
     "run ssebench tasks list"*) printf 'TASK\\nfirst\\nsecond\\n' ;;
     "run ssebench run"*)
@@ -39,6 +46,7 @@ case "$*" in
         ;;
 esac
 """
+)
 
 
 def recipe() -> str:
@@ -62,6 +70,8 @@ def run_all(tmp_path: Path, uv_script: str, **env: str) -> tuple[subprocess.Comp
         text=True,
         timeout=30,
         start_new_session=True,
+        # A shell's background job starts with Ctrl+C ignored, and its children inherit that.
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
     )
     return result, runs.read_text().split()
 

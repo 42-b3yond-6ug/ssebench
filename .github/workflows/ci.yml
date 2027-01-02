@@ -37,6 +37,7 @@ jobs:
       dataset: ${{ steps.filter.outputs.dataset }}
       helm: ${{ steps.filter.outputs.helm }}
       versions: ${{ steps.filter.outputs.versions }}
+      nix: ${{ steps.filter.outputs.nix }}
     steps:
       # Pull requests are diffed through the API; pushes to main need the checkout.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,29 +50,19 @@ jobs:
             workflow: &workflow
               - .github/workflows/ci.yml
               - .github/actions/**
+            # The Python tests read files all over the repository, so everything
+            # counts but what none of them opens. The reference docs job covers
+            # the scan of these for environment variables.
             python:
-              - *workflow
-              - VERSION
-              - pyproject.toml
-              - uv.lock
-              - bench/**
-              - runtime/evaluator/**
-              - runtime/mcp/**
-              - runtime/plugins/**
-              - sdk/python/**
-              - sdk/tests/integration/**
-              - agents/**
-              - images/litellm/**
-              - tools/dataset/**
-              - tools/docs/**
-              - tools/release/**
-              - tools/report/**
-              - tests/**
-              - docs/reference/**
-              # The chart's tests compare it with the RBAC manifest and the docs.
-              - deploy/helm/**
-              - deploy/k8s/**
-              - docs/deployment/kubernetes.md
+              - '**'
+              - '!catalog/**'
+              - '!docs/!(dataset|deployment|reference)/**'
+              - '!docs/*'
+              - '!flake.*'
+              - '!nix/**'
+              - '!runtime/entrypoint/**'
+              - '!sdk/daemon/src/**'
+              - '!webui/**'
             rust:
               - *workflow
               - Cargo.toml
@@ -123,6 +114,20 @@ jobs:
               - deploy/compose/**
               - deploy/helm/**
               - '!datasets/**'
+            # What the Nix packages download by hash.
+            nix:
+              - *workflow
+              - catalog/go.*
+              - runtime/entrypoint/go.*
+              - webui/pty-proxy/go.*
+              - package.json
+              - bun.lock
+              - bunfig.toml
+              - webui/package.json
+              - docs/package.json
+              - flake.nix
+              - flake.lock
+              - nix/**
 
   secrets:
     name: Secret scan
@@ -190,6 +195,15 @@ jobs:
             fi
           done <<< "$pins"
           exit "$status"
+      - name: The Bun images match packageManager in package.json
+        run: |
+          version=$(jq -r '.packageManager | ltrimstr("bun@")' package.json)
+          pins=$(git ls-files -- '*Dockerfile' | xargs grep -noE 'oven/bun:[0-9][0-9.]*')
+          echo "$pins"
+          if [ -z "$pins" ] || grep -qv ":oven/bun:$version\$" <<< "$pins"; then
+            echo "::error::Every oven/bun image in the Dockerfiles must be $version, as packageManager in package.json."
+            exit 1
+          fi
 
   python:
     name: Python
@@ -221,7 +235,7 @@ jobs:
       - name: basedpyright
         run: uv run basedpyright
       - name: pytest
-        run: uv run pytest
+        run: uv run pytest -n auto
 
   rust:
     name: Rust
@@ -291,6 +305,22 @@ jobs:
         run: bun run --cwd webui format:check
       - name: eslint
         run: bun run --cwd webui lint
+
+  reference:
+    name: Reference docs
+    needs: changes
+    # These tests scan the sources of every language for environment variables,
+    # so no list of paths covers them. The Python job runs them too.
+    if: needs.changes.outputs.python != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-python
+      - name: pytest tools/docs
+        run: uv run pytest tools/docs
 
   docs:
     name: Docs
@@ -375,10 +405,37 @@ jobs:
           helm package "$CHART" --destination "$RUNNER_TEMP/chart" --version "$(cat VERSION)" --app-version "$(cat VERSION)"
           ls "$RUNNER_TEMP/chart"
 
+  nix-hashes:
+    name: Nix hashes
+    needs: changes
+    # A lockfile change that leaves a hash behind breaks the Nix packages, which
+    # only the weekly `nix flake check` builds. This job downloads their
+    # dependencies and compares the hashes, without building a package.
+    if: needs.changes.outputs.nix == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: The hashes match the lockfiles
+        run: |
+          # shellcheck disable=SC2016 # ${...} is Nix
+          nix build --no-link --keep-going --impure --expr '
+            let
+              flake = builtins.getFlake (toString ./.);
+              system = builtins.currentSystem;
+              packages = flake.packages.${system};
+              nodeModules = flake.lib.fetchNodeModules flake.inputs.nixpkgs.legacyPackages.${system};
+            in
+            map (name: packages.${name}.goModules) [ "ssebench-entrypoint" "ssebench-catalog" "pty-proxy" ]
+            ++ map nodeModules [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ]'
+
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, secrets, versions, python, rust, go, webui, docs, dataset, helm]
+    needs: [changes, secrets, versions, python, rust, go, webui, reference, docs, dataset, helm, nix-hashes]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

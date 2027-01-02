@@ -8,8 +8,8 @@ container name or ID, which only the backend understands.
 import argparse
 import json
 import os
+import signal
 import sys
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Final
 
@@ -30,7 +30,7 @@ from ssebench.backends import (
 )
 from ssebench.errors import UserError
 from ssebench.extensions import ExtensionError, resolve_backend
-from ssebench.runner.layout import RESULTS_DIR, SUMMARY_FILE
+from ssebench.runner.layout import RESULTS_DIR, find_summaries
 from ssebench.runner.lifecycle import check_run_id
 from ssebench.runner.reference import REFERENCE_RUN_LABEL
 
@@ -294,6 +294,9 @@ def cmd_inspect(args: argparse.Namespace) -> int:
 
 
 def cmd_logs(args: argparse.Namespace) -> int:
+    # As an exception, so that the backend ends the command that it follows the logs with. That would otherwise
+    # stay until the container prints its next line, which a kept one may never do.
+    _ = signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
     try:
         backend = _backend(args)
         info = find_run(backend, args.run_id)
@@ -371,15 +374,6 @@ def cmd_exec(args: argparse.Namespace) -> int:
 # ==================== finished runs ====================
 
 
-def _summaries(root: Path) -> Iterator[Path]:
-    """The `summary.json` of every run directory under `root`, at any depth: a model name can hold '/'."""
-    for directory, subdirectories, files in os.walk(root):
-        if SUMMARY_FILE in files:
-            # A run directory holds a container's output, not other runs.
-            subdirectories.clear()
-            yield Path(directory) / SUMMARY_FILE
-
-
 def _string(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
@@ -430,7 +424,7 @@ def past_run(summary_path: Path) -> dict[str, Any] | None:
 
 def cmd_results(args: argparse.Namespace) -> int:
     root = Path(args.dir)
-    runs = [run for path in _summaries(root) if (run := past_run(path)) is not None] if root.is_dir() else []
+    runs = [run for path in find_summaries(root) if (run := past_run(path)) is not None] if root.is_dir() else []
     runs.sort(key=lambda run: (run["started_at"] or "", run["run_id"]), reverse=True)
     if args.json:
         print(json.dumps({"runs": runs}, ensure_ascii=False))

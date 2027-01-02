@@ -4,6 +4,7 @@ import {
   beforeEach,
   describe,
   expect,
+  spyOn,
   test,
 } from "bun:test"
 import { existsSync, rmSync, writeFileSync } from "node:fs"
@@ -211,6 +212,56 @@ describe("listing", () => {
     expect((await checkRunnerAccess()).ok).toBe(true)
   })
 
+  /** As if the last listing were a minute old */
+  async function aMinuteLater(check: () => Promise<void>) {
+    await listRuns()
+    const clock = spyOn(Date, "now").mockReturnValue(Date.now() + 60_000)
+    try {
+      await check()
+    } finally {
+      clock.mockRestore()
+    }
+  }
+
+  async function withoutCli(check: () => Promise<void>) {
+    const original = process.env.SSEBENCH_CLI
+    process.env.SSEBENCH_CLI = "/nonexistent/ssebench"
+    try {
+      await check()
+    } finally {
+      process.env.SSEBENCH_CLI = original
+    }
+  }
+
+  test("a cached answer is the last one, while a new listing is under way", () =>
+    aMinuteLater(async () => {
+      setState(fakes, { backend: "cluster", supports_exec: false })
+      expect(await checkRunnerAccess(true)).toMatchObject({ backend: "fake" })
+      expect(await checkRunnerAccess()).toMatchObject({ backend: "cluster" })
+      expect(await checkRunnerAccess(true)).toMatchObject({
+        backend: "cluster",
+      })
+    }))
+
+  test("a cached answer does not outlive a listing that failed", () =>
+    aMinuteLater(() =>
+      withoutCli(async () => {
+        expect((await checkRunnerAccess(true)).ok).toBe(true)
+        expect((await checkRunnerAccess()).ok).toBe(false)
+        expect((await checkRunnerAccess(true)).ok).toBe(false)
+      })
+    ))
+
+  test("a listing that was overtaken by a later one is not remembered", async () => {
+    const overtaken = listRuns()
+    refreshRuns()
+    await withoutCli(async () => {
+      expect((await checkRunnerAccess()).ok).toBe(false)
+      await overtaken
+      expect((await checkRunnerAccess(true)).ok).toBe(false)
+    })
+  })
+
   test("a run becomes the UI's container with the run ID as its ID", () => {
     const run = runJson("r1", {
       state: "exited",
@@ -283,6 +334,16 @@ describe("reaching a run", () => {
     await getSDKUrl(RUN_ID)
     await stopRun(RUN_ID)
     expect(await getSDKUrl(RUN_ID)).toBeNull()
+  })
+
+  test("callers at the same time share one look, and a failed one is forgotten", async () => {
+    setState(fakes, { runs: [runJson(RUN_ID)] })
+    const both = () => Promise.all([getSDKUrl(RUN_ID), getSDKUrl(RUN_ID)])
+    expect(await both()).toEqual([null, null])
+    const url = "http://10.1.2.3:4263"
+    setState(fakes, { runs: [runJson(RUN_ID)], endpoints: { "4263": url } })
+    expect(await both()).toEqual([url, url])
+    expect(await invocations(fakes.callsLog)).toHaveLength(2)
   })
 })
 

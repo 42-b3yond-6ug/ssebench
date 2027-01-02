@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test"
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  jest,
+  spyOn,
+  test,
+} from "bun:test"
 import { act, createElement } from "react"
 import App from "./App"
 import { FakeWebSocket, installDom, render } from "./testing/dom"
@@ -19,18 +27,22 @@ const run = (id: string) => ({
 const requested: string[] = []
 /** What the server lists */
 let listing: { containers: unknown[]; runnerError?: string }
+/** Set to make the server take its time over the list */
+let held: Promise<void> | undefined
 let fetchSpy: { mockRestore: () => void }
 
 beforeEach(() => {
   requested.length = 0
   listing = { containers: [run("run-a"), run("run-b")] }
+  held = undefined
   const answer = async (input: unknown) => {
     const path = String(input)
     requested.push(path)
-    if (path === "/api/health") {
+    if (path.startsWith("/api/health")) {
       return Response.json({ status: "ok", terminal: false, assistant: true })
     }
     if (path === "/api/containers") {
+      await held
       return Response.json(listing)
     }
     const [, id, rest] =
@@ -66,6 +78,13 @@ async function click(label: string) {
   await act(async () => target!.click())
 }
 
+async function showTab(name: string) {
+  const tab = [...document.querySelectorAll<HTMLElement>("button")].find(
+    (e) => (e.title || e.textContent) === name
+  )
+  await act(async () => tab!.click())
+}
+
 async function openRun(id: string) {
   await click(`model of ${id}`)
   await act(async () => {
@@ -79,9 +98,31 @@ async function openRun(id: string) {
   })
 }
 
+test("a run's assistant waits until the AI tab is shown", async () => {
+  const assistantAsked = (id: string) =>
+    requested.some((path) => path.startsWith(`/api/containers/${id}/opencode`))
+
+  await render(createElement(App))
+  await openRun("run-a")
+  expect(assistantAsked("run-a")).toBe(false)
+
+  await showTab("AI")
+  expect(assistantAsked("run-a")).toBe(true)
+  await showTab("Changes")
+  expect(text()).toContain("Chat in run-a")
+
+  await openRun("run-b")
+  expect(assistantAsked("run-b")).toBe(false)
+
+  requested.length = 0
+  await openRun("run-a")
+  expect(assistantAsked("run-a")).toBe(false)
+})
+
 test("the AI tab shows no conversation of the run that was open before", async () => {
   await render(createElement(App))
   await openRun("run-a")
+  await showTab("AI")
   await click("Chat in run-a")
   expect(text()).toContain("Question in run-a")
 
@@ -135,4 +176,109 @@ test("an open run stays while its container is gone and its results are not ther
   } finally {
     clock.mockRestore()
   }
+})
+
+describe("the list of runs", () => {
+  beforeEach(() => void jest.useFakeTimers())
+  afterEach(() => void jest.useRealTimers())
+
+  const pass = (seconds: number) =>
+    act(async () => void jest.advanceTimersByTime(seconds * 1000))
+  const listings = () => requested.filter((p) => p === "/api/containers").length
+  const over = (id: string, grade?: string) => ({
+    ...run(id),
+    status: "exited",
+    source: "results",
+    grade,
+  })
+
+  test("says how a run ended while the page stays open", async () => {
+    await render(createElement(App))
+    await openRun("run-a")
+    expect(text()).toContain("model of run-bRunning")
+    listing = { containers: [over("run-a"), over("run-b", "passed")] }
+    await pass(20)
+    expect(text()).toContain("model of run-bPassed")
+    // The grade can come after the end
+    listing = { containers: [over("run-a", "failed"), over("run-b", "passed")] }
+    await pass(20)
+    expect(text()).toContain("model of run-aFailed")
+  })
+
+  test("is not asked for once every run is over", async () => {
+    listing = { containers: [over("run-a", "passed")] }
+    await render(createElement(App))
+    await pass(600)
+    const before = listings()
+    await pass(3600)
+    expect(listings()).toBe(before)
+    // Until the user comes back to the page, when it may be out of date
+    await act(
+      async () =>
+        void document.dispatchEvent(new window.Event("visibilitychange"))
+    )
+    expect(listings()).toBe(before + 1)
+  })
+
+  test("is not asked for again before the last answer came", async () => {
+    await render(createElement(App))
+    let answer = () => {}
+    held = new Promise((resolve) => (answer = resolve))
+    const before = listings()
+    await pass(60)
+    expect(listings()).toBe(before + 1)
+    await act(async () => answer())
+    await pass(20)
+    expect(listings()).toBe(before + 2)
+  })
+
+  test("leaves the assistant open when the run ends under it", async () => {
+    await render(createElement(App))
+    await openRun("run-a")
+    await showTab("AI")
+    await click("Chat in run-a")
+    listing = { containers: [over("run-a", "passed")] }
+    await pass(20)
+    expect(text()).toContain("model of run-aPassed")
+    expect(text()).toContain("Question in run-a")
+  })
+})
+
+describe("a launch that the user watches", () => {
+  const launchSocket = () =>
+    FakeWebSocket.live.find((s) => s.url.endsWith("/api/launch/ws"))!
+  const tell = (...messages: unknown[]) =>
+    act(async () => {
+      for (const message of messages) launchSocket().receive(message)
+    })
+  const status = {
+    type: "status",
+    launch_id: "run-new",
+    data: {
+      launch_id: "run-new",
+      status: "launching",
+      command: "",
+      taskId: "task of run-new",
+      startTime: "2026-01-01T00:00:00Z",
+    },
+  }
+
+  test("becomes its run, also when another page has cleared it", async () => {
+    await render(createElement(App))
+    await act(async () => launchSocket().accept())
+    await tell({ type: "snapshot", launch_ids: ["run-new"] }, status)
+    const card = [...document.querySelectorAll<HTMLElement>("span")].find(
+      (e) => e.textContent === "Launching..."
+    )
+    await act(async () => card!.click())
+    expect(text()).toContain("Cancel")
+    // This page was away while the run started, and another one was not
+    listing = { containers: [...listing.containers, run("run-new")] }
+    await tell({ type: "snapshot", launch_ids: [] })
+    await act(() => Bun.sleep(20))
+    expect(text()).not.toContain("Launch not found")
+    expect(
+      FakeWebSocket.live.some((s) => s.url.endsWith("run-new/sdk-ws"))
+    ).toBe(true)
+  })
 })

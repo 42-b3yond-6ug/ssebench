@@ -369,14 +369,18 @@ regular files and directories are unpacked, never through a link, never outside 
 directory, and no more than 2 GiB or 200 000 files. Anything else is skipped, and a
 stream that breaks these rules fails the collection.
 
-While the API refuses or drops connections, `ssebench` tries again, up to 10 times in a
-row, one second apart. A `Ctrl-C` in that time reaches the run once the API answers
-again. If the results still cannot be read, the run has no grade on the runner's host; if
-only the agent's archive cannot, the grade is kept. Either way the Job is left in the
-cluster, with the results until the run's [deadline](#stopping-and-cleaning-up). The log
-names the `kubectl exec` command that copies them out of the collector, and
-`ssebench runs remove <id> --backend kubernetes` removes the Job. The agent wrote the
-archive in that copy, so unpack it as you would any untrusted file.
+While the API refuses or drops connections, or gives no answer within 30 seconds,
+`ssebench` tries again, up to 10 times in a row, one second apart. A `Ctrl-C` in that
+time reaches the run once the API answers again. If the results still cannot be read,
+the run has no grade on the runner's host; if only the agent's archive cannot, the grade
+is kept. Either way the Job is left in the cluster, with the results until the run's
+[deadline](#stopping-and-cleaning-up). The log names the `kubectl exec` command that
+copies them out of the collector, and `ssebench runs remove <id> --backend kubernetes`
+removes the Job. The agent wrote the archive in that copy, so unpack it as you would any
+untrusted file.
+
+The Job is also left when the runner's host cannot store the results, above all when its
+disk is full. Free some space, then run the command from the log before the deadline.
 
 A run whose pod is gone before the results are read, for example after the deadline
 or a node failure, has no results. The runner records it as it does any run without a
@@ -507,7 +511,7 @@ the Job's creation time as `created_at`.
   does: it sends SIGTERM to the container's entrypoint (`kill -TERM 1`), which
   cleans up, and the backend reads the results before removing the Job. A container
   that does not stop within 20 seconds is deleted with the Job, and its results with it.
-  A second signal ends `ssebench` at once and leaves the Job to its deadline and time
+  A second `Ctrl-C` ends `ssebench` at once and leaves the Job to its deadline and time
   to live.
 - `--keep-container` keeps the Job, the pod, the Secret and the policy, and the task
   container keeps running after grading, until the run's deadline: `--timeout` plus 30
