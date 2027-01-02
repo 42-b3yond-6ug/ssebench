@@ -149,7 +149,11 @@ def test_the_job_runs_once_with_a_deadline_from_the_timeout_and_a_time_to_live(
 
     spec = job_of(kube)["spec"]
     assert spec["backoffLimit"] == 0
-    assert spec["activeDeadlineSeconds"] == 600 + KubernetesConfig().deadline_slack
+    work = 600 + KubernetesConfig().deadline_slack
+    # The cluster counts the pod's deadline from when it is on a node, and the Job's from when it was made.
+    on_node = spec["template"]["spec"]["activeDeadlineSeconds"]
+    assert on_node == work + manifests.PULL_SECONDS
+    assert spec["activeDeadlineSeconds"] == on_node + KubernetesConfig().start_timeout
     assert spec["ttlSecondsAfterFinished"] == KubernetesConfig().ttl_seconds
     assert spec["template"]["spec"]["restartPolicy"] == "Never"
 
@@ -644,10 +648,45 @@ def test_a_pod_that_never_starts_fails_the_run_with_the_scheduler_message(tmp_pa
     handle = backend.start(make_spec(tmp_path))
 
     with pytest.raises(
-        BackendError, match="did not start within 0 seconds: Unschedulable: 0/1 nodes: Insufficient cpu"
+        BackendError, match="waited 0 seconds for a node and never started: Unschedulable: 0/1 nodes: Insufficient cpu"
     ):
         _ = backend.wait(handle)
     backend.cleanup(handle)
+
+
+def test_a_run_may_wait_long_for_a_node_and_then_has_its_full_time_to_start(
+    tmp_path: Path, kube: FakeKube, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    now = 1000.0
+    unschedulable = {"type": "PodScheduled", "status": "False", "reason": "Unschedulable", "message": "0/1 nodes"}
+    kube.pod_conditions = [unschedulable]
+    kube.task = {}
+
+    def sleep(_seconds: float) -> None:
+        nonlocal now
+        now += 60
+        if now >= 1000 + 7000:
+            kube.pod_conditions = []
+            pod["spec"]["nodeName"] = "node"
+            kube.task = waiting("ContainerCreating")
+
+    monkeypatch.setattr(backend_module, "time", SimpleNamespace(monotonic=lambda: now, sleep=sleep))
+    backend = KubernetesBackend(KubernetesConfig(start_timeout=7200), api=kube)
+    handle = backend.start(make_spec(tmp_path))
+    pod = kube.objects[("pod", f"{handle.name}-abcde")]
+
+    with (
+        caplog.at_level("INFO"),
+        pytest.raises(BackendError, match="waited 30 minutes for its container to start and never started: Container"),
+    ):
+        _ = backend.wait(handle)
+    backend.cleanup(handle)
+
+    assert 7000 + manifests.PULL_SECONDS < now - 1000 < 7200 + manifests.PULL_SECONDS
+    reports = [r.getMessage() for r in caplog.records if "The run waits for" in r.getMessage()]
+    assert reports[0] == "The run waits for a node, 2 hours at most: Unschedulable: 0/1 nodes"
+    assert reports[-1].startswith("The run waits for its container to start, 30 minutes at most: ContainerCreating")
+    assert len(reports) == 10  # every 15 minutes
 
 
 def test_a_pod_the_cluster_removed_after_the_deadline_is_an_error_not_a_hang(
@@ -658,7 +697,7 @@ def test_a_pod_the_cluster_removed_after_the_deadline_is_an_error_not_a_hang(
     del kube.objects[("pod", f"{handle.name}-abcde")]
     kube.job_conditions = [{"type": "Failed", "status": "True", "reason": "DeadlineExceeded", "message": "too long"}]
 
-    with pytest.raises(BackendError, match="failed before it ran: DeadlineExceeded: too long"):
+    with pytest.raises(BackendError, match="failed, and its pod is gone: DeadlineExceeded: too long"):
         _ = backend.wait(handle)
 
 
@@ -1330,6 +1369,7 @@ def test_settings_configure_the_backend(monkeypatch: pytest.MonkeyPatch) -> None
         "SSEBENCH_K8S_RESOURCES": '{"requests": {"cpu": 2}, "limits": {"memory": "4Gi"}}',
         "SSEBENCH_K8S_TTL_SECONDS": "60",
         "SSEBENCH_K8S_DEADLINE_SLACK": "90",
+        "SSEBENCH_K8S_START_TIMEOUT": "120",
     }.items():
         monkeypatch.setenv(name, value)
 
@@ -1339,7 +1379,7 @@ def test_settings_configure_the_backend(monkeypatch: pytest.MonkeyPatch) -> None
     assert config.image_pull_secrets == ("a", "b")
     assert dict(config.proxy_selector) == {"app": "llm", "tier": "proxy"}
     assert config.resources == {"requests": {"cpu": "2"}, "limits": {"memory": "4Gi"}}
-    assert (config.ttl_seconds, config.deadline_slack) == (60, 90)
+    assert (config.ttl_seconds, config.deadline_slack, config.start_timeout) == (60, 90, 120)
 
 
 @pytest.mark.parametrize(

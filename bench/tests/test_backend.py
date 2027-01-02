@@ -226,7 +226,8 @@ def test_a_run_that_cannot_start_still_records_its_summary(task: LocalTask, capl
 
     assert "Sidecar run failed: no capacity" in caplog.text
     assert backend.calls == ["prepare_images", "start"]
-    assert (run_dir() / "summary.json").is_file()
+    summary = json.loads((run_dir() / "summary.json").read_text())
+    assert summary["patch_result"]["error_msg"] == "No result: evaluator did not produce output: no capacity"
 
 
 def test_the_backend_cleans_up_when_waiting_is_interrupted(task: LocalTask) -> None:

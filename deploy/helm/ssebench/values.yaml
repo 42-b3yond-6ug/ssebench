@@ -98,9 +98,11 @@ runs:
   imagePullSecrets: []
   # requests and limits of the task container. Empty: the backend's, 1 CPU and 2Gi to 4 CPUs and 8Gi.
   resources: {}
-  # How long the cluster keeps a finished Job, and the seconds it adds to a run's timeout before it stops the Job.
+  # How long the cluster keeps a finished Job, and the seconds it adds to a run's timeout before it stops the run.
   ttlSecondsAfterFinished: 3600
   deadlineSlackSeconds: 1800
+  # How long a run may wait for a node with room before it fails.
+  startTimeoutSeconds: 86400
 
 rbac:
   # The Role and RoleBinding of deploy/k8s/rbac.yaml, in the runs' namespace, for the web UI's service account.

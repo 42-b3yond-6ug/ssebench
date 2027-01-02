@@ -110,7 +110,7 @@ installs the parts of a cluster deployment and connects them:
 The runs' Jobs are not part of the release: the web UI or `ssebench run` creates
 one when a run starts. `ssebench run` removes it when the run ends, unless you pass
 `--keep-container`, as the web UI does. A kept run's objects stay until you remove
-them, but its pod is deleted at the run's [deadline](#stopping-and-cleaning-up), with any
+them, but its pod ends at the run's [deadline](#stopping-and-cleaning-up), with any
 results not yet copied: stop the run before then. A run whose [results](#results) could
 not be read, because the cluster's API stopped answering, is left in place as well.
 
@@ -247,6 +247,7 @@ A proxy that changes the `Host` header needs `webui.corsOrigins`.
 | `runs.imagePullPolicy`, `runs.imagePullSecrets` | `IfNotPresent`, none | Pull policy and pull Secrets of the run pods (`SSEBENCH_K8S_IMAGE_PULL_POLICY`, `SSEBENCH_K8S_IMAGE_PULL_SECRETS`); the Secrets must be in the runs' namespace |
 | `runs.resources` | the backend's | `requests` and `limits` of a run's task container (`SSEBENCH_K8S_RESOURCES`). Empty is 1 CPU and 2Gi to 4 CPUs and 8Gi. A value replaces both |
 | `runs.ttlSecondsAfterFinished`, `runs.deadlineSlackSeconds` | `3600`, `1800` | `SSEBENCH_K8S_TTL_SECONDS` and `SSEBENCH_K8S_DEADLINE_SLACK` |
+| `runs.startTimeoutSeconds` | `86400` | How long a run may wait for a node with room, `SSEBENCH_K8S_START_TIMEOUT` |
 | `rbac.create` | `true` | The Role and RoleBinding. Without them, bind a Role of your own to the service account |
 | `serviceAccount.name`, `serviceAccount.annotations` | the release's name, none | The web UI's service account, for example to add a cloud identity |
 | `networkPolicy.enabled` | `true` | The NetworkPolicies of the proxy and the database |
@@ -315,10 +316,15 @@ with it. The name is the run ID made into a DNS label; the exact ID is in the la
 
 - **One pod, one attempt** (`backoffLimit: 0`, `restartPolicy: Never`): a failed
   run is not repeated.
-- **`activeDeadlineSeconds`** is the run's `--timeout` plus `SSEBENCH_K8S_DEADLINE_SLACK`
-  (30 minutes), for pulling images, starting and grading. The container enforces the
-  timeout itself; the deadline is the cluster's backstop. When it passes the cluster
-  deletes the pod and the run's results with it.
+- **`activeDeadlineSeconds` of the pod** is the run's `--timeout` plus
+  `SSEBENCH_K8S_DEADLINE_SLACK` (30 minutes), for grading and reading the results, plus
+  30 minutes for pulling the image. The cluster counts it from when a node has accepted
+  the pod, so a run that waits for a node loses nothing. The container enforces the
+  timeout itself; the deadline is the cluster's backstop. When it passes the cluster ends
+  the pod, and results that were not read yet are lost.
+- **`activeDeadlineSeconds` of the Job** adds `SSEBENCH_K8S_START_TIMEOUT` (24 hours),
+  the time that a run may wait for a node, because the cluster counts it from when the
+  Job was made.
 - **`ttlSecondsAfterFinished`** is `SSEBENCH_K8S_TTL_SECONDS` (an hour): the cluster
   removes a finished Job and its pod, even if `ssebench` died before it could.
   A kept run has none.
@@ -514,16 +520,22 @@ the Job's creation time as `created_at`.
   A second `Ctrl-C` ends `ssebench` at once and leaves the Job to its deadline and time
   to live.
 - `--keep-container` keeps the Job, the pod, the Secret and the policy, and the task
-  container keeps running after grading, until the run's deadline: `--timeout` plus 30
-  minutes (`SSEBENCH_K8S_DEADLINE_SLACK`). End it, and so the run, with
+  container keeps running after grading, until the pod's [deadline](#the-job): `--timeout`
+  plus an hour, counted from when it got a node. End it, and so the run, with
   `kubectl exec -n <ns> <pod> -c task -- sh -c 'kill -TERM 1'`, and remove the objects with
   `kubectl delete job,secret,networkpolicy -n <ns> -l ssebench.run-id=<id>`.
 - When the API does not answer while `ssebench` removes a run, the log names the
   `kubectl delete` command for what is still in the cluster. The run may go on until its
   deadline, so run that command soon.
-- A run that never starts fails: `ssebench` reports the reason from the pod (an image
-  that cannot be pulled, a missing Secret, no node with room) after
-  90 seconds of pull errors or 10 minutes without a container.
+- A run waits up to 24 hours (`SSEBENCH_K8S_START_TIMEOUT`) for a node with room, so you
+  can launch more runs than the cluster holds at once. Once it has a node, its container
+  has 30 minutes to start. After half a minute, and then every 15 minutes, the log says
+  what the run waits for.
+- A run that never starts fails, with the reason from the pod in the log and in
+  `error_msg`: no node with room in that time, an image that could not be pulled for 90
+  seconds, or a missing Secret.
+- A run that still waits when its `ssebench` process is killed stays in the cluster and can
+  start later. Remove it with `ssebench runs remove <id> --backend kubernetes`.
 
 ## Limits
 

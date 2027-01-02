@@ -132,7 +132,8 @@ environment only. The `just` recipes and Compose load `.env` too.
 | `SSEBENCH_K8S_IMAGE_PULL_SECRETS` | `unset` | CLI | Names of image pull Secrets in the runs' namespace, separated by commas. |
 | `SSEBENCH_K8S_RESOURCES` | `requests` of 1 CPU, 2Gi memory and 2Gi ephemeral storage; `limits` of 4 CPUs, 8Gi and 20Gi | CLI | Resource requests and limits of the task container, as JSON or YAML in the shape of a container's `resources`, for example `{"requests": {"cpu": "2"}, "limits": {"memory": "16Gi"}}`. It replaces the defaults as a whole. |
 | `SSEBENCH_K8S_TTL_SECONDS` | `3600` | CLI | How long the cluster keeps a run's finished Job, its pod and its logs (`ttlSecondsAfterFinished`). A run kept with `--keep-container` has none. |
-| `SSEBENCH_K8S_DEADLINE_SLACK` | `1800` | CLI | Seconds added to the run's `--timeout` to make the Job's `activeDeadlineSeconds`: the time for pulling images, starting and grading. When it runs out the cluster deletes the pod and the run's results with it. |
+| `SSEBENCH_K8S_DEADLINE_SLACK` | `1800` | CLI | Seconds that the cluster gives a run on top of its `--timeout`, for grading it and reading its results. The time that the run waits for a node or for its image does not count. When it runs out the cluster ends the pod, and results that were not read yet are lost. |
+| `SSEBENCH_K8S_START_TIMEOUT` | `86400` | CLI | How many seconds a run may wait for a node with room before it fails. Once it has a node, its container has 30 minutes to start. |
 | `KUBERNETES_SERVICE_HOST` | set by Kubernetes in every pod | CLI | The backend takes its presence to mean that `ssebench` runs inside a cluster, where the proxy is reached through its Service. |
 
 <!-- end generated -->

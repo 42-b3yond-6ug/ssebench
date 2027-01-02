@@ -38,6 +38,10 @@ DONE_FILE: Final = f"{CONTROL_DIR}/done"
 
 TERMINATION_GRACE_SECONDS: Final = 30
 """How long the entrypoint has to clean up when the pod is deleted; it needs a few seconds."""
+PULL_SECONDS: Final = 1800
+"""How long a container may take to start once its pod is on a node, which pulls one image after the other."""
+COPY_SECONDS: Final = 300
+"""How long a copy pod may run."""
 VOLUME_SIZE_LIMIT: Final = "2Gi"
 MAX_ARTIFACT_BYTES: Final = 512 * 1024
 """A Secret holds 1 MiB in all; the reference patch is far smaller."""
@@ -139,10 +143,15 @@ def _collector_command(seconds: int) -> list[str]:
 
 
 def job(spec: RunSpec, config: KubernetesConfig, name: str, artifacts: Mapping[str, bytes]) -> dict[str, Any]:
-    """The Job that runs `spec`: one pod, no retries, a deadline and, unless the run is kept, a time to live."""
+    """The Job that runs `spec`: one pod, no retries, deadlines and, unless the run is kept, a time to live.
+
+    The cluster counts the pod's deadline from when a node has accepted it, and the Job's from when the Job was
+    made. So the time that a run waits for a node with room, or for its image, is not taken from its work.
+    """
     labels = run_labels(spec)
     annotations = run_annotations(spec)
-    deadline = spec.timeout + config.deadline_slack
+    work = spec.timeout + config.deadline_slack
+    on_node = PULL_SECONDS + work
 
     volumes: list[dict[str, Any]] = [
         {"name": "results", "emptyDir": {"sizeLimit": VOLUME_SIZE_LIMIT}},
@@ -182,7 +191,7 @@ def job(spec: RunSpec, config: KubernetesConfig, name: str, artifacts: Mapping[s
         "name": COLLECTOR_CONTAINER,
         "image": spec.image,
         "imagePullPolicy": config.image_pull_policy,
-        "command": _collector_command(deadline),
+        "command": _collector_command(work),
         "resources": {
             "requests": {"cpu": "10m", "memory": "16Mi"},
             "limits": {"cpu": "200m", "memory": "256Mi"},
@@ -205,6 +214,7 @@ def job(spec: RunSpec, config: KubernetesConfig, name: str, artifacts: Mapping[s
 
     pod_spec: dict[str, Any] = {
         "restartPolicy": "Never",
+        "activeDeadlineSeconds": on_node,
         "terminationGracePeriodSeconds": TERMINATION_GRACE_SECONDS,
         "automountServiceAccountToken": False,
         "enableServiceLinks": False,
@@ -225,7 +235,7 @@ def job(spec: RunSpec, config: KubernetesConfig, name: str, artifacts: Mapping[s
         "backoffLimit": 0,
         "completions": 1,
         "parallelism": 1,
-        "activeDeadlineSeconds": deadline,
+        "activeDeadlineSeconds": config.start_timeout + on_node,
         "template": {"metadata": {"labels": labels, "annotations": annotations}, "spec": pod_spec},
     }
     if not spec.keep:
@@ -291,7 +301,7 @@ def copy_pod(image: str, path: str, name: str, config: KubernetesConfig) -> dict
         "metadata": metadata(name, labels),
         "spec": {
             "restartPolicy": "Never",
-            "activeDeadlineSeconds": 300,
+            "activeDeadlineSeconds": PULL_SECONDS + COPY_SECONDS,
             "automountServiceAccountToken": False,
             "enableServiceLinks": False,
             "securityContext": {"seccompProfile": {"type": "RuntimeDefault"}},
