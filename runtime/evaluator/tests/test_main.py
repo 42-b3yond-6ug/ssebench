@@ -8,6 +8,7 @@ import threading
 from collections.abc import Mapping
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import Literal
 
 import pytest
 from sse.grading import PatchResult as SDKPatchResult
@@ -95,6 +96,46 @@ def test_the_grade_is_written_before_the_source_is_packed(tmp_path: Path, monkey
         asyncio.run(evaluator.main_async())
 
     assert written == [True]
+
+
+@pytest.mark.parametrize(
+    ("status", "after", "by_run"),
+    [
+        ("error", "oom 3\noom_kill 2\n", True),
+        # The machine ran out of memory, and other programs can be the reason.
+        ("error", "oom 2\noom_kill 2\n", None),
+        ("error", "oom 2\noom_kill 1\n", None),
+        ("failed", "oom 3\noom_kill 2\n", None),
+    ],
+)
+def test_a_run_that_used_up_the_memory_of_its_container_says_so(
+    status: Literal["error", "failed"],
+    after: str,
+    by_run: bool | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events = tmp_path / "memory.events"
+    _ = events.write_text("oom 2\noom_kill 1\n")
+
+    def grade() -> SDKPatchResult:
+        _ = events.write_text(after)
+        return evaluator.PatchResult(status=status)
+
+    def leave(status: int) -> None:
+        raise SystemExit(status)
+
+    monkeypatch.setitem(sys.modules, "archive", SimpleNamespace(backup_src=lambda: None))
+    monkeypatch.setenv("SSE_RESULTS", str(tmp_path))
+    monkeypatch.setattr(evaluator, "MEMORY_EVENTS", events)
+    monkeypatch.setattr(evaluator, "grader_for", lambda kind: grade)
+    monkeypatch.setattr(evaluator.os, "_exit", leave)
+
+    with pytest.raises(SystemExit):
+        asyncio.run(evaluator.main_async())
+
+    runtime = json.loads((tmp_path / "result.json").read_text())["runtime_result"]
+    assert runtime.get("grading_failure") == (by_run and {"step": "grading", "by_run": True})
 
 
 @pytest.mark.parametrize("status", ["passed", "failed", "error"])

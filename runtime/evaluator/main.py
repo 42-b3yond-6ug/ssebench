@@ -29,6 +29,7 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 NO_CHECK_RAN = "No check ran"
+MEMORY_EVENTS = Path("/sys/fs/cgroup/memory.events")
 
 
 class PatchResult(BaseModel):
@@ -231,12 +232,21 @@ def grader_for(kind: TaskKind) -> Grader:
             return detect_grader()
 
 
+class GradingFailure(BaseModel):
+    """Why there is no grade, as the entrypoint writes it for an evaluator that leaves no result."""
+
+    step: Literal["grading"] = "grading"
+    # Whether something shows that the run itself is the reason.
+    by_run: bool
+
+
 class RuntimeResult(BaseModel):
     agent_duration: int
     agent_timeout: bool
     evaluator_timeout: bool
     # None when the entrypoint did not say, as with one that predates the variable.
     agent_exit_code: int | None = None
+    grading_failure: GradingFailure | None = None
 
 
 class EvaluationResult(BaseModel):
@@ -253,7 +263,9 @@ class EvaluationResult(BaseModel):
 
     def to_json(self, indent: int | None = None) -> str:
         """The JSON of result.json, without the grade objects of the other kinds."""
-        absent = {key for key in RESULT_KEYS.values() if getattr(self, key) is None}
+        absent: dict[str, Any] = {key: True for key in RESULT_KEYS.values() if getattr(self, key) is None}
+        if self.runtime_result.grading_failure is None:
+            absent["runtime_result"] = {"grading_failure"}
         return self.model_dump_json(exclude=absent, indent=indent)
 
 
@@ -278,6 +290,16 @@ async def run_grading(timeout: float, grader: Grader, kind: TaskKind = "repair")
         logger.error(f"[evaluator] Unexpected Error: {e}", exc_info=True)
         return not_graded(kind, f"Exception: {e!s}"), False
     return result, False
+
+
+def memory_used_up() -> tuple[int, int]:
+    """How often the container reached its own memory limit, and how many of its processes the kernel killed for want
+    of memory; zeros where the kernel does not say."""
+    try:
+        counts = dict(line.split() for line in MEMORY_EVENTS.read_text().splitlines())
+        return int(counts["oom"]), int(counts["oom_kill"])
+    except (OSError, ValueError, KeyError):
+        return 0, 0
 
 
 def agent_exit_status() -> int | None:
@@ -332,7 +354,12 @@ async def main_async():
 
     logger.info(f"[evaluator] Grading Start (task kind: {kind}, timeout: {evaluator_timeout}s)")
 
+    before = memory_used_up()
     result, is_self_timeout = await run_grading(evaluator_timeout, grader, kind)
+    failure = None
+    # The daemon can be the process that the kernel killed, also before it has saved the patch.
+    if result.status == "error" and all(after > count for after, count in zip(memory_used_up(), before, strict=True)):
+        failure = GradingFailure(by_run=True)
 
     match result.status:
         case "passed":
@@ -353,6 +380,7 @@ async def main_async():
             agent_timeout=agent_timeout_flag,
             evaluator_timeout=is_self_timeout,
             agent_exit_code=agent_exit_status(),
+            grading_failure=failure,
         ),
     )
 

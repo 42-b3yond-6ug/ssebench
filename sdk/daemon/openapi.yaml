@@ -1106,6 +1106,18 @@ components:
         evaluator_timeout:
           type: boolean
           description: Whether grading hit its time limit.
+        grading_failure:
+          type: object
+          required: [step, by_run]
+          description: Only when the run has no grade and the container knows at which step that happened.
+          properties:
+            step:
+              type: string
+              enum: [agent_phase_end, grading]
+              description: What the run was at.
+            by_run:
+              type: boolean
+              description: Whether something that the run did or left behind is the reason.
     ReferenceFinding:
       type: object
       required: [finding, hints]
