@@ -284,6 +284,7 @@ class CreditProxy:
         self.answer = answer
         self.page_size = page_size
         self.calls: list[tuple[str, str]] = []
+        self.question: dict[str, object] = {}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -296,6 +297,7 @@ class CreditProxy:
             data = [{"metadata": {"error_information": {"error_message": row}}} for row in rows]
             return httpx.Response(200, json={"data": data, "total_pages": pages})
         if path == "/v1/chat/completions":
+            self.question = json.loads(request.content)
             if isinstance(self.answer, Exception):
                 raise self.answer
             return httpx.Response(400, json={"error": {"message": self.answer}})
@@ -354,6 +356,8 @@ def test_only_the_answer_to_a_call_of_its_own_says_that_the_credit_ran_out(
         "/user/delete",
     ]
     assert proxy.calls[2][1] == "Bearer sk-check"
+    # The proxy's retries of a refused call would outlast the time limit of the check.
+    assert proxy.question["num_retries"] == 0
 
 
 @pytest.mark.parametrize(
