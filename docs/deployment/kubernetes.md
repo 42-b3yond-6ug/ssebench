@@ -372,9 +372,10 @@ The two volumes are unpacked separately: the results into the run directory, and
 archive into its `archive/` directory. So the `result.json` that the runner grades is
 always the file that root wrote to the results volume, however the agent fills its
 archive. Because the agent writes the archive, its tar stream is not trusted: only
-regular files and directories are unpacked, never through a link, never outside the run
-directory, and no more than 2 GiB or 200 000 files. Anything else is skipped, and a
-stream that breaks these rules fails the collection.
+regular files and directories are unpacked, never through a link and never outside the
+run directory; anything else is skipped. The files are unpacked as they arrive, the
+grade first. Collecting ends at a path that leaves the run directory and after 2 GiB or
+200 000 files. The run then keeps its grade and the files that came before.
 
 While the API refuses or drops connections, or gives no answer within 30 seconds,
 `ssebench` tries again, up to 10 times in a row, one second apart. A `Ctrl-C` in that

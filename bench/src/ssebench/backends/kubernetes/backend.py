@@ -10,21 +10,21 @@ needs a storage class or a shared file system, and the runner may be outside the
 import base64
 import binascii
 import contextlib
+import io
 import logging
 import shlex
 import signal
 import sys
-import tempfile
 import threading
 import time
 import uuid
 from collections import Counter, deque
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Buffer, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from importlib.util import find_spec
 from pathlib import Path, PurePosixPath
-from typing import IO, Any, ClassVar, override
+from typing import Any, ClassVar, override
 
 from ssebench.backends.base import (
     RUN_ID_LABEL,
@@ -153,11 +153,15 @@ class _Written:
     OVERLAP: ClassVar[timedelta] = timedelta(seconds=60)
     """How much of the output is kept to recognize in a resumed stream, which starts about two seconds back."""
 
+    MAX_LINES: ClassVar[int] = 1_000_000
+    """How many lines are kept at most, which the agent can fill within the overlap."""
+
     def __init__(self) -> None:
         self.newest: datetime | None = None
         self._ahead = 0.0
         """How many seconds the node's clock is ahead of this host's, as far as the lines have shown."""
-        self._recent: deque[tuple[datetime, str]] = deque()
+        self._recent: deque[tuple[datetime, int]] = deque()
+        """The time and the hash of each line: the agent can fill the log faster than memory would hold it."""
         self._dropped_before: datetime | None = None
 
     def since_seconds(self) -> int | None:
@@ -172,24 +176,28 @@ class _Written:
 
     def rest(self, lines: Iterable[str]) -> Iterator[str | None]:
         """The lines of a new stream without their timestamps, and None for each that was written before."""
-        repeated = Counter(raw for _, raw in self._recent)
+        repeated = Counter(known for _, known in self._recent)
         horizon = self._dropped_before
         for raw in lines:
             stamp, _, line = raw.partition(" ")
             moment = _timestamp(stamp)
             # When this clock is ahead of the node's, the stream starts before what is kept.
-            if repeated[raw] > 0 or (horizon is not None and moment is not None and moment < horizon):
-                repeated[raw] -= 1
+            known = hash(raw)
+            if repeated[known] > 0 or (horizon is not None and moment is not None and moment < horizon):
+                repeated[known] -= 1
                 yield None
                 continue
             if moment is not None:
                 self.newest = max(self.newest or moment, moment)
                 # A line can arrive late, but not before it was written, so the largest difference is the closest.
                 self._ahead = max(self._ahead, (moment - datetime.now(UTC)).total_seconds())
-                self._recent.append((moment, raw))
+                self._recent.append((moment, known))
                 while self._recent[0][0] < self.newest - self.OVERLAP:
                     self._dropped_before = self.newest - self.OVERLAP
                     _ = self._recent.popleft()
+                if len(self._recent) > self.MAX_LINES:
+                    dropped = self._recent.popleft()[0] + timedelta.resolution
+                    self._dropped_before = max(self._dropped_before or dropped, dropped)
             yield line
 
 
@@ -200,16 +208,42 @@ def _timestamp(text: str) -> datetime | None:
         return None
 
 
-def _decode(chunks: Iterator[str], out: IO[bytes]) -> None:
-    """Write the bytes that the base64 text in `chunks` stands for to `out`, without holding them all."""
+def _decode(chunks: Iterator[str]) -> Iterator[bytes]:
+    """The bytes that the base64 text in `chunks` stands for, without holding them all."""
     pending = ""
     for chunk in chunks:
         pending += "".join(chunk.split())
         usable = len(pending) - len(pending) % 4
-        _ = out.write(base64.b64decode(pending[:usable], validate=True))
+        yield base64.b64decode(pending[:usable], validate=True)
         pending = pending[usable:]
     if pending:
-        _ = out.write(base64.b64decode(pending, validate=True))
+        yield base64.b64decode(pending, validate=True)
+
+
+class _Decoded(io.RawIOBase):
+    """`_decode` as a file, which takes no more of `chunks` than is read from it."""
+
+    def __init__(self, chunks: Iterator[str]) -> None:
+        super().__init__()
+        self._parts: Iterator[bytes] = _decode(chunks)
+        self._rest: memoryview = memoryview(b"")
+
+    @override
+    def readable(self) -> bool:
+        return True
+
+    @override
+    def readinto(self, buffer: Buffer, /) -> int:
+        target = memoryview(buffer)
+        while not self._rest:
+            part = next(self._parts, None)
+            if part is None:
+                return 0
+            self._rest = memoryview(part)
+        count = min(len(target), len(self._rest))
+        target[:count] = self._rest[:count]
+        self._rest = self._rest[count:]
+        return count
 
 
 class KubernetesBackend(Backend):
@@ -275,7 +309,7 @@ class KubernetesBackend(Backend):
             if finished != "Succeeded":
                 raise RuntimeError(f"Could not copy {path} from {image}: the pod {finished.lower()}")
             with dest.open("wb") as out:
-                _decode(self.api.pod_log(name, "copy"), out)
+                out.writelines(_decode(self.api.pod_log(name, "copy")))
         except (KubeError, binascii.Error, OSError) as e:
             raise RuntimeError(f"Could not copy {path} from {image}: {e}") from e
         finally:
@@ -661,23 +695,23 @@ class KubernetesBackend(Backend):
         return call()
 
     def _fetch(self, handle: KubernetesRun, directory: str, dest: Path) -> None:
-        with tempfile.TemporaryFile() as stream:
-            try:
-                _decode(
-                    self.api.exec(
-                        handle.pod, manifests.COLLECTOR_CONTAINER, ["sh", "-c", f"tar -cf - -C {directory} . | base64"]
-                    ),
-                    stream,
-                )
-            except binascii.Error as e:
-                raise BackendError(f"The results of {handle.name} arrived damaged: {e}") from e
-            _ = stream.seek(0)
-            try:
-                count = archive.unpack(stream, dest)
-            except (archive.UnsafeArchiveError, OSError):
-                raise
-            except Exception as e:  # tarfile.TarError: a truncated or damaged stream
-                raise BackendError(f"The results of {handle.name} are not a valid archive: {e}") from e
+        names = "."
+        if directory == manifests.COLLECTOR_RESULTS:
+            # The grade and the plugins' outcomes first, so that no amount of anything else in the results can cost
+            # them. Only a run with plugins has the second.
+            names = f"./result.json $(cd {directory} && ls ./plugins/results.json 2>/dev/null) ."
+        script = f"tar -cf - -C {directory} {names} | base64"
+        # Unpacked as it arrives, so that the limits of `unpack` end the transfer too: a sparse file costs the agent
+        # nothing, and tar sends all of its zeros.
+        stream = _Decoded(self.api.exec(handle.pod, manifests.COLLECTOR_CONTAINER, ["sh", "-c", script]))
+        try:
+            count = archive.unpack(io.BufferedReader(stream), dest)
+        except (KubeError, archive.UnsafeArchiveError, OSError):
+            raise
+        except binascii.Error as e:
+            raise BackendError(f"The results of {handle.name} arrived damaged: {e}") from e
+        except Exception as e:  # tarfile.TarError: a truncated or damaged stream
+            raise BackendError(f"The results of {handle.name} are not a valid archive: {e}") from e
         logger.info(f"Collected {count} files from {directory} of {handle.name}")
 
     def _release_collector(self, handle: KubernetesRun) -> None:

@@ -100,6 +100,10 @@ def _message(e: Exception) -> str:
     return str(getattr(e, "reason", "") or e.__class__.__name__)
 
 
+MAX_LINE_BYTES: Final = 1024 * 1024
+"""How much of a log line is kept. The agent's output is in the log, and need not hold a line break."""
+
+
 def _within[T](seconds: float, call: Callable[[], T]) -> T:
     """The result of `call`, or `TimeoutError` after `seconds`, for a call that has no time limit of its own.
 
@@ -256,13 +260,14 @@ class KubeClient:
             raise KubeError(f"reading the log of {pod} failed: {_message(e)}", e.status) from e
         except self._lost as e:
             raise KubeError(f"reading the log of {pod} failed: {e}") from e
-        pending = b""
+        pending = bytearray()
         try:
             for chunk in response.stream(8192):
-                pending += chunk
-                *lines, pending = pending.split(b"\n")
-                for line in lines:
-                    yield line.decode(errors="replace")
+                first, *rest = chunk.split(b"\n")
+                pending += first[: MAX_LINE_BYTES - len(pending)]
+                for part in rest:
+                    yield pending.decode(errors="replace")
+                    pending = bytearray(part)
             if pending:
                 yield pending.decode(errors="replace")
         except self._lost as e:
@@ -271,7 +276,7 @@ class KubeClient:
             response.release_conn()
 
     def exec(self, pod: str, container: str, command: list[str]) -> Iterator[str]:
-        from kubernetes.stream import stream
+        from kubernetes.stream import stream, ws_client
 
         # `stream` replaces a method of the API client while it connects, so that client cannot be a shared one.
         core = self._client.CoreV1Api(self._client.ApiClient(self._configuration))
@@ -297,6 +302,10 @@ class KubeClient:
             # The package gives every failure to open the channel the status 0. A refusal is in its cause.
             status = e.status or getattr(e.__context__, "status_code", None)
             raise KubeError(f"exec in {pod} failed: {_message(e)}", status) from e
+        # The package keeps a copy of all the output, and an update reads for as long as more has arrived. Both hold
+        # the whole output of a fast command, so drop the copy and read one frame for each update.
+        channel._all = ws_client._IgnoredIO()
+        channel._frames_immediately_available = lambda: False
         errors = ""
         try:
             channel.sock.settimeout(ANSWER_SECONDS)
