@@ -237,9 +237,10 @@ not for pull requests: run it for the tasks you changed before review with
   upstream project and its dependencies. A run's container reaches only the LiteLLM
   proxy under the default egress policy; see
   [Network access](/dataset/manifest#network-access).
-- **A timing-sensitive CPython test.** Under heavy load, the
-  `test_daemon_threads_shutdown_*_deadlock` cases of `test_io` can fail in the
-  CPython tasks. Do not run many CPython tasks at once on one host.
+- **Timing-sensitive CPython tests.** On a busy host, a few daemon-thread tests
+  of `test_io` and `test_threading` can fail in the CPython tasks. Do not run many
+  CPython tasks at once on one host, and repeat a task that fails only on those
+  tests.
 - **Adjusted upstream tests.** For `argo-workflows-2a2ecc9`, `gin-5929d52` and
   `opa-ad20632`, upstream rewrote the project's tests together with the fix, so
   `test.sh` skips the tests that still assert the old behavior.
