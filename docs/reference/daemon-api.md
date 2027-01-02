@@ -89,6 +89,7 @@ patch with [`sse.reference.get_reference_patch()`](/reference/python-sdk#sse-ref
 | [`GET /result`](#get-result) | every listener | The grade, once the evaluator has written it. |
 | [`POST /prepare_grading`](#post-prepare-grading) | admin socket only | Save the agent's diff and apply it to the copy of the repository that is graded. |
 | [`GET /final_diff`](#get-final-diff) | every listener; admin socket only while the run is graded | The agent's diff that `POST /prepare_grading` saved. |
+| [`POST /admin/save_patch`](#post-admin-save-patch) | admin socket only | Save the agent's diff without grading it. |
 | [`POST /admin/agent_exited`](#post-admin-agent-exited) | admin socket only | End the agent phase. |
 | [`GET /reference/patch`](#get-reference-patch) | admin socket only | The reference patch, the answer to the task. |
 | [`GET /admin/reference/finding`](#get-admin-reference-finding) | admin socket only | The task's reference finding, the ground truth of a `detect` run. |
@@ -280,6 +281,21 @@ Served on: admin socket only.
 | `403` | [Error](#error) | The request came from an agent-facing listener. |
 | `422` | [Error](#error) | What the agent left gives no diff that can be graded: git cannot read it, takes too long or prints more than 1 GiB, or the diff does not apply. The run is graded as failed. |
 | `500` | [Error](#error) | The daemon could not prepare the copy. |
+
+### `POST /admin/save_patch`
+
+Save the agent's diff without grading it.
+
+Writes the agent's diff to `final.patch` in the results directory, as `POST /prepare_grading` does, and changes nothing else. The evaluator calls it in place of that one when the agent phase could not be ended, so that `ssebench run` can grade the diff in a fresh container. It may take ten minutes.
+
+Served on: admin socket only.
+
+| Status | Body | Description |
+|---|---|---|
+| `200` | [Success](#success) | The diff is saved. |
+| `403` | [Error](#error) | The request came from an agent-facing listener. |
+| `422` | [Error](#error) | What the agent left gives no diff that can be graded: git cannot read it, takes too long or prints more than 1 GiB. |
+| `500` | [Error](#error) | The daemon could not save the diff. |
 
 ### `POST /admin/agent_exited`
 

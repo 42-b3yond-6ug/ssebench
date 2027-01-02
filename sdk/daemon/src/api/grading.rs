@@ -6,7 +6,7 @@ use anyhow::{Context, Result};
 
 use crate::util::ssebench_repo_path;
 
-use super::diff::{Baseline, blame_the_tree, run_until};
+use super::diff::{Baseline, Changes, blame_the_tree, run_until};
 
 /// How long each of the steps that read what the agent left may take, so that
 /// the checks keep most of the time that grading has.
@@ -29,19 +29,13 @@ const STEP_LIMIT: Duration = Duration::from_secs(5 * 60);
 /// An error is [`Ungradable`](super::diff::Ungradable) when what the agent left
 /// is the reason.
 pub fn prepare_grading(baseline: &Baseline, archive_dir: &Path) -> Result<()> {
-    // 1. Capture the agent's diff and commit messages
-    let changes = baseline
-        .diff(STEP_LIMIT)
-        .context("failed to capture agent diff")?;
-    let commits = baseline.commit_messages(STEP_LIMIT);
-
-    // 2. Save to archive
-    std::fs::create_dir_all(archive_dir)
-        .with_context(|| format!("failed to create archive dir: {}", archive_dir.display()))?;
-    write_whole(&archive_dir.join("final.patch"), &changes.patch)
-        .context("failed to write final.patch")?;
-    std::fs::write(archive_dir.join("commits.log"), &commits)
-        .context("failed to write commits.log")?;
+    // 1. and 2. Capture and save the agent's diff and commit messages
+    let changes = save_changes(baseline, archive_dir)?;
+    std::fs::write(
+        archive_dir.join("commits.log"),
+        baseline.commit_messages(STEP_LIMIT),
+    )
+    .context("failed to write commits.log")?;
 
     // 3. Apply the agent's diff to $SSE_REPO_PATH (only if non-empty)
     let repo = ssebench_repo_path();
@@ -52,6 +46,20 @@ pub fn prepare_grading(baseline: &Baseline, archive_dir: &Path) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Capture the agent's changes and save them to `final.patch`, without
+/// touching anything that grades. What reads the agent's tree runs as its
+/// owner, so this is safe next to a process that the agent left.
+pub fn save_changes(baseline: &Baseline, archive_dir: &Path) -> Result<Changes> {
+    let changes = baseline
+        .diff(STEP_LIMIT)
+        .context("failed to capture agent diff")?;
+    std::fs::create_dir_all(archive_dir)
+        .with_context(|| format!("failed to create archive dir: {}", archive_dir.display()))?;
+    write_whole(&archive_dir.join("final.patch"), &changes.patch)
+        .context("failed to write final.patch")?;
+    Ok(changes)
 }
 
 /// Write `path` in one step: the run may be graded again from this file, so a

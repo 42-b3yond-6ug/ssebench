@@ -114,6 +114,28 @@ fn grading_sees_a_change_that_a_wrong_index_hides() {
     );
 }
 
+/// A run whose agent phase could not be ended is graded in another container.
+#[test]
+fn a_patch_can_be_saved_without_grading_it() {
+    let task = TempDir::new().unwrap();
+    let path = |name: &str| task.path().join(name);
+    let daemon = start_task(task.path());
+    fs::write(path("src/main.c"), "int fixed;\n").unwrap();
+
+    let refused = post_to(&daemon.agent_socket(), "/admin/save_patch", "{}");
+    assert!(refused.starts_with("HTTP/1.1 403"), "{refused}");
+    assert!(!path("results/final.patch").exists());
+
+    let saved = post_to(&daemon.admin_socket(), "/admin/save_patch", "{}");
+    assert!(saved.contains(r#"{"success":true}"#), "{saved}");
+    let patch = fs::read_to_string(path("results/final.patch")).unwrap();
+    assert!(patch.contains("+int fixed;"), "{patch}");
+    assert_eq!(
+        fs::read_to_string(path("repo/main.c")).unwrap(),
+        "int buggy;\n"
+    );
+}
+
 /// Git waits for a writer when it opens a FIFO, so this live capture hangs.
 #[test]
 fn a_hung_live_capture_holds_up_nothing_else() {
