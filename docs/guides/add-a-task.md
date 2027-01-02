@@ -984,6 +984,39 @@ uv run tools/dataset/check_images.py --image '<registry>/tool/{task}:<version>' 
 
 `docker images | grep /tool/` lists the image names.
 
+## Record the tests
+
+Optional, for tasks of the pilot dataset: grading can also check that the tests
+ran, by their names; see [Recorded tests](/concepts/grading#recorded-tests). The
+test script has to print the names of the tests. Write how it does that, grade
+the task with the `reference` agent twice, and record the names that both runs
+reported:
+
+```sh
+uv run tools/dataset/evidence.py start <task-id>
+uv run ssebench run --local datasets/pilot --task <task-id> --agent reference
+uv run ssebench run --local datasets/pilot --task <task-id> --agent reference
+uv run tools/dataset/evidence.py record <task-id> results/<task-id>/none/reference/2*
+```
+
+`start` knows `go test` and `cargo test`. For other tests, give it a regular
+expression for a line of the output, whose first group is the name, and, if the
+tests name themselves only when asked to, the words to add to a variable:
+
+```sh
+uv run tools/dataset/evidence.py start <task-id> \
+  --tests '\] [A-Z]+ (\S+::\S+)' --env PYTEST_ADDOPTS=-v
+```
+
+A name that is missing fails a correct patch, so leave out what you are not sure
+of. The expression has to match skipped tests too, because another machine may
+skip a test that yours runs. A name must not hold anything that differs between
+machines or runs, such as a path, a port, a time or the number of cores.
+
+The names go to `sdk/daemon/src/evidence/<task-id>.json`. Record them again
+after you change the build script, the test script or the hidden tests: until
+then grading ignores them, and `uv run pytest` fails.
+
 ## Regenerate the manifest
 
 `manifest.json` lists every task with the checksums of its files, so it changes
