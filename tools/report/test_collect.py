@@ -163,6 +163,17 @@ def test_the_files_inside_a_run_are_not_searched(tmp_path: Path) -> None:
     assert find_summaries(tmp_path) == [directory / "summary.json"]
 
 
+def test_a_run_whose_container_is_kept_counts_once(tmp_path: Path) -> None:
+    directory = write_run(tmp_path, "r1", 0)
+    staged = tmp_path / ".staging" / "0a1b"
+    staged.parent.mkdir()
+    _ = directory.rename(staged)
+    directory.symlink_to(staged, target_is_directory=True)
+    (directory.parent / "latest").symlink_to("r1")
+
+    assert ids(collect(tmp_path, "all")) == ["r1"]
+
+
 def test_main_writes_the_combined_json(tmp_path: Path) -> None:
     results = tmp_path / "results"
     _ = write_run(results, "old", 0, spend=1)

@@ -62,8 +62,8 @@ people's runs, and can stop them.
 ### Runs from the command line
 
 `--keep-container` keeps the container running after grading, so the web UI can
-show it. The CLI then waits until the container stops, and writes the run
-summary at that point:
+show it. The CLI writes the run summary once the run has its grade, and then
+waits until the container stops:
 
 ```sh
 uv run ssebench run --local datasets/pilot --task gjson-196-bf4efcb \
@@ -210,7 +210,7 @@ finding was valid, the level from 0 to 4 of each dimension (location, root
 cause, trigger), the judge's summary, and the judge's model, calls and spend;
 **Reasoning per dimension** opens the judge's reason for each level. The reasons and the summary come from
 `judge.json` in the run directory, and the spend from `judge_spend` in the
-summary, which the CLI writes when the container stops.
+summary, which the CLI writes after grading.
 
 Below that, a card shows the agent's exit code when the grade records one that is
 not zero, a `TIMEOUT` mark if the agent hit its time limit, and the evaluator's

@@ -369,14 +369,15 @@ regular files and directories are unpacked, never through a link, never outside 
 directory, and no more than 2 GiB or 200 000 files. Anything else is skipped, and a
 stream that breaks these rules fails the collection.
 
-While the API refuses or drops connections, `ssebench` tries again, up to 10 times in a
-row, one second apart. A `Ctrl-C` in that time reaches the run once the API answers
-again. If the results still cannot be read, the run has no grade on the runner's host; if
-only the agent's archive cannot, the grade is kept. Either way the Job is left in the
-cluster, with the results until the run's [deadline](#stopping-and-cleaning-up). The log
-names the `kubectl exec` command that copies them out of the collector, and
-`ssebench runs remove <id> --backend kubernetes` removes the Job. The agent wrote the
-archive in that copy, so unpack it as you would any untrusted file.
+While the API refuses or drops connections, or gives no answer within 30 seconds,
+`ssebench` tries again, up to 10 times in a row, one second apart. A `Ctrl-C` in that
+time reaches the run once the API answers again. If the results still cannot be read,
+the run has no grade on the runner's host; if only the agent's archive cannot, the grade
+is kept. Either way the Job is left in the cluster, with the results until the run's
+[deadline](#stopping-and-cleaning-up). The log names the `kubectl exec` command that
+copies them out of the collector, and `ssebench runs remove <id> --backend kubernetes`
+removes the Job. The agent wrote the archive in that copy, so unpack it as you would any
+untrusted file.
 
 The Job is also left when the runner's host cannot store the results, above all when its
 disk is full. Free some space, then run the command from the log before the deadline.

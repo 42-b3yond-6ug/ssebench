@@ -489,7 +489,9 @@ The `Dockerfile` above shows the pattern for Python:
 - do not fetch anything from the command: `npm install` and a `uv run` that
   has to sync the environment would need the network. The bundled wrappers
   install their environments in their images, and their `run.sh` scripts start
-  with `uv run --offline --no-sync main.py`.
+  with `uv run --offline --no-sync main.py`. `uv run` puts the wrapper's Python
+  first on the agent's `PATH`, so on an image with a `python` of its own, that of
+  a Python task, they run `.venv/bin/python` instead.
 
 An agent that runs on Node.js brings its own and keeps it off `PATH`, as the
 `pi` agent does: a stage `FROM node:<version>` installs the CLI from a lockfile
@@ -513,9 +515,10 @@ agent, and a run is only meaningful if the agent works honestly:
   call `sse.reference.get_reference_patch()`: it is for tooling that runs after
   the agent.
 - Do not reach the internet, and do not depend on it. Requests to the LiteLLM
-  proxy are the exception. A provider-hosted tool that a request switches on,
-  such as web search, runs outside the network policy, which cannot see it;
-  leave such tools off.
+  proxy are the exception.
+- Do not offer the model web search or another tool that runs at the provider.
+  [Agents work without web search](/deployment/integrity-and-egress#agents-work-without-web-search),
+  so that a run measures what the agent does with the repository.
 - Do not run as, or expect to become, root.
 - Do not put a provider key in the image. The run's own key arrives in
   `SSE_API_KEY`, and it can use only the selected model.

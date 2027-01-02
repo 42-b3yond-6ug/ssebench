@@ -107,6 +107,8 @@ updates:
     ignore:
       # The rust image tags follow rust-toolchain.toml and move with it.
       - dependency-name: rust
+      # The bun image tags follow packageManager in package.json and move with it.
+      - dependency-name: oven/bun
     groups:
       docker:
         patterns: ["*"]

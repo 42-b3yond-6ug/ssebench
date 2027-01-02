@@ -195,6 +195,7 @@ defaults:
 | `SSE_JUDGE_FILE` | `/run/ssebench/judge.json` | evaluator | Where the entrypoint keeps the judge's settings of a `detect` run, which it read from `judge-settings.json` in the results directory; set for the evaluator alone, and only in a run that has a judge. The file is removed when grading ends. |
 | `CLAUDE` | unset | claude-code agent | Path of the Claude Code executable; the `claude-code` agent image sets it. |
 | `OPENCODE_CONFIG_CONTENT` | unset | OpenCode | OpenCode's configuration as JSON; `sse.ai` and the `opencode` agent set it for the OpenCode server they start. |
+| `OPENCODE_DB` | unset | OpenCode | OpenCode's database file, in its data directory; `sse.ai` and the `opencode` agent set it, so that the server they start shares none with the entrypoint's. |
 
 <!-- end generated -->
 

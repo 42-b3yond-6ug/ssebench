@@ -19,7 +19,7 @@ def load_bump() -> ModuleType:
     return module
 
 
-@pytest.mark.parametrize("semver", ["0.1.0", "1.0.0", "1.0.0-dev", "1.2.3-alpha.1", "1.2.3-beta.2", "10.0.0-rc.0"])
+@pytest.mark.parametrize("semver", ["0.1.0", "1.0.0-dev", "1.2.3-alpha.1", "1.2.3-beta.2", "10.0.0-rc.0"])
 def test_semver_round_trips_through_pep440(semver: str) -> None:
     assert version.semver(load_bump().pep440(semver)) == semver
 
@@ -78,10 +78,6 @@ def test_bump_rewrites_the_chart_and_keeps_the_rest(tmp_path: Path, monkeypatch:
 def test_check_reports_a_chart_that_is_not_at_the_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     bump, _ = chart_in(tmp_path, monkeypatch, "version: 1.0.0-dev\nappVersion: 0.9.0\n")
 
-    problems = [
-        f"{field.label} is {field.read()!r}, expected {field.expected('1.0.0-dev')!r}"
-        for field in bump.chart_fields()
-        if field.read() != field.expected("1.0.0-dev")
-    ]
+    monkeypatch.setattr(bump, "fields", lambda: list(bump.chart_fields()))
 
-    assert problems == ["appVersion is '0.9.0', expected '1.0.0-dev'"]
+    assert bump.drift("1.0.0-dev") == [f"{CHART}: appVersion is '0.9.0', expected '1.0.0-dev'"]

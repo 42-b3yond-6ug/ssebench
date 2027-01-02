@@ -250,7 +250,7 @@ export function readGradeStatus(dir: string): GradeStatus | undefined {
 
 /**
  * A detect grade with what the judge said, from judge.json, and what it
- * cost, from the summary, which the CLI writes when the container stops.
+ * cost, from the summary, which the CLI writes after grading.
  * The daemon's /result has neither, so its grade needs them as much as the
  * run directory's. Other grades are returned as they are.
  */

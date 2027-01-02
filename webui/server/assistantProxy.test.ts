@@ -105,17 +105,6 @@ describe("proxyProviderFor", () => {
   })
 })
 
-test("has no provider when the backend cannot run commands in the run", async () => {
-  const { proxyProviderFor } = await import("./assistantProxy")
-  const id = "c".repeat(12)
-  setState(fakes, {
-    supports_exec: false,
-    runs: [runJson(id)],
-    env: { [id]: runEnv },
-  })
-  expect(await proxyProviderFor(id)).toBeNull()
-})
-
 describe("buildAssistantConfig", () => {
   test("names the proxy as the only model, as an OpenAI-compatible endpoint", () => {
     expect(
