@@ -86,7 +86,9 @@ def test_every_broken_rule_is_reported() -> None:
     assert str(e.value).count(";") == 3
 
 
-@pytest.mark.parametrize("data", [b"\xff{", b"1" * 5000])
+@pytest.mark.parametrize(
+    "data", [b"\xff{", b"1" * 5000, rb'{"title": "\udcff"}', rb'{"\ud83d": 1}']
+)
 def test_anything_the_decoder_refuses_is_an_invalid_finding(data: bytes) -> None:
     assert len(data) <= MAX_FINDING_BYTES
     with pytest.raises(InvalidFinding, match="not valid JSON"):

@@ -173,6 +173,8 @@ def parse_finding(data: bytes) -> dict[str, Any]:
         )
     try:
         finding = json.loads(data.decode("utf-8"))
+        # An escape can stand for half a character, which neither a result nor a judge's request can hold.
+        _ = json.dumps(finding, ensure_ascii=False).encode("utf-8")
     # ValueError covers a number past the decoder's digit limit; RecursionError, nesting past its depth.
     except (ValueError, RecursionError) as e:
         raise InvalidFinding(f"it is not valid JSON: {e}") from None
