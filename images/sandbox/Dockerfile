@@ -188,6 +188,19 @@ RUN /tmp/image-setup/setup-source.sh "${SOURCE_DIR}" "${LANGUAGE}" && \
 COPY --from=opencode-downloader /usr/local/bin/opencode /usr/local/bin/rg /usr/local/bin/
 COPY --from=opencode-config --chown=1000:1000 /home/model/ /home/model/
 
+# The web UI's assistant is another OpenCode, with a user of its own, so that it
+# loads nothing the agent left and the agent cannot read its conversations or key.
+COPY --chmod=755 images/sandbox/assistant/start.sh /usr/local/bin/ssebench-assistant
+RUN --mount=type=bind,source=images/sandbox/assistant,target=/tmp/assistant \
+    useradd --system --user-group --no-create-home --home-dir /home/sse-assistant \
+        --shell /bin/sh sse-assistant && \
+    install -d -m 0700 -o sse-assistant -g sse-assistant /home/sse-assistant \
+        /home/sse-assistant/.config /home/sse-assistant/.config/opencode && \
+    cd /home/sse-assistant/.config/opencode && \
+    sed "s|@SOURCE_DIR@|${SOURCE_DIR}|g" /tmp/assistant/instructions.md > AGENTS.md && \
+    sed "s|@SOURCE_DIR@|${SOURCE_DIR}|g" /tmp/assistant/opencode.json > opencode.json && \
+    chown sse-assistant:sse-assistant AGENTS.md opencode.json && chmod 0600 AGENTS.md opencode.json
+
 COPY --from=python-builder /root/.local/share/uv/python /root/.local/share/uv/python
 COPY --from=python-builder /evaluator /evaluator
 COPY --from=python-builder /ssebench/mcp /ssebench/mcp

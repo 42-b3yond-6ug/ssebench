@@ -152,7 +152,7 @@ pub fn run_captured_within(
     };
     kill_process_group(child.id());
     if let Some(account) = reap {
-        kill_all_processes_of(account)?;
+        kill_all_processes_of(&[account])?;
     }
 
     let deadline = Instant::now() + OUTPUT_GRACE;
@@ -239,19 +239,15 @@ fn kill_process_group(pgid: u32) {
     }
 }
 
-/// Kill every process that runs as `account` and wait until none is left.
-pub fn kill_all_processes_of(account: &Account) -> io::Result<()> {
-    kill_all_processes_of_both(account, account)
-}
-
-/// Kill every process that runs as `a` or `b` and wait until none is left.
+/// Kill every process that runs as one of `accounts` and wait until none is
+/// left.
 ///
-/// Two users go together, because each can run a set-user-ID file of the
-/// other's, and so leave a process of the one just killed. A round counts
+/// Users go together, because each can run a set-user-ID file of another's,
+/// and so leave a process of the one just killed. A round counts
 /// only if its [`kill_as`] finished and the process table then holds none of
 /// them; what the table still holds is killed directly.
-pub fn kill_all_processes_of_both(a: &Account, b: &Account) -> io::Result<()> {
-    for account in [a, b] {
+pub fn kill_all_processes_of(accounts: &[&Account]) -> io::Result<()> {
+    for account in accounts {
         if account.is_privileged_or_self() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -259,11 +255,14 @@ pub fn kill_all_processes_of_both(a: &Account, b: &Account) -> io::Result<()> {
             ));
         }
     }
+    let uids: Vec<_> = accounts.iter().map(|account| account.uid).collect();
     let mut last = String::new();
     for round in 0..KILL_ROUNDS {
-        let signalled = kill_as(a.uid, b.uid);
-        let mut left = BTreeSet::from_iter(processes_of(a.uid)?);
-        left.extend(processes_of(b.uid)?);
+        let signalled = kill_as(&uids);
+        let mut left = BTreeSet::new();
+        for &uid in &uids {
+            left.extend(processes_of(uid)?);
+        }
         match signalled {
             Ok(()) if left.is_empty() => return Ok(()),
             Ok(()) => last = format!("{left:?} are left"),
@@ -278,22 +277,25 @@ pub fn kill_all_processes_of_both(a: &Account, b: &Account) -> io::Result<()> {
         thread::sleep(Duration::from_millis(10 * (round as u64 + 1)));
     }
     Err(io::Error::other(format!(
-        "could not stop the processes of uid {} and {}: {last}",
-        a.uid, b.uid
+        "could not stop the processes of uids {uids:?}: {last}"
     )))
 }
 
-/// Signal every process of `a` and `b` with `kill(-1, SIGKILL)`, which
+/// Signal every process of `uids` with `kill(-1, SIGKILL)`, which
 /// reaches all of a user's processes in one step, so none can fork its way
 /// out.
 ///
 /// The helper that calls it must not be stopped or killed by those it is
 /// about to kill. A signal is permitted by the sender's real or effective uid
 /// and refused by the target's real and saved uid, so it takes only the
-/// effective uid of `a` and `b`, and [`HELPER_UID`] for the others. It keeps
+/// effective uid of each user, and [`HELPER_UID`] for the others. It keeps
 /// `CAP_SETUID` to change between them, several times, faster than a process
 /// can change from one to the other by running a file.
-fn kill_as(a: libc::uid_t, b: libc::uid_t) -> io::Result<()> {
+fn kill_as(uids: &[libc::uid_t]) -> io::Result<()> {
+    let Some(&first) = uids.first() else {
+        return Ok(());
+    };
+    let uids = uids.to_vec();
     const KEEP: libc::uid_t = libc::uid_t::MAX;
     let mut helper = Command::new("true");
     helper
@@ -314,10 +316,10 @@ fn kill_as(a: libc::uid_t, b: libc::uid_t) -> io::Result<()> {
             check(libc::prctl(libc::PR_SET_KEEPCAPS, 1, 0, 0, 0))?;
             check(libc::setgroups(0, std::ptr::null()))?;
             check(libc::setresgid(HELPER_UID, HELPER_UID, HELPER_UID))?;
-            check(libc::setresuid(HELPER_UID, a, HELPER_UID))?;
+            check(libc::setresuid(HELPER_UID, first, HELPER_UID))?;
             check(keep_only_cap_setuid())?;
             for _ in 0..KILL_PASSES {
-                for uid in [a, b] {
+                for &uid in &uids {
                     check(libc::setresuid(KEEP, uid, KEEP))?;
                     libc::kill(-1, libc::SIGKILL);
                 }
@@ -502,7 +504,7 @@ mod tests {
                 gid: uid,
                 home: PathBuf::new(),
             };
-            assert!(kill_all_processes_of(&account).is_err());
+            assert!(kill_all_processes_of(&[&account]).is_err());
         }
     }
 

@@ -73,7 +73,7 @@ func TestAgentUserLockHidesTheUserAndPutsItBack(t *testing.T) {
 	})
 	isRoot = func() bool { return true }
 	passwdFile = filepath.Join(t.TempDir(), "passwd")
-	before := "root:x:0:0:root:/root:/bin/bash\nmodel:x:1000:1000::/home/model:/bin/bash\nmodels:x:1001:1001::/:/bin/sh\n"
+	before := "root:x:0:0:root:/root:/bin/bash\nmodel:x:1000:1000::/home/model:/bin/bash\nmodels:x:1001:1001::/:/bin/sh\nsse-assistant:x:998:998::/home/sse-assistant:/bin/sh\n"
 	if err := os.WriteFile(passwdFile, []byte(before), 0o644); err != nil {
 		t.Fatal(err)
 	}

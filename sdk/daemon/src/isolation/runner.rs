@@ -1,6 +1,7 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
+use std::iter;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, lchown};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 
 use super::account::Account;
-use super::exec::{kill_all_processes_of, kill_all_processes_of_both, run_captured_within};
+use super::exec::{kill_all_processes_of, run_captured_within};
 use super::fs::{
     Owner, chmod_dir, copy_file, copy_tree, cut_deep_folders, remove_owned_by, remove_tree,
     strip_other_write, tree_state, write_new_file,
@@ -168,9 +169,9 @@ pub struct TaskRunner {
     tmp: PathBuf,
     gradle_template: PathBuf,
     gradle_cache: Option<PathBuf>,
-    /// The agent's user, once [`TaskRunner::seal`] has ended its work: no
-    /// check runs next to a process of it.
-    sealed: Option<Account>,
+    /// The users whose work [`TaskRunner::seal`] has ended, none before it: no
+    /// check runs next to a process of theirs.
+    sealed: Vec<Account>,
 }
 
 /// A check's private directory; removed when dropped.
@@ -240,7 +241,7 @@ impl TaskRunner {
                 account.uid
             );
         }
-        kill_all_processes_of(&account)?;
+        kill_all_processes_of(&[&account])?;
         fs::create_dir_all(root)?;
         lchown(root, Some(0), Some(account.gid))?;
         fs::set_permissions(root, fs::Permissions::from_mode(0o710))?;
@@ -257,7 +258,7 @@ impl TaskRunner {
             tmp: PathBuf::new(),
             gradle_template: PathBuf::from(GRADLE_HOME_TEMPLATE),
             gradle_cache: gradle_read_only_cache(),
-            sealed: None,
+            sealed: Vec::new(),
         };
         runner.new_session()?;
         Ok(runner)
@@ -278,7 +279,7 @@ impl TaskRunner {
             tmp: PathBuf::new(),
             gradle_template: PathBuf::from(GRADLE_HOME_TEMPLATE),
             gradle_cache: gradle_read_only_cache(),
-            sealed: None,
+            sealed: Vec::new(),
         };
         runner.new_session()?;
         Ok(runner)
@@ -309,7 +310,7 @@ impl TaskRunner {
     /// afterwards.
     pub fn new_session(&mut self) -> Result<()> {
         if let Some(account) = &self.account {
-            kill_all_processes_of(account)?;
+            kill_all_processes_of(&[account])?;
             self.cut_deep_folders_in(&[]);
             remove_state_of(account.uid, &[])
                 .context("failed to remove what the task runner left behind")?;
@@ -405,29 +406,37 @@ impl TaskRunner {
             .with_context(|| format!("failed to remove {}", path.display()))
     }
 
-    /// Close the agent's directories to the runner for good, once the agent
-    /// phase has ended: kill the processes of both, remove what the
+    /// Close the directories of `users`, the agent and whoever else worked in
+    /// its phase, to the runner for good, once that phase has ended: kill the
+    /// processes of all of them, remove what the
     /// runner owns in `dirs`, take write access for others away below them
     /// and close each to everyone but its owner, so a check that grades can
-    /// neither read, find nor leave anything there; and remove what the agent
-    /// left in the shared temporary directories and its IPC objects, which
+    /// neither read, find nor leave anything there; and remove what the users
+    /// left in the shared temporary directories and their IPC objects, which
     /// the runner could otherwise write to, but nothing in `dirs`, the
     /// archive among them, and the session's `TMPDIR`. Links are not
     /// followed. Checks need a new session afterwards.
-    pub fn seal(&mut self, dirs: &[&Path], agent: &Account) -> Result<()> {
+    pub fn seal(&mut self, dirs: &[&Path], users: &[&Account]) -> Result<()> {
         let Some(account) = &self.account else {
             return Ok(());
         };
-        self.sealed = Some(agent.clone());
-        kill_all_processes_of_both(account, agent)?;
+        self.sealed = users.iter().map(|&user| user.clone()).collect();
+        let everyone: Vec<_> = iter::once(account).chain(users.iter().copied()).collect();
+        kill_all_processes_of(&everyone)?;
         self.cut_deep_folders_in(dirs);
-        remove_state_of(account.uid, dirs)
-            .and_then(|()| remove_state_of(agent.uid, dirs))
-            .context("failed to remove what the agent and the task runner left behind")?;
+        for user in everyone {
+            remove_state_of(user.uid, dirs)
+                .with_context(|| format!("failed to remove what {} left behind", user.name))?;
+        }
         self.remove_tmp()?;
         // An agent's image can give the agent more, such as the /app of its wrapper.
-        let others = folders_of(Path::new("/"), agent.uid)
-            .context("failed to look for directories of the agent")?;
+        let mut others = Vec::new();
+        for user in users {
+            others.extend(
+                folders_of(Path::new("/"), user.uid)
+                    .with_context(|| format!("failed to look for directories of {}", user.name))?,
+            );
+        }
         let others = others.iter().map(PathBuf::as_path);
         let others: Vec<_> = others.filter(|dir| !dirs.contains(dir)).collect();
         self.cut_deep_folders_in(&others);
@@ -600,8 +609,9 @@ impl TaskRunner {
         limit: Option<std::time::Duration>,
     ) -> Result<(ScriptOutput, bool)> {
         self.check_tmp(&self.tmp)?;
-        if let (Some(account), Some(agent)) = (&self.account, &self.sealed) {
-            kill_all_processes_of_both(account, agent)?;
+        if let (Some(account), false) = (&self.account, self.sealed.is_empty()) {
+            let everyone: Vec<_> = iter::once(account).chain(&self.sealed).collect();
+            kill_all_processes_of(&everyone)?;
         }
         let description = format!("{cmd:?}");
         let (output, timed_out) = run_captured_within(cmd, self.account.as_ref(), limit)

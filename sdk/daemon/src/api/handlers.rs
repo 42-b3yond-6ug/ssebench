@@ -1,3 +1,4 @@
+use std::iter;
 use std::sync::{Arc, TryLockError};
 use std::thread;
 use std::time::Duration;
@@ -13,7 +14,7 @@ use super::error::AppError;
 use super::grading::prepare_grading;
 use super::source::{self, GrepQuery, SourceError};
 use super::state::{Access, AppState};
-use crate::isolation::{agent_account, is_root, kill_all_processes_of, kill_all_processes_of_both};
+use crate::isolation::{agent_account, assistant_account, is_root, kill_all_processes_of};
 use crate::tools::{ExploitBuild, exploit_workspace};
 use crate::util::{archive_dir, results_dir, ssebench_repo_path};
 
@@ -571,7 +572,7 @@ async fn agent_exited(
 
     state.close_agent_phase();
     if is_root() {
-        if let Err(e) = kill_all_processes_of(&index_account()) {
+        if let Err(e) = kill_all_processes_of(&[&index_account()]) {
             log::warn!("The live diff may still make its index: {e}");
         }
         let router = Arc::clone(&state.tool_router);
@@ -580,6 +581,8 @@ async fn agent_exited(
         let phase = state.clone();
         web::block(move || {
             let agent = agent_account();
+            let users: Vec<_> = iter::once(agent).chain(assistant_account()).collect();
+            let everyone: Vec<_> = users.iter().copied().chain(&runner).collect();
             // A tool call can start one script after another, so kill until
             // it is over.
             let mut router = loop {
@@ -587,8 +590,8 @@ async fn agent_exited(
                 if phase.grading_open() {
                     break router.lock().unwrap();
                 }
-                kill_all_processes_of_both(agent, runner.as_ref().unwrap_or(agent))
-                    .context("failed to stop the agent's processes")?;
+                kill_all_processes_of(&everyone)
+                    .context("failed to stop the processes of the agent phase")?;
                 match router.try_lock() {
                     Ok(router) => break router,
                     Err(TryLockError::WouldBlock) => thread::sleep(CHECK_POLL_INTERVAL),
@@ -598,7 +601,7 @@ async fn agent_exited(
             let archive = archive_dir();
             router.seal(
                 &[archive.as_path(), source.as_path(), agent.home.as_path()],
-                agent,
+                &users,
             )
         })
         .await
