@@ -321,8 +321,9 @@ LOG_LINES = 25
 
 
 def _docker_output(*args: str) -> str:
+    """What `docker` answers, without the warnings that it prints beside it, or nothing when it fails."""
     result = subprocess.run(["docker", *args], capture_output=True, text=True)
-    return (result.stdout + result.stderr).strip() if result.returncode == 0 else ""
+    return result.stdout.strip() if result.returncode == 0 else ""
 
 
 def _service_container(service: str) -> tuple[str, str] | None:
@@ -346,7 +347,9 @@ def _log_tail(service: str) -> str:
     found = _service_container(service)
     if found is None:
         return ""
-    return "\n".join(_docker_output("logs", "--tail", str(LOG_LINES), found[0]).splitlines()[-LOG_LINES:])
+    # Docker keeps the two streams of the container apart.
+    logs = subprocess.run(["docker", "logs", "--tail", str(LOG_LINES), found[0]], capture_output=True, text=True)
+    return "\n".join((logs.stdout + logs.stderr).strip().splitlines()[-LOG_LINES:]) if logs.returncode == 0 else ""
 
 
 def exited_error(reset: str) -> ProxyError:

@@ -326,7 +326,9 @@ class Containers:
         if cmd[:2] == ["docker", "logs"]:
             return subprocess.CompletedProcess(cmd, 0, "", self.logs[cmd[-1].removeprefix("id-")])
         if cmd[:2] == ["docker", "inspect"] and self.restarts:
-            return subprocess.CompletedProcess(cmd, 0, f"{self.restarts.pop(0)}\n", "")
+            return subprocess.CompletedProcess(
+                cmd, 0, f"{self.restarts.pop(0)}\n", "WARNING: Error parsing config file\n"
+            )
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
 
