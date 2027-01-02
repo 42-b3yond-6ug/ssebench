@@ -371,6 +371,9 @@ describe("launch tracking", () => {
 
     clearLaunchEntry(launch.launch_id)
     expect(getLaunchStatus(launch.launch_id)).toBeNull()
+    // Nothing would tell of a kill that comes a moment later
+    await sleep(300)
+    expect(eventLog()).toEqual(["started"])
 
     writeFileSync(done, "")
     await until("the CLI to end", () => eventLog().length > 1)
