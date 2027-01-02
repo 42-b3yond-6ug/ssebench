@@ -612,6 +612,11 @@ func (rt *Runtime) Evaluate(result AgentResult) {
 		rt.awaitHook(On, PhaseGrading)
 		rt.runHook(After, PhaseGrading)
 	}()
+	if rt.hasJudge {
+		// Only the evaluator needs the key: a container kept after this does not
+		// keep it, also when nothing was graded.
+		defer os.Remove(rt.cfg.JudgePath)
+	}
 
 	if rt.phaseErr != nil {
 		logger.Error("Not grading: the agent phase did not end safely", "err", rt.phaseErr)
@@ -644,8 +649,6 @@ func (rt *Runtime) Evaluate(result AgentResult) {
 	}
 	if rt.hasJudge {
 		env = append(env, JudgeFileEnv+"="+rt.cfg.JudgePath)
-		// Only this evaluator run needs it; a kept container does not keep the key.
-		defer os.Remove(rt.cfg.JudgePath)
 	}
 	cmd.Env = env
 

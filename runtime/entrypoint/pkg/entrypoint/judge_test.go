@@ -1,10 +1,12 @@
 package entrypoint
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 )
 
 const judgeSettings = `{"model":"m","key":"sk-judge","budget":0.5,"base_url":"http://proxy"}`
@@ -162,6 +164,31 @@ func TestTheJudgesSettingsGoWhenTheRunEndsWithoutGrading(t *testing.T) {
 	}
 	if _, err := os.Stat(judgePath); !os.IsNotExist(err) {
 		t.Errorf("the judge's settings outlive a run that was never graded: %v", err)
+	}
+}
+
+// A kept container never returns from the mode, which is where the other
+// removal is.
+func TestTheJudgesSettingsGoWhenThePhaseDoesNotEndSafely(t *testing.T) {
+	dir := t.TempDir()
+	judgePath := filepath.Join(dir, "judge.json")
+	if err := os.WriteFile(judgePath, []byte(judgeSettings), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	graded := filepath.Join(dir, "graded")
+	useEvaluator(t, "touch "+graded)
+	rt, _ := testRuntime(t, newAdminServer(t), time.Minute, "true")
+	rt.cfg.JudgePath = judgePath
+	rt.hasJudge = true
+	rt.phaseErr = errors.New("a process is still there")
+
+	rt.Evaluate(AgentResult{})
+
+	if _, err := os.Stat(graded); !os.IsNotExist(err) {
+		t.Fatalf("the run was graded: %v", err)
+	}
+	if _, err := os.Stat(judgePath); !os.IsNotExist(err) {
+		t.Errorf("the judge's settings outlive a run whose agent phase did not end: %v", err)
 	}
 }
 
