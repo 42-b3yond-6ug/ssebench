@@ -24,7 +24,8 @@ func replaceEnv(env []string, key, value string) []string {
 
 // agentExitedTimeout bounds POST /admin/agent_exited, which closes the agent's
 // directories to the task runner and so walks the whole source tree.
-const agentExitedTimeout = 10 * time.Minute
+// Tests shorten it.
+var agentExitedTimeout = 10 * time.Minute
 
 // adminClient returns an HTTP client that dials the daemon's admin Unix socket,
 // with a time limit for each request. The socket is root-only (0600); the
