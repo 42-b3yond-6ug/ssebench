@@ -6,6 +6,8 @@ CONFIG_TEMPLATE = {
     "model_provider": "ssebench",
     "approval_policy": "never",
     "sandbox_mode": "workspace-write",
+    # A run measures what the agent does with the repository.
+    "web_search": "disabled",
     # The run container reaches the LiteLLM proxy only.
     "check_for_update_on_startup": False,
     "analytics": {"enabled": False},
