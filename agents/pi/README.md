@@ -24,8 +24,30 @@ which model serves it (`GET $SSE_BASE_URL/v1/model/info`, which the run's key
 may read for its own model). When pi's model catalog has that model as a Chat
 Completions model, such as `openrouter/z-ai/glm-5.3-flash`, the run's model
 joins the catalog's provider with the catalog's settings (reasoning format,
-context window, output limit), and only its base URL points at the proxy. Any other model gets an OpenAI-compatible entry with
-`reasoning_effort`, which the proxy maps to the provider's own parameter.
+context window, output limit), and only its base URL points at the proxy. Any
+other model gets an OpenAI-compatible entry with `reasoning_effort`, which the
+proxy maps to the provider's own parameter, and these limits:
+
+| Limit | Value | When nothing is known |
+|---|---|---|
+| Context window | The smaller one of `max_input_tokens`, which the proxy reports from LiteLLM's model table or the model's `model_info`, and the context window in pi's catalog, whatever API the catalog lists the model for | 128,000 tokens |
+| Answer | 32,768 tokens, or the model's own limit if that is lower | 32,768 tokens |
+
+For the models in `models/`, that is a context window of 1,000,000 tokens for
+Claude (200,000 for Haiku 4.5), 1,048,576 for Gemini, 500,000 for Grok 4.7 and
+272,000 for GPT. Most GPT models take longer prompts, but OpenAI charges twice
+as much for each token of a prompt above 272,000, and pi's catalog stops there.
+The wrapper writes the limits to `agent.log`. LiteLLM loads the newest version
+of its table when the proxy starts, so a limit can change without a change here.
+
+pi compacts its session, which replaces the older part with a summary, when less
+than 16,384 tokens of the window are free. It asks for a shorter answer when the
+full one would not fit in the window beside the prompt.
+
+The models allow longer answers, often 128,000 tokens. pi asks for about as much
+as Claude Code does (32,000 tokens for most models), because the proxy holds the
+price of the prompt and of the longest answer against the run's budget during a
+call. It refuses a call whose price does not fit beside a hold that is still open.
 
 ## Limits
 
@@ -53,6 +75,12 @@ wrapper turns them off: automatic compaction, which summarizes the session when
 the context fills up, and prompt-cache warming (provider-level retries stay off
 as well). A run that would have compacted then ends with the provider's
 context-overflow error instead.
+
+A long context costs more, since every call pays for the whole prompt again, at
+the price of cached input. Runs of pi from SSEBench 1.2 and earlier had a window
+of 128,000 tokens for every model outside pi's Chat Completions catalog. Once
+their prompt passed about 111,000 tokens, they cannot be compared with later
+runs, in results or in cost.
 
 There is no cost limit: the proxy's budget for the run caps what it spends.
 
