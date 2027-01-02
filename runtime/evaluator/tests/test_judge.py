@@ -296,6 +296,15 @@ def test_the_location_check_repeats_nothing_the_agent_wrote(tree: LocalTree) -> 
     assert "the named function is unwrap, defined here at 4-9" in text
 
 
+def test_a_long_line_is_cut_so_that_the_prompt_fits_the_model(tree: LocalTree) -> None:
+    (tree.root / "min.js").write_text("x" * 1_000_000 + "\nshort\n")
+    finding = FINDING | {"locations": [{"file": "min.js", "line": "1-2", "role": "root_cause"}] * 8}
+    text = location_check(finding, REFERENCE, tree)
+    assert len(text) < 10_000
+    assert "x [1000000 characters]" in text
+    assert "     2  short\n" in text
+
+
 def test_the_evidence_relates_the_finding_to_the_reference(tree: LocalTree) -> None:
     text = location_check(FINDING, REFERENCE, tree)
     assert "lines 5-6 are in unwrap (4-9)" in text

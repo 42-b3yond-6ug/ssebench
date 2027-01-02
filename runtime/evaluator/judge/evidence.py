@@ -14,6 +14,8 @@ PATCH_LIMIT = 16_000
 """Characters of the reference patch in the prompt."""
 SNIPPET_LINES = 30
 """Code lines shown for each cited location."""
+LINE_LIMIT = 400
+"""Characters shown of a code line: a minified file has all its code on one, and the prompt has to fit the model."""
 MAX_EVIDENCE_LOCATIONS = 8
 """Locations of a finding that the location check resolves."""
 
@@ -233,7 +235,11 @@ def resolve_path(raw: str, files: list[str], source_dir: str) -> tuple[str | Non
 
 def _snippet(lines: list[str], start: int, end: int, limit: int = SNIPPET_LINES) -> str:
     end = min(end, len(lines), start + limit - 1)
-    return "\n".join(f"{n:>6}  {lines[n - 1]}" for n in range(start, end + 1))
+    shown = ((n, lines[n - 1]) for n in range(start, end + 1))
+    return "\n".join(
+        f"{n:>6}  {line[:LINE_LIMIT]}" + (f" [{len(line)} characters]" if len(line) > LINE_LIMIT else "")
+        for n, line in shown
+    )
 
 
 def _fence(code: str, lang: str = "") -> str:
