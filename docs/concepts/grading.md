@@ -209,10 +209,10 @@ The same holds when the account at Anthropic or OpenAI
 proxy's log of the run mentions missing credit, the CLI sends the provider one
 small call of its own (at most 16 output tokens, with a proxy key of its own,
 which it deletes afterwards). The run is an `error` only if the provider refuses
-that call for want of credit. If the account has credit
-again by then, or the call fails for another reason, the run stays `failed`. So
-does a run that used up [its own budget](/concepts/litellm-proxy#one-key-per-run),
-and every run with another provider.
+that call for want of credit. If the account has credit again by then, or the
+call fails for another reason, the run stays `failed`. So does a run that used up
+[its own budget](/concepts/litellm-proxy#one-key-per-run), and every run with
+another provider.
 
 See [Results format](/concepts/results#result-json).
 
@@ -224,12 +224,12 @@ each check; it counts the latest run of each task, or every run if you ask, see
 
 When a machine has no memory left, the kernel kills a large process, often a
 compiler. A check that loses a process that way fails, and the run is `failed`:
-a patch that makes the build or the tests use up the memory looks the same, and
-it must not count as an `error`. The last line of `error_log` says so when the
-check was the first that failed. If the patch does not explain it, free some
-memory, or run fewer tasks at the same time, and run the task again. The
-[reference agent](/concepts/results#reference-runs) shows whether the known fix
-passes on the machine.
+a patch that makes the build or the tests use up the memory looks the same. The
+last line of `error_log` says so when the check was the first that failed. If the
+patch does not explain it, free some memory, or run fewer tasks at the same time,
+and run the task again. The [reference agent](/concepts/results#reference-runs)
+shows whether the known fix passes on the machine. When the kernel kills the
+grader itself, there is no result, and the run is an `error`.
 
 SSEBench reads the kernel's counters of the container (`memory.events`), which
 need cgroup v2. Without them the log says nothing about it.

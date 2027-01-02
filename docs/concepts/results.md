@@ -483,9 +483,10 @@ stopped every proof of concept, passed the functional tests and passed the
 intent tests, followed by a table of every task. It leaves
 [reference runs](#reference-runs) out and says how many it left out. It also
 leaves out runs with `status` `error`, which were not graded, never got an
-answer from the model or lost the proxy, and lists them, since they say nothing
-about the model. A table counts them for each model and agent by the reason: the
-model never answered, the proxy restarted, or another.
+answer from the model, or lost the proxy or the provider's credit, and lists
+them, since they say nothing about the model. A table counts them for each model
+and agent by the reason: the model never answered, the proxy restarted, the
+credit ran out, or another.
 `just report anonymous` replaces the task IDs with short hashes.
 
 A task, model and agent can have many runs, so the report needs a rule for
