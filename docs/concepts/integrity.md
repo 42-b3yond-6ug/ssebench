@@ -77,7 +77,8 @@ groups, neither `model` nor root, in a scratch copy of the project under
   and cannot reach the admin socket (its `SSE_ADMIN_SOCKET` is cleared);
 - the scratch copies live in a directory `model` cannot enter (`0710`,
   root-owned, `sse-runner`'s group), so the agent cannot read hidden material
-  staged there;
+  staged there itself. At the levels that let it run a PoC or the intent
+  tests, code in its tree runs beside them and can pass their content on;
 - after the process tree exits, root kills every remaining `sse-runner`
   process (code that daemonises escapes the process group, so the whole
   user's processes go) before it collects the output;
