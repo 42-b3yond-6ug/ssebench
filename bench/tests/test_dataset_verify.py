@@ -477,6 +477,9 @@ class Runs:
             self.together |= {frozenset((me, other)) for other in self.running if other != me}
             self.lock.notify_all()
             _ = self.lock.wait_for(lambda: self.most >= self.company, timeout=5)
+        # Long enough for a run that must not start now to start.
+        time.sleep(0.02)
+        with self.lock:
             self.running.remove(me)
         return verify.RunReport(agent=agent, exit_code=0, seconds=1.0, log="", image="sha256:aa")
 
