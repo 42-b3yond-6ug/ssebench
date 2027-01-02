@@ -19,6 +19,7 @@ import { endpointOf, execCommand, runnerEnv } from "./runner"
 import { resolveRun } from "./runs"
 import { isHosted } from "./security"
 import { ssebenchPath } from "./config"
+import { readLines } from "./lines"
 import {
   buildAssistantConfig,
   proxyProviderFor,
@@ -541,6 +542,35 @@ export async function createSession(
 }
 
 /**
+ * Keep a session's agent from the question tool, which the web UI cannot
+ * answer, so that its turn would never end.
+ *
+ * This adds a rule to the session's own. The `tools` of a prompt would replace
+ * them for good, and give a subagent back what it was denied.
+ */
+async function denyQuestions(
+  client: OpencodeClient,
+  sessionId: string
+): Promise<void> {
+  const path = { id: sessionId }
+  const session = await client.session.get({ path })
+  // The prompt reports a session that is gone
+  if (!session.data) return
+  // The SDK's types leave the rules out
+  const { permission: rules = [] } = session.data as {
+    permission?: { permission: string; action: string }[]
+  }
+  // The last rule for a tool decides
+  const rule = rules.filter((r) => r.permission === "question").at(-1)
+  if (rule?.action === "deny") return
+  const body = {
+    permission: [{ permission: "question", pattern: "*", action: "deny" }],
+  }
+  const { error } = await client.session.update({ path, body: body as object })
+  if (error) throw new Error(`no rule against questions: ${String(error)}`)
+}
+
+/**
  * Send a message to a session
  *
  * @param containerId Container ID
@@ -573,13 +603,10 @@ export async function sendMessage(
   try {
     console.log(`[OpenCode] Calling session.prompt for session: ${sessionId}`)
 
+    await denyQuestions(client, sessionId)
     const result = await client.session.prompt({
       path: { id: sessionId },
-      body: {
-        parts: [{ type: "text", text: message }],
-        // The web UI cannot answer this tool, so its turn would never end
-        tools: { question: false },
-      },
+      body: { parts: [{ type: "text", text: message }] },
     })
 
     console.log(
@@ -879,9 +906,12 @@ export async function replyToPermission(
 
   const client = await getSDKClient(containerId, directory)
   if (!client) {
+    // 503 tells the client that the request is gone with its run. A server
+    // that is only busy still waits for the answer.
+    const isRunning = (await resolveRun(containerId))?.status === "running"
     return {
       data: { error: "OpenCode SDK client unavailable" },
-      status: 503,
+      status: isRunning ? 500 : 503,
     }
   }
 
@@ -942,6 +972,75 @@ async function openPermissionRequests(
   }
 }
 
+/** Whether a session belongs to a subagent, at any depth, of another session */
+async function isSubagentOf(
+  client: OpencodeClient,
+  id: string,
+  sessionId: string
+): Promise<boolean> {
+  let parent: string | undefined = id
+  while (parent && parent !== sessionId) {
+    const session: { data?: { parentID?: string } } = await client.session.get({
+      path: { id: parent },
+    })
+    parent = session.data?.parentID
+  }
+  return parent === sessionId
+}
+
+/**
+ * The state of a session as the event that reports it, for a client that
+ * connects in the middle of a turn
+ */
+async function sessionStatus(
+  client: OpencodeClient,
+  sessionId: string
+): Promise<Event[]> {
+  const { data } = await client.session.status()
+  // OpenCode lists only the sessions that are at work
+  const status = data?.[sessionId] ?? { type: "idle" }
+  return data
+    ? [{ type: "session.status", properties: { sessionID: sessionId, status } }]
+    : []
+}
+
+/**
+ * OpenCode's event stream. The SDK has one too, but nothing ends it: its
+ * connection stays open when nobody reads it any more, and aborting it rejects
+ * a promise that nobody can handle, which ends the server.
+ */
+async function openEventStream(
+  containerId: string,
+  directory?: string,
+  signal?: AbortSignal
+): Promise<Response> {
+  const response = await fetch(
+    new URL("/event", (await getOpenCodeUrl(containerId))!),
+    {
+      headers: directory
+        ? { "x-opencode-directory": encodeURIComponent(directory) }
+        : {},
+      signal,
+    }
+  )
+  if (!response.ok) throw new Error(`No event stream: ${response.status}`)
+  return response
+}
+
+/** The events of OpenCode's stream, each in one line, until the signal */
+async function* readEvents(
+  response: Response,
+  signal?: AbortSignal
+): AsyncGenerator<Event> {
+  try {
+    for await (const line of readLines(response.body!)) {
+      if (line.startsWith("data:")) yield JSON.parse(line.slice(5)) as Event
+    }
+  } catch (error) {
+    if (!signal?.aborted) throw error
+  }
+}
+
 /**
  * Stream OpenCode session events via SSE
  *
@@ -951,12 +1050,14 @@ async function openPermissionRequests(
  * @param containerId Container ID
  * @param directory Working directory
  * @param sessionId Optional session ID to filter events
+ * @param signal Ends the stream and closes its connection
  * @returns AsyncGenerator of events, or null if unavailable
  */
 export async function streamSessionEvents(
   containerId: string,
   directory?: string,
-  sessionId?: string
+  sessionId?: string,
+  signal?: AbortSignal
 ): Promise<AsyncGenerator<Event> | null> {
   const logPrefix = `[OpenCode:${containerId.substring(0, 12)}]`
 
@@ -972,28 +1073,16 @@ export async function streamSessionEvents(
       `${logPrefix} Subscribing to event stream${sessionId ? ` (session: ${sessionId})` : ""}${directory ? ` (directory: ${directory})` : ""}`
     )
 
-    // Subscribe to event stream from OpenCode SDK
-    // The SDK returns ServerSentEventsResult which has a 'stream' property
-    // Note: Directory is already configured in the SDK client, no need to pass it again
-    const result = await client.event.subscribe()
-
-    console.log(`${logPrefix} Event subscription result:`, {
-      hasResult: !!result,
-      hasStream: !!(result && result.stream),
-    })
-
-    if (!result || !result.stream) {
-      console.error(`${logPrefix} No stream in event subscription response`)
-      return null
-    }
+    const response = await openEventStream(containerId, directory, signal)
 
     console.log(`${logPrefix} Event stream created successfully`)
 
     async function* withOpenRequests() {
-      for await (const event of result.stream) {
+      for await (const event of readEvents(response, signal)) {
         yield event
         // Only now does the stream deliver, so no request falls in between
         if ((event as { type: string }).type === "server.connected") {
+          if (sessionId) yield* await sessionStatus(client!, sessionId)
           yield* await openPermissionRequests(containerId, directory)
         }
       }
@@ -1018,8 +1107,16 @@ export async function streamSessionEvents(
               props?.part?.sessionID ||
               props?.message?.sessionID
 
-            // Only yield events for this session
-            if (eventSessionId && eventSessionId !== sessionId) {
+            // Only yield events for this session, and its subagents' permission
+            // requests: nobody else can answer them, and the turn waits
+            if (
+              eventSessionId &&
+              eventSessionId !== sessionId &&
+              !(
+                event.type.startsWith("permission.") &&
+                (await isSubagentOf(client!, eventSessionId, sessionId))
+              )
+            ) {
               continue
             }
           }

@@ -2,10 +2,11 @@ import json
 import os
 import sys
 import time
+from contextlib import suppress
 from datetime import UTC, datetime
 from io import TextIOWrapper
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 # =============================================================================
 # Dialog Writer - Converts `codex exec --json` events to SSEBench dialog format
@@ -13,8 +14,30 @@ from typing import Any
 # =============================================================================
 
 
+lost_lines = 0
+lost_reason: OSError | None = None
+
+
+def say(message: str, file: TextIO | None = None):
+    """Print to the agent's log, and go on when that fails: with its disk full, the
+    agent's output must still be read, or the agent blocks until the time limit.
+
+    The first line that can be written again says how many are missing and why."""
+    global lost_lines, lost_reason
+    log = file or sys.stdout
+    try:
+        if lost_lines:
+            note = f"up to {lost_lines} lines of this log are missing: {lost_reason}"
+            print(f"[wrapper] {note}", file=log, flush=True)
+            lost_lines = 0
+        print(message, file=log, flush=True)
+    except OSError as e:
+        lost_lines += 1
+        lost_reason = e
+
+
 def _log(message: str):
-    print(f"[codex] dialog: {message}", file=sys.stderr, flush=True)
+    say(f"[codex] dialog: {message}", sys.stderr)
 
 
 class DialogWriter:
@@ -249,7 +272,8 @@ class DialogWriter:
 
     def close(self):
         if self.file is not None:
-            self.file.close()
+            with suppress(OSError):
+                self.file.close()
 
 
 def _tool_outcome(

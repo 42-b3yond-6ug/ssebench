@@ -26,17 +26,12 @@ function fakeCli(script: string) {
 }
 
 describe("getDoctorReport", () => {
-  test("returns the report that the CLI prints", async () => {
-    fakeCli(`echo '${JSON.stringify(report)}'`)
+  test("still returns it when a required check made the CLI exit 1", async () => {
+    fakeCli(`echo '${JSON.stringify(report)}'; exit 1`)
     expect(await getDoctorReport()).toEqual({
       available: true,
       report,
     } as never)
-  })
-
-  test("still returns it when a required check made the CLI exit 1", async () => {
-    fakeCli(`echo '${JSON.stringify(report)}'; exit 1`)
-    expect((await getDoctorReport()).available).toBe(true)
   })
 
   test("says so when there is no report", async () => {
@@ -48,6 +43,7 @@ describe("getDoctorReport", () => {
   test("reuses a recent report", async () => {
     fakeCli(`echo '${JSON.stringify(report)}'`)
     const first = await getDoctorReport()
+    expect(first.available).toBe(true)
     fakeCli("exit 2")
     expect(await getDoctorReport()).toBe(first)
   })

@@ -1,9 +1,14 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
 import { act, createElement } from "react"
 import { AIView } from "../layout/AIView"
 import type { OpenCodeMessage } from "../../types/opencode"
-import { assistantContext, chat, FakeAssistant } from "../../testing/assistant"
-import { installDom, render } from "../../testing/dom"
+import {
+  assistantContext,
+  chat,
+  CHAT_RUN,
+  FakeAssistant,
+} from "../../testing/assistant"
+import { FakeWebSocket, installDom, render } from "../../testing/dom"
 
 // The events below have the shapes that OpenCode 1.19.6 sends
 
@@ -179,7 +184,7 @@ describe("reading the messages again", () => {
 describe("a new conversation", () => {
   test("keeps the first question the user's", async () => {
     await render(
-      assistantContext(createElement(AIView, { containerId: "run-a" }))
+      assistantContext(createElement(AIView, { containerId: CHAT_RUN }))
     )
     await send("First question")
     await part("prt_u", "text", "First question", "msg_1")
@@ -199,6 +204,50 @@ describe("the input", () => {
     await send("Question")
     expect(input().disabled).toBe(true)
     await assistant.finishTurn()
+    expect(input().disabled).toBe(false)
+  })
+})
+
+test("a run opens again with its conversation, another run without", async () => {
+  assistant.sessions = ["ses_c"]
+  assistant.messages.ses_c = [stored("msg_1", "user", "Question in C")]
+  const view = (run: string) =>
+    assistantContext(createElement(AIView, { key: run, containerId: run }))
+  const { rerender } = await render(view(CHAT_RUN))
+  const row = [...document.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("Chat ses_c")
+  )
+  await act(async () => row!.click())
+  expect(text()).toContain("Question in C")
+  await rerender(view("run-b"))
+  expect(text()).not.toContain("Question in C")
+  await rerender(view(CHAT_RUN))
+  expect(text()).toContain("Question in C")
+  // Later tests start without it
+  const fresh = [...document.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("New conversation")
+  )
+  await act(async () => fresh!.click())
+})
+
+describe("a conversation opened while its turn goes on", () => {
+  const status = (type: string) =>
+    assistant.emit("session.status", { sessionID: "ses_a", status: { type } })
+
+  test("says so and takes no message until the turn is over", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await status("busy")
+    expect(input().disabled).toBe(true)
+    expect(text()).toContain("AI is thinking")
+    await status("idle")
+    expect(input().disabled).toBe(false)
+    expect(text()).not.toContain("AI is thinking")
+  })
+
+  test("takes messages again when OpenCode is gone", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await status("busy")
+    await assistant.emit("error", {})
     expect(input().disabled).toBe(false)
   })
 })
@@ -298,7 +347,7 @@ describe("another conversation", () => {
     assistant.sessions = ["ses_a", "ses_b"]
     assistant.messages.ses_b = [stored("msg_9", "user", "Question in B")]
     await render(
-      assistantContext(createElement(AIView, { containerId: "run-a" }))
+      assistantContext(createElement(AIView, { containerId: CHAT_RUN }))
     )
     const open = async (id: string) => {
       const row = [...document.querySelectorAll("button")].find((b) =>
@@ -325,5 +374,99 @@ describe("another conversation", () => {
     expect(text()).not.toContain("Question in A")
     expect(text()).not.toContain("Answer in A")
     expect(dialogOpen()).toBe(false)
+  })
+})
+
+describe("a connection that breaks", () => {
+  beforeEach(() => void jest.useFakeTimers())
+  afterEach(() => void jest.useRealTimers())
+
+  const events = () =>
+    FakeWebSocket.live.find((ws) => ws.url.includes("/events-ws?"))
+  const pass = (seconds: number) =>
+    act(async () => void jest.advanceTimersByTime(seconds * 1000))
+
+  test("is made again after an outage of any length", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    for (let minutes = 0; minutes < 60; minutes++) {
+      await act(async () => events()?.finish(1006))
+      await pass(60)
+    }
+    expect(events()).toBeDefined()
+  })
+
+  test("is not tried every second while the server has no events", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    const tries = () =>
+      FakeWebSocket.all.filter((ws) => ws.url.includes("/events-ws?")).length
+    for (let seconds = 0; seconds < 120; seconds++) {
+      const ws = events()
+      if (ws) {
+        await act(async () => {
+          ws.accept()
+          ws.receive({ type: "connection", data: { status: "connected" } })
+          ws.finish(1011)
+        })
+      }
+      await pass(1)
+    }
+    expect(tries()).toBeLessThan(12)
+  })
+
+  test("brings the answer that came in the meantime", async () => {
+    await render(chat({ sessionId: "ses_a" }))
+    await assistant.emit("server.connected", {})
+    await act(async () => events()!.finish(1006))
+    assistant.messages.ses_a = [stored("msg_2", "assistant", "Meanwhile")]
+    await pass(1)
+    await assistant.emit("server.connected", {})
+    expect(text()).toContain("Meanwhile")
+  })
+})
+
+describe("the list of messages", () => {
+  /**
+   * The box that the styles make scroll; the DOM of the tests has no layout
+   * of its own
+   */
+  function scroller(height: () => number) {
+    const box = [
+      ...document.querySelectorAll<HTMLElement>(".overflow-y-auto"),
+    ].find((e) => e.textContent!.includes("Question"))!
+    Object.defineProperty(box, "clientHeight", { value: 100 })
+    Object.defineProperty(box, "scrollHeight", { get: height })
+    const scrollTo = (top: number) =>
+      act(async () => {
+        box.scrollTop = top
+        const { Event } = window as unknown as typeof globalThis
+        box.dispatchEvent(new Event("scroll", { bubbles: true }))
+      })
+    return { box, scrollTo }
+  }
+
+  const backDown = () =>
+    document.querySelector<HTMLElement>('button[title="Scroll to bottom"]')
+
+  test("follows an answer until the reader scrolls up", async () => {
+    assistant.messages.ses_a = [stored("msg_1", "user", "Question")]
+    await render(chat({ sessionId: "ses_a" }))
+    let height = 1000
+    const { box, scrollTo } = scroller(() => height)
+    await part("prt_1", "text", "One ")
+    expect(box.scrollTop).toBe(1000)
+    await scrollTo(900)
+    expect(backDown()).toBeNull()
+
+    // A wheel moves the box a few pixels at a time
+    await scrollTo(890)
+    height = 1100
+    await delta("prt_1", "two ")
+    expect(box.scrollTop).toBe(890)
+
+    await act(async () => backDown()!.click())
+    expect(box.scrollTop).toBe(1100)
+    height = 1200
+    await delta("prt_1", "three")
+    expect(box.scrollTop).toBe(1200)
   })
 })

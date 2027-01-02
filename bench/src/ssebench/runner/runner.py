@@ -2,8 +2,10 @@ import json
 import logging
 import os
 import shutil
+import threading
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -50,6 +52,7 @@ from ssebench.backends import (
 from ssebench.errors import UserError
 from ssebench.extensions import DEFAULT_BACKEND, DEFAULT_TOOL_LAYER, get_backend, get_tool_layer
 from ssebench.models import Model, NoModel
+from ssebench.models.model import SPEND_SETTLE_SECONDS
 from ssebench.runner.judge import Judge
 from ssebench.runner.layout import RESULTS_DIR, SUMMARY_FILE, mark_latest, new_run_id, run_dir, staging_dir
 from ssebench.runner.lifecycle import execute
@@ -78,9 +81,32 @@ logger = logging.getLogger(__name__)
 
 ARCHIVE_DIR = "archive"
 REFERENCE_PATCH_FILE = "reference.patch"
+MIN_FREE_BYTES = 200 * 2**20
+"""The free space below which no run starts; the archive of a large project takes tens of megabytes."""
 
 # What a stopped container ends with: 128 plus SIGTERM, or plus SIGKILL, which follows the grace period.
 STOP_STATUSES = (143, 137)
+GRADE_POLL_SECONDS = 2
+
+
+def check_free_space(results_path: Path) -> None:
+    """Refuse a run whose results the disk of `results_path` cannot hold: it would be paid for and then lost.
+
+    Raises:
+        UserError: If less than `MIN_FREE_BYTES` are free there.
+    """
+    directory = next(parent for parent in results_path.absolute().parents if parent.exists())
+    try:
+        disk = shutil.disk_usage(directory)
+    except OSError as e:
+        logger.debug(f"Could not read the free space of {directory}: {e}")
+        return
+    # Some network file systems report no size at all.
+    if disk.total > 0 and disk.free < MIN_FREE_BYTES:
+        raise UserError(
+            f"Only {disk.free // 2**20} MiB are free on the disk of {directory}, and a run needs "
+            f"{MIN_FREE_BYTES // 2**20} MiB for its results. Free some space, then start the run again"
+        )
 
 
 def prepare_run_directory(results_path: Path, staging: Path | None = None) -> Path:
@@ -90,8 +116,10 @@ def prepare_run_directory(results_path: Path, staging: Path | None = None) -> Pa
     `settle_run_directory`, so the container's mounts name no task; see `layout.staging_dir`.
 
     Raises:
-        UserError: If the directory exists, since a run never adds to another run's results.
+        UserError: If the directory exists, since a run never adds to another run's results, or if its disk is
+            almost full.
     """
+    check_free_space(results_path)
     results_path.parent.mkdir(parents=True, exist_ok=True)
     taken = UserError(f"{results_path} already has results; give the run another --run-id")
     if staging is not None and (results_path.exists() or results_path.is_symlink()):
@@ -124,13 +152,26 @@ def _link(results_path: Path, staging: Path) -> None:
     results_path.symlink_to(target, target_is_directory=True)
 
 
-def settle_run_directory(results_path: Path) -> None:
-    """Move a staged run directory to its place, replacing the link to it; nothing for a plain directory."""
-    if not results_path.is_symlink():
+def settle_run_directory(results_path: Path, staging: Path | None = None) -> None:
+    """Move a staged run directory to its place, replacing the link to it; nothing for a plain directory.
+
+    Somebody can remove or rename the link's folder while the run lasts. Then `staging` still says where the
+    files are, and when they are gone too, the run gets an empty directory to be recorded in.
+    """
+    if results_path.is_symlink():
+        staging = results_path.resolve()
+        results_path.unlink()
+    elif results_path.exists():
         return
-    staging = results_path.resolve()
-    results_path.unlink()
+    if staging is None or not staging.exists():
+        logger.error(f"The files of the run are gone: {results_path} was moved or removed while the run lasted")
+        try:
+            results_path.mkdir(parents=True)
+        except OSError as e:
+            logger.error(f"Could not create {results_path}: {e}")
+        return
     try:
+        results_path.parent.mkdir(parents=True, exist_ok=True)
         _ = staging.rename(results_path)
     except OSError as e:
         logger.error(f"Could not move {staging} to {results_path}: {e}; the run's files stay in {staging}")
@@ -150,24 +191,43 @@ def run_mounts(results_path: Path) -> tuple[Mount, Mount]:
     )
 
 
-def save_reference_patch(task: Task, results_path: Path) -> None:
-    """Copy the task's reference patch into the run directory after the run, for reports and the web UI.
-
-    The daemon serves it only on its admin socket, so this is how tools on the host get it.
-    """
+def read_reference_patch(task: Task) -> bytes | None:
+    """The task's reference patch from the task folder, or None without a local copy of it."""
     patch = task.get_task_metadata().files.patch
     source = task.task_file(patch) if patch is not None else None
     if source is None:
         logger.debug(f"No local copy of the reference patch of {task.name}")
+        return None
+    return source.read_bytes()
+
+
+def save_reference_patch(patch: bytes | None, results_path: Path) -> None:
+    """Write the task's reference patch into the run directory after the run, for reports and the web UI.
+
+    The daemon serves it only on its admin socket, so this is how tools on the host get it. Best effort: the
+    run is recorded without it.
+    """
+    if patch is None:
         return
-    _ = shutil.copyfile(source, results_path / REFERENCE_PATCH_FILE)
+    path = results_path / REFERENCE_PATCH_FILE
+    try:
+        _ = path.write_bytes(patch)
+    except OSError as e:
+        with suppress(OSError):
+            path.unlink(missing_ok=True)  # a cut-off patch would pass for the task's
+        logger.warning(f"Could not save the reference patch in {results_path}: {e}")
 
 
 def replace_file(path: Path, content: str) -> None:
     """Replace `path` in one step. The container's root wrote it, so it cannot be rewritten in place."""
     tmp = path.with_name(f".{path.name}.tmp")
-    _ = tmp.write_text(content)
-    _ = tmp.replace(path)
+    try:
+        _ = tmp.write_text(content)
+        _ = tmp.replace(path)
+    except OSError:
+        with suppress(OSError):
+            tmp.unlink(missing_ok=True)
+        raise
 
 
 def stopped_after_grading(returncode: int, keep_container: bool, evaluator_file: Path) -> bool:
@@ -176,7 +236,11 @@ def stopped_after_grading(returncode: int, keep_container: bool, evaluator_file:
     A kept container waits to be stopped once the evaluator has written the grade, so that stop
     is how the run ends. The same status before the grade exists is a failed run.
     """
-    return keep_container and returncode in STOP_STATUSES and evaluator_file.stat().st_size > 0
+    try:
+        graded = evaluator_file.stat().st_size > 0
+    except OSError:
+        graded = False
+    return keep_container and returncode in STOP_STATUSES and graded
 
 
 @dataclass(frozen=True)
@@ -192,6 +256,7 @@ class RunOutcome:
 
 
 JUDGE_RESULT_FILE = "judge.json"
+INVALID_RESULT_FILE = "result.invalid.json"
 
 
 def judged_cost(path: Path) -> float:
@@ -203,6 +268,25 @@ def judged_cost(path: Path) -> float:
         return 0.0
 
 
+def read_evaluation(path: Path) -> EvaluationResult | str:
+    """The evaluator's result.json, or why there is no result.
+
+    A file that is there but cannot be parsed, such as one that was cut off, is kept as `INVALID_RESULT_FILE`.
+    """
+    try:
+        content = path.read_text().strip()
+        if content:
+            return EvaluationResult.model_validate_json(content)
+    except OSError as e:
+        return f"{path.name} cannot be read: {e.strerror or e}"
+    except ValueError as e:  # not UTF-8, not JSON or not a grade
+        logger.error(f"{path} is not a grade: {e}")
+        with suppress(OSError):
+            _ = path.replace(path.with_name(INVALID_RESULT_FILE))
+        return f"{path.name} is not a grade; it is kept as {INVALID_RESULT_FILE}"
+    return "evaluator did not produce output"
+
+
 def record_results(
     task: Task,
     run_config: RunConfig,
@@ -212,18 +296,24 @@ def record_results(
     started_at: datetime | None = None,
     settled_spend: Callable[[], float | None] | None = None,
     judge: Judge | None = None,
+    container_over: bool = True,
 ) -> PerTaskEvaluationResult:
     """Complete the run's result.json with the run settings, write the summary beside it, and return it.
+
+    With `container_over` unset, a kept container still has its result.json, which is then left as it is.
 
     When the agent failed and the proxy has booked no spend, `settled_spend` is asked once more, after the
     proxy's delay in booking it, before the run is recorded as an error for which the model is not to blame.
     A failed agent whose spend the proxy does not report, None, is recorded as such an error too.
     A run with no `settled_spend` uses no model. `judge` is the judge of a detect run, whose spend is recorded
     apart from the agent's.
+
+    Raises:
+        UserError: If the summary cannot be written, for example because the disk is full. It holds the summary.
     """
-    content = evaluator_file.read_text().strip()
-    if content:
-        container_result = EvaluationResult.model_validate_json(content)
+    evaluation = read_evaluation(evaluator_file)
+    if isinstance(evaluation, EvaluationResult):
+        container_result = evaluation
         if container_result.kind != run_config.task_kind:
             reason = (
                 f"The evaluator graded task kind {container_result.kind}, but the run asked for "
@@ -237,8 +327,8 @@ def record_results(
                 }
             )
     else:
-        logger.error("Evaluator produced no output; recording framework failure.")
-        grade = not_graded(run_config.task_kind, "No result: evaluator did not produce output")
+        logger.error(f"No result: {evaluation}; recording framework failure.")
+        grade = not_graded(run_config.task_kind, f"No result: {evaluation}")
         container_result = EvaluationResult.model_validate(
             {
                 RESULT_KEYS[run_config.task_kind]: grade,
@@ -254,7 +344,11 @@ def record_results(
             grade.error_msg = f"{reason}; grading said: {grade.error_msg}" if grade.error_msg else reason
             grade.status = "error"
     container_result.config = run_config
-    replace_file(evaluator_file, container_result.model_dump_json())
+    if container_over:
+        try:
+            replace_file(evaluator_file, container_result.model_dump_json())
+        except OSError as e:
+            logger.error(f"Could not add the run settings to {evaluator_file}: {e}")
 
     judge_spend = 0.0
     if judge is not None:
@@ -268,7 +362,14 @@ def record_results(
         started_at=started_at,
     )
     per_task_result.plugin_results = read_plugin_report(evaluator_file.parent / ARCHIVE_DIR)
-    replace_file(evaluator_file.with_name(SUMMARY_FILE), per_task_result.model_dump_json())
+    summary_file, summary = evaluator_file.with_name(SUMMARY_FILE), per_task_result.model_dump_json()
+    try:
+        replace_file(summary_file, summary)
+    except OSError as e:
+        raise UserError(
+            f"The run is over, but its summary could not be written: {e}\n"
+            f"Solve that, then save the next line as {summary_file}:\n{summary}"
+        ) from e
     return per_task_result
 
 
@@ -383,10 +484,33 @@ class BenchmarkRunner(ABC):
     def run(self) -> RunOutcome:
         assert self.images is not None
 
+        # Read before the run, which can outlast the task folder, for example when the checkout changes branch.
+        # It goes into the run directory only afterwards, because the container mounts that.
+        patch_file = read_reference_patch(self.task)
         started_at = datetime.now(UTC)
         results_path = run_dir(self.task.name, self.agent.agent_name, self.model.model_name, self.run_id).absolute()
-        evaluator_file = prepare_run_directory(results_path, staging_dir(Path(RESULTS_DIR).absolute()))
+        staging = staging_dir(Path(RESULTS_DIR).absolute())
+        evaluator_file = prepare_run_directory(results_path, staging)
         mark_latest(results_path)
+
+        known_spend: float | None = None
+
+        def record(result_file: Path, container_over: bool = True) -> PerTaskEvaluationResult:
+            nonlocal known_spend
+            spend = self.model.get_spend()
+            # The proxy can be gone by the time somebody stops a kept container.
+            known_spend = known_spend if spend is None else spend
+            return record_results(
+                self.task,
+                self._run_config(),
+                known_spend,
+                result_file,
+                self.run_id,
+                started_at,
+                settled_spend=None if isinstance(self.model, NoModel) else self.model.settled_spend,
+                judge=self.judge,
+                container_over=container_over,
+            )
 
         # A prebuilt run has no case image; the image it runs holds the same task files.
         source_image = self.images.task_image() if self.prebuilt else None
@@ -400,7 +524,8 @@ class BenchmarkRunner(ABC):
                 spec = self.run_spec(results_path, patch)
                 logger.info(f"{self.running_message}: {self.task.name}")
                 try:
-                    status = execute(self.backend, spec, results_path)
+                    with self._recorded_once_graded(evaluator_file, record):
+                        status = execute(self.backend, spec, results_path)
                 except BackendError as e:
                     logger.error(f"{self.mode.capitalize()} run failed: {e}")
                 else:
@@ -409,20 +534,51 @@ class BenchmarkRunner(ABC):
                     # The entrypoint deletes it when it starts; a run that failed before then leaves the judge's key.
                     (results_path / JUDGE_SETTINGS_FILE).unlink(missing_ok=True)
         finally:
-            settle_run_directory(results_path)
-        save_reference_patch(self.task, results_path)
+            settle_run_directory(results_path, staging)
+        save_reference_patch(patch_file, results_path)
 
-        summary = record_results(
-            self.task,
-            self._run_config(),
-            self.model.get_spend(),
-            evaluator_file,
-            self.run_id,
-            started_at,
-            settled_spend=None if isinstance(self.model, NoModel) else self.model.settled_spend,
-            judge=self.judge,
-        )
-        return RunOutcome(results_path, summary)
+        return RunOutcome(results_path, record(evaluator_file))
+
+    @contextmanager
+    def _recorded_once_graded(
+        self, result_file: Path, record: Callable[[Path, bool], PerTaskEvaluationResult]
+    ) -> Iterator[None]:
+        """While a kept container runs, write the summary as soon as the run has its grade.
+
+        The container can stay for days, and a host that goes down meanwhile takes this process with it.
+        The run is recorded again when the container ends.
+        """
+        if not self.keep_container:
+            yield
+            return
+        over = threading.Event()
+
+        def graded() -> bool:
+            with suppress(OSError):
+                return result_file.stat().st_size > 0
+            return False
+
+        def watch() -> None:
+            while not graded():
+                if over.wait(GRADE_POLL_SECONDS):
+                    return
+            # The proxy books the last calls with a delay.
+            if over.wait(0 if isinstance(self.model, NoModel) else SPEND_SETTLE_SECONDS):
+                return
+            try:
+                summary = record(result_file, False)
+            except Exception as e:
+                logger.warning(f"Could not write the summary yet; it follows when the container ends: {e}")
+                return
+            logger.info(f"Grade: {summary.grade.status}. The container is kept until you stop it")
+
+        watcher = threading.Thread(target=watch, name="grade-watcher", daemon=True)
+        watcher.start()
+        try:
+            yield
+        finally:
+            over.set()
+            watcher.join()
 
 
 @final

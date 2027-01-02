@@ -32,8 +32,9 @@ the runs of one task can ask different things of it. Each tab shows the run's
 (the agent alone for a run without a model, such as the reference agent's), and
 the run's outcome: its
 grade (**Passed**, **Failed** or **Error**, with an edge of the same color) once
-it has one, else **Running**, **Stopped** or **Finished**. Hover a tab for its run
-ID and start time. Within a task the tabs are ordered by kind, then hint level, then
+it has one, also while its container is kept running after the grading, else
+**Running**, **Stopped** or **Finished**. Hover a tab for its run ID and start
+time. Within a task the tabs are ordered by kind, then hint level, then
 difficulty. The bar above the run shows the same three settings, and the
 **Attach to Container** list has them in a column of their own and groups its
 runs under a header per task the same way. A
@@ -62,8 +63,8 @@ people's runs, and can stop them.
 ### Runs from the command line
 
 `--keep-container` keeps the container running after grading, so the web UI can
-show it. The CLI then waits until the container stops, and writes the run
-summary at that point:
+show it. The CLI writes the run summary once the run has its grade, and then
+waits until the container stops:
 
 ```sh
 uv run ssebench run --local datasets/pilot --task gjson-196-bf4efcb \
@@ -210,7 +211,7 @@ finding was valid, the level from 0 to 4 of each dimension (location, root
 cause, trigger), the judge's summary, and the judge's model, calls and spend;
 **Reasoning per dimension** opens the judge's reason for each level. The reasons and the summary come from
 `judge.json` in the run directory, and the spend from `judge_spend` in the
-summary, which the CLI writes when the container stops.
+summary, which the CLI writes after grading.
 
 Below that, a card shows the agent's exit code when the grade records one that is
 not zero, a `TIMEOUT` mark if the agent hit its time limit, and the evaluator's

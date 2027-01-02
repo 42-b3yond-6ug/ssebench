@@ -237,6 +237,10 @@ The project takes security fixes only, so Dependabot
 | uv, cargo, Go modules, Bun | Security updates, grouped per ecosystem; no version updates (`open-pull-requests-limit: 0`) | `dependabot-automerge.yml`, once `ci-ok` passes; a major version waits for a maintainer |
 | Docker, GitHub Actions | Monthly version updates, grouped, for releases at least seven days old | A maintainer, after building the images (`just verify images`), because `ci-ok` builds none |
 
+An update of a Go module or a Bun package also changes a dependency hash in
+`nix/`, which Dependabot can't refresh. The Nix hashes job then fails, so the
+update waits: push the hash that its log prints after `got:` to the pull request.
+
 A merge made by the auto-merge workflow triggers no workflow on `main`; the
 weekly scheduled runs of `images.yml`, `verify.yml` and the others pick it up.
 The workflow needs Dependabot security updates and auto-merge turned on for the

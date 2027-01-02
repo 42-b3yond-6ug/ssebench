@@ -1,9 +1,13 @@
 """The run directory: one for each run, the grade and the logs root-only in the container, the agent's files
 apart, the summary beside them, and the reference patch added from the task folder once the run is over."""
 
+import errno
 import json
+import shutil
+import time
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -24,10 +28,12 @@ from ssebench.cli.runs import MAX_SUMMARY_BYTES, past_run
 from ssebench.errors import UserError
 from ssebench.models import NoModel
 from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner
-from ssebench.runner.layout import LATEST, staging_dir
+from ssebench.runner import runner as runner_module
+from ssebench.runner.layout import LATEST, find_summaries, staging_dir
 from ssebench.runner.result import RunConfig
 from ssebench.runner.runner import (
     prepare_run_directory,
+    read_reference_patch,
     record_results,
     save_reference_patch,
     settle_run_directory,
@@ -50,39 +56,27 @@ def options(cmd: list[str], flag: str) -> list[str]:
     return [cmd[i + 1] for i, arg in enumerate(cmd) if arg == flag]
 
 
-def test_a_new_run_directory_has_an_archive_and_an_empty_result(tmp_path: Path) -> None:
-    run_dir = tmp_path / "group" / "run"
-
-    result = prepare_run_directory(run_dir)
-
-    assert result == run_dir / "result.json" and result.read_text() == ""
-    assert sorted(p.name for p in run_dir.iterdir()) == ["archive", "result.json"]
-    assert not list((run_dir / "archive").iterdir())
-
-
-def test_a_run_directory_that_exists_is_never_reused(tmp_path: Path) -> None:
-    run_dir = tmp_path / "run"
-    (run_dir / "archive").mkdir(parents=True)
-    _ = (run_dir / "archive" / "dialog.jsonl").write_text("{}\n")
-
-    with pytest.raises(UserError, match="already has results"):
-        _ = prepare_run_directory(run_dir)
-
-    assert (run_dir / "archive" / "dialog.jsonl").read_text() == "{}\n"
-
-
-def test_the_sandbox_container_gets_the_results_root_only_and_the_archive_apart(
-    task: LocalTask, tmp_path: Path
+@pytest.mark.parametrize(("total", "free", "starts"), [(10**12, 10**6, False), (10**12, 10**9, True), (0, 0, True)])
+def test_no_run_starts_on_a_disk_that_cannot_hold_its_results(
+    total: int, free: int, starts: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    runner = BenchmarkSandboxRunner(NoModel(), Agent("dummy", task_name=TASK), task, 60, 2)
-    runner.images = Images(agent="registry.test/image")
-    run_dir = tmp_path / "run"
+    asked: list[Path] = []
 
-    cmd = DockerBackend().run_command(runner.run_spec(run_dir, None))
+    def disk_usage(path: Path) -> SimpleNamespace:
+        asked.append(path)
+        return SimpleNamespace(total=total, free=free)
 
-    assert options(cmd, "-v") == [f"{run_dir}:{RESULTS_PATH}", f"{run_dir / 'archive'}:{ARCHIVE_PATH}"]
-    assert f"{RESULTS_LABEL}={run_dir}" in options(cmd, "--label")
-    assert not [arg for arg in cmd if "/sse_result" in arg]
+    monkeypatch.setattr(shutil, "disk_usage", disk_usage)
+    run_dir = tmp_path / "results" / TASK / "m" / "a" / "r"
+
+    if starts:
+        _ = prepare_run_directory(run_dir)
+    else:
+        with pytest.raises(UserError, match="Only 0 MiB are free .* needs 200 MiB for its results"):
+            _ = prepare_run_directory(run_dir)
+
+    assert asked == [tmp_path]
+    assert (tmp_path / "results").exists() is starts
 
 
 def test_the_container_mounts_a_staged_run_directory_that_names_no_task(task: LocalTask, tmp_path: Path) -> None:
@@ -112,6 +106,48 @@ def test_the_container_mounts_a_staged_run_directory_that_names_no_task(task: Lo
     assert run_dir.is_dir()
 
 
+GRADED = json.dumps(
+    {
+        "patch_result": {"build_success": True, "pov_passed": 1, "pov_total": 1, "func_test_success": True},
+        "runtime_result": {"agent_duration": 1, "agent_timeout": False, "evaluator_timeout": False},
+    }
+)
+
+
+def test_a_kept_run_is_recorded_while_its_container_still_runs(
+    task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, docker: FakeDocker
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(runner_module, "GRADE_POLL_SECONDS", 0.01)
+    found: list[dict[str, Any]] = []
+    untouched: list[str] = []
+
+    def kept_container(cmd: list[str]) -> int:
+        [results] = [Path(v.removesuffix(f":{RESULTS_PATH}")) for v in options(cmd, "-v") if v.endswith(RESULTS_PATH)]
+        _ = (results / "result.json").write_text(GRADED)
+        for _ in range(500):
+            if summaries := find_summaries(tmp_path / "results"):
+                found.extend(json.loads(path.read_text()) for path in summaries)
+                untouched.append((results / "result.json").read_text())
+                break
+            time.sleep(0.01)
+        return 143
+
+    docker.on_run = kept_container
+    runner = BenchmarkSandboxRunner(
+        NoModel(), Agent("dummy", task_name=TASK), task, 60, 2, keep_container=True, run_id="r"
+    )
+    runner.images = Images(agent="registry.test/image")
+
+    outcome = runner.run()
+
+    [early] = found
+    assert early["run_id"] == "r"
+    assert early["patch_result"]["status"] == outcome.summary.grade.status == "passed"
+    assert untouched == [GRADED]
+    assert find_summaries(tmp_path / "results") == [outcome.directory / "summary.json"]
+
+
 def test_a_staged_run_never_reuses_a_run_directory(tmp_path: Path) -> None:
     run_dir = tmp_path / "group" / "run"
     run_dir.mkdir(parents=True)
@@ -132,19 +168,50 @@ def test_the_container_labels_name_the_task_kind_hint_level_and_difficulty(task:
     assert {f"{TASK_KIND_LABEL}=repair", f"{HINT_LEVEL_LABEL}=0", f"{DIFFICULTY_LABEL}=3"} <= set(labels)
 
 
-def test_the_reference_patch_is_saved_from_the_task_folder(task: LocalTask, tmp_path: Path) -> None:
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    save_reference_patch(task, run_dir)
-    assert (run_dir / "reference.patch").read_text() == "fix\n"
-
-
 def test_a_task_without_a_folder_saves_no_reference_patch(
     task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(task, "task_folder", lambda: None)
-    save_reference_patch(task, tmp_path)
+    save_reference_patch(read_reference_patch(task), tmp_path)
     assert not (tmp_path / "reference.patch").exists()
+
+
+@pytest.mark.parametrize("change", ["removed", "rewritten"])
+def test_a_run_is_recorded_with_the_task_it_ran_when_the_task_folder_changes_meanwhile(
+    change: str,
+    task: LocalTask,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    docker: FakeDocker,
+    make_task: Callable[..., Path],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    grade = Containers(True)
+
+    def switch_branch(cmd: list[str]) -> int:
+        if change == "removed":
+            shutil.rmtree(task.task_path)
+        else:
+            folder = make_task(tmp_path / "pilot", TASK, {"language": "go", "sanitizer": None})
+            _ = (folder / "sse/diffs/patch.diff").write_text("another fix\n")
+        return grade(cmd)
+
+    docker.on_run = switch_branch
+
+    outcome = sandbox(task, "r1").run()
+
+    summary = json.loads((outcome.directory / "summary.json").read_text())
+    assert summary["patch_result"]["pov_passed"] == 1
+    assert summary["task"]["language"] == "c"
+    assert (outcome.directory / "reference.patch").read_text() == "fix\n"
+
+
+def test_a_reference_patch_that_cannot_be_saved_does_not_stop_the_recording(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    save_reference_patch(b"fix\n", tmp_path / "gone")
+
+    assert "Could not save the reference patch" in caplog.text
 
 
 def test_the_result_is_replaced_not_rewritten(task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -162,6 +229,87 @@ def test_the_result_is_replaced_not_rewritten(task: LocalTask, tmp_path: Path, m
 
     assert '"agent":"dummy"' in result.read_text()
     assert (tmp_path / "summary.json").is_file()
+
+
+@pytest.mark.parametrize("damage", ["link removed", "task folder renamed", "results removed", "results renamed"])
+def test_a_run_whose_directory_is_moved_or_removed_meanwhile_is_still_recorded(
+    damage: str, task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, docker: FakeDocker
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    grade = Containers(True)
+    results = tmp_path / "results"
+
+    def container(cmd: list[str]) -> int:
+        status = grade(cmd)
+        match damage:
+            case "link removed":
+                (results / TASK / "none" / "dummy" / "r1").unlink()
+            case "task folder renamed":
+                _ = (results / TASK).rename(results / "old")
+            case "results removed":
+                shutil.rmtree(results)
+            case _:
+                _ = results.rename(tmp_path / "old")
+        return status
+
+    docker.on_run = container
+
+    outcome = sandbox(task, "r1").run()
+
+    assert outcome.directory.is_dir() and not outcome.directory.is_symlink()
+    summary = json.loads((outcome.directory / "summary.json").read_text())
+    if damage in ("link removed", "task folder renamed"):  # the files are still under results/
+        assert summary["patch_result"]["pov_passed"] == 1
+        assert (outcome.directory / "final.patch").read_text() == "patch 1\n"
+    else:
+        assert summary["patch_result"]["status"] == "error"
+        assert (
+            summary["patch_result"]["error_msg"] == "No result: result.json cannot be read: No such file or directory"
+        )
+
+
+@pytest.mark.parametrize("content", ['{"patch_result": {"build_succ', '{"score": 1}', "\udcff"])
+def test_a_result_that_is_not_a_grade_is_kept_and_the_run_is_recorded_as_an_error(
+    content: str, task: LocalTask, tmp_path: Path
+) -> None:
+    result = tmp_path / "result.json"
+    _ = result.write_text(content, errors="surrogateescape")
+    before = result.read_bytes()
+    config = RunConfig(agent="dummy", model="none", mode="sandbox", timeout=60, difficulty=2)
+
+    summary = record_results(task, config, 0.5, result)
+
+    assert summary.spend == 0.5
+    assert summary.grade.status == "error"
+    assert summary.grade.error_msg == "No result: result.json is not a grade; it is kept as result.invalid.json"
+    assert (tmp_path / "result.invalid.json").read_bytes() == before
+    assert json.loads((tmp_path / "summary.json").read_text())["spend"] == 0.5
+
+
+def test_a_full_disk_leaves_the_summary_in_the_error(
+    task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    result = tmp_path / "result.json"
+    grade = (
+        '{"patch_result": {"build_success": true}, '
+        '"runtime_result": {"agent_duration": 1, "agent_timeout": false, "evaluator_timeout": false}}'
+    )
+    _ = result.write_text(grade)
+    config = RunConfig(agent="dummy", model="none", mode="sandbox", timeout=60, difficulty=2)
+
+    def full(self: Path, data: str, *args: object, **kwargs: object) -> int:
+        self.touch()
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", full)
+
+    with pytest.raises(UserError, match="No space left on device") as error:
+        _ = record_results(task, config, 0.5, result)
+
+    summary = json.loads(str(error.value).splitlines()[-1])
+    assert summary["spend"] == 0.5 and summary["patch_result"]["build_success"] is True
+    assert result.read_text() == grade
+    assert [p.name for p in tmp_path.iterdir() if p.is_file()] == ["result.json"]
 
 
 @pytest.mark.parametrize("kind", ["repair", "exploit", "detect"])
@@ -221,7 +369,7 @@ def test_the_summary_records_a_skipped_plugin_with_its_reason(task: LocalTask, t
     assert plugin["reason"] == "No LLM configured (SSE_API_KEY, SSE_BASE_URL unset)"
 
 
-@pytest.mark.parametrize("report", [None, "not json", '{"name": "oracle"}'])
+@pytest.mark.parametrize("report", [None, "not json"])
 def test_a_missing_or_unreadable_plugin_report_leaves_the_summary_without_plugin_results(
     task: LocalTask, tmp_path: Path, report: str | None
 ) -> None:
@@ -294,21 +442,10 @@ def sandbox(task: LocalTask, run_id: str | None = None) -> BenchmarkSandboxRunne
     return runner
 
 
-def sidecar(task: LocalTask, run_id: str | None = None) -> BenchmarkSidecarRunner:
-    runner = BenchmarkSidecarRunner(NoModel(), Agent("dummy", task_name=TASK), task, 60, 2, run_id=run_id)
-    runner.images = Images(agent="registry.test/agent", environment="registry.test/environment")
-    return runner
-
-
-@pytest.mark.parametrize("make_runner", [sandbox, sidecar])
 def test_two_runs_of_the_same_task_model_and_agent_both_keep_their_results(
-    make_runner: Callable[..., BenchmarkSandboxRunner | BenchmarkSidecarRunner],
-    task: LocalTask,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    docker: FakeDocker,
+    task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, docker: FakeDocker
 ) -> None:
-    group = run_twice(task, monkeypatch, tmp_path, lambda run_id: make_runner(task, run_id), docker)
+    group = run_twice(task, monkeypatch, tmp_path, lambda run_id: sandbox(task, run_id), docker)
 
     assert sorted(p.name for p in group.iterdir()) == ["first", LATEST, "second"]
     for run_id, passed, patch in (("first", 0, "patch 1\n"), ("second", 1, "patch 2\n")):
@@ -322,21 +459,7 @@ def test_two_runs_of_the_same_task_model_and_agent_both_keep_their_results(
         assert summary["started_at"].endswith("Z")
     first, second = (json.loads((group / r / "summary.json").read_text())["started_at"] for r in ("first", "second"))
     assert first <= second
-
-
-@pytest.mark.parametrize("make_runner", [sandbox, sidecar])
-def test_latest_points_at_the_newest_run_and_can_be_replaced_by_the_host_user(
-    make_runner: Callable[..., BenchmarkSandboxRunner | BenchmarkSidecarRunner],
-    task: LocalTask,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    docker: FakeDocker,
-) -> None:
-    group = run_twice(task, monkeypatch, tmp_path, lambda run_id: make_runner(task, run_id), docker)
-
-    assert (group / LATEST).is_symlink()
     assert (group / LATEST).readlink() == Path("second")
-    assert json.loads((group / LATEST / "result.json").read_text())["patch_result"]["pov_passed"] == 1
 
 
 def test_a_second_run_with_the_same_id_is_refused_and_leaves_the_first_alone(

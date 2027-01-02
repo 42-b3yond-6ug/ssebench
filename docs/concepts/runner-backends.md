@@ -196,9 +196,13 @@ For one run, the runner:
    is written beside it. It does this also when the container failed, was
    stopped, or produced no grade.
 
-When the CLI gets SIGTERM or SIGINT during `wait`, it calls `stop` on the run,
-waits for the container to exit, and records the run as usual. A second signal
-ends the process.
+When the CLI gets SIGTERM, SIGINT or SIGHUP (its terminal was closed) during
+`wait`, it calls `stop` on the run, waits for the container to exit, and records
+the run as usual. A second Ctrl+C ends the process at once. SIGTERM and SIGHUP
+do so too, but only a second after the first signal: `timeout` and service
+managers send one request several times. Under `nohup`, the run goes on when the
+terminal closes. `nohup` has no effect on a recipe such as `just run-all`; use
+`setsid -f` or `tmux` there.
 
 ## Results
 
@@ -289,7 +293,9 @@ with `docker run`:
 
 - the task container runs in the foreground of a `docker run` process, so its
   output reaches the terminal as it is written, and is removed on exit unless the
-  run is kept;
+  run is kept. When that process ends before the container does, for example
+  because the Docker daemon restarts with `live-restore` on, the backend waits for
+  the container itself;
 - the run directory and its `archive/` are bind-mounted, and the reference patch
   is mounted read-only;
 - the container joins the agents network of the LiteLLM stack for `restricted`

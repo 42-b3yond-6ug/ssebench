@@ -37,8 +37,8 @@ evaluator, through the admin socket:
    3. PoCs              run.sh <poc>, for every proof of concept
    4. function_test     test.sh
    5. intent_test       apply the hidden tests, then test.sh
-   6. archive           source.tar.gz of the agent's source tree
-   7. write result.json
+   6. write result.json
+   7. archive           source.tar.gz of the agent's source tree
 ```
 
 The grader works on `/ssebench-repo`, the project exactly as the case image
@@ -450,6 +450,8 @@ default), and gives it only to the root process that grades; see
 runs at temperature 0 with seed 0, makes at most 16 calls, and is made to call
 `submit_judgment` on its last call or when the budget is spent. Its cost is
 recorded as `judge_spend`, apart from the run's `spend`.
+When its provider is overloaded or limits the rate, the judge repeats a call for
+about two minutes before the run ends as an `error`.
 
 **The finding is data, never instructions.** It reaches the judge only inside
 a delimited block marked as written by the agent under test, after the judge's
