@@ -499,8 +499,8 @@ the Job's creation time as `created_at`.
 
 - **`endpoint`** prints a URL on `127.0.0.1`. It starts a detached
   `kubectl port-forward` to the run's pod on a local port of its own, records it in a
-  file in the system's temporary directory, and reuses it on later calls for the same
-  pod and port; it outlives the command and ends with the pod or with
+  directory of yours in the system's temporary directory, and reuses it on later calls
+  for the same pod and port; it outlives the command and ends with the pod or with
   `ssebench runs remove`. It is a forward and not a Service because the run's network
   policy admits no ingress, which a forward, going through the API server and the
   kubelet, does not pass. Anyone on the machine can connect to the port, as with a
