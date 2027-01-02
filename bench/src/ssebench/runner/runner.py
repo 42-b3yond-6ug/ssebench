@@ -533,6 +533,8 @@ class BenchmarkRunner(ABC):
         """In a detect reference run, the finding the reference agent submits, while the run lasts."""
         self.hint_level = hint_level
         self.images: Images | None = None
+        self.pinned_images: dict[str, str] = {}
+        """The images that the run started with, by the names it used; see `Backend.pin_image`."""
         self.task_files: str | None = None
         self.dataset_version: str | None = None
 
@@ -712,6 +714,11 @@ class BenchmarkRunner(ABC):
                 self.reference_finding_file = finding
                 spec = self.run_spec(results_path, patch)
                 logger.info(f"{self.running_message}: {self.task.name}")
+                self.pinned_images = {
+                    image: self.backend.pin_image(image)
+                    for image in (spec.image, spec.sidecar and spec.sidecar.environment_image)
+                    if image
+                }
                 try:
                     with self._recorded_once_graded(evaluator_file, record):
                         end = execute(self.backend, spec, results_path)
@@ -826,8 +833,13 @@ class BenchmarkRunner(ABC):
     def _regrade_spec(self, directory: Path, which: Attempt, files: list[Mount]) -> RunSpec:
         """The run's own spec, for a container that only submits `files` and grades them."""
         spec = self.run_spec(directory, None)
+        pinned = self.pinned_images
+        if spec.sidecar is not None:
+            image = pinned[spec.sidecar.environment_image]
+            spec = replace(spec, sidecar=replace(spec.sidecar, environment_image=image, keep_alive=False))
         return replace(
             spec,
+            image=pinned[spec.image],
             run_id=f"{self.run_id[:50]}.{which}",
             env={**spec.env, "SSE_API_KEY": "", "SSE_KEEP_ALIVE": "0", "SSE_PLUGINS": ""},
             artifacts=tuple(files),
@@ -837,7 +849,6 @@ class BenchmarkRunner(ABC):
             keep=False,
             judge_settings=None,
             agent_settings={},
-            sidecar=replace(spec.sidecar, keep_alive=False) if spec.sidecar is not None else None,
         )
 
     @contextmanager

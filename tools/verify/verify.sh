@@ -213,6 +213,9 @@ part_e2e() {
 # The bypass tests of each mode create and remove a network, so each lane has its own.
 e2e_bypass() { SSEBENCH_INTEGRITY_NETWORK=$(integrity_network "$1") uv run python tests/integrity/test_bypass.py --mode "$1"; }
 
+# Runs of a mode that end without a grade. Each of their containers may take 1 GB of memory.
+e2e_ungraded() { uv run pytest tests/integrity/test_ungraded.py -m integrity -n 2 -k "$1" -ra; }
+
 # What a run's key opens in the proxy that part_e2e started.
 e2e_keys() { uv run pytest tests/integrity/test_run_key.py -m integrity -ra; }
 
@@ -236,6 +239,7 @@ e2e_sandbox() {
 	jq -e '.exploit_result.status == "passed"' "$result"
 
 	e2e_bypass sandbox
+	e2e_ungraded 'not sidecar'
 	uv run pytest tests/integrity/test_build_context.py -m integrity -ra
 }
 
@@ -251,6 +255,7 @@ e2e_sidecar() {
 	jq -e '.exploit_result.status == "failed" and .exploit_result.poc == null' "$result"
 
 	e2e_bypass sidecar
+	e2e_ungraded sidecar
 }
 
 # The Java example: the reference fix passes every check, built offline with Maven on JDK 17.
@@ -350,6 +355,12 @@ part_kind() {
 
 	local status=0
 	IMAGE_PULL_POLICY=Never PROBE_IMAGE="$SSEBENCH_REGISTRY/litellm:$v" ASSISTANT_MODEL=$MODEL tests/helm/smoke.sh || status=$?
+	# A patch that uses up the memory of its pod.
+	if [ "$status" -eq 0 ]; then
+		SSEBENCH_INTEGRITY_KUBERNETES=1 SSEBENCH_K8S_NAMESPACE=ssebench-runs SSEBENCH_K8S_PROXY_NAMESPACE=ssebench \
+			SSEBENCH_K8S_IMAGE_PULL_POLICY=Never \
+			uv run pytest tests/integrity/test_ungraded.py -m integrity -k of_its_pod -ra || status=$?
+	fi
 	if [ "$status" -ne 0 ]; then
 		kubectl get pods,jobs,networkpolicy -A -o wide || true
 		kubectl -n ssebench describe pods || true
