@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 import yaml
 
-from ssebench import paths
+from ssebench import paths, run_networks
 from ssebench.runner import RunOutcome
 from ssebench.runner.result import PatchResult, PerTaskEvaluationResult
 from ssebench.tasks.catalog import IMAGES_LOCK_ENV
@@ -42,6 +42,18 @@ TASK_FILES = {
     "sse/pocs/poc.bin": "crash\n",
     "sse/reports/crash.txt": "ERROR: AddressSanitizer\n",
 }
+
+
+@pytest.fixture(autouse=True)
+def run_network_commands(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make, remove and list no networks, so that a test's stand-in for Docker need not know these commands.
+
+    `test_run_networks.py` has its own version of this fixture.
+    """
+    monkeypatch.setattr(run_networks, "create", lambda network, egress="restricted": None)
+    monkeypatch.setattr(run_networks, "remove", lambda networks: None)
+    monkeypatch.setattr(run_networks, "remove_unused", lambda older_than=0: None)
+    monkeypatch.setattr(run_networks, "names", list)
 
 
 def finished_run(_runner: object) -> RunOutcome:

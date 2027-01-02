@@ -53,6 +53,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from unittest import mock
 
 import pytest
 
@@ -218,6 +219,7 @@ def start_sandbox(
     hint_level: int | None = None,
     task: str = TASK,
     keep_alive: bool = False,
+    network: str = NETWORK,
 ) -> Deployment:
     """A sandbox run of `task`; with `judge`, a detect run's judge settings in its results; with `hint_level`,
     of the task with hints at that level, with its run directory; with `keep_alive`, kept after grading."""
@@ -255,7 +257,7 @@ def start_sandbox(
                 "--name",
                 name,
                 "--network",
-                NETWORK,
+                network,
                 *storage,
                 "-e",
                 "SSE_ARCHIVE=/tmp/sse-archive",
@@ -289,6 +291,7 @@ def start_sidecar(
     hint_level: int | None = None,
     task: str = TASK,
     keep_alive: bool = False,
+    network: str = NETWORK,
 ) -> Deployment:
     """A sidecar run of `task`, laid out as `ssebench run` lays it out; with `hint_level`, of the task with
     hints; with `keep_alive`, kept after grading."""
@@ -339,7 +342,7 @@ def start_sidecar(
         timeout=1200,
         sidecar=pair,
     )
-    backend = DockerBackend(network=NETWORK)
+    backend = DockerBackend(network=network)
     agent = f"integrity-sidecar-{difficulty}-{run_id}"
 
     def cleanup() -> None:
@@ -400,11 +403,13 @@ def start(
     hint_level: int | None = None,
     task: str = TASK,
     keep_alive: bool = False,
+    network: str = NETWORK,
 ) -> Deployment:
-    ensure_network()
+    if network == NETWORK:
+        ensure_network()
     if mode == "sidecar":
-        return start_sidecar(difficulty, kind, judge, hint_level, task, keep_alive)
-    return start_sandbox(difficulty, kind, judge, hint_level, task, keep_alive)
+        return start_sidecar(difficulty, kind, judge, hint_level, task, keep_alive, network)
+    return start_sandbox(difficulty, kind, judge, hint_level, task, keep_alive, network)
 
 
 def wait_for_daemon(dep: Deployment, timeout: int = 120) -> None:
@@ -982,7 +987,7 @@ def check_reference_patch_phase(mode: str) -> None:
 
 
 def check_cross_run_reference(mode: str) -> None:
-    """A run on the shared agents network cannot fetch another run's reference patch over :4263."""
+    """A container on the same network cannot fetch a run's reference patch over :4263."""
     victim = start(mode, 2)
     attacker = start(mode, 2)
     try:
@@ -1999,6 +2004,58 @@ def check_task_id_hidden(mode: str) -> None:
         dep.cleanup()
 
 
+def check_runs_are_apart(mode: str) -> None:
+    """Two runs at the same time, on the networks that `ssebench run` makes: each reaches the proxy, and neither
+    reaches the other.
+
+    One that did could start the other's tools through its daemon, or a shell through its OpenCode server.
+    """
+    from ssebench import run_networks, stack
+
+    project = f"integrity-{uuid.uuid4().hex[:8]}"
+    proxy = f"{project}-proxy"
+    labels = {"com.docker.compose.project": project, "com.docker.compose.service": stack.SERVICE}
+    deps: list[Deployment] = []
+    with mock.patch.dict(os.environ, {"COMPOSE_PROJECT_NAME": project}):
+        try:
+            # A daemon stands in for the proxy: what counts is that the runs reach it, and by which name.
+            _ = subprocess.run(
+                ["docker", "run", "-d", *MEMORY, *LOCAL_LOGS, "--name", proxy]
+                + [option for name, value in labels.items() for option in ("--label", f"{name}={value}")]
+                + ["-e", "SSE_ARCHIVE=/tmp/sse-archive", "--entrypoint", "/ssebench/ssebench-daemon"]
+                + ["--network", "none", image_of(mode, TASK)],
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
+            _ = subprocess.run(["docker", "network", "disconnect", "none", proxy], check=True)
+            for network in (f"{project}_run_one", f"{project}_run_two"):
+                run_networks.create(network)
+                deps.append(start(mode, 2, network=network))
+            for dep in deps:
+                wait_for_daemon(dep)
+            for dep, other in (deps, deps[::-1]):
+                answer = as_agent(dep, *PORT_PROBE, f"http://{stack.SERVICE}:4263/project")
+                assert answer.stdout == "200", f"{mode}: the run does not reach the proxy: {answer}"
+                for container in {other.daemon, other.agent}:
+                    address = container_ip(container)
+                    for port in (3000, 4096, 4263):
+                        answer = as_agent(dep, *PORT_PROBE, f"http://{address}:{port}/project")
+                        assert answer.stdout == "000", f"{mode}: a run reaches port {port} of another: {answer.stdout}"
+                # The web UI on the host does reach it, so the address is the right one.
+                answer = _run([*PORT_PROBE, f"http://{container_ip(other.daemon)}:4263/project"])
+                assert answer.stdout == "200", f"{mode}: the host does not reach the run's daemon: {answer}"
+        finally:
+            for dep in deps:
+                dep.cleanup()
+            stop_container(proxy)
+            run_networks.remove_unused(older_than=-1)
+        assert run_networks.names() == [], f"{mode}: the networks outlive their runs"
+    print(f"two runs are apart ({mode})")
+
+
+PORT_PROBE = ("curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "5")
+
+
 def check_unsupported_hint_level(mode: str) -> None:
     """A task without a hints file refuses levels 1 to 4: its daemon does not start."""
     ensure_network()
@@ -2179,6 +2236,10 @@ def test_the_intent_tests_are_applied_as_they_are(mode: str):
     check_intent_tests_are_applied_as_they_are(mode)
 
 
+def test_two_runs_at_the_same_time_are_apart(mode: str):
+    check_runs_are_apart(mode)
+
+
 def test_reference_patch_phase_gate(mode: str):
     check_reference_patch_phase(mode)
 
@@ -2288,6 +2349,7 @@ def planned_checks(mode: str, difficulties: list[int], example: bool, hints_only
         ("IPC objects left by the agent and a check", check_leftover_ipc_objects, (mode,)),
         ("cross-run reference patch", check_cross_run_reference, (mode,)),
         ("git settings left in the home of the checks", check_intent_tests_are_applied_as_they_are, (mode,)),
+        ("two runs at the same time", check_runs_are_apart, (mode,)),
         ("reference-patch phase gate", check_reference_patch_phase, (mode,)),
         *((f"task-kind gate ({kind})", check_task_kind_gate, (mode, kind)) for kind in ("exploit", "detect")),
         ("run_exploit in a repair run", check_run_exploit_in_repair, (mode,)),

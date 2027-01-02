@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import get_args, override
 
-from ssebench import stack
+from ssebench import run_networks
 from ssebench.arch import platform_args
 from ssebench.backends.base import (
     PAIR_LABEL,
@@ -71,6 +71,7 @@ class DockerRun(RunHandle):
     pair: SidecarPair | None = None
     pair_id: str = ""
     """For a sidecar run found by `list_runs`, the label its two containers and its volumes share."""
+    networks: Sequence[str] = ()
     removes_itself: bool = False
     """Whether Docker removes the container when it exits (`--rm`)."""
 
@@ -78,8 +79,8 @@ class DockerRun(RunHandle):
 class DockerBackend(Backend):
     """Runs on the Docker daemon that the `docker` CLI is set up for.
 
-    `network` names a Docker network for every run to join; by default it is the network of the LiteLLM
-    stack that matches the run's egress policy.
+    `network` names a Docker network for every run to join; by default each run gets one of its own, which
+    follows its egress policy and has the LiteLLM proxy on it.
     """
 
     name = "docker"
@@ -87,9 +88,11 @@ class DockerBackend(Backend):
     supports_exec = True
     supports_judge = True
     supports_agent_settings = True
+    network: str | None = None
 
     def __init__(self, network: str | None = None) -> None:
-        self.network = network
+        if network is not None:
+            self.network = network
 
     # ==================== images ====================
 
@@ -157,7 +160,7 @@ class DockerBackend(Backend):
     # ==================== commands ====================
 
     def _network(self, spec: RunSpec) -> str:
-        return self.network or stack.run_network(spec.network.egress)
+        return self.network or run_networks.name(spec)
 
     @staticmethod
     def _mount_options(mounts: list[Mount]) -> list[str]:
@@ -260,6 +263,8 @@ class DockerBackend(Backend):
             write_agent_settings(spec, Path(spec.results.source))
         except OSError as e:
             raise BackendError(f"Cannot write the agent's settings: {e}") from e
+        if self.network is None:
+            run_networks.create(self._network(spec), spec.network.egress)
         pair = spec.sidecar
         if pair is not None:
             try:
@@ -272,6 +277,7 @@ class DockerBackend(Backend):
                 )
             except BackendError:
                 self.remove_pair(pair)
+                self._remove_networks([self._network(spec)])
                 raise
 
         scratch = tempfile.TemporaryDirectory(prefix="ssebench-run-")
@@ -287,6 +293,7 @@ class DockerBackend(Backend):
             scratch.cleanup()
             if pair is not None:
                 self.remove_pair(pair)
+            self._remove_networks([self._network(spec)])
             raise
         return DockerRun(
             run_id=spec.run_id,
@@ -296,6 +303,7 @@ class DockerBackend(Backend):
             cidfile=cidfile,
             scratch=scratch,
             pair=pair,
+            networks=[self._network(spec)],
             removes_itself=not spec.keep,
         )
 
@@ -448,6 +456,14 @@ class DockerBackend(Backend):
                 self._best_effort(["docker", "volume", "rm", *volumes])
         elif handle.process is None and handle.container:
             self._best_effort(["docker", "rm", "--force", handle.container])
+        self._remove_networks(handle.networks)
+
+    @staticmethod
+    def _remove_networks(networks: Sequence[str]) -> None:
+        try:
+            run_networks.remove(networks)
+        except BackendError as e:
+            logger.warning(f"Failed to clean up: {e}")
 
     # ==================== reaching a run ====================
 
@@ -569,6 +585,8 @@ class DockerBackend(Backend):
                 run_state = known
         container = str(entry.get("Id", ""))
         run_id = labels.get(RUN_ID_LABEL, "")
+        attached = entry.get("NetworkSettings")
+        networks = attached.get("Networks") if isinstance(attached, dict) else None
         return RunInfo(
             run_id=run_id,
             name=str(entry.get("Name", "")).lstrip("/"),
@@ -582,5 +600,6 @@ class DockerBackend(Backend):
                 name=str(entry.get("Name", "")).lstrip("/"),
                 container=container,
                 pair_id=labels.get(PAIR_LABEL, ""),
+                networks=list(networks or ()),
             ),
         )

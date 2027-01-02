@@ -84,8 +84,9 @@ echo planted=yes
 
 def run_script_agent(script: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Run `script` as the agent of a sandbox run of TASK, with no network, and return the run directory."""
-    from ssebench import paths, stack
+    from ssebench import paths
     from ssebench.agents import Agent
+    from ssebench.backends import DockerBackend
     from ssebench.models import NoModel
     from ssebench.runner import BenchmarkSandboxRunner
     from ssebench.runner.layout import run_dir
@@ -99,7 +100,7 @@ def run_script_agent(script: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         'FROM ssebench-agent\nCOPY --chmod=755 check.sh /usr/local/bin/nodecheck\nCMD ["nodecheck"]\n'
     )
     monkeypatch.setattr(paths, "agents_dir", lambda: agents)
-    monkeypatch.setattr(stack, "run_network", lambda egress: "none")
+    monkeypatch.setattr(DockerBackend, "network", "none")
 
     task = LocalTask(TASK, DATASET)
     runner = BenchmarkSandboxRunner(NoModel(), Agent("nodecheck", task_name=task.name), task, 600, 2)

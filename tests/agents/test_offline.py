@@ -324,14 +324,15 @@ def test_agent_runs_offline(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    from ssebench import paths, stack
+    from ssebench import paths
     from ssebench.agents import Agent
+    from ssebench.backends import DockerBackend
     from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner
     from ssebench.runner.layout import run_dir
     from ssebench.tasks import LocalTask
 
     network = offline_network.name
-    monkeypatch.setattr(stack, "run_network", lambda egress: network)
+    monkeypatch.setattr(DockerBackend, "network", network)
     task = LocalTask(TASK, paths.default_dataset_dir())
     model = StubModel(case.model)
     agent = Agent(case.agent, task_name=task.name)
@@ -374,13 +375,14 @@ def test_an_agent_the_model_never_answers_is_an_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An agent that never gets a model answer exits non-zero, and the run is an error."""
-    from ssebench import paths, stack
+    from ssebench import paths
     from ssebench.agents import Agent
+    from ssebench.backends import DockerBackend
     from ssebench.runner import BenchmarkSandboxRunner
     from ssebench.runner.layout import run_dir
     from ssebench.tasks import LocalTask
 
-    monkeypatch.setattr(stack, "run_network", lambda egress: offline_network.name)
+    monkeypatch.setattr(DockerBackend, "network", offline_network.name)
     task = LocalTask(TASK, paths.default_dataset_dir())
     model = StubModel(case.model)
     runner = BenchmarkSandboxRunner(model, Agent(case.agent, task_name=task.name), task, AGENT_TIMEOUT, 2)  # pyright: ignore[reportArgumentType]
@@ -429,13 +431,14 @@ def test_pi_keeps_its_limits(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from ssebench import paths, stack
+    from ssebench import paths
     from ssebench.agents import Agent
+    from ssebench.backends import DockerBackend
     from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner
     from ssebench.runner.layout import run_dir
     from ssebench.tasks import LocalTask
 
-    monkeypatch.setattr(stack, "run_network", lambda egress: offline_network.name)
+    monkeypatch.setattr(DockerBackend, "network", offline_network.name)
     task = LocalTask(TASK, paths.default_dataset_dir())
     model = StubModel("glm-5.3-flash")
     sandbox = limited.mode == "sandbox"
@@ -511,13 +514,14 @@ def test_builtin_tools_work_offline(
     A tool that needs a helper binary the image lacks, a download or a home it cannot write
     fails here, while the agent itself still starts and finishes.
     """
-    from ssebench import paths, stack
+    from ssebench import paths
     from ssebench.agents import Agent
+    from ssebench.backends import DockerBackend
     from ssebench.runner import BenchmarkSandboxRunner
     from ssebench.runner.layout import run_dir
     from ssebench.tasks import LocalTask
 
-    monkeypatch.setattr(stack, "run_network", lambda egress: offline_network.name)
+    monkeypatch.setattr(DockerBackend, "network", offline_network.name)
     task = LocalTask(TASK, paths.default_dataset_dir())
     model = StubModel(tools.model)
     runner = BenchmarkSandboxRunner(model, Agent(tools.agent, task_name=task.name), task, AGENT_TIMEOUT, 2)  # pyright: ignore[reportArgumentType]
@@ -564,13 +568,14 @@ def test_the_agents_shell_has_the_projects_python(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from ssebench import paths, stack
+    from ssebench import paths
     from ssebench.agents import Agent
+    from ssebench.backends import DockerBackend
     from ssebench.runner import BenchmarkSandboxRunner
     from ssebench.runner.layout import run_dir
     from ssebench.tasks import LocalTask
 
-    monkeypatch.setattr(stack, "run_network", lambda egress: offline_network.name)
+    monkeypatch.setattr(DockerBackend, "network", offline_network.name)
     python_tasks = Path(__file__).resolve().parents[1] / "datasets" / "python-example"
     task = (
         LocalTask("tinynotice-fields", python_tasks)
@@ -607,13 +612,14 @@ def test_agents_have_no_web_search(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """No request offers a search or runs a tool at the provider, and a search that is called anyway is refused."""
-    from ssebench import paths, stack
+    from ssebench import paths
     from ssebench.agents import Agent
+    from ssebench.backends import DockerBackend
     from ssebench.runner import BenchmarkSandboxRunner
     from ssebench.runner.layout import run_dir
     from ssebench.tasks import LocalTask
 
-    monkeypatch.setattr(stack, "run_network", lambda egress: offline_network.name)
+    monkeypatch.setattr(DockerBackend, "network", offline_network.name)
     task = LocalTask(TASK, paths.default_dataset_dir())
     model = StubModel(case.model)
     runner = BenchmarkSandboxRunner(model, Agent(case.agent, task_name=task.name), task, AGENT_TIMEOUT, 2)  # pyright: ignore[reportArgumentType]

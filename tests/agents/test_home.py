@@ -42,8 +42,9 @@ echo "author=$(git log -1 --format='%an <%ae>')"
 def test_the_agent_can_commit_as_model_from_its_home(
     mode: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from ssebench import paths, stack
+    from ssebench import paths
     from ssebench.agents import Agent
+    from ssebench.backends import DockerBackend
     from ssebench.models import NoModel
     from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner
     from ssebench.runner.layout import run_dir
@@ -59,7 +60,7 @@ def test_the_agent_can_commit_as_model_from_its_home(
     monkeypatch.setattr(paths, "agents_dir", lambda: agents)
     # The agent needs no network: the daemon, the MCP server and the evaluator talk over the
     # container's loopback and a Unix socket.
-    monkeypatch.setattr(stack, "run_network", lambda egress: "none")
+    monkeypatch.setattr(DockerBackend, "network", "none")
 
     task = LocalTask(TASK, paths.default_dataset_dir())
     agent = Agent("homecheck", task_name=task.name)
