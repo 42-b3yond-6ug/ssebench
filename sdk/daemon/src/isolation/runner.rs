@@ -383,12 +383,11 @@ impl TaskRunner {
         Ok(())
     }
 
-    /// Make `dirs`, the shared directories and the runner's own shallow enough
-    /// for the daemon to walk.
+    /// Make `dirs` and the shared directories shallow enough for the daemon to
+    /// walk. It removes its own without walking them.
     fn cut_deep_folders_in(&self, dirs: &[&Path]) {
         let mut roots = dirs.to_vec();
         roots.extend(SHARED_DIRS.map(Path::new));
-        roots.extend([self.root.as_path(), self.tmp.as_path()]);
         if let Err(e) = cut_deep_folders(&roots) {
             log::warn!("Very deep folders may be left: {e}");
         }
@@ -430,7 +429,8 @@ impl TaskRunner {
         let others = folders_of(Path::new("/"), agent.uid)
             .context("failed to look for directories of the agent")?;
         let others = others.iter().map(PathBuf::as_path);
-        let others = others.filter(|dir| !dirs.contains(dir));
+        let others: Vec<_> = others.filter(|dir| !dirs.contains(dir)).collect();
+        self.cut_deep_folders_in(&others);
         for dir in dirs.iter().copied().chain(others) {
             remove_owned_by(dir, account.uid)
                 .and_then(|()| strip_other_write(dir))
