@@ -640,6 +640,30 @@ grade such a task again with `--jobs 1`. Runs side by side also add up their
 memory: two runs of a CPython task, whose tests start a process per core, needed
 13 GiB together on 8 cores, and two runs of a Go or a small C task under 1 GiB.
 
+Each task leaves its case image, its tool image and one image per agent behind;
+the largest case images are about 3.4 GB. With `--prune`, a task's images are
+removed as soon as it has passed. They are built under a prefix that only this
+call uses, `$SSEBENCH_REGISTRY/verify-<random>/`, and only names under it are
+removed, so other runs keep their images, also those of the same task.
+
+These images stay:
+
+- those of a task that failed, so that you can look into them;
+- an image that the build cache took from before the call, tagged or not, and
+  one that a container uses; the output names them;
+- base images and the build cache;
+- everything that an interrupted call built.
+
+The call prints its prefix when it starts. To remove what it left:
+
+```sh
+docker images --format '{{.Repository}}:{{.Tag}}' | grep -F '<prefix>/' | xargs -r docker rmi
+```
+
+[`ssebench dataset publish`](#ssebench-dataset-publish) looks for the image under
+its usual name, so verify without `--prune` before you publish. `--prune` cannot
+be combined with `SSEBENCH_PREBUILT=1`, which has runs build nothing.
+
 ```sh
 uv run ssebench dataset verify gjson-196-bf4efcb
 uv run ssebench dataset verify --changed-since origin/main --jobs 4
@@ -661,7 +685,7 @@ run it for the tasks a branch changed with `--changed-since origin/main`
 ssebench dataset verify [-h] [--dir DIR] [--changed-since REV] [--list] [-j JOBS]
                         [-o OUTPUT] [--model MODEL] [--detect-grader GRADER]
                         [--judge-model MODEL] [--difficulty DIFFICULTY]
-                        [--timeout TIMEOUT] [--retries RETRIES] [--summarize]
+                        [--timeout TIMEOUT] [--retries RETRIES] [--prune] [--summarize]
                         [TASK ...]
 ```
 
@@ -679,6 +703,7 @@ ssebench dataset verify [-h] [--dir DIR] [--changed-since REV] [--list] [-j JOBS
 | `--difficulty DIFFICULTY` | `2` | Difficulty level of the runs |
 | `--timeout TIMEOUT` | `3600` | Time limit of each run's agent and grading |
 | `--retries RETRIES` | `0` | Times to repeat a run that ends without a result, as when a build loses the network |
+| `--prune` | off | Remove the images that verifying a task built as soon as it passes, and keep those of a task that fails. They are built under names of this call's own, so `dataset publish` does not find them |
 | `--summarize` | off | Write the summary of the task results already in `OUTPUT/tasks/`; run nothing |
 
 <!-- end generated -->

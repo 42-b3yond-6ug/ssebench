@@ -109,7 +109,10 @@ shows what Docker really uses. Its `Build Cache` row is often the largest: about
 - `docker builder prune --all` frees the build cache and touches no image,
   container or volume. The next build starts cold and takes longer.
 - `just case-clean` removes every case image. They are pulled or built again
-  the next time a task needs them.
+  the next time a task needs them. It leaves the images that
+  `ssebench dataset verify --prune` kept of a task that failed; the
+  [command's reference](/reference/cli#ssebench-dataset-verify) says how to
+  remove those.
 - Move Docker's data to a larger disk with `data-root` in
   `/etc/docker/daemon.json`.
 - `results/` also grows: every run keeps a copy of the source tree. A run does not

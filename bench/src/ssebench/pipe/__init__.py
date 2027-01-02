@@ -1,5 +1,5 @@
 from .build import ImageBuildError, build_pipe
 from .interface import DockerLayerMixin
-from .registry import REGISTRY, TAG
+from .registry import IMAGE_SCOPE_ENV, REGISTRY, TAG, TASK_IMAGES
 
-__all__ = ["REGISTRY", "TAG", "DockerLayerMixin", "ImageBuildError", "build_pipe"]
+__all__ = ["IMAGE_SCOPE_ENV", "REGISTRY", "TAG", "TASK_IMAGES", "DockerLayerMixin", "ImageBuildError", "build_pipe"]

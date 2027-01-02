@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from ssebench import paths
 from ssebench.arch import platform_args
 from ssebench.errors import UserError
-from ssebench.pipe import REGISTRY, TAG, DockerLayerMixin
+from ssebench.pipe import TAG, TASK_IMAGES, DockerLayerMixin
 
 
 class AgentError(UserError):
@@ -215,7 +215,7 @@ class Agent(DockerLayerMixin):
 
         `<task>` is the task ID in sandbox mode and `sidecar` in sidecar mode, where every task shares the image.
         """
-        return f"{REGISTRY}/agent-{self.agent_config.name}/{self.task_name}:{self.agent_config.version}".lower()
+        return f"{TASK_IMAGES}/agent-{self.agent_config.name}/{self.task_name}:{self.agent_config.version}".lower()
 
     @override
     def docker_image(self, base: str | None) -> str:

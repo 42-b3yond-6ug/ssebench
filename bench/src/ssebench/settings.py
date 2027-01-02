@@ -14,6 +14,8 @@ from ssebench import paths
 
 DEFAULT_COMPOSE_PROJECT = "ssebench"
 DEFAULT_LITELLM_PORT = 4000
+# Turns on `ssebench run --prebuilt` for every run.
+PREBUILT_ENV = "SSEBENCH_PREBUILT"
 SETUP_HINT = "Run `ssebench init` (`just setup` in a checkout) to write .env with generated local secrets"
 
 
