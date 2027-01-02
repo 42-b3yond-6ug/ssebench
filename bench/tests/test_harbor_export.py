@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from sse import verdict
 
 from ssebench.cli import dataset as dataset_cli
@@ -34,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "tests" / "datasets" / "example"
 NODE_EXAMPLE = ROOT / "tests" / "datasets" / "node-example"
 TASK = "gjson-196-bf4efcb-example"
+POC = EXAMPLE / TASK / "sse" / "pocs" / "poc.go"
 SNAPSHOTS = ROOT / "sdk" / "python" / "tests" / "snapshots"
 SEED = "00112233445566778899aabbccddeeff"
 PRICES = (1.5e-06, 7.5e-06)
@@ -108,6 +110,52 @@ def test_the_instruction_is_ssebench_s_prompt(example: tuple[Path, dict[str, Any
     assert (out / t["dir"] / "instruction.md").read_text() == snapshot.read_text()
 
 
+def split_lines(text: str) -> list[str]:
+    """The lines of `text` that are long enough to stand for it."""
+    return [line.strip() for line in text.splitlines() if len(line.strip()) >= 24]
+
+
+@pytest.mark.parametrize("kind", ["repair", "exploit", "detect"])
+def test_an_instruction_shows_what_its_hint_level_allows_and_nothing_else(
+    example: tuple[Path, dict[str, Any]], kind: str
+) -> None:
+    out, index = example
+    sse = EXAMPLE / TASK / "sse"
+    texts: list[str] = []
+    for level in range(6):
+        [t] = tasks_of(index, kind=kind, hint_level=level)
+        texts.append((out / t["dir"] / "instruction.md").read_text())
+    by_name = yaml.safe_load((sse / "hints.yaml").read_text())
+    hints = [by_name[name].strip() for name in ("class", "file", "function", "issue")]
+    reports = [(sse / "reports" / name).read_text() for name in ("crash_report_1.txt", "issue.md")]
+
+    # Level 0 shows nothing of the hints, the report or the proof of concept, except what an exploit run is told
+    # about how its own file is run.
+    told = (sse / "reports" / "poc_interface.md").read_text() if kind == "exploit" else ""
+    sentences = [s for hint in hints for s in re.split(r"(?<=[.:]) ", one_line(hint)) if len(s) >= 24]
+    for hidden in [*sentences, *(line for text in [*reports, POC.read_text()] for line in split_lines(text))]:
+        assert one_line(hidden) not in one_line(texts[0]) or hidden in told, hidden
+    assert "/ssebench" not in texts[0]
+
+    # Each level above adds its hints, and level 5 the report as well.
+    def known(level: int) -> str:
+        return "## What is known about the vulnerability\n\n" + "\n\n".join(hints[:level]) + "\n\n"
+
+    for level in range(1, 5):
+        assert known(level) in texts[level], level
+        assert texts[level].replace(known(level), "") == texts[0], level
+    assert known(4) in texts[5]
+    before, after = texts[5].replace(known(4), "").split("## Vulnerability\n", 1)
+    assert texts[0].startswith(before)
+    rest = texts[0].removeprefix(before)
+    assert after.endswith(rest)
+    shown = after.removesuffix(rest)
+    for report in reports:
+        assert report.strip() in shown
+        shown = shown.replace(report.strip(), "")
+    assert re.sub(r"[`\s]|text|### Report \d of 2", "", shown) == ""
+
+
 def test_the_exploit_instruction_names_the_deliverable_under_the_archive(
     example: tuple[Path, dict[str, Any]],
 ) -> None:
@@ -121,7 +169,7 @@ def reference_material() -> list[bytes]:
     return [
         (sse / "diffs" / "patch.diff").read_bytes(),
         (sse / "diffs" / "test.diff").read_bytes(),
-        (sse / "pocs" / "poc.go").read_bytes(),
+        POC.read_bytes(),
         (sse / "reference" / "finding.yaml").read_bytes(),
     ]
 
@@ -560,6 +608,7 @@ def test_an_exploit_reward_is_its_success_alone(status: str, reward: float) -> N
     [
         ("passed", (0.5, 1.0, 2 / 3)),
         ("passed", (1.0, 0.25, 0.4)),
+        ("passed", (1.0, 1.0, 1.0)),
         ("failed", (0.0, 0.0, 0.0)),
     ],
 )

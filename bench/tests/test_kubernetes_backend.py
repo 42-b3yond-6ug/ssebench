@@ -4,9 +4,10 @@ import base64
 import errno
 import os
 from collections.abc import Callable, Iterator, Mapping
+from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
-from typing import IO, Any
+from typing import IO, Any, Self, override
 
 import pytest
 import yaml
@@ -391,6 +392,111 @@ def test_a_start_that_an_outage_cuts_off_leaves_nothing(
     assert kube.objects == {}
 
 
+@pytest.mark.parametrize("taken", [False, True])
+def test_a_first_object_whose_answer_was_lost_is_removed_if_it_is_this_starts_own(
+    taken: bool, tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if taken:
+        _ = backend.start(make_spec(tmp_path))
+    before, create = dict(kube.objects), kube.create
+
+    def lose_the_answer(kind: Kind, body: Mapping[str, Any]) -> dict[str, Any]:
+        if not taken:
+            _ = create(kind, body)
+        raise KubeError("the connection was reset")
+
+    monkeypatch.setattr(kube, "create", lose_the_answer)
+
+    with pytest.raises(BackendError, match="the connection was reset"):
+        _ = backend.start(make_spec(tmp_path))
+
+    assert kube.objects == before
+
+
+@pytest.mark.parametrize("patch_status", [None, 401, 403, 404])
+def test_a_first_object_that_cannot_be_checked_is_named(
+    patch_status: int | None,
+    tmp_path: Path,
+    kube: FakeKube,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    backend = KubernetesBackend(KubernetesConfig(context="lab"), api=kube)
+    create = kube.create
+
+    def lose_the_answer(kind: Kind, body: Mapping[str, Any]) -> dict[str, Any]:
+        _ = create(kind, body)
+        raise KubeError("the connection was reset")
+
+    monkeypatch.setattr(kube, "create", lose_the_answer)
+    kube.fail["patch networkpolicy"] = KubeError("no", patch_status)
+
+    with pytest.raises(BackendError, match="the connection was reset"):
+        _ = backend.start(make_spec(tmp_path))
+
+    [(_, name)] = kube.objects
+    command = f"`kubectl --context lab delete -n runs networkpolicy/{name}`"
+    assert (command in caplog.text and "another run of that name" in caplog.text) is (patch_status != 404)
+
+
+def test_a_cluster_that_refuses_the_first_object_leaves_nothing_to_report(
+    tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, caplog: pytest.LogCaptureFixture
+) -> None:
+    kube.fail["create networkpolicy"] = kube.fail["patch networkpolicy"] = KubeError("forbidden", 403)
+
+    with pytest.raises(BackendError, match="forbidden"):
+        _ = backend.start(make_spec(tmp_path))
+
+    assert "kubectl" not in caplog.text
+
+
+@pytest.mark.parametrize("kind", ["networkpolicy", "secret", "job"])
+def test_a_ctrl_c_while_a_run_is_created_leaves_nothing(
+    kind: str, tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    create = kube.create
+
+    def ctrl_c(made: Kind, body: Mapping[str, Any]) -> dict[str, Any]:
+        answer = create(made, body)
+        if made == kind:
+            raise KeyboardInterrupt
+        return answer
+
+    monkeypatch.setattr(kube, "create", ctrl_c)
+
+    with pytest.raises(KeyboardInterrupt):
+        _ = backend.start(make_spec(tmp_path))
+
+    assert kube.objects == {}
+
+
+def test_a_ctrl_c_while_the_first_object_is_checked_names_it(
+    tmp_path: Path,
+    backend: KubernetesBackend,
+    kube: FakeKube,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    create = kube.create
+
+    def go_down(kind: Kind, body: Mapping[str, Any]) -> dict[str, Any]:
+        _ = create(kind, body)
+        kube.down = True
+        raise KubeError("the connection was reset")
+
+    def ctrl_c(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(kube, "create", go_down)
+    monkeypatch.setattr("time.sleep", ctrl_c)
+
+    with pytest.raises(KeyboardInterrupt):
+        _ = backend.start(make_spec(tmp_path))
+
+    [(_, name)] = kube.objects
+    assert f"`kubectl delete -n runs networkpolicy/{name}`" in caplog.text
+
+
 def test_a_taken_name_is_reported_and_the_run_that_has_it_is_left_alone(
     tmp_path: Path, backend: KubernetesBackend, kube: FakeKube
 ) -> None:
@@ -625,6 +731,61 @@ def test_every_line_is_forwarded_once(
     assert capsys.readouterr().out.split() == ["a", "b", "c", "c"]
 
 
+@pytest.mark.parametrize("cut_again", [False, True])
+@pytest.mark.parametrize("ahead", [-90, 0, 20])
+def test_an_outage_loses_no_line_when_the_clocks_differ(
+    ahead: int,
+    cut_again: bool,
+    tmp_path: Path,
+    backend: KubernetesBackend,
+    kube: FakeKube,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    kube.task = running()
+    passed = 0
+    printed: list[tuple[datetime, str]] = []
+    calls: list[int | None] = []
+
+    class HostClock(datetime):
+        @classmethod
+        @override
+        def now(cls, tz: tzinfo | None = None) -> Self:
+            return super().now(tz) + timedelta(seconds=passed)
+
+    def node_time() -> datetime:
+        return HostClock.now(UTC) + timedelta(seconds=ahead)
+
+    def pod_log(*args: object, since_seconds: int | None, **options: object) -> Iterator[str]:
+        nonlocal passed
+        calls.append(since_seconds)
+        if len(calls) == 1:
+            printed.append((node_time(), "a"))
+        elif len(calls) == 2:
+            printed.append((node_time(), "b"))
+            passed += 4
+            printed.append((node_time(), "c"))
+            passed += 4
+            raise KubeError("connection refused")
+        start = node_time() - timedelta(seconds=since_seconds) if since_seconds else printed[0][0]
+        lines = [f"{moment.isoformat()} {line}" for moment, line in printed if moment >= start]
+        if len(calls) == 3 and cut_again:
+            yield from lines[:2]
+            raise KubeError("connection reset")
+        yield from lines
+        if len(calls) == 1:
+            raise KubeError("connection reset")
+        kube.task = terminated(0)
+
+    monkeypatch.setattr(backend_module, "datetime", HostClock)
+    monkeypatch.setattr(kube, "pod_log", pod_log)
+    handle = backend.start(make_spec(tmp_path))
+
+    assert backend.wait(handle, timeout=5) == 0
+
+    assert capsys.readouterr().out.split() == ["a", "b", "c"]
+
+
 def test_output_that_is_still_to_come_when_the_container_exits_is_forwarded(
     tmp_path: Path,
     backend: KubernetesBackend,
@@ -660,6 +821,23 @@ def test_logs_are_the_task_containers_lines(tmp_path: Path, backend: KubernetesB
 
 
 # ==================== results ====================
+
+
+def test_logs_that_are_followed_may_be_silent(
+    tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kube.task = running()
+    handle = backend.start(make_spec(tmp_path))
+    asked: list[object] = []
+
+    def pod_log(*args: object, patient: bool = False, **options: object) -> Iterator[str]:
+        asked.append(patient)
+        yield "line"
+
+    monkeypatch.setattr(kube, "pod_log", pod_log)
+
+    assert list(backend.logs(handle, follow=True)) == ["line"]
+    assert asked[-1] is True
 
 
 def test_results_come_from_the_results_volume_and_the_archive_from_the_archive_volume(
@@ -889,6 +1067,22 @@ def test_cleanup_leaves_a_run_that_was_lost_from_sight(
     assert ("job", handle.name) in kube.objects
 
 
+def test_a_ctrl_c_while_cleanup_waits_for_the_last_output_still_removes_the_run(
+    tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handle = backend.start(make_spec(tmp_path))
+
+    def ctrl_c(_handle: KubernetesRun) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(backend, "_join_forwarder", ctrl_c)
+
+    with pytest.raises(KeyboardInterrupt):
+        backend.cleanup(handle)
+
+    assert kube.objects == {}
+
+
 @pytest.mark.parametrize("back", [True, False])
 def test_cleanup_deletes_a_stopped_run_or_says_how_to(
     back: bool, tmp_path: Path, kube: FakeKube, caplog: pytest.LogCaptureFixture
@@ -907,6 +1101,30 @@ def test_cleanup_deletes_a_stopped_run_or_says_how_to(
     command = f"kubectl --context lab delete -n runs job/{handle.name} secret/{handle.name} networkpolicy/{handle.name}"
     assert (kube.objects == {}) is back
     assert (command in caplog.text) is not back
+
+
+@pytest.mark.parametrize("job_deleted", [True, False])
+def test_a_ctrl_c_while_cleanup_tries_again_still_says_what_is_left(
+    job_deleted: bool,
+    tmp_path: Path,
+    backend: KubernetesBackend,
+    kube: FakeKube,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    handle = backend.start(make_spec(tmp_path))
+    kube.fail[f"delete {'secret' if job_deleted else 'job'}"] = KubeError("connection refused")
+
+    def ctrl_c(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("time.sleep", ctrl_c)
+
+    with pytest.raises(KeyboardInterrupt):
+        backend.cleanup(handle)
+
+    left = f"secret/{handle.name} networkpolicy/{handle.name}"
+    assert f"`kubectl delete -n runs {left if job_deleted else f'job/{handle.name} {left}'}`" in caplog.text
 
 
 # ==================== stopping and cleaning up ====================
@@ -1067,6 +1285,26 @@ def test_copy_from_image_runs_a_pod_and_removes_it(
     assert dest.read_bytes() == content
     assert not kube.objects
     assert ("create", "pod", kube.calls[0][2]) == kube.calls[0]
+
+
+def test_copy_from_image_outlives_a_lost_answer(
+    tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read, lost = kube.read, [True]
+
+    def lose_one(kind: Kind, name: str) -> dict[str, Any] | None:
+        if lost:
+            lost.clear()
+            raise KubeError("connection reset")
+        return read(kind, name)
+
+    monkeypatch.setattr(kube, "read", lose_one)
+    kube.pod_phase = "Succeeded"
+    kube.log_lines = [base64.b64encode(b"patch").decode()]
+
+    backend.copy_from_image(IMAGE, PurePosixPath("/x"), tmp_path / "out")
+
+    assert (tmp_path / "out").read_bytes() == b"patch"
 
 
 def test_copy_from_image_reports_a_failed_pod(

@@ -103,7 +103,7 @@ export function SDKDataProvider({
       sdk.reconnect()
     },
     isRefreshing: false,
-    isLoading: sdk.isInitializing,
+    isLoading: sdk.isInitializing || sdk.changesPending,
 
     // Actions
     reconnect: sdk.reconnect,

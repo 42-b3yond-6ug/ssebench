@@ -66,7 +66,7 @@ export interface SDKDataContextValue {
   refresh: () => Promise<void>
   /** @deprecated Always false with WebSocket */
   isRefreshing: boolean
-  /** @deprecated Use isInitializing instead */
+  /** Whether the files and the diff are still to come, as they can be after the dialog */
   isLoading: boolean
 
   // Actions

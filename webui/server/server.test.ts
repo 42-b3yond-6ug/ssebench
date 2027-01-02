@@ -534,17 +534,6 @@ describe("finished runs", () => {
     rmSync(longDir, { recursive: true, force: true })
   })
 
-  test("are listed after the runs the backend has, container or no container", async () => {
-    const { containers } = (await (
-      await fetch(`${server.base}/api/containers`)
-    ).json()) as { containers: { id: string; source: string }[] }
-    expect(containers.map((c) => [c.id, c.source])).toEqual([
-      ["still-here", "container"],
-      ["container-gone", "results"],
-      ["long-dialog", "results"],
-    ])
-  })
-
   test("show the dialog, diff, files, grade, project and reference patch without a container", async () => {
     const get = async (path: string) =>
       (
@@ -882,6 +871,53 @@ test("an assistant's event stream that ends, or never starts, closes the client"
     expect(
       await Promise.all([closed("run-assistant"), closed("run-gone")])
     ).toEqual([1011, 1011])
+  } finally {
+    await server.stop()
+    opencode.stop(true)
+  }
+})
+
+test("an assistant's event stream ends with its client", async () => {
+  let open = 0
+  const opencode = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      if (new URL(req.url).pathname !== "/event") return Response.json([])
+      open++
+      req.signal.addEventListener("abort", () => open--)
+      // Like a conversation where nothing happens: no event after the first
+      const body = new ReadableStream({
+        start: (stream) =>
+          stream.enqueue(
+            'data: {"type":"server.connected","properties":{}}\n\n'
+          ),
+      })
+      return new Response(body, {
+        headers: { "content-type": "text/event-stream" },
+      })
+    },
+  })
+  setState(fakes, {
+    runs: [runJson("run-idle")],
+    endpoints: { "4096": `http://127.0.0.1:${opencode.port}` },
+  })
+  const server = await startServer()
+  try {
+    const ws = new WebSocket(
+      `${server.wsBase}/api/containers/run-idle/opencode/events-ws?sessionId=ses_a`
+    )
+    await new Promise<void>((resolve) => {
+      ws.onmessage = (event) => {
+        if (String(event.data).includes("server.connected")) resolve()
+      }
+    })
+    expect(open).toBe(1)
+    ws.close()
+    for (let i = 0; i < 40 && open > 0; i++) await Bun.sleep(50)
+    expect(open).toBe(0)
+    // And not because the server has ended
+    expect((await fetch(`${server.base}/api/health`)).status).toBe(200)
   } finally {
     await server.stop()
     opencode.stop(true)

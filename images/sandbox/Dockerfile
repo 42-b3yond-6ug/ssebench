@@ -1,6 +1,6 @@
 ARG OPENCODE_VERSION=1.19.6
 
-FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 # The evaluator and the MCP server are members of the uv workspace at the
 # repository root. Each venv is synced from a copy of just the workspace files
@@ -42,6 +42,19 @@ RUN mkdir -p /plugins && \
         chmod +x "/plugins/${name}/run.sh" || exit 1 ; \
     done
 
+# The venvs need neither the shared libpython, since the python binary is static,
+# nor Tk, the C headers and pip, and many tool images store their own copy of this
+# directory. The last command fails the build if the binary stops being static.
+RUN cd /root/.local/share/uv/python && \
+    for python in cpython-*/; do \
+        rm -rf "${python}"include "${python}"share \
+            "${python}"lib/libpython* "${python}"lib/libtcl* "${python}"lib/tcl* \
+            "${python}"lib/libtk* "${python}"lib/tk* "${python}"lib/itcl* "${python}"lib/thread* \
+            "${python}"lib/python3.*/ensurepip "${python}"lib/python3.*/idlelib \
+            "${python}"lib/python3.*/tkinter "${python}"lib/python3.*/site-packages/pip* ; \
+    done && \
+    /evaluator/.venv/bin/python -c "import ssl"
+
 
 # Only unpacks downloads, so it runs on the build platform; TARGETARCH picks the
 # builds to fetch. To bump OPENCODE_VERSION, update both checksums from the
@@ -50,7 +63,7 @@ RUN mkdir -p /plugins && \
 # OpenCode's grep, glob and list tools run ripgrep: one on the PATH, or else one
 # it downloads, which a run container cannot. The static musl builds run on any
 # case image.
-FROM --platform=$BUILDPLATFORM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS opencode-downloader
+FROM --platform=$BUILDPLATFORM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS opencode-downloader
 RUN apk add --no-cache wget ca-certificates
 ARG TARGETARCH
 ARG OPENCODE_VERSION
@@ -89,7 +102,7 @@ RUN case "${TARGETARCH}" in \
 # npm. The lockfile pins every transitive dependency: to bump it, set the
 # version in package.json to OPENCODE_VERSION and run
 # `npm install --package-lock-only --ignore-scripts` in that directory.
-FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS opencode-config
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS opencode-config
 ARG OPENCODE_VERSION
 WORKDIR /home/model/.config/opencode
 COPY images/sandbox/opencode/package.json images/sandbox/opencode/package-lock.json ./
@@ -119,6 +132,14 @@ RUN case "$TARGETARCH" in \
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY sdk/daemon/Cargo.toml sdk/daemon/
+# The dependencies in a layer of their own, built for an empty daemon, so a
+# change to the daemon's source compiles the daemon alone.
+RUN mkdir sdk/daemon/src && \
+    touch sdk/daemon/src/lib.rs && \
+    echo 'fn main() {}' > sdk/daemon/src/main.rs && \
+    cargo zigbuild --release --locked --bin ssebench-daemon --target "$(cat /rust-target)" && \
+    cargo clean --release --locked --package ssebench --target "$(cat /rust-target)" && \
+    rm -r sdk/daemon/src
 COPY sdk/daemon/src/ sdk/daemon/src/
 RUN target="$(cat /rust-target)" && \
     cargo zigbuild --release --locked --bin ssebench-daemon --target "$target" && \
