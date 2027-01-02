@@ -135,6 +135,12 @@ RUN chmod +x /ssebench/scripts/*.sh
   hidden tests applied, must find their packages, modules, crates, toolchains
   and test data in the image. Go tasks run `go mod vendor` and set
   `GOFLAGS=-mod=vendor`; Rust tasks run `cargo fetch`.
+- **Keep other releases of the project out of the image.** They may contain the
+  fix and its tests, and the agent can read the module cache and the crate
+  registry. A Go proof of concept imports the project, and replaces it, by the
+  module path in the project's own `go.mod`, with its major version suffix
+  (`example.com/lib/v4`): under any other path, `go mod tidy` downloads the
+  newest release. [`check_images.py`](#_4-check-the-image) finds such a release.
 - **Copy `sse/` to `/ssebench`**, with `sse/config.yaml` at
   `/ssebench/config.yaml`. Every path in the config except `source` is relative to
   `/ssebench` and must be a file that the Dockerfile copies from the task folder
@@ -962,6 +968,19 @@ just dataset-verify <task-id>
 It prints a table of task by check and lists every check that did not grade as
 expected, with the log of each run under `results/dataset-verify/logs/`. See
 [`ssebench dataset verify`](/reference/cli#ssebench-dataset-verify).
+
+### 4. Check the image
+
+`tools/dataset/check_images.py` looks through the tool image that step 3 built,
+as the agent's user and without a network. It fails when a file outside the
+source tree holds the lines that the fix or the hidden tests add, or belongs to
+a release of the project itself:
+
+```sh
+uv run tools/dataset/check_images.py --image '<registry>/tool/{task}:<version>' <task-id>
+```
+
+`docker images | grep /tool/` lists the image names.
 
 ## Regenerate the manifest
 
