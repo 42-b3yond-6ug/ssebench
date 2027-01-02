@@ -6,6 +6,7 @@ from sse import verdict
 from sse.metadata import DEFAULT_HINT_LEVEL
 from sse.verdict import DEFAULT_TASK_KIND, RESULT_KEYS, DetectGrader, ExploitVerdict, GradeStatus, TaskKind
 
+from ssebench.models.model import OVER_BUDGET
 from ssebench.runner.plugin_report import PluginOutcome
 from ssebench.tasks.metadata import TaskMetadata, read_leniently
 
@@ -300,6 +301,8 @@ class PerTaskEvaluationResult(_OneGrade):
     spend: float | None
     # What the detect judge's calls cost, in US dollars; `spend` stays the agent's.
     judge_spend: float = 0.0
+    # The spend is clearly over the run's budget; only such a run has the field.
+    over_budget: bool = Field(default=False, exclude_if=lambda over: not over)
     # The name of the run's directory under results/<task>/<model>/<agent>/, and when its container
     # was started, in UTC: what orders the runs of one task, model and agent.
     run_id: str | None = None
@@ -329,6 +332,7 @@ class PerTaskEvaluationResult(_OneGrade):
             runtime_result=crs.runtime_result,
             spend=frs.spend,
             judge_spend=frs.judge_spend,
+            over_budget=frs.spend is not None and frs.spend > OVER_BUDGET,
             run_id=run_id,
             started_at=started_at,
             task_files_sha256=task_files_sha256,

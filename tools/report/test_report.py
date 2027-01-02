@@ -217,3 +217,15 @@ def test_a_run_whose_spend_is_unknown_is_left_out_of_the_average(tmp_path: Path)
 
     assert repair[1][4] == "$0.42"
     assert [row[1] for row in tasks] == ["Spend", "–", "$0.42", "$0.42"]
+
+
+@needs_typst
+def test_a_run_clearly_over_its_budget_is_marked(tmp_path: Path):
+    results = tmp_path / "results"
+    shutil.copytree(FIXTURE_RESULTS, results)
+    for path in results.glob("bluemonday-524f142/claude-sonnet-4-6/claude-code/*/summary.json"):
+        path.write_text(json.dumps({**json.loads(path.read_text()), "spend": 80.64, "over_budget": True}))
+
+    _, _, _, tasks, *_ = render(tmp_path, "default", results=results)
+
+    assert [row[1] for row in tasks][1:3] == ["$80.64 (over budget)", "$0.42"]

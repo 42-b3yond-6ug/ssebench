@@ -40,6 +40,12 @@
   [\$#calc.round(decimal(spend), digits: 2)]
 }
 
+// The spend of a run, with a mark when it is clearly over the run's budget.
+#let run-spend(r) = {
+  fmt-spend(r.spend)
+  if r.at("over_budget", default: false) [ (over budget)]
+}
+
 // The average spend of the runs whose spend is known.
 #let fmt-avg-spend(results) = {
   let known = results.map(r => r.spend).filter(s => s != none)

@@ -242,6 +242,7 @@ comes from the CLI. For the dummy run (the task config shortened):
 | `config.agent_settings` | The [agent's settings](/guides/add-an-agent#settings) that `--agent-setting` gave it, such as `{"PI_MAX_CALLS": 100}`; empty when none. |
 | `patch_result`, `runtime_result` | As in `result.json`, except that the middle of an `error_log` of more than a million characters is left out. |
 | `spend` | What the run's model calls cost, in US dollars, as the [LiteLLM proxy](/concepts/litellm-proxy#one-key-per-run) recorded it; `null` when the proxy did not answer after the run. |
+| `over_budget` | `true` when `spend` is more than 20 US dollars, twice the run's [budget](/guides/add-a-model#costs-and-the-budget); the field is absent otherwise. The call that reaches the budget is still answered, so a run can end a few dollars over it, but not that many: its model calls got past the budget. The report marks such a run in the task table. |
 | `judge_spend` | What the judge's calls cost, in US dollars, in a `detect` run; 0 in the other kinds. `spend` stays the agent's. |
 | `run_id` | The run's ID, the name of its directory. |
 | `started_at` | When the run's container was started, in UTC. It orders the runs of one task, model and agent; [the report](#reports) takes the latest. |
