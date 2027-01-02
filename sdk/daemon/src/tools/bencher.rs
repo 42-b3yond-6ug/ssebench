@@ -322,7 +322,14 @@ impl Bencher {
         apply
             .args(["apply", "-p1"])
             .arg(&staged)
-            .current_dir(workspace.src());
+            .current_dir(workspace.src())
+            // The home is shared with the checks that ran before, and git
+            // reads configuration and attributes from it.
+            .env("HOME", "/nonexistent")
+            .env_remove("XDG_CONFIG_HOME")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_ATTR_NOSYSTEM", "1");
         let patch_output = self.runner.run(apply)?;
         std::fs::remove_file(&staged)?;
 
