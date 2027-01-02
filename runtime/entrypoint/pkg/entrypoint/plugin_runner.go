@@ -44,6 +44,8 @@ type pluginRunner struct {
 	mu      sync.Mutex
 	running []*inflight
 	results []pluginResult
+	// modelEnd is when the last plugin that got the model's key ended.
+	modelEnd time.Time
 }
 
 // inflight is a plugin started at an "on" hook, awaited before the container
@@ -52,6 +54,14 @@ type inflight struct {
 	plugin Plugin
 	hook   Hook
 	done   chan pluginResult
+}
+
+// modelUsedUntil returns when the last plugin that got the model's key ended,
+// or the zero time if none ran.
+func (r *pluginRunner) modelUsedUntil() time.Time {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.modelEnd
 }
 
 // pluginTimeLimit is the time a plugin may run. Tests replace it to use
@@ -246,6 +256,13 @@ func (r *pluginRunner) run(p Plugin, h Hook) pluginResult {
 		return res
 	}
 	res.Started = true
+	if p.LLM {
+		defer func() {
+			r.mu.Lock()
+			r.modelEnd = time.Now()
+			r.mu.Unlock()
+		}()
+	}
 
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()

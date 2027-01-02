@@ -579,9 +579,10 @@ func TestStopSignalAfterGradingIsANormalStop(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	// Under the production wait, cleanup outlasts the ten seconds that
-	// `docker stop` allows.
-	rt.sm.cfg.CleanupWait = time.Minute
+	// Under the production wait for the run's spend, cleanup would outlast the
+	// ten seconds that `docker stop` allows.
+	t.Setenv("SSE_API_KEY", "key")
+	rt.cfg.CleanupWait = time.Minute
 	service := exec.Command("sleep", "60")
 	if err := service.Start(); err != nil {
 		t.Fatal(err)

@@ -152,21 +152,30 @@ func processesOf(uid uint32) []int {
 	return pids
 }
 
-func statusMatches(status string, uid uint32) bool {
-	want := strconv.FormatUint(uint64(uid), 10)
-	matched, dead := false, false
+// statusDead reports whether a /proc/<pid>/status is that of a zombie or a
+// dead process.
+func statusDead(status string) bool {
 	for _, line := range strings.Split(status, "\n") {
 		if state, ok := strings.CutPrefix(line, "State:"); ok {
 			state = strings.TrimSpace(state)
-			dead = strings.HasPrefix(state, "Z") || strings.HasPrefix(state, "X")
-		} else if ids, ok := strings.CutPrefix(line, "Uid:"); ok {
+			return strings.HasPrefix(state, "Z") || strings.HasPrefix(state, "X")
+		}
+	}
+	return false
+}
+
+func statusMatches(status string, uid uint32) bool {
+	want := strconv.FormatUint(uint64(uid), 10)
+	matched := false
+	for _, line := range strings.Split(status, "\n") {
+		if ids, ok := strings.CutPrefix(line, "Uid:"); ok {
 			fields := strings.Fields(ids)
 			for i := 0; i < len(fields) && i < 3; i++ {
 				matched = matched || fields[i] == want
 			}
 		}
 	}
-	return matched && !dead
+	return matched && !statusDead(status)
 }
 
 // chownTree gives every entry under root to uid and gid, following no link.

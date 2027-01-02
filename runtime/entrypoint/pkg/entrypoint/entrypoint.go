@@ -152,6 +152,7 @@ func runMode(name string, agentCmd []string) int {
 	// Registered first, so it runs last: cleanup still logs to the file.
 	defer rt.logToFile()()
 
+	defer rt.awaitSpend()
 	defer rt.sm.cleanup()
 	// Registered after cleanup, so it runs before it (defers are LIFO): a
 	// plugin that talks to the daemon still has it while it finishes.

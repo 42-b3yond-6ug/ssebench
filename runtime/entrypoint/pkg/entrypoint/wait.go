@@ -7,6 +7,11 @@ import (
 	"time"
 )
 
+// pollInterval is the time between two looks at a service that is starting.
+// A look costs a stat or a refused connection, and every run waits for two
+// services before its agent starts.
+const pollInterval = 20 * time.Millisecond
+
 // waitForSocket blocks until a Unix socket appears at path, or until timeout
 // is exceeded. healthCheck (optional) is called every iteration; returning
 // false causes an immediate error.
@@ -40,13 +45,14 @@ func waitForSocket(path string, timeout time.Duration, name string, healthCheck 
 			lastLog = now
 		}
 
-		time.Sleep(1 * time.Second)
+		time.Sleep(pollInterval)
 	}
 }
 
 // waitForHTTP blocks until the given URL returns a non-5xx response, or until
-// timeout is exceeded.
-func waitForHTTP(url string, timeout time.Duration, name string, httpTimeout time.Duration, logInterval time.Duration) error {
+// timeout is exceeded. healthCheck is called every iteration; returning false
+// causes an immediate error.
+func waitForHTTP(url string, timeout time.Duration, name string, httpTimeout time.Duration, healthCheck func() bool, logInterval time.Duration) error {
 	timeoutSec := int(timeout.Seconds())
 	logger.Info("Waiting for HTTP", "name", name, "timeout", timeoutSec)
 	start := time.Now()
@@ -78,11 +84,15 @@ func waitForHTTP(url string, timeout time.Duration, name string, httpTimeout tim
 			lastErr = err.Error()
 		}
 
+		if !healthCheck() {
+			return fmt.Errorf("%s exited before answering", name)
+		}
+
 		if now := time.Now(); now.Sub(lastLog) >= logInterval {
 			logger.Info("Still waiting...", "name", name, "elapsed", elapsed)
 			lastLog = now
 		}
 
-		time.Sleep(1 * time.Second)
+		time.Sleep(pollInterval)
 	}
 }

@@ -31,6 +31,9 @@ type Runtime struct {
 	archiveOwner *[2]int
 
 	endPhase sync.Once
+	// modelUsedUntil is when the agent could last have used its model, zero
+	// before the agent phase has ended.
+	modelUsedUntil time.Time
 
 	// hasJudge is whether the CLI gave a judge, now kept in [Config.JudgePath].
 	hasJudge bool
@@ -330,6 +333,7 @@ func (rt *Runtime) StartMCPServer() error {
 		rt.cfg.MCPTimeout,
 		"MCP server",
 		rt.cfg.HTTPRequestTimeout,
+		info.isAlive,
 		rt.cfg.WaitLogInterval,
 	); err != nil {
 		logger.Error("MCP server failed to start", "err", err)
@@ -542,6 +546,7 @@ func (rt *Runtime) EndAgentPhase() {
 			}
 		}
 		rt.returnArchive()
+		rt.modelUsedUntil = time.Now()
 	})
 }
 
@@ -605,6 +610,12 @@ func (rt *Runtime) Evaluate(result AgentResult) {
 
 	rt.sm.stopLogTail(tailProc)
 	logger.Info("Evaluators complete.")
+	if result.TimedOut || result.ExitStatus != 0 {
+		// Such an agent can leave a call behind that it did not read to its
+		// end. The proxy books it when the provider has finished, so the wait
+		// for the spend starts only here.
+		rt.modelUsedUntil = time.Now()
+	}
 }
 
 // KeepAlive blocks forever when [Config.KeepAlive] is set, so the web UI can
@@ -623,6 +634,33 @@ func (rt *Runtime) KeepAlive() {
 	}
 }
 
+// hasModel reports whether the run has a model, so calls that cost something.
+func hasModel() bool {
+	return os.Getenv("SSE_API_KEY") != ""
+}
+
+// awaitSpend waits until [Config.CleanupWait] has passed since the last moment
+// at which the run could have called its model.
+func (rt *Runtime) awaitSpend() {
+	if !hasModel() {
+		return
+	}
+	last := rt.modelUsedUntil
+	if last.IsZero() {
+		// A mode that never ends the agent phase may have called it until now.
+		last = time.Now()
+	}
+	if rt.plugins != nil {
+		if t := rt.plugins.modelUsedUntil(); t.After(last) {
+			last = t
+		}
+	}
+	if wait := time.Until(last.Add(rt.cfg.CleanupWait)); wait > 0 {
+		logger.Info("Waiting for the proxy to book the run's model calls...", "seconds", int(wait.Seconds()))
+		time.Sleep(wait)
+	}
+}
+
 // setupSignalHandler installs a SIGINT/SIGTERM handler that triggers cleanup
 // and exits; see [Runtime.stopOn] for the exit status.
 func (rt *Runtime) setupSignalHandler() {
@@ -636,7 +674,7 @@ func (rt *Runtime) setupSignalHandler() {
 // stopOn cleans up after a stop signal and returns the exit status.
 //
 // A run that is graded and kept alive is meant to end this way, so it exits 0,
-// and skips the wait after stopping the services: `docker stop` sends SIGKILL
+// and does not wait after stopping the services: `docker stop` sends SIGKILL
 // after ten seconds, which would turn the status into 137. A signal before
 // that interrupts the run and exits 1.
 func (rt *Runtime) stopOn(sig os.Signal) int {
@@ -646,11 +684,14 @@ func (rt *Runtime) stopOn(sig os.Signal) int {
 	}
 	if rt.keptAlive.Load() {
 		logger.Info("Stopped after grading", "signal", sig)
-		rt.sm.cfg.CleanupWait = 0
 		rt.sm.cleanup()
 		return 0
 	}
 	logger.Warn("Received signal, initiating cleanup...", "signal", sig)
 	rt.sm.cleanup()
+	if hasModel() {
+		// The runner records what an interrupted run spent as well.
+		time.Sleep(rt.cfg.CleanupWait)
+	}
 	return 1
 }
