@@ -112,7 +112,7 @@ func TestLoadPilotLock(t *testing.T) {
 	for _, task := range m.Tasks {
 		known[task.ID] = true
 	}
-	// A new dataset version pins no image until its images are published.
+	// A new dataset version keeps the images of unchanged tasks, and pins the others once they are published.
 	for id, image := range l.Images {
 		if !strings.HasPrefix(image.Digest, "sha256:") {
 			t.Errorf("image of task %q has digest %q, want a sha256: one", id, image.Digest)

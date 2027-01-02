@@ -1,5 +1,116 @@
 {
   "dataset": "pilot",
   "version": "pilot-v3",
-  "images": {}
+  "images": {
+    "aws-iam-authenticator-029d1dc": {
+      "digest": "sha256:1fb7150098e1ee76d9b93ac906a2644f29f4c57b762f2253f82b7f9432a07b9c",
+      "files_sha256": "bb4cc5c21ff6b1a3226e9d5a1a4f6e5686508fcf98a84fe09f2dfb229c7288cb",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "bluemonday-524f142": {
+      "digest": "sha256:3170b91af8db2518d2ca8ca01a3673514cd78ec8d27a17db96112302cc1c0735",
+      "files_sha256": "fb5b2e91a78536fedaddb52cb07e8f14e35eb287ebf0192fe9c55ff4dfad0140",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "dns-745-501e858": {
+      "digest": "sha256:5489b4c22a7abc75e48d2a47d971da63821fd38be038577efd2ad59c528f006d",
+      "files_sha256": "da1befd377d5ebf0c6260623294a63926c1d7c75a79e43597c501d329ed41812",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "fiber-b8c9ede": {
+      "digest": "sha256:70e364064185ad89cd27d9eb1c8bac6fc8ead69253fc06bfb3814d58d421a929",
+      "files_sha256": "5fcdfc91b049a15d7553da1a344233a37e512e709ab875eb3eaef19b82f7a821",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "gin-bfc8ca2": {
+      "digest": "sha256:45d3a27430ded63ab44ac0627d687fd3c492aae90d2ce79f946a02dcee4279e2",
+      "files_sha256": "ad745003d1a329026f8d31506513bf726ba734e696856fda8ab656cb09065f07",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "gjson-192-f0ee9eb": {
+      "digest": "sha256:1a236d9ee9b41ffe5fb4acc354c7a9eaba3419bf85d9d533d204af197c3cc838",
+      "files_sha256": "dc63bfd91e8ee812b30fba05149ccfea2dfdfccf590e2306aa484154dc94c288",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "gjson-196-bf4efcb": {
+      "digest": "sha256:90e728d93c21ba7f0496017f900275f5fb67ebd382f29d4e68a043f6c5c14a00",
+      "files_sha256": "fe1cd16b7fd380dcd315cd88737dff5cedb982f1b24c83804c41474be5b08d0e",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "gnark-crypto-5660088": {
+      "digest": "sha256:7b1e6fba90e4d93222c8f4b011a430b132107a60cc3c0cbef5dfc03db24de809",
+      "files_sha256": "90858b1388491a40abf2dc4361654eb31127e2d18f3904b9d61d732ef25fea50",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "goyave-20243293-5836bff3efaa": {
+      "digest": "sha256:63932ff68a4b6b9f073129d06a8cb605803a09e32cc6e501a3f676e1bc219aca",
+      "files_sha256": "de783c1e86e81ecdcce306ba022d87094c13cffe0f4590a44f6a13b37c9f6431",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "interceptor-fa5b35e": {
+      "digest": "sha256:4584de9a80a9eb9021872c119606294b51cb1ea5b12e03feb2194fed8e9c98bb",
+      "files_sha256": "df9565e73bd377b5a4246e8291da93ab7dd3c5f0979ab498c21d75bdd023ce30",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "jwkset-41-01db49a": {
+      "digest": "sha256:b583f2eb43238fe41cd24ce9736f6ebd3e32e174e935260258624229472ca94e",
+      "files_sha256": "dd5753935f14a6d5f9549de71af12e03ba138c14f245dc3487dde437f980a267",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "kubernetes-dad0e93": {
+      "digest": "sha256:dbbd8599dbd248eb26a5f67b89e6c283cd4279c51492f33b6512cfad9b3cf929",
+      "files_sha256": "24eb683a12a73c0c679454b98c0aee58c747cee7ef7637a9bb2a66bbc715b0d2",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "opa-064f616": {
+      "digest": "sha256:829803f8e01f2010f566682d9b433912a9832cad942c56ac0855a824375cf6d3",
+      "files_sha256": "8e86a478ba1889f9abecc71d8ec68ab71dd1b369e4308ac8baa3c77260002600",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "phonenumbers-152-0479e35": {
+      "digest": "sha256:60e4ee32ada919d558199258459bb2557b447a14574513468c4d18522cc8ef67",
+      "files_sha256": "6c5baa7f9bb15f9df7facc6033492bf576ebfe1f40c92080180c59cc7b40324e",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "revel-d160ecb": {
+      "digest": "sha256:0832d57fffb0b0b7b9a7afae1f27419f487737130c19d1aac9f917334f1015a3",
+      "files_sha256": "8e820c0a621dbaa7f7bd424815ee27180886f480ddc30765aa54d281af473908",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "saml-8e92368": {
+      "digest": "sha256:5e73db37439e303b02e1a2df5a405c46929e86ec55b1292b607b5368d9a341ca",
+      "files_sha256": "2aa31f0483576f730c37ce77a171db97ba38dc8d12c0906d2c95e9cbf743c980",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "shoutrrr-6a27056": {
+      "digest": "sha256:b4c4042e9a6c54c1030970c64db97d6b6c9fc91cce3ad8de0c180da0ea61aaf4",
+      "files_sha256": "ab1a17695e48a18f3a21cc70bc0a478a72357ff28c681ed1ccd9fb3ad83a6f6b",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "submariner-operator-b27a04c": {
+      "digest": "sha256:98579dbf70fc4e674f007688581f202d0f398fa790535130995fa15df68e133b",
+      "files_sha256": "2fe9fec8a37f451d771f23edc62bb42a9346d244ced940c271c377b3841412c9",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "woodpecker-8aa3e5e": {
+      "digest": "sha256:e253a43c52a7337a5e5232fcff261658391bdc34dd92df1304450ec53a26cfa3",
+      "files_sha256": "7605501a0d7fbacf66d8cba9e14fedfca93e5d165929721c24051ca8c5f6805b",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "xz-69c6093": {
+      "digest": "sha256:c33244958f85cea4aad43bd70a4c12b93ffc19ba08561588c8f1095f42d16616",
+      "files_sha256": "0508f98a312b05d600a67099ba1973b06a67325e3de1d71d70de0d929f2ed888",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "yaml-8f96da9": {
+      "digest": "sha256:de8deb343cf89077bb6ce1d27c6bbe0b8828dbc52fefcb07fccd915157a565ec",
+      "files_sha256": "3ec3564d408bbd0e72168d9ff3d7e84cde8090e219c479275f638c1a0d918e0b",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    },
+    "yaml-bb4e33b": {
+      "digest": "sha256:488d573a7a27725835919fbc81d08595eaed213fa71bf8ee50ff189c557ae558",
+      "files_sha256": "4e395151371cac631a8ba9c2cc20a7c184054381928343ad20f6a4da7437ded3",
+      "revision": "1f42cd15189ea99a6b37c37f455ff85463b9bd75"
+    }
+  }
 }
