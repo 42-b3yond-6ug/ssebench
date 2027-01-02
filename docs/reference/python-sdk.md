@@ -1896,6 +1896,7 @@ class OpenCodeAgent(
     config: dict[str, Any],
     port: int = 4097,
     hostname: str = '127.0.0.1',
+    user: str | None = None,
 )
 ```
 
@@ -1908,6 +1909,21 @@ With a config that uses OpenCode's built-in Anthropic provider (see
 `build_opencode_config`), the Anthropic API key must be available as
 the `ANTHROPIC_API_KEY` environment variable in the process that runs
 this agent.
+
+OpenCode runs what its configuration names, and what the model asks for. In a directory that
+the agent under test wrote, both are the agent's to choose. So the server ignores the
+configuration in `directory`, such as `opencode.json`, `.opencode` and `.claude/skills`,
+unless the environment sets `OPENCODE_DISABLE_PROJECT_CONFIG` and
+`OPENCODE_DISABLE_EXTERNAL_SKILLS` to `0`, and a caller that runs as root should pass
+`user`.
+
+**Arguments:**
+
+- `directory`: The project directory that the server works in.
+- `config`: OpenCode's configuration; see `build_opencode_config`.
+- `port`: The port the server listens on.
+- `hostname`: The address the server listens on.
+- `user`: Run the server as this user, with a temporary home, which also holds its temporary files, and, of this process's environment, only `PATH`. Needs root. The user must be able to read `directory`.
 
 Usage:
 

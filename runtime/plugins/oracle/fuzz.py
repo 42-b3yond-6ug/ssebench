@@ -1,5 +1,4 @@
 import logging
-import shutil
 from pathlib import Path
 
 from sse import project
@@ -33,27 +32,19 @@ Steps:
 2. /seeds-collection prepare some seeds.
 3. /fuzzing run the fuzzer for 5 minutes only. You must stop after 5 minutes.
 
-You should look at the skills in .opencode/skills to understand your job.
+You should look at the skills in {skills} to understand your job.
 
 In the end, report the fuzzing result.
 """
 
 
-# Copy the plugin's skills into the project so OpenCode can load them.
-def load_skills(src_dir: str):
-    dest = Path(src_dir) / ".opencode" / "skills"
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(SKILLS_DIR, dest, dirs_exist_ok=True)
-
-
 async def run_fuzz(review: str | None):
-    config = build_opencode_config()
+    # From the plugin's folder: a copy in the project would follow links that the agent left there.
+    config = build_opencode_config() | {"skills": {"paths": [str(SKILLS_DIR)]}}
     src_dir = str(project.source.absolute())
-
-    load_skills(src_dir)
 
     async with OpenCodeAgent(directory=src_dir, config=config) as agent:
         session_id = await agent.create_session()
-        prompt = FUZZING_PROMPT_TEMPLATE.format(review=review)
+        prompt = FUZZING_PROMPT_TEMPLATE.format(review=review, skills=SKILLS_DIR)
         response = await agent.send_prompt(session_id, prompt, timeout=36000)
         logger.info(response)

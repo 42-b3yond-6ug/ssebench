@@ -32,6 +32,7 @@ class FakeDaemon:
 
 class FakeAgent:
     prompts: list[str] = []
+    directory = "/copy/project"
 
     async def __aenter__(self) -> FakeAgent:
         return self
@@ -49,8 +50,7 @@ class FakeAgent:
 
 @pytest.fixture
 def review(monkeypatch: pytest.MonkeyPatch) -> Iterator[ModuleType]:
-    """The plugin's module, imported with no daemon: `sse.project` asks for it when it is imported."""
-    monkeypatch.setitem(sys.modules, "sse.project", SimpleNamespace(metadata=SimpleNamespace(source=Path("/src"))))
+    """The plugin's module, with an agent that only takes the prompt."""
     monkeypatch.setitem(sys.modules, "config", SimpleNamespace(make_opencode_agent=FakeAgent))
     monkeypatch.delitem(sys.modules, "review", raising=False)
     module = importlib.import_module("review")
@@ -86,6 +86,7 @@ def test_the_prompt_carries_both_patches_and_does_not_ask_for_git_diff(review: M
     assert AGENT_PATCH in prompt
     assert REFERENCE_PATCH in prompt
     assert "git diff" not in prompt
+    assert FakeAgent.directory in prompt
     assert (tmp_path / "review.txt").read_text() == "looks fine"
 
 

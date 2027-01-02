@@ -185,7 +185,7 @@ defaults:
 | `SSE_PLUGIN_NAME` | unset | plugins | Set by the entrypoint for a plugin it runs; the plugin's name. |
 | `SSE_PLUGIN_HOOK` | unset | plugins | Set by the entrypoint for a plugin it runs; the hook it runs at, such as `after-grading`. |
 | `SSE_PLUGIN_SKIP_FILE` | unset | plugins | Set by the entrypoint for a plugin it runs; the path of a file the plugin writes a reason to when it chooses not to run. The entrypoint then records the plugin as `skipped` and logs the reason. |
-| `SSE_ORACLE_FUZZ` | unset | oracle plugin | `1` makes the oracle plugin fuzz the patched project after its review; it installs AFL++, so the run needs `--egress open`. |
+| `SSE_ORACLE_FUZZ` | unset | oracle plugin | `1` makes the oracle plugin fuzz the patched project after its review; it installs AFL++, so the run needs `--egress open`. It runs the agent's code as root next to the grade, so do not trust the grade of such a run. |
 | `SSE_BENCH_PATH` | `/ssebench` | daemon | Directory with the task's `config.yaml`, scripts and files. |
 | `SSE_HTTP_PORT` | `4263` | daemon | The daemon's agent-facing HTTP port; 0 starts no HTTP listener, as in the entrypoint's harbor mode. |
 | `SSE_DAEMON_WORKERS` | `4` | daemon | Worker threads for each of the daemon's listeners. Tool calls run on separate blocking threads, so a long build does not keep a worker from answering other requests. Without a limit, actix starts one worker per host CPU for every listener. |
