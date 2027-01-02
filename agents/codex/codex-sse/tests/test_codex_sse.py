@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from types import ModuleType
 
@@ -144,3 +145,17 @@ def test_the_log_says_that_lines_are_missing_once_there_is_space(
         "[wrapper] up to 3 lines of this log are missing: [Errno 28] No space left on device\n"
         "written\nwritten too\n"
     )
+
+
+def test_codex_outlasts_answers_that_break_off_for_a_minute(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    wrapper = load_wrapper(monkeypatch)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+
+    wrapper.generate_config("key", "http://litellm:4000", "m", "http://mcp")
+
+    config = tomllib.loads((tmp_path / ".codex" / "config.toml").read_text())
+    retries = config["model_providers"]["ssebench"]["stream_max_retries"]
+    # Codex doubles the pause from 0.2 seconds and varies it by a tenth.
+    assert 0.9 * sum(0.2 * 2**n for n in range(retries)) > 60
