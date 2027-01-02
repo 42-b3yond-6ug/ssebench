@@ -27,6 +27,10 @@ CONFIG_TEMPLATE = {
             "base_url": "",
             "wire_api": "responses",
             "env_key": "SSE_API_KEY",
+            # How often Codex asks again for an answer that broke off. The pause doubles
+            # from 0.2 seconds, so its default of 5 gives up within ten seconds of a
+            # provider or network that the other agents outlast for a minute.
+            "stream_max_retries": 9,
         }
     },
 }
