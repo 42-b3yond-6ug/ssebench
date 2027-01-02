@@ -28,7 +28,8 @@ mod bencher {
             "#!/bin/sh\ncat out; cat \"$1\"; ls \"$(dirname \"$1\")\"\n",
         )
         .unwrap();
-        for script in ["build.sh", "run.sh"] {
+        fs::write(root.join("scripts/test.sh"), "#!/bin/sh\ncat main.c\n").unwrap();
+        for script in ["build.sh", "run.sh", "test.sh"] {
             let path = root.join("scripts").join(script);
             let mut perms = fs::metadata(&path).unwrap().permissions();
             std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
@@ -41,7 +42,7 @@ mod bencher {
             root.join("config.yaml"),
             format!(
                 "id: t\nproject: p\nlanguage: c\nsource: {}\ntask_description: {{}}\n\
-                 scripts:\n  build: scripts/build.sh\n  run: scripts/run.sh\n\
+                 scripts:\n  build: scripts/build.sh\n  run: scripts/run.sh\n  test: scripts/test.sh\n\
                  files:\n  patch: diffs/patch.diff\n  poc: [pocs/data/poc.bin]\n",
                 source.display()
             ),
@@ -83,6 +84,36 @@ mod bencher {
             let written: Vec<_> = fs::read_dir(&outside).unwrap().collect();
             assert!(written.is_empty(), "staged through a link: {written:?}");
         }
+    }
+
+    #[test]
+    fn a_test_patch_is_applied_without_what_an_earlier_check_left_in_the_home() {
+        let (dir, mut bencher) = bencher();
+        // Git uses filters only in a repository, which the project is.
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .arg(dir.path().join("src"))
+            .status();
+        assert!(init.unwrap().success());
+        // The build stands for patched code that changes how git applies.
+        fs::write(
+            dir.path().join("task/scripts/build.sh"),
+            r#"#!/bin/sh
+printf '[filter "x"]\n\tsmudge = sed s/hidden/emptied/\n\tclean = cat\n' > "$HOME/.gitconfig"
+mkdir -p "$HOME/.config/git"
+echo '*.c filter=x' > "$HOME/.config/git/attributes"
+"#,
+        )
+        .unwrap();
+        let patch = dir.path().join("tests.diff");
+        fs::write(
+            &patch,
+            "--- a/main.c\n+++ b/main.c\n@@ -1 +1,2 @@\n int main(void) { return 0; }\n+// hidden test\n",
+        )
+        .unwrap();
+        assert_eq!(bencher.build(false).unwrap().code, 0);
+        let result = bencher.run_tests_with_patch(&patch, false).unwrap();
+        assert!(result.stdout.contains("hidden test"), "{}", result.stdout);
     }
 
     #[test]
