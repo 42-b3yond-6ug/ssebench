@@ -279,6 +279,7 @@ The catalog service reads these; each has a command-line option too. See
 | `SSEBENCH_INTEGRITY_EXAMPLE_SIDECAR_ENV_IMAGE` | the task image that `ssebench run --mode sidecar` builds for `gjson-196-bf4efcb-example` | integrity tests | Sidecar task image of the example task, for the hint-level, exploit and detect checks of `tests/integrity`. |
 | `SSEBENCH_INTEGRITY_HARBOR` | `unset` | integrity tests | The `harbor` executable that `tests/integrity/harbor` runs trials of an exported task with; those tests are skipped without it. |
 | `SSEBENCH_INTEGRITY_PLUGINS` | unset | integrity tests | Plugins the sandbox container of the integrity tests enables, passed as `SSE_PLUGINS`; the image must have them installed. |
+| `SSEBENCH_INTEGRITY_KUBERNETES` | unset | integrity tests | Set it to run the test of `tests/integrity/test_ungraded.py` that needs a cluster, with the `SSEBENCH_K8S_*` settings; `just verify kind` does. |
 | `SSEBENCH_INTEGRITY_NETWORK` | `ssebench-integrity-testnet` | integrity tests | Name of the internal Docker network that `tests/integrity` creates and removes; set it so that two runs on one daemon do not share it. |
 | `SSEBENCH_INTEGRITY_SOURCE` | `/src/gjson` | integrity tests | Source directory inside those images. |
 | `SSE_DAEMON_HTTP` | `http://localhost:4263` | integrity tests | The daemon's HTTP listener that `tests/integrity/fake_agent.sh` probes; in sidecar mode, the task container's. |

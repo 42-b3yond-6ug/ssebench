@@ -90,6 +90,10 @@ class ScriptedBackend(Backend):
         return Images(agent="built/agent")
 
     @override
+    def pin_image(self, image: str) -> str:
+        return f"{image}@{len(self.specs)} runs"
+
+    @override
     def copy_from_image(self, image: str, path: PurePosixPath, dest: Path, platform: str | None = None) -> None:
         raise RuntimeError("not in this image")
 
@@ -417,6 +421,8 @@ def test_a_fresh_container_gets_neither_the_key_nor_the_agent(task: LocalTask) -
     first, *fresh = backend.specs
     assert first.command == () and first.env["SSE_API_KEY"] == "sk-run"
     for spec in fresh:
+        # The image as it was when the run started, whatever its name means by now.
+        assert (first.image, spec.image) == ("built/agent", "built/agent@0 runs")
         assert spec.command == ("/bin/sh", "/run/ssebench-replay/replay.sh")
         assert spec.env["SSE_API_KEY"] == "" and spec.env["SSE_PLUGINS"] == ""
         assert spec.env["SSE_GRADING_TIMEOUT"] == first.env["SSE_GRADING_TIMEOUT"]

@@ -374,6 +374,10 @@ class Backend(ABC):
             UserError: If a layer fails to build or a prebuilt image cannot be found.
         """
 
+    def pin_image(self, image: str) -> str:
+        """A name for `image` that still means it after somebody builds or pulls another one under the same name."""
+        return image
+
     @abstractmethod
     def copy_from_image(self, image: str, path: PurePosixPath, dest: Path, platform: str | None = None) -> None:
         """Copy one file out of an image without starting the run, for the reference patch.

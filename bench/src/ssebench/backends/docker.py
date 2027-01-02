@@ -143,6 +143,14 @@ class DockerBackend(Backend):
         logger.warning(f"Could not pull {image}; using the copy on this machine: {pull.stderr.strip()}")
 
     @override
+    def pin_image(self, image: str) -> str:
+        # A run with another tool layer or from another checkout builds its image under the same name.
+        inspect = subprocess.run(
+            ["docker", "image", "inspect", "--format", "{{.Id}}", image], capture_output=True, text=True
+        )
+        return inspect.stdout.strip() if inspect.returncode == 0 else image
+
+    @override
     def copy_from_image(self, image: str, path: PurePosixPath, dest: Path, platform: str | None = None) -> None:
         create = subprocess.run(
             ["docker", "create", *platform_args(platform), image, "true"], capture_output=True, text=True
