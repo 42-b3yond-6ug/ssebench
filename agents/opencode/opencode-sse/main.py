@@ -216,10 +216,15 @@ def build_opencode_config(
             }
         },
         "model": f"ssebench/{model_name}",
-        # A tool that asks for permission (reading outside the project, for one)
-        # blocks the session until someone answers, and nobody does.
+        # A question, or a tool that asks for permission (reading outside the project,
+        # for one), blocks the session until someone answers, and nobody does.
         # A run measures what the agent does with the repository, so the web tools are off.
-        "permission": {"*": "allow", "webfetch": "deny", "websearch": "deny"},
+        "permission": {
+            "*": "allow",
+            "question": "deny",
+            "webfetch": "deny",
+            "websearch": "deny",
+        },
         "mcp": {
             "ssebench": {
                 "type": "remote",

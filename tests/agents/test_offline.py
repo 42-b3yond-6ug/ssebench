@@ -34,6 +34,9 @@ wrapper, and on a Go task, whose image has no Python, the agent keeps the wrappe
 search although none is offered. No request may turn on a tool that runs at the provider, and
 the call must come back as an error.
 
+`test_opencode_asks_no_question` starts the stub with `--ask`, so the model asks the user a
+question, which nobody answers in a run. The call must come back as an error, and the run go on.
+
     make -C images/base-images generic-go generic-python
     uv run pytest tests/agents -m agents                  # all agents, both modes
     uv run pytest tests/agents -m agents -k "codex and sidecar"
@@ -637,5 +640,40 @@ def test_agents_have_no_web_search(
     assert any(
         word in answers[0].lower() for word in ("no such tool", "unsupported call", "not found", "unavailable")
     ), report
+    grade = json.loads((run / "result.json").read_text())
+    assert grade["runtime_result"]["agent_exit_code"] == 0, report
+
+
+@pytest.mark.parametrize("offline_network", [["--ask"]], indirect=True, ids=["ask"])
+def test_opencode_asks_no_question(
+    offline_network: OfflineNetwork, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The question tool is not offered, and a question that is asked anyway does not hold up the run."""
+    from ssebench import paths, stack
+    from ssebench.agents import Agent
+    from ssebench.runner import BenchmarkSandboxRunner
+    from ssebench.runner.layout import run_dir
+    from ssebench.tasks import LocalTask
+
+    monkeypatch.setattr(stack, "run_network", lambda egress: offline_network.name)
+    case = next(case for case in CASES if case.agent == "opencode")
+    task = LocalTask(TASK, paths.default_dataset_dir())
+    model = StubModel(case.model)
+    runner = BenchmarkSandboxRunner(model, Agent(case.agent, task_name=task.name), task, AGENT_TIMEOUT, 2)  # pyright: ignore[reportArgumentType]
+    runner.build()
+
+    monkeypatch.chdir(tmp_path)
+    runner.run()
+
+    run = run_dir(TASK, case.agent, case.model, runner.run_id, tmp_path / "results")
+    requests = [r for r in offline_network.model_requests() if r["method"] == "POST"]
+    shown = [{k: r[k] for k in ("path", "tools", "results")} for r in requests]
+    report = f"requests: {json.dumps(shown, indent=2)}\nagent.log:\n{(run / 'agent.log').read_text()[-3000:]}"
+
+    assert any(r["tools"] for r in requests), report
+    assert not any("question" in cast(list[str], r["tools"]) for r in requests), report
+    answers = max((cast(list[str], r["results"]) for r in requests), key=len, default=[])
+    assert len(answers) == 1 and "unavailable tool 'question'" in answers[0], report
+    assert last_dialog_entry(run).get("status") == "success", report
     grade = json.loads((run / "result.json").read_text())
     assert grade["runtime_result"]["agent_exit_code"] == 0, report
