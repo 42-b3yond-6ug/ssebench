@@ -208,7 +208,8 @@ def build_opencode_config(
         "model": f"ssebench/{model_name}",
         # A tool that asks for permission (reading outside the project, for one)
         # blocks the session until someone answers, and nobody does.
-        "permission": "allow",
+        # A run measures what the agent does with the repository, so the web tools are off.
+        "permission": {"*": "allow", "webfetch": "deny", "websearch": "deny"},
         "mcp": {
             "ssebench": {
                 "type": "remote",
@@ -261,6 +262,13 @@ async def start_opencode_server(
     )
     print(f"[opencode] Agent server started (PID {proc.pid}) on port {AGENT_PORT}")
     return proc
+
+
+def print_end(output: IO[bytes]):
+    """Print the last part of what the server printed."""
+    output.seek(0)
+    last = output.read().decode(errors="replace").strip()[-2000:]
+    print(f"[opencode] The server's output ends with:\n{last}", file=sys.stderr)
 
 
 class OpenCodeClient:
@@ -598,9 +606,7 @@ async def run_opencode(dialog: DialogWriter):
     try:
         # Wait for the agent's server to become ready
         if not await oc.wait_ready(server_proc, timeout=120):
-            server_output.seek(0)
-            last = server_output.read().decode(errors="replace").strip()[-2000:]
-            print(f"[opencode] The server's output ends with:\n{last}", file=sys.stderr)
+            print_end(server_output)
             dialog.complete("error", message="Agent's OpenCode server did not start")
             return
 
@@ -676,7 +682,17 @@ async def run_opencode(dialog: DialogWriter):
         # If the stream ended without a proper completion event, write one
         if not processor.completed:
             processor._flush_buffered()
-            if processor.dialog.turns > 0:
+            try:
+                # The stream of a server that ends can close a moment before its process is gone.
+                code = await asyncio.wait_for(server_proc.wait(), timeout=5)
+            except TimeoutError:
+                code = None
+            if code is not None:
+                message = f"Agent's OpenCode server ended with code {code}"
+                dialog.complete("error", message=message)
+                print(f"[opencode] {message}", file=sys.stderr)
+                print_end(server_output)
+            elif processor.dialog.turns > 0:
                 dialog.complete("success")
                 print("[opencode] Session completed (stream ended)")
             else:

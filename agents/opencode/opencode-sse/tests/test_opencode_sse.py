@@ -6,6 +6,7 @@ import asyncio
 import importlib.util
 import json
 import os
+import socket
 import sys
 import time
 from pathlib import Path
@@ -162,6 +163,84 @@ def test_a_server_that_ends_at_once_is_noticed_and_its_output_shown(
     error = capfd.readouterr().err
     assert "ended with code 3" in error
     assert "agent.db is locked" in error
+
+
+# An `opencode` that serves one session: one finished turn, then the session's end if `idle`, then it is killed.
+DYING_SERVER = """#!{python}
+import json, os, signal, sys, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+prompted = threading.Event()
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self, body):
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.reply(b'{{"id": "s"}}')
+        if self.path.endswith("/prompt_async"):
+            prompted.set()
+
+    def do_GET(self):
+        if self.path != "/event":
+            return self.reply(b"[]")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        prompted.wait()
+        time.sleep(0.5)  # as a model would take; the wrapper ignores an idle session until its prompt is answered
+        info = {{"id": "m", "sessionID": "s", "role": "assistant", "time": {{"completed": 1}}}}
+        events = [{{"type": "message.updated", "properties": {{"info": info}}}}]
+        if {idle}:
+            events.append({{"type": "session.idle", "properties": {{"sessionID": "s"}}}})
+        for event in events:
+            self.wfile.write(b"data: " + json.dumps(event).encode() + b"\\n\\n")
+        print("out of memory", flush=True)
+        os.kill(os.getpid(), signal.SIGKILL)
+
+ThreadingHTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Handler).serve_forever()
+"""
+
+
+@pytest.mark.parametrize(
+    ("idle", "status", "code"), [(False, "error", 1), (True, "success", 0)]
+)
+def test_a_server_that_dies_before_the_session_is_done_is_an_error(
+    idle: bool,
+    status: str,
+    code: int,
+    monkeypatch: pytest.MonkeyPatch,
+    run_env: Path,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    opencode = run_env / "opencode"
+    _ = opencode.write_text(DYING_SERVER.format(python=sys.executable, idle=idle))
+    opencode.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{run_env}:{os.environ['PATH']}")
+    wrapper = load_wrapper(monkeypatch)
+    with socket.create_server(("127.0.0.1", 0)) as free:
+        port = free.getsockname()[1]
+    monkeypatch.setattr(wrapper, "AGENT_PORT", port)
+    monkeypatch.setattr(wrapper, "AGENT_URL", f"http://127.0.0.1:{port}")
+    monkeypatch.setattr(
+        wrapper,
+        "project",
+        SimpleNamespace(source=run_env, metadata=SimpleNamespace(id="task")),
+        raising=False,
+    )
+    monkeypatch.setattr(wrapper, "task_prompt", lambda: "Fix the bug.")
+
+    assert asyncio.run(wrapper.main()) == code
+
+    complete = json.loads((run_env / "dialog.jsonl").read_text().splitlines()[-1])
+    assert (complete["status"], complete["turns"]) == (status, 1)
+    if status == "error":
+        assert complete["message"] == "Agent's OpenCode server ended with code -9"
+        assert "out of memory" in capfd.readouterr().err
 
 
 @pytest.mark.parametrize(

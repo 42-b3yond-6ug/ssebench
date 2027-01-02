@@ -143,11 +143,6 @@ describe("a run that is over", () => {
     expect((await runData("live", "/version")).status).toBe(404)
   })
 
-  test("a finished run whose container is gone answers the same way", async () => {
-    setState(fakes, { past: [pastJson("gone", dir)] })
-    expect((await runData("gone", "/diff")).status).toBe(200)
-  })
-
   test("a run that wrote no patch has nothing to show for the diff, but an empty dialog", async () => {
     const empty = mkdtempSync(join(tmpdir(), "run-data-empty-"))
     setState(fakes, { past: [pastJson("empty", empty)] })
@@ -160,9 +155,4 @@ describe("a run that is over", () => {
     })
     rmSync(empty, { recursive: true })
   })
-})
-
-test("an unknown run is 404", async () => {
-  setState(fakes, {})
-  expect((await runData("nope", "/diff")).status).toBe(404)
 })

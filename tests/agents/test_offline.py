@@ -30,6 +30,10 @@ lacks, a download, or a home it cannot write fails it.
 task, `python` and `pytest` in the agent's shell must be the project's, not those of the
 wrapper, and on a Go task, whose image has no Python, the agent keeps the wrapper's.
 
+`test_agents_have_no_web_search` starts the stub with `--search`, so the model calls a web
+search although none is offered. No request may turn on a tool that runs at the provider, and
+the call must come back as an error.
+
     make -C images/base-images generic-go generic-python
     uv run pytest tests/agents -m agents                  # all agents, both modes
     uv run pytest tests/agents -m agents -k "codex and sidecar"
@@ -578,3 +582,49 @@ def test_the_agents_shell_has_the_projects_python(
     if project == "python":
         assert (found["python"], found["pytest"]) == ("/usr/local/bin/python", "/usr/local/bin/pytest"), report
         assert "5 passed" in found["tests"], report
+
+
+@pytest.mark.parametrize("offline_network", [["--search"]], indirect=True, ids=["search"])
+@pytest.mark.parametrize("case", [case for case in CASES if case.calls_model], ids=lambda case: case.agent)
+def test_agents_have_no_web_search(
+    case: Case,
+    offline_network: OfflineNetwork,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No request offers a search or runs a tool at the provider, and a search that is called anyway is refused."""
+    from ssebench import paths, stack
+    from ssebench.agents import Agent
+    from ssebench.runner import BenchmarkSandboxRunner
+    from ssebench.runner.layout import run_dir
+    from ssebench.tasks import LocalTask
+
+    monkeypatch.setattr(stack, "run_network", lambda egress: offline_network.name)
+    task = LocalTask(TASK, paths.default_dataset_dir())
+    model = StubModel(case.model)
+    runner = BenchmarkSandboxRunner(model, Agent(case.agent, task_name=task.name), task, AGENT_TIMEOUT, 2)  # pyright: ignore[reportArgumentType]
+    runner.build()
+
+    monkeypatch.chdir(tmp_path)
+    runner.run()
+
+    run = run_dir(TASK, case.agent, case.model, runner.run_id, tmp_path / "results")
+    requests = [r for r in offline_network.model_requests() if r["method"] == "POST"]
+    shown = [{k: r[k] for k in ("path", "tools", "provider_side", "web_tools", "results")} for r in requests]
+    report = f"requests: {json.dumps(shown, indent=2)}\nagent.log:\n{(run / 'agent.log').read_text()[-3000:]}"
+    print(f"{case.agent}: {json.dumps(shown)}")
+
+    assert any(r["tools"] for r in requests), report
+    for request in requests:
+        assert not request["provider_side"], report
+        names = {name.lower().replace("_", "") for name in cast(list[str], request["tools"])}
+        assert not names & {"websearch", "codesearch"}, report
+        # Later requests repeat the stub's own call.
+        assert request["results"] or not request["web_tools"], report
+    answers = max((cast(list[str], r["results"]) for r in requests), key=len, default=[])
+    assert len(answers) == 1, report
+    assert any(
+        word in answers[0].lower() for word in ("no such tool", "unsupported call", "not found", "unavailable")
+    ), report
+    grade = json.loads((run / "result.json").read_text())
+    assert grade["runtime_result"]["agent_exit_code"] == 0, report

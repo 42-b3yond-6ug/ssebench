@@ -24,7 +24,7 @@ checks() {
 	test:python) printf '%s\t%s\n' pytest 'uv run pytest -n auto --maxprocesses 8' ;;
 	test:rust) printf '%s\t%s\n' 'cargo test' 'cargo test --locked' ;;
 	test:go) printf '%s\t%s\n' 'go test' 'CGO_ENABLED=0 go test work' ;;
-	test:webui) printf '%s\t%s\n' 'bun test' 'cd webui && bun test' ;;
+	test:webui) printf '%s\t%s\n' 'bun test' 'cd webui && bun test --parallel=4' ;;
 	lint:python)
 		printf '%s\t%s\n' 'ruff format' 'uv run ruff format --check' \
 			'ruff check' 'uv run ruff check' \
@@ -66,7 +66,7 @@ checks() {
 		;;
 	check:versions)
 		printf '%s\t%s\n' versions 'uv run tools/release/bump.py --check' \
-			'rust images' rust_images_check
+			'rust images' rust_images_check 'bun images' bun_images_check
 		;;
 	*) return 1 ;;
 	esac
@@ -89,6 +89,18 @@ rust_images_check() {
 		return 1
 	fi
 	! grep -v ":rust:$channel\$" <<<"$pins" || { echo "rust-toolchain.toml pins $channel"; return 1; }
+}
+
+# The web UI ships on the Bun that packageManager in package.json pins, which tests it.
+bun_images_check() {
+	local version pins
+	version=$(sed -n 's/.*"packageManager": *"bun@\([^"]*\)".*/\1/p' package.json)
+	pins=$(git ls-files -- '*Dockerfile' | xargs grep -noE 'oven/bun:[0-9][0-9.]*')
+	if [ -z "$version" ] || [ -z "$pins" ]; then
+		echo "No Bun in packageManager of package.json or no oven/bun image in the Dockerfiles."
+		return 1
+	fi
+	! grep -v ":oven/bun:$version\$" <<<"$pins" || { echo "package.json pins $version"; return 1; }
 }
 
 run_one() {

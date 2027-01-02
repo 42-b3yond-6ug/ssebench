@@ -7,6 +7,7 @@ import shutil
 import time
 from collections.abc import Callable
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -53,6 +54,29 @@ def task(tmp_path: Path, make_task: Callable[..., Path]) -> LocalTask:
 
 def options(cmd: list[str], flag: str) -> list[str]:
     return [cmd[i + 1] for i, arg in enumerate(cmd) if arg == flag]
+
+
+@pytest.mark.parametrize(("total", "free", "starts"), [(10**12, 10**6, False), (10**12, 10**9, True), (0, 0, True)])
+def test_no_run_starts_on_a_disk_that_cannot_hold_its_results(
+    total: int, free: int, starts: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[Path] = []
+
+    def disk_usage(path: Path) -> SimpleNamespace:
+        asked.append(path)
+        return SimpleNamespace(total=total, free=free)
+
+    monkeypatch.setattr(shutil, "disk_usage", disk_usage)
+    run_dir = tmp_path / "results" / TASK / "m" / "a" / "r"
+
+    if starts:
+        _ = prepare_run_directory(run_dir)
+    else:
+        with pytest.raises(UserError, match="Only 0 MiB are free .* needs 200 MiB for its results"):
+            _ = prepare_run_directory(run_dir)
+
+    assert asked == [tmp_path]
+    assert (tmp_path / "results").exists() is starts
 
 
 def test_the_container_mounts_a_staged_run_directory_that_names_no_task(task: LocalTask, tmp_path: Path) -> None:
