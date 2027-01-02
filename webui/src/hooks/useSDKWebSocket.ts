@@ -37,6 +37,8 @@ interface SDKWebSocketState {
   project: ProjectInfo | null
   files: ChangedFile[]
   diff: string
+  /** Whether the files and the diff are still on their way */
+  changesPending: boolean
   dialogEntries: DialogEntry[]
   evaluationResult: EvaluationResultResponse | null
 
@@ -66,6 +68,7 @@ const initialState: SDKWebSocketState = {
   project: null,
   files: [],
   diff: "",
+  changesPending: false,
   dialogEntries: [],
   evaluationResult: null,
   isInitializing: true,
@@ -101,6 +104,7 @@ export function useSDKWebSocket(
   const reconnectAttemptRef = useRef(0)
   // Whether this run was ever ready, and so has content to keep on the screen
   const hasLoadedRef = useRef(false)
+  const hasDiffRef = useRef(false)
 
   const reconnect = useCallback(() => {
     reconnectAttemptRef.current = 0
@@ -112,6 +116,7 @@ export function useSDKWebSocket(
   useEffect(() => {
     reconnectAttemptRef.current = 0
     hasLoadedRef.current = false
+    hasDiffRef.current = false
   }, [containerId])
 
   useEffect(() => {
@@ -149,9 +154,13 @@ export function useSDKWebSocket(
               // Not on open: a server that accepts and then fails would be
               // retried every second for good
               reconnectAttemptRef.current = 0
+              // After a reconnect, a diff that has loaded stays readable
+              const changesPending =
+                !hasDiffRef.current && msg.changesPending === true
               hasLoadedRef.current = true
               setState((s) => ({
                 ...s,
+                changesPending,
                 status: "ready",
                 retryAttempt: 0,
                 isInitializing: false,
@@ -203,9 +212,11 @@ export function useSDKWebSocket(
             break
 
           case "diff":
+            hasDiffRef.current = true
             setState((s) => ({
               ...s,
               diff: msg.diff || "",
+              changesPending: false,
             }))
             break
 
