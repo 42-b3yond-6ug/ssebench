@@ -77,6 +77,8 @@ interface SDKConnection {
   project: ProjectInfo | null
   files: ChangedFile[]
   diff: string
+  /** Whether the first look at the files and the diff is still to come */
+  changesPending: boolean
   dialogLastSeq: number
   dialogEntries: DialogEntry[]
   result: EvaluationResultResponse | null
@@ -94,7 +96,13 @@ interface SDKConnection {
 /** WebSocket message types sent to clients */
 type SDKWebSocketMessage =
   | { type: "status"; status: "connecting"; retryAttempt?: number }
-  | { type: "status"; status: "ready"; sdkVersion?: string }
+  | {
+      type: "status"
+      status: "ready"
+      sdkVersion?: string
+      /** The files and the diff are still being looked for, and follow */
+      changesPending?: boolean
+    }
   | { type: "status"; status: "error"; error: string }
   | { type: "project"; data: ProjectInfo }
   | { type: "files"; files: ChangedFile[] }
@@ -368,61 +376,48 @@ async function pollSDK(conn: SDKConnection): Promise<void> {
 // =============================================================================
 
 async function fetchInitialData(conn: SDKConnection): Promise<void> {
-  if (!conn.sdkUrl) return
+  const { sdkUrl } = conn
+  if (!sdkUrl) return
 
   try {
-    // Fetch all initial data in parallel
-    const [
-      projectData,
-      filesData,
-      diffData,
-      dialogData,
-      resultData,
-      versionData,
-    ] = await Promise.all([
-      fetchSDKData(conn.sdkUrl, "/project") as Promise<ProjectInfo | null>,
-      fetchSDKData(conn.sdkUrl, "/files") as Promise<{
+    // For its first look at the changes the daemon reads the whole project,
+    // which takes seconds for a large one. Nothing else waits for it.
+    const changes = Promise.all([
+      fetchSDKData(sdkUrl, "/files") as Promise<{
         files?: ChangedFile[]
       } | null>,
-      fetchSDKData(conn.sdkUrl, "/diff") as Promise<{ diff?: string } | null>,
-      fetchSDKData(conn.sdkUrl, "/agent/dialog") as Promise<{
-        entries?: DialogEntry[]
-      } | null>,
-      fetchSDKData(conn.sdkUrl, "/result").then((result) =>
-        gradeOf(
-          conn.containerId,
-          result as EvaluationResultResponse | null,
-          conn.resultsDir
-        )
-      ),
-      fetchSDKData(conn.sdkUrl, "/version") as Promise<{
-        version?: string
-      } | null>,
+      fetchSDKData(sdkUrl, "/diff") as Promise<{ diff?: string } | null>,
     ])
+    const [projectData, dialogData, resultData, versionData] =
+      await Promise.all([
+        fetchSDKData(sdkUrl, "/project") as Promise<ProjectInfo | null>,
+        fetchSDKData(sdkUrl, "/agent/dialog") as Promise<{
+          entries?: DialogEntry[]
+        } | null>,
+        fetchSDKData(sdkUrl, "/result").then((result) =>
+          gradeOf(
+            conn.containerId,
+            result as EvaluationResultResponse | null,
+            conn.resultsDir
+          )
+        ),
+        fetchSDKData(sdkUrl, "/version") as Promise<{
+          version?: string
+        } | null>,
+      ])
 
     // Broadcast SDK ready status with version
     broadcastToClients(conn, {
       type: "status",
       status: "ready",
       sdkVersion: versionData?.version,
+      changesPending: true,
     })
 
     // Broadcast project info
     if (projectData) {
       conn.project = projectData
       broadcastToClients(conn, { type: "project", data: projectData })
-    }
-
-    // Broadcast files
-    if (filesData?.files) {
-      conn.files = filesData.files
-      broadcastToClients(conn, { type: "files", files: filesData.files })
-    }
-
-    // Broadcast diff
-    if (diffData?.diff !== undefined) {
-      conn.diff = diffData.diff
-      broadcastToClients(conn, { type: "diff", diff: diffData.diff })
     }
 
     // Broadcast dialog entries
@@ -442,6 +437,29 @@ async function fetchInitialData(conn: SDKConnection): Promise<void> {
       broadcastToClients(conn, { type: "result", result: resultData })
     }
 
+    const [filesData, diffData] = await changes
+    conn.changesPending = false
+
+    // Broadcast files
+    if (filesData?.files) {
+      conn.files = filesData.files
+      broadcastToClients(conn, { type: "files", files: filesData.files })
+    }
+
+    // Broadcast diff
+    if (diffData?.diff !== undefined) {
+      conn.diff = diffData.diff
+      broadcastToClients(conn, { type: "diff", diff: diffData.diff })
+    } else {
+      // Nothing came, which ends the wait too. A client that comes back may
+      // still show what it got earlier.
+      broadcastToClients(conn, {
+        type: "status",
+        status: "ready",
+        changesPending: false,
+      })
+    }
+
     conn.lastActivity = Date.now()
   } catch (error) {
     console.error(
@@ -452,6 +470,8 @@ async function fetchInitialData(conn: SDKConnection): Promise<void> {
       type: "error",
       error: "Failed to fetch initial SDK data",
     })
+  } finally {
+    conn.changesPending = false
   }
 }
 
@@ -471,6 +491,7 @@ function syncFromFiles(
 ): void {
   const dir = run.resultsDir
   conn.status = "ready"
+  conn.changesPending = false
   if (initial) {
     broadcastToClients(conn, { type: "status", status: "ready" })
   }
@@ -547,14 +568,21 @@ export async function startSDKConnection(
 
     // The state below leaves out an empty patch, and a client that comes back
     // may still show an older one
-    if (conn.status === "ready" && !conn.diff) {
+    if (conn.status === "ready" && !conn.diff && !conn.changesPending) {
       ws.send(JSON.stringify({ type: "files", files: conn.files }))
       ws.send(JSON.stringify({ type: "diff", diff: "" }))
     }
 
     // Send current state to new client
     if (conn.status === "ready") {
-      sendJson(ws, JSON.stringify({ type: "status", status: "ready" }))
+      sendJson(
+        ws,
+        JSON.stringify({
+          type: "status",
+          status: "ready",
+          changesPending: conn.changesPending,
+        })
+      )
 
       // Send cached data
       if (conn.project) {
@@ -597,6 +625,7 @@ export async function startSDKConnection(
     project: null,
     files: [],
     diff: "",
+    changesPending: true,
     dialogLastSeq: -1,
     dialogEntries: [],
     result: null,

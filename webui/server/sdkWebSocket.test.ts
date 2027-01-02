@@ -35,6 +35,7 @@ afterAll(() => {
 interface Sent {
   type: string
   status?: string
+  changesPending?: boolean
   diff?: string
 }
 
@@ -66,7 +67,7 @@ test("a run that has not started yet is waited for", async () => {
   refreshRuns()
   await connected
   stopSDKConnection("run-new", ws)
-  expect(sent).toContainEqual({ type: "status", status: "ready" })
+  expect(sent.map((m) => m.status)).toContain("ready")
 }, 20_000)
 
 test("a run whose container cannot start shows its grade", async () => {
@@ -89,7 +90,7 @@ test("a run whose container cannot start shows its grade", async () => {
   // The next look at the run comes after a second
   await Promise.race([connected, Bun.sleep(5000)])
   stopSDKConnection("run-stuck", ws)
-  expect(sent).toContainEqual({ type: "status", status: "ready" })
+  expect(sent.map((m) => m.status)).toContain("ready")
   expect(JSON.stringify(sent.find((m) => m.type === "result"))).toContain(
     '"error"'
   )
@@ -175,7 +176,7 @@ exec ${fakes.env.SSEBENCH_CLI} "$@"
     process.env.SSEBENCH_CLI = fakes.env.SSEBENCH_CLI
     await daemon.stop(true)
   }
-  expect(sent).toContainEqual({ type: "status", status: "ready" })
+  expect(sent.map((m) => m.status)).toContain("ready")
   const calls = (await invocations(fakes.callsLog)).map((argv) => argv[1])
   expect(calls.sort()).toEqual(["endpoint", "list"])
 }, 20_000)
@@ -192,4 +193,92 @@ test("nobody asks where a run is that was last seen stopped", async () => {
   stopSDKConnection("run-over", ws)
   expect(asked).not.toHaveBeenCalled()
   asked.mockRestore()
+}, 20_000)
+
+test("the dialog does not wait for the daemon's first look at the changes", async () => {
+  const diff = "diff --git a/a.c b/a.c\n"
+  const begun = Promise.withResolvers<void>()
+  const looked = Promise.withResolvers<void>()
+  const answers: Record<string, unknown> = {
+    "/agent/dialog": { entries: [{ seq: 0, type: "message" }] },
+    "/files": { files: [{ path: "a.c" }] },
+    "/diff": { diff },
+  }
+  const daemon = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: async (request) => {
+      const { pathname } = new URL(request.url)
+      if (pathname === "/files" || pathname === "/diff") await looked.promise
+      else if (pathname === "/project") await begun.promise
+      return Response.json(answers[pathname] ?? {})
+    },
+  })
+  setState(fakes, {
+    endpoints: { "4263": `http://127.0.0.1:${daemon.port}` },
+    runs: [runJson("run-large", { results_dir: fakes.dir })],
+  })
+  refreshRuns()
+
+  const first = client()
+  const connected = startSDKConnection("run-large", first.ws)
+  const kinds = (sent: Sent[]) => sent.map((m) => m.type)
+  // One client joins before the daemon has answered anything, one after the dialog
+  const early = client()
+  while (!early.sent.some((m) => m.status === "ready")) {
+    stopSDKConnection("run-large", early.ws)
+    early.sent.length = 0
+    await startSDKConnection("run-large", early.ws)
+    await Bun.sleep(10)
+  }
+  begun.resolve()
+  while (!kinds(first.sent).includes("dialog")) await Bun.sleep(10)
+  const second = client()
+  await startSDKConnection("run-large", second.ws)
+  for (const { sent } of [first, early, second]) {
+    expect(sent.find((m) => m.status === "ready")?.changesPending).toBe(true)
+    expect(kinds(sent)).toContain("dialog")
+    expect(kinds(sent)).not.toContain("diff")
+  }
+
+  looked.resolve()
+  await connected
+  const third = client()
+  await startSDKConnection("run-large", third.ws)
+  for (const { ws } of [first, early, second, third]) {
+    stopSDKConnection("run-large", ws)
+  }
+  await daemon.stop(true)
+  for (const { sent } of [first, early, second, third]) {
+    expect(sent.filter((m) => m.type === "diff")).toEqual([
+      { type: "diff", diff },
+    ])
+  }
+  expect(third.sent[0].changesPending).toBe(false)
+}, 20_000)
+
+test("a daemon that cannot tell the changes does not leave the view waiting", async () => {
+  const daemon = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (request) =>
+      /files|diff/.test(request.url)
+        ? new Response("no baseline", { status: 500 })
+        : Response.json({}),
+  })
+  setState(fakes, {
+    endpoints: { "4263": `http://127.0.0.1:${daemon.port}` },
+    runs: [runJson("run-blind", { results_dir: fakes.dir })],
+  })
+  refreshRuns()
+  const { sent, ws } = client()
+  await startSDKConnection("run-blind", ws)
+  stopSDKConnection("run-blind", ws)
+  await daemon.stop(true)
+  expect(sent.at(-1)).toEqual({
+    type: "status",
+    status: "ready",
+    changesPending: false,
+  })
+  expect(sent.map((m) => m.type)).not.toContain("diff")
 }, 20_000)

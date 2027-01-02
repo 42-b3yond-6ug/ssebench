@@ -112,7 +112,8 @@ shows what Docker really uses. Its `Build Cache` row is often the largest: about
   the next time a task needs them.
 - Move Docker's data to a larger disk with `data-root` in
   `/etc/docker/daemon.json`.
-- `results/` also grows: every run keeps a copy of the source tree.
+- `results/` also grows: every run keeps a copy of the source tree. A run does not
+  start when the disk of `results/` has less than 200 MiB free.
 
 ## `.env` and the secrets
 

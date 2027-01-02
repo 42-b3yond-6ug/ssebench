@@ -23,6 +23,7 @@ import os
 import signal
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import BinaryIO
 
@@ -43,7 +44,8 @@ STOP_GRACE = 10
 
 
 def log(message: str) -> None:
-    print(f"[pi] {message}", file=sys.stderr, flush=True)
+    with suppress(OSError):
+        print(f"[pi] {message}", file=sys.stderr, flush=True)
 
 
 def stdin_prompt(prompt: str) -> tuple[str, list[str]]:
@@ -123,7 +125,9 @@ async def run_pi(
         while line := await stdout.readline():
             # message_end repeats what the streaming deltas say.
             if not line.startswith(b'{"type":"message_update"'):
-                _ = events.write(line)
+                # With the disk full, pi goes on without the record of its events.
+                with suppress(OSError):
+                    _ = events.write(line)
             try:
                 event = json.loads(line)
             except ValueError:
@@ -132,7 +136,7 @@ async def run_pi(
                 dialog.handle(event)
 
     timed_out = False
-    with (archive / "pi-events.jsonl").open("wb") as events:
+    with (archive / "pi-events.jsonl").open("wb", buffering=0) as events:
         try:
             await asyncio.wait_for(read(events), seconds)
         except TimeoutError:

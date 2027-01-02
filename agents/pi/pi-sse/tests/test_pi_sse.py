@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import importlib.util
 import json
+import sys
+from contextlib import suppress
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -277,3 +282,42 @@ def test_a_call_limit_reaches_limits_ts_and_turns_off_compaction(
     _ = write_config(agent, "m", "http://litellm:4000", "k", "http://mcp", 60, None)
     assert not (agent / LIMITS_FILE).exists()
     assert "compaction" not in json.loads((agent / "settings.json").read_text())
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+def test_a_full_disk_does_not_stop_pi(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # sse.project reads the task from the daemon when it is imported.
+    monkeypatch.setitem(sys.modules, "sse.project", ModuleType("sse.project"))
+    spec = importlib.util.spec_from_file_location(
+        "pi_sse_main", Path(__file__).parents[1] / "main.py"
+    )
+    assert spec and spec.loader
+    wrapper = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wrapper)
+    monkeypatch.setattr(wrapper, "project", SimpleNamespace(source=tmp_path))
+    pi = tmp_path / "pi"
+    _ = pi.write_text(
+        "#!/bin/sh\ncat >/dev/null\n"
+        "i=0; while [ $i -lt 4000 ]; do i=$((i+1)); "
+        'echo "{\\"type\\": \\"noise\\", \\"text\\": \\"0123456789012345678901234567890123456789\\"}"; done\n'
+        f"touch {tmp_path}/finished\n"
+    )
+    pi.chmod(0o755)
+    monkeypatch.setattr(wrapper, "PI", pi)
+    for name in ("pi-events.jsonl", "dialog.jsonl"):
+        (tmp_path / name).symlink_to("/dev/full")
+
+    dialog = PiDialog(tmp_path / "dialog.jsonl")
+    with open("/dev/full", "w") as full:
+        monkeypatch.setattr(sys, "stderr", full)
+        status = asyncio.run(
+            wrapper.run_pi(dialog, "Fix.", "p", "m", tmp_path, 20, False)
+        )
+        dialog.close()
+        monkeypatch.undo()
+        with suppress(OSError):
+            full.close()
+
+    assert (tmp_path / "finished").exists() and status == 0

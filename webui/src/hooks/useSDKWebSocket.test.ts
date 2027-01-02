@@ -76,6 +76,34 @@ describe("the live view of a run", () => {
     }
   )
 
+  test("the changes count as loading until a diff has come, also over a break", async () => {
+    const hook = await renderHook(useSDKWebSocket, "run-a")
+    const join = (changesPending: boolean) =>
+      act(async () => {
+        const [ws] = FakeWebSocket.live
+        ws.accept()
+        ws.receive({ type: "status", status: "ready", changesPending })
+      })
+    const pending = () => hook.current().changesPending
+    const again = () => act(async () => hook.current().reconnect())
+
+    await join(true)
+    expect(pending()).toBe(true)
+    await again()
+    await join(true)
+    expect(pending()).toBe(true)
+
+    const receive = (message: object) =>
+      act(async () => FakeWebSocket.live[0].receive(message))
+    await receive({ type: "status", status: "ready", changesPending: false })
+    expect(pending()).toBe(false)
+    await receive({ type: "diff", diff: "PATCH" })
+    await again()
+    await join(true)
+    expect(pending()).toBe(false)
+    expect(hook.current().diff).toBe("PATCH")
+  })
+
   const panel = () =>
     render(
       createElement(

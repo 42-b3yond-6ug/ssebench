@@ -82,10 +82,32 @@ logger = logging.getLogger(__name__)
 
 ARCHIVE_DIR = "archive"
 REFERENCE_PATCH_FILE = "reference.patch"
+MIN_FREE_BYTES = 200 * 2**20
+"""The free space below which no run starts; the archive of a large project takes tens of megabytes."""
 
 # What a stopped container ends with: 128 plus SIGTERM, or plus SIGKILL, which follows the grace period.
 STOP_STATUSES = (143, 137)
 GRADE_POLL_SECONDS = 2
+
+
+def check_free_space(results_path: Path) -> None:
+    """Refuse a run whose results the disk of `results_path` cannot hold: it would be paid for and then lost.
+
+    Raises:
+        UserError: If less than `MIN_FREE_BYTES` are free there.
+    """
+    directory = next(parent for parent in results_path.absolute().parents if parent.exists())
+    try:
+        disk = shutil.disk_usage(directory)
+    except OSError as e:
+        logger.debug(f"Could not read the free space of {directory}: {e}")
+        return
+    # Some network file systems report no size at all.
+    if disk.total > 0 and disk.free < MIN_FREE_BYTES:
+        raise UserError(
+            f"Only {disk.free // 2**20} MiB are free on the disk of {directory}, and a run needs "
+            f"{MIN_FREE_BYTES // 2**20} MiB for its results. Free some space, then start the run again"
+        )
 
 
 def prepare_run_directory(results_path: Path, staging: Path | None = None) -> Path:
@@ -95,8 +117,10 @@ def prepare_run_directory(results_path: Path, staging: Path | None = None) -> Pa
     `settle_run_directory`, so the container's mounts name no task; see `layout.staging_dir`.
 
     Raises:
-        UserError: If the directory exists, since a run never adds to another run's results.
+        UserError: If the directory exists, since a run never adds to another run's results, or if its disk is
+            almost full.
     """
+    check_free_space(results_path)
     results_path.parent.mkdir(parents=True, exist_ok=True)
     taken = UserError(f"{results_path} already has results; give the run another --run-id")
     if staging is not None and (results_path.exists() or results_path.is_symlink()):
