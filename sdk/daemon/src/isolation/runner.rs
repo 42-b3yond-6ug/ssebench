@@ -27,6 +27,40 @@ pub fn pristine_dir(root: &Path) -> PathBuf {
     root.join(PRISTINE)
 }
 
+/// The directories below `root`, on its file system, that belong to `uid`, each
+/// without those inside it. It looks only inside directories of `root`'s owner,
+/// whose depth and names nobody else chooses. Root's services can still remove
+/// one of their own meanwhile.
+fn folders_of(root: &Path, uid: u32) -> io::Result<Vec<PathBuf>> {
+    let top = fs::symlink_metadata(root)?;
+    let (mut folders, mut pending) = (Vec::new(), vec![root.to_path_buf()]);
+    while let Some(dir) = pending.pop() {
+        let entries = match fs::read_dir(&dir) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            entries => entries?,
+        };
+        for entry in entries {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            let metadata = match entry.metadata() {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                metadata => metadata?,
+            };
+            if metadata.dev() != top.dev() {
+                continue;
+            }
+            if metadata.uid() == uid {
+                folders.push(entry.path());
+            } else if metadata.uid() == top.uid() {
+                pending.push(entry.path());
+            }
+        }
+    }
+    Ok(folders)
+}
+
 /// A directory name that code in a check cannot predict, so the name of its
 /// home or workspace tells it nothing about which check it is.
 fn random_name(prefix: &str) -> String {
@@ -334,7 +368,12 @@ impl TaskRunner {
             .and_then(|()| remove_state_of(agent.uid, dirs))
             .context("failed to remove what the agent and the task runner left behind")?;
         self.remove_tmp()?;
-        for dir in dirs {
+        // An agent's image can give the agent more, such as the /app of its wrapper.
+        let others = folders_of(Path::new("/"), agent.uid)
+            .context("failed to look for directories of the agent")?;
+        let others = others.iter().map(PathBuf::as_path);
+        let others = others.filter(|dir| !dirs.contains(dir));
+        for dir in dirs.iter().copied().chain(others) {
             remove_owned_by(dir, account.uid)
                 .and_then(|()| strip_other_write(dir))
                 .and_then(|()| chmod_dir(dir, 0o700))
@@ -545,6 +584,19 @@ impl TaskRunner {
 mod tests {
     use super::*;
     use crate::isolation::account::effective_uid;
+
+    #[test]
+    fn the_folders_of_a_user_are_its_directories_and_no_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = tmp.path().join("app");
+        fs::create_dir_all(app.join("nested")).unwrap();
+        fs::write(tmp.path().join("file"), "").unwrap();
+        std::os::unix::fs::symlink(&app, tmp.path().join("link")).unwrap();
+
+        let own = effective_uid();
+        assert_eq!(folders_of(tmp.path(), own).unwrap(), [app]);
+        assert!(folders_of(tmp.path(), own + 1).unwrap().is_empty());
+    }
 
     #[test]
     fn workspaces_and_sessions() {

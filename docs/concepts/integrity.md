@@ -92,7 +92,8 @@ groups, neither `model` nor root, in a scratch copy of the project under
   cannot read it or leave anything in it, and the next session and the end of
   the agent phase remove it;
 - once the agent phase ends, the daemon closes the agent's source tree, its
-  archive and its home to everyone but their owner (mode 0700). Grading
+  archive, its home and every other directory that belongs to the agent, such
+  as an agent image's `/app`, to everyone but their owner (mode 0700). Grading
   checks a copy of `/ssebench-repo` with the agent's patch applied, so an
   absolute path into the tree that a case image or a tool writes, such as a
   command shim's `NODE_PATH` or a PoC's `go.mod`, fails in grading instead of

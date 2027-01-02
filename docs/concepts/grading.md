@@ -285,9 +285,9 @@ evaluator, through the admin socket:
   runner's processes and removes what the runner owns in the shared temporary
   directories (`/tmp`, `/var/tmp`, `/dev/shm`, `/dev/mqueue`, `/run/lock`,
   `/var/lock`) and its SysV IPC objects; and when the agent phase ends it
-  removes what the runner owns in the agent's archive, the source tree and the
-  agent's home, takes write access for others away from them and closes each
-  of the three to everyone but its owner (mode 0700). It also removes what
+  removes what the runner owns in the agent's archive, the source tree, the
+  agent's home and every other directory of the agent, takes write access for
+  others away from them and closes each to everyone but its owner (mode 0700). It also removes what
   the agent left in the shared temporary directories (other than its archive)
   and its SysV IPC objects, which the runner could write to. So a PoC cannot
   tell the builds apart by their order, by a marker it left, or by comparing
