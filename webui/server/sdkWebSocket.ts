@@ -18,7 +18,7 @@ import {
   parseDiffFiles,
   readDiff,
   readDialog,
-  awaitsJudgeSpend,
+  awaitsSummary,
   readGrade as readRunGrade,
   readProject,
 } from "./pastRuns"
@@ -330,9 +330,9 @@ async function pollSDK(conn: SDKConnection): Promise<void> {
       }
     }
 
-    // 3. Check evaluation result, until it is there; a detect grade also
-    // until the summary records the judge's spend
-    if (!conn.result?.available || awaitsJudgeSpend(conn.result)) {
+    // 3. Check evaluation result, until it is there and the summary has
+    // nothing to add to it
+    if (!conn.result?.available || awaitsSummary(conn.result)) {
       const resultData = await gradeOf(
         conn.containerId,
         (await fetchSDKData(
@@ -530,7 +530,7 @@ function syncFromFiles(
 
   // The connection's timer, so that the last client leaving stops it
   if (
-    (!existsSync(join(dir, "summary.json")) || awaitsJudgeSpend(conn.result)) &&
+    (!existsSync(join(dir, "summary.json")) || awaitsSummary(conn.result)) &&
     conn.filesRechecks < FILES_RECHECKS
   ) {
     conn.filesRechecks++
