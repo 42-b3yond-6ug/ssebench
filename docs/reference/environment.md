@@ -122,7 +122,7 @@ environment only. The `just` recipes and Compose load `.env` too.
 | Variable | Default | Used by | Description |
 |---|---|---|---|
 | `SSEBENCH_K8S_NAMESPACE` | the namespace of the kubeconfig context, or of the pod `ssebench` runs in, else `default` | CLI | Namespace where the runs' Jobs, Secrets and NetworkPolicies are created. |
-| `SSEBENCH_K8S_CONTEXT` | the kubeconfig's current context | CLI | Context of the kubeconfig to use. The kubeconfig itself is found the way `kubectl` finds it (`KUBECONFIG`, else `~/.kube/config`); inside a pod the backend uses the pod's service account. |
+| `SSEBENCH_K8S_CONTEXT` | the kubeconfig's current context | CLI | Context of the kubeconfig to use. The kubeconfig itself is found the way `kubectl` finds it (`KUBECONFIG`, else `~/.kube/config`). Inside a pod without one, leave this unset: the backend then uses the pod's service account. |
 | `SSEBENCH_K8S_PROXY_URL` | `http://litellm.<proxy namespace>.svc:4000` | CLI | URL of the LiteLLM proxy as a run's pod reaches it: the run's `SSE_BASE_URL`. Its port must be the port the proxy's pods listen on, since the run's network policy opens that port. |
 | `SSEBENCH_K8S_PROXY_HOST_URL` | the proxy's Service URL inside a cluster, else `http://localhost:$LITELLM_PORT` | CLI | URL of the LiteLLM proxy as the `ssebench` process reaches it, to create and read each run's key. From outside the cluster, forward the proxy's port (`kubectl port-forward svc/litellm 4000`) and set `LITELLM_PORT` or this. |
 | `SSEBENCH_K8S_PROXY_NAMESPACE` | the runs' namespace | CLI | Namespace of the LiteLLM proxy, for its default URL and the run's network policy. |
@@ -195,6 +195,7 @@ defaults:
 | `SSE_JUDGE_FILE` | `/run/ssebench/judge.json` | evaluator | Where the entrypoint keeps the judge's settings of a `detect` run, which it read from `judge-settings.json` in the results directory; set for the evaluator alone, and only in a run that has a judge. The file is removed when grading ends. |
 | `CLAUDE` | unset | claude-code agent | Path of the Claude Code executable; the `claude-code` agent image sets it. |
 | `OPENCODE_CONFIG_CONTENT` | unset | OpenCode | OpenCode's configuration as JSON; `sse.ai` and the `opencode` agent set it for the OpenCode server they start. |
+| `OPENCODE_DB` | unset | OpenCode | OpenCode's database file, in its data directory; `sse.ai` and the `opencode` agent set it, so that the server they start shares none with the entrypoint's. |
 
 <!-- end generated -->
 

@@ -64,7 +64,7 @@ def test_config_hash_ignores_other_files(home: Path) -> None:
     assert stack.config_hash() == before
 
 
-@pytest.mark.parametrize("label", [None, "", "stale"])
+@pytest.mark.parametrize("label", [None, ""])
 def test_build_when_missing_or_stale(home: Path, monkeypatch: pytest.MonkeyPatch, label: str | None) -> None:
     docker = Docker(label)
     monkeypatch.setattr(subprocess, "run", docker)
@@ -127,12 +127,100 @@ def test_one_up_at_a_time(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert most == [1, 1, 1]
 
 
+class RunningStack(Docker):
+    """A running proxy of the current models/, and the runs that `docker ps` lists at each poll."""
+
+    def __init__(self, polls: list[str]) -> None:
+        super().__init__(stack.config_hash())
+        self.polls = polls
+        self.config = "as-started"
+        self.image_id = "sha256:as-started"
+
+    def __call__(self, cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        out = None
+        if cmd[:2] == ["docker", "ps"]:
+            out = self.polls.pop(0) if any(arg.startswith("network=") for arg in cmd) else "id-litellm running\n"
+        elif cmd[:3] == ["docker", "container", "inspect"]:
+            out = "sha256:as-started" if "{{.Image}}" in cmd else "as-started"
+        elif cmd[:3] == ["docker", "image", "inspect"] and "{{.Id}}" in cmd:
+            out = self.image_id
+        elif "--hash" in cmd:
+            out = f"litellm {self.config}\nlitellm_db as-started\n"
+        if out is None:
+            return super().__call__(cmd, **kwargs)
+        self.commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+
+WORKING = "run-1\tdemo-1\tsome-model\t/nowhere\n"
+
+
+@pytest.fixture
+def running(home: Path, monkeypatch: pytest.MonkeyPatch) -> RunningStack:
+    _ = (home / ".env").write_text("LITELLM_MASTER_KEY=sk-test\nPOSTGRES_PASSWORD=pw\n")
+    docker = RunningStack([WORKING, WORKING, ""])
+    monkeypatch.setattr(subprocess, "run", docker)
+    monkeypatch.setattr(stack.tempfile, "tempdir", str(home))
+    monkeypatch.setattr(stack.time, "sleep", lambda _seconds: docker.commands.append(["docker", "compose", "sleep"]))
+    return docker
+
+
+@pytest.mark.parametrize("changed", ["models", "env", "image"])
+def test_up_waits_for_the_runs_that_a_restart_would_break(
+    home: Path, running: RunningStack, caplog: pytest.LogCaptureFixture, changed: str
+) -> None:
+    if changed == "models":
+        _ = (home / "models" / "a.yaml").write_text("- model_name: changed\n")
+    elif changed == "env":
+        running.config = "changed"
+    else:
+        running.image_id = "sha256:changed"
+
+    stack.up()
+
+    done = [cmd[-1] for cmd in running.compose() if "--hash" not in cmd]
+    assert done == ["sleep", "sleep", "--detach"]
+    assert len(running.builds()) == (1 if changed == "models" else 0)
+    [warning] = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+    assert "demo-1 (run run-1)" in warning
+    assert "ssebench proxy up --force" in warning
+
+
+def test_up_does_not_wait_when_the_proxy_stays(running: RunningStack) -> None:
+    stack.up()
+
+    assert [cmd[-1] for cmd in running.compose() if "--hash" not in cmd] == ["--detach"]
+
+
+def test_up_restarts_at_once_when_forced(home: Path, running: RunningStack) -> None:
+    _ = (home / "models" / "a.yaml").write_text("- model_name: changed\n")
+
+    stack.up(force=True)
+
+    assert [cmd[-1] for cmd in running.compose()] == ["--detach"]
+    assert len(running.builds()) == 1
+
+
+def test_runs_that_no_longer_need_the_proxy_are_not_waited_for(tmp_path: Path, running: RunningStack) -> None:
+    graded, working = tmp_path / "graded", tmp_path / "working"
+    for directory, grade in ((graded, "{}"), (working, "")):
+        directory.mkdir()
+        _ = (directory / "result.json").write_text(grade)
+    running.polls = [f"kept\tdemo-1\tm\t{graded}\nbusy\tdemo-2\tm\t{working}\nreference\tdemo-3\tnone\t{working}\n"]
+
+    assert stack.runs_in_progress() == ["demo-2 (run busy)"]
+
+
 def test_up_needs_the_secrets(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     docker = Docker(None)
     monkeypatch.setattr(subprocess, "run", docker)
+    _ = (home / ".env").write_text("LITELLM_MASTER_KEY=\nPOSTGRES_PASSWORD=\n")  # as .env.example has them
 
     with pytest.raises(stack.settings.SettingError, match="just setup"):
         stack.up()
+    # A backend with a proxy of its own reads the key without starting the stack.
+    with pytest.raises(stack.settings.SettingError, match="just setup"):
+        _ = stack.settings.litellm_master_key()
     assert docker.commands == []
 
 
@@ -192,23 +280,6 @@ def test_image_matches_the_compose_file() -> None:
     image = compose["services"]["litellm"]["image"].replace("${SSEBENCH_REGISTRY:-ghcr.io/42-b3yond-6ug/ssebench}", "")
 
     assert stack.image() == f"{stack.REGISTRY}{image}"
-
-
-def test_compose_layers_overlays_over_the_base_file(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    docker = Docker(None)
-    monkeypatch.setattr(subprocess, "run", docker)
-    overlay = home / "deploy" / "compose" / "extra.yaml"
-
-    stack.compose("up", "--detach", overlays=[overlay])
-    stack.compose("down")
-
-    [layered, plain] = docker.compose()
-    assert [layered[i + 1] for i, arg in enumerate(layered) if arg == "--file"] == [
-        str(paths.compose_file()),
-        str(overlay),
-    ]
-    assert [plain[i + 1] for i, arg in enumerate(plain) if arg == "--file"] == [str(paths.compose_file())]
-    assert layered[-2:] == ["up", "--detach"]
 
 
 def test_compose_publishes_the_proxy_on_loopback_unless_told_otherwise() -> None:

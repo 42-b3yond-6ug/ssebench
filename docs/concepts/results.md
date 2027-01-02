@@ -88,6 +88,7 @@ container exits, so the `artifact` plugin's manifest does not list them.
 | File | Written by | Contents |
 |---|---|---|
 | `result.json` | evaluator, then the CLI | The grade and the run settings; see [below](#result-json). |
+| `result.invalid.json` | the CLI | A `result.json` that the CLI could not read as a grade, for example because it was cut off; the run is then an `error`. |
 | `archive/dialog.jsonl` | the agent's wrapper | The agent's session, one JSON object per line, in the [dialog protocol](/reference/dialog-protocol) format. The web UI renders it. An agent without a wrapper, such as `dummy`, writes none. |
 | `archive/finding.json` | agent | `detect` runs: the agent's finding; see [The finding](/concepts/task-kinds#the-finding). |
 | `archive/exploit/` | entrypoint, then agent | `exploit` runs, and `detect` runs of a task that declares `exploit`: the task's exploit workspace without the reference PoCs, and what the agent adds to it, such as an `exploit` run's proof of concept; see [The deliverable](/concepts/task-kinds#the-deliverable). |
@@ -173,7 +174,9 @@ While a container runs, the web UI reads the evaluator's document, without
 
 ## The summary
 
-When the container exits, the CLI writes `summary.json` in the run directory.
+When the container exits, the CLI writes `summary.json` in the run directory. A
+run with `--keep-container` gets it about 15 seconds after the grade, while its
+container still runs, and once more when the container stops.
 Its `patch_result` and `runtime_result` are copied from `result.json`; the rest
 comes from the CLI. For the dummy run (the task config shortened):
 
@@ -246,6 +249,11 @@ check `null`, `error_msg` set to `No result: evaluator did not produce output`,
 and `agent_duration` 0. When `result.json` has no `status`, as from an
 evaluator that predates the field, the CLI derives it from the checks in the
 same way.
+
+The run is recorded in the same way, with the reason in `error_msg`, when
+`result.json` is not a grade or is gone, for example because somebody removed
+`results/` while the run lasted. When the summary cannot be written, as on a full
+disk, the command fails and prints it, with the path to save it under.
 
 The CLI also sets `status` to `error`, keeping the checks as graded, when the
 agent exited non-zero (`runtime_result.agent_exit_code`) and the proxy booked no

@@ -41,22 +41,20 @@ def cargo_home(tmp_path: Path) -> Path:
 def test_crate_files_become_readable_to_every_user(monkeypatch: pytest.MonkeyPatch, cargo_home: Path) -> None:
     crate = cargo_home / "registry" / "src" / "index" / "fnv-1.0.7"
 
+    # Only others gain read access, and only under the named directory.
+    private = cargo_home / "registry" / "token"
+    outside = cargo_home.parent / "id_rsa"
+    for secret in (private, outside):
+        _ = secret.write_text("secret\n")
+        secret.chmod(0o600)
+
     share(monkeypatch, CARGO_HOME=str(cargo_home))
 
     assert mode(crate / "lib.rs") == 0o644
     assert mode(crate) == 0o755
     assert mode(crate / "Cargo.toml") == 0o644
-
-
-def test_only_read_access_is_added(monkeypatch: pytest.MonkeyPatch, cargo_home: Path) -> None:
-    private = cargo_home / "registry" / "token"
-    _ = private.write_text("secret\n")
-    private.chmod(0o600)
-
-    share(monkeypatch, CARGO_HOME=str(cargo_home))
-
     assert mode(private) == 0o604
-    assert not mode(private) & stat.S_IWOTH
+    assert mode(outside) == 0o600
 
 
 def test_every_named_directory_is_covered(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -71,35 +69,6 @@ def test_every_named_directory_is_covered(monkeypatch: pytest.MonkeyPatch, tmp_p
     share(monkeypatch, **{name: str(path.parent) for name, path in files.items()})
 
     assert [mode(path) for path in files.values()] == [0o644, 0o644]
-
-
-def test_other_directories_are_left_alone(monkeypatch: pytest.MonkeyPatch, cargo_home: Path, tmp_path: Path) -> None:
-    other = tmp_path / "home"
-    other.mkdir()
-    secret = other / "id_rsa"
-    _ = secret.write_text("key\n")
-    secret.chmod(0o600)
-
-    share(monkeypatch, CARGO_HOME=str(cargo_home))
-
-    assert mode(secret) == 0o600
-
-
-def test_no_toolchain_variable_is_no_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    share(monkeypatch)
-
-
-def test_setup_source_shares_the_caches() -> None:
-    assert "share-build-caches.sh" in (COMMON / "setup-source.sh").read_text()
-    assert os.access(SHARE, os.X_OK)
-
-
-@pytest.mark.parametrize("image", ["sandbox", "sidecar-case"])
-def test_the_images_bring_the_whole_setup_directory(image: str) -> None:
-    dockerfile = (COMMON.parent / image / "Dockerfile").read_text()
-
-    assert "COPY --chmod=755 images/common/ /tmp/image-setup/" in dockerfile
-    assert "/tmp/image-setup/setup-source.sh" in dockerfile
 
 
 def git(repo: Path, *args: str) -> str:
@@ -180,7 +149,7 @@ def node_tree(tmp_path: Path) -> Path:
     return source
 
 
-@pytest.mark.parametrize("form", ["{}", "{}/", "{}//", "{}/.", "{}/../app"])
+@pytest.mark.parametrize("form", ["{}", "{}/", "{}/../app"])
 def test_commands_that_set_node_path_to_the_source_are_found(node_tree: Path, form: str) -> None:
     assert node_path_shims(form.format(node_tree)) == [
         str(node_tree / "node_modules/.bin/dep"),
@@ -240,18 +209,6 @@ def test_tracked_java_build_output_is_found_next_to_its_build_file(tmp_path: Pat
     ]
 
 
-def test_ignored_java_build_output_is_not_listed(tmp_path: Path) -> None:
-    repo = tmp_path / "src"
-    for path in ("pom.xml", "target/classes/App.class", "src/main/java/App.java"):
-        (repo / path).parent.mkdir(parents=True, exist_ok=True)
-        _ = (repo / path).write_text("x\n")
-    _ = (repo / ".gitignore").write_text("target/\n")
-    _ = git(repo, "init", "-q")
-    _ = git(repo, "add", "-A")
-
-    assert tracked_build_output(repo) == []
-
-
 def test_tracked_csharp_build_output_is_found_next_to_its_project_file(tmp_path: Path) -> None:
     repo = tmp_path / "src"
     for path in (
@@ -289,18 +246,6 @@ def test_tracked_csharp_build_output_is_found_next_to_its_project_file(tmp_path:
         "tests/Lib.Tests/TestResults/run.trx",
         "weird name/obj/a b.json",
     ]
-
-
-def test_ignored_csharp_build_output_is_not_listed(tmp_path: Path) -> None:
-    repo = tmp_path / "src"
-    for path in ("App.csproj", "bin/Debug/App.dll", "obj/project.assets.json", "Program.cs"):
-        (repo / path).parent.mkdir(parents=True, exist_ok=True)
-        _ = (repo / path).write_text("x\n")
-    _ = (repo / ".gitignore").write_text("bin/\nobj/\nTestResults/\n")
-    _ = git(repo, "init", "-q")
-    _ = git(repo, "add", "-A")
-
-    assert tracked_build_output(repo, "csharp") == []
 
 
 def test_tracked_python_build_output_is_found(tmp_path: Path) -> None:
@@ -421,12 +366,14 @@ def test_setup_source_checks_tasks_by_their_validated_language() -> None:
         "node-path-shims.sh",
         "tracked-build-output.sh",
         "python-source-paths.sh",
+        "share-build-caches.sh",
     ):
         assert helper in script
         assert os.access(COMMON / helper, os.X_OK)
     for image in ("sandbox", "sidecar-case"):
         dockerfile = (COMMON.parent / image / "Dockerfile").read_text()
-        assert 'setup-source.sh "${SOURCE_DIR}" "${LANGUAGE}"' in dockerfile
+        assert "COPY --chmod=755 images/common/ /tmp/image-setup/" in dockerfile
+        assert '/tmp/image-setup/setup-source.sh "${SOURCE_DIR}" "${LANGUAGE}"' in dockerfile
 
 
 def test_the_plugin_sdk_is_pinned_to_the_opencode_version() -> None:

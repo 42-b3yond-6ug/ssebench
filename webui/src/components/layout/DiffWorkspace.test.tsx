@@ -64,6 +64,18 @@ describe("the Changes tab", () => {
     expect(container.querySelector('[title="q.sql"]')).not.toBeNull()
   })
 
+  test("shows the lines of a hunk and no more", async () => {
+    const { container } = await render(
+      workspace(
+        "diff --git a/a.c b/a.c\n--- a/a.c\n+++ b/a.c\n@@ -1,3 +1,4 @@\n top\n\n+new\n end\n"
+      )
+    )
+
+    const lines = [...container.querySelectorAll(".diff-hunk > *")]
+    expect(lines).toHaveLength(4)
+    expect(lines[3].textContent).toContain("end")
+  })
+
   test("does not call patches equal that differ in such a line", async () => {
     const truth = adds("a.sql")
     const { container } = await render(

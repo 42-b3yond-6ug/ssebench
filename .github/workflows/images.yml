@@ -149,6 +149,23 @@ jobs:
               - sdk/python/**
               - pyproject.toml
               - uv.lock
+              # The assets in the CLI's wheel: keep in line with INCLUDE in
+              # bench/hatch_build.py. The image also copies agents/ and models/.
+              - .env.example
+              - agents/**
+              - datasets/pilot/images.lock.json
+              - datasets/pilot/LICENSE
+              - datasets/pilot/manifest.json
+              - deploy/compose/**
+              - images/common/**
+              - images/litellm/**
+              - images/sandbox/**
+              - images/sidecar-agent/**
+              - images/sidecar-case/**
+              - models/**
+              - runtime/evaluator/**
+              - runtime/mcp/**
+              - runtime/plugins/**
       - name: Plan the builds
         id: plan
         env:

@@ -11,6 +11,10 @@ model_list: []
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
+  # ssebench reads a run's spend as soon as its container ends. LiteLLM writes the
+  # spend of finished calls every 10 seconds by default, and adds up to 5 seconds
+  # of its own, so the last calls could be missing.
+  proxy_batch_write_at: 1
 
 litellm_settings:
   request_timeout: 600

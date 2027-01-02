@@ -1,6 +1,6 @@
 ARG OPENCODE_VERSION=1.19.6
 
-FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 # The evaluator and the MCP server are members of the uv workspace at the
 # repository root. Each venv is synced from a copy of just the workspace files
@@ -50,7 +50,7 @@ RUN mkdir -p /plugins && \
 # OpenCode's grep, glob and list tools run ripgrep: one on the PATH, or else one
 # it downloads, which a run container cannot. The static musl builds run on any
 # case image.
-FROM --platform=$BUILDPLATFORM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS opencode-downloader
+FROM --platform=$BUILDPLATFORM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS opencode-downloader
 RUN apk add --no-cache wget ca-certificates
 ARG TARGETARCH
 ARG OPENCODE_VERSION
@@ -89,7 +89,7 @@ RUN case "${TARGETARCH}" in \
 # npm. The lockfile pins every transitive dependency: to bump it, set the
 # version in package.json to OPENCODE_VERSION and run
 # `npm install --package-lock-only --ignore-scripts` in that directory.
-FROM node:24.22.3-bookworm-slim@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530 AS opencode-config
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS opencode-config
 ARG OPENCODE_VERSION
 WORKDIR /home/model/.config/opencode
 COPY images/sandbox/opencode/package.json images/sandbox/opencode/package-lock.json ./
@@ -141,7 +141,11 @@ COPY --from=daemon-builder /ssebench-daemon /ssebench/ssebench-daemon
 COPY --from=entrypoint-builder /entrypoint /usr/local/bin/entrypoint
 
 
+# The agent's tree gets a git history of its own. Dropping the project's here keeps
+# it out of the layer that the copy below makes, where deleting it later would not.
 FROM case-image AS case-image-builder
+ARG SOURCE_DIR
+RUN find "${SOURCE_DIR}" -name .git -type d -prune -exec rm -rf {} +
 
 FROM case-image
 ARG SOURCE_DIR

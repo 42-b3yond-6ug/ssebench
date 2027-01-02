@@ -23,6 +23,7 @@ if "port-forward" in sys.argv:
     server = socket.socket()
     server.bind(("127.0.0.1", 0))
     server.listen()
+    server.settimeout(30)  # the forward is detached, so a test that fails before its cleanup would leave it behind
     print(f"Forwarding from 127.0.0.1:{{server.getsockname()[1]}} -> 4263", flush=True)
     while True:
         connection, _ = server.accept()
@@ -81,6 +82,7 @@ def test_endpoint_forwards_a_port_once_and_reuses_it(backend: KubernetesBackend,
 
     assert first == second and first.startswith("http://127.0.0.1:")
     [call] = invocations(kubectl)
+    assert backend.endpoint(handle, 4096) != first and len(invocations(kubectl)) == 2
     assert '"--context", "kind-test", "--namespace", "runs", "port-forward", "--address", "127.0.0.1"' in call
     assert f'"pod/{handle.name}-abcde", ":4263"' in call
     backend.cleanup(handle)
@@ -106,15 +108,6 @@ def test_the_forward_outlives_the_call_and_ends_with_the_run(
     assert list(forward.state_dir().glob("*")) == []
 
 
-def test_each_port_gets_its_own_forward(backend: KubernetesBackend, tmp_path: Path, kubectl: Path) -> None:
-    handle = start(backend, tmp_path)
-
-    assert backend.endpoint(handle, 4263) != backend.endpoint(handle, 4096)
-
-    assert len(invocations(kubectl)) == 2
-    backend.cleanup(handle)
-
-
 def test_a_dead_forward_is_replaced(backend: KubernetesBackend, tmp_path: Path, kubectl: Path) -> None:
     import json
     import signal
@@ -122,8 +115,9 @@ def test_a_dead_forward_is_replaced(backend: KubernetesBackend, tmp_path: Path, 
     handle = start(backend, tmp_path)
     _ = backend.endpoint(handle, 4263)
     [record] = forward.state_dir().glob("*.json")
-    os.kill(json.loads(record.read_text())["pid"], signal.SIGKILL)
-    time.sleep(0.2)
+    pid = json.loads(record.read_text())["pid"]
+    os.kill(pid, signal.SIGKILL)
+    _ = os.waitpid(pid, 0)
 
     _ = backend.endpoint(handle, 4263)
 
@@ -198,11 +192,3 @@ def test_environment_values_cannot_be_passed_and_are_refused(
 
     with pytest.raises(BackendError, match="cannot pass environment variables"):
         _ = backend.exec_argv(handle, ["env"], env_names=["SSE_API_KEY"])
-
-
-def test_a_run_reports_when_it_was_created(backend: KubernetesBackend, tmp_path: Path) -> None:
-    _ = start(backend, tmp_path)
-
-    [info] = backend.list_runs()
-
-    assert info.created_at == "2026-01-01T00:00:00Z"

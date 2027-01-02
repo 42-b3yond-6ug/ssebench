@@ -69,12 +69,19 @@ beforeEach(() => {
 })
 
 test("usesDaemon: only a run with a container that is not over", () => {
-  const run = (source: "container" | "results", status: string) =>
-    ({ id: "r", source, status, labels: {}, resultsDir: null }) as never
+  const run = (
+    source: "container" | "results",
+    status: string,
+    resultsDir: string | null = null
+  ) => ({ id: "r", source, status, labels: {}, resultsDir }) as never
   expect(usesDaemon(run("container", "running"))).toBe(true)
   expect(usesDaemon(run("container", "unknown"))).toBe(true)
+  // Not started yet, such as a pod that waits for a node
+  expect(usesDaemon(run("container", "created"))).toBe(true)
+  expect(usesDaemon(run("container", "created", fakes.dir))).toBe(true)
+  // Its container could not start, which leaves it `created` for good
+  expect(usesDaemon(run("container", "created", dir))).toBe(false)
   expect(usesDaemon(run("container", "exited"))).toBe(false)
-  expect(usesDaemon(run("container", "created"))).toBe(false)
   expect(usesDaemon(run("results", "exited"))).toBe(false)
 })
 

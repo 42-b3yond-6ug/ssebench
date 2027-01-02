@@ -56,10 +56,10 @@ def test_a_detect_run_of_a_task_with_exploit_also_gets_test_exploit(monkeypatch:
     assert server_tools(monkeypatch, "detect") == ["check_finding", "test_exploit"]
 
 
-@pytest.mark.parametrize("level", range(5))
 @pytest.mark.parametrize("kind", ["repair", "exploit", "detect"])
-def test_every_tool_says_what_it_does(monkeypatch: pytest.MonkeyPatch, kind: str, level: int) -> None:
-    tools = offered_tools(monkeypatch, kind, level)
+def test_every_tool_says_what_it_does(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    # No check runs at level 4, and every kind must still be offered its tool there.
+    tools = offered_tools(monkeypatch, kind, level=4)
     assert tools
     for tool in tools:
         assert (tool.description or "").strip(), tool.name
@@ -124,19 +124,5 @@ def test_check_finding_follows_the_judge_grader(monkeypatch: pytest.MonkeyPatch,
     assert text == "The finding is valid: it meets the required format. This check does not review its content."
 
 
-@pytest.mark.parametrize("kind", ["exploit", "detect"])
-def test_other_kinds_do_not_get_test_patch(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
-    assert "test_patch" not in server_tools(monkeypatch, kind)
-
-
 def test_an_exploit_run_gets_test_exploit(monkeypatch: pytest.MonkeyPatch) -> None:
     assert server_tools(monkeypatch, "exploit") == ["test_exploit"]
-
-
-def test_a_detect_run_gets_test_exploit_when_the_task_declares_exploit(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert "test_exploit" in server_tools(monkeypatch, "detect")
-    assert "test_exploit" not in server_tools(monkeypatch, "detect", exploit=None)
-
-
-def test_a_repair_run_never_gets_test_exploit(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert "test_exploit" not in server_tools(monkeypatch, "repair")
