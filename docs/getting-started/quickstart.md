@@ -227,13 +227,18 @@ and waits until their results are recorded. Runs count as in a row in the order 
 which they end, and those in progress still finish when the command stops. Choose
 the number by what the host has to spare:
 
-- **Memory:** plan for at least 4 GB for each job. SSEBench sets no limit. Of the
-  pilot tasks we measured, compiling Wireshark took the most, 3.2 GB; PHP took
-  1.4 GB, the Go tasks 1 GB or less. The agent's own memory comes on top.
+- **Memory:** SSEBench sets no limit. Plan for at least 4 GiB for each job, and for
+  8 GiB when CPython tasks are among them: one CPython run took up to 6.3 GiB, and
+  two together up to 12.6 GiB. Of the other pilot tasks we measured, compiling
+  Wireshark took the most, 3.2 GiB. The agent's own memory can come on top.
 - **Cores:** the runs share them, and the agent's time limit goes on while it
-  waits for a build. On an overloaded host, an agent can run out of time and a
-  functional test that depends on timing can fail. For comparison, the
+  waits for a build, so it can run out of time. For comparison, the
   [Kubernetes backend](/deployment/kubernetes) gives each task up to 4 cores.
+- **Tests that depend on timing:** on a busy host they can fail for a correct
+  patch, so more jobs can change the grade of some tasks. Examples are
+  `TestUnixSocket` in the gin tasks and the tests of daemon threads in the CPython
+  tasks. For results that you compare or publish, keep the host from being
+  overloaded.
 - **The provider's rate limits:** all runs use the same provider key.
 
 Three optional settings change what a run asks of the agent:
