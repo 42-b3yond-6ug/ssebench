@@ -329,7 +329,7 @@ the line tolerance. See [The location match](/concepts/grading#the-location-matc
 `dataset.yaml` holds the dataset's version, which the manifest records:
 
 ```yaml
-version: pilot-v2
+version: pilot-v3
 license: CC-BY-4.0         # optional
 ```
 
@@ -353,7 +353,7 @@ the task folders and committed next to them:
 ```json
 {
   "dataset": "pilot",
-  "version": "pilot-v2",
+  "version": "pilot-v3",
   "tasks": [
     {
       "id": "gjson-196-bf4efcb",
@@ -407,7 +407,7 @@ version like any other task file.
 
 Image names carry no registry and no tag. To pull a task's case image, prefix
 it with `$SSEBENCH_REGISTRY` and tag it with the dataset's `version`, for
-example `ghcr.io/42-b3yond-6ug/ssebench/case/pilot/gjson-196-bf4efcb:pilot-v2`.
+example `ghcr.io/42-b3yond-6ug/ssebench/case/pilot/gjson-196-bf4efcb:pilot-v3`.
 The [pilot dataset page](/dataset/pilot#prebuilt-images) describes the
 published images.
 
@@ -420,7 +420,7 @@ each task by digest. `ssebench dataset lock` writes it, and
 ```json
 {
   "dataset": "pilot",
-  "version": "pilot-v2",
+  "version": "pilot-v3",
   "images": {
     "gjson-196-bf4efcb": {
       "digest": "sha256:9c4f…",

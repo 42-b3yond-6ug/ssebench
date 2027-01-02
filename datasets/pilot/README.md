@@ -10,7 +10,7 @@ project's tests and the tests that came with the upstream fix.
 
 | | |
 |---|---|
-| Version | `pilot-v2` (`dataset.yaml`) |
+| Version | `pilot-v3` (`dataset.yaml`) |
 | Tasks | 55: 20 C, 27 Go, 8 Rust |
 | Base images | `base-generic-c:1.0.0`, `base-generic-go:1.0.0`, `base-generic-rust:1.0.0` |
 | Platform | `amd64` (every task) |
@@ -144,7 +144,7 @@ and a `status`. See [Grading pipeline](../../docs/concepts/grading.md).
 Every published task is graded end to end by `ssebench dataset verify`: the
 upstream fix must pass the build, every PoC, the functional tests and the intent
 tests, and the unmodified project must build and pass its functional tests while
-every PoC still triggers the bug and the intent tests fail. `pilot-v2` publishes
+every PoC still triggers the bug and the intent tests fail. `pilot-v3` publishes
 **55 tasks (20 C, 27 Go, 8 Rust); no task was excluded.** All 55 passed at
 difficulty level 2 under the default `restricted` egress policy, on an amd64
 Linux host.
@@ -226,11 +226,32 @@ tasks you changed with `just verify dataset`. See
 
 ## Versioning
 
-The dataset version is `pilot-v2`, set in [`dataset.yaml`](dataset.yaml) and
+The dataset version is `pilot-v3`, set in [`dataset.yaml`](dataset.yaml) and
 recorded in [`manifest.json`](manifest.json). It changes whenever tasks are
 added, removed or changed in a way that can change their results. Dataset
 versions are separate from the SSEBench release version; report both when you
-publish results. `pilot-v2` differs from `pilot-v1` in one task:
+publish results.
+
+`pilot-v3` changes what these tasks measure, so their results are not comparable
+with those of `pilot-v2`:
+
+- **All 20 C tasks.** A proof of concept now also fails when its program is
+  missing, cannot start or is ended by a signal. Before, only a sanitizer report
+  or a segmentation fault in the output counted.
+- **`docconv-b19021a` and `jwt-go-ec0a89a`.** The proof of concept is built
+  against the project alone, so the image holds no other release of it. The
+  `repair` prompt of `jwt-go-ec0a89a` also names the type that the hidden tests
+  use.
+- **`generic-c-libxml2-xml_gh_931` and `generic-c-libxml2-xml_gh_933`.** The image
+  leaves out the changelog of the distribution's libxml2 package.
+- **`argo-workflows-2a2ecc9`, `gin-5929d52` and `opa-ad20632`.** The comments in
+  their scripts, which the prompt shows, say less. The commands are the same.
+
+The other 30 tasks are the same in both. A run's summary names the dataset
+version it used, and the report counts one version at a time; see
+[Dataset versions](../../docs/concepts/results.md#dataset-versions).
+
+`pilot-v2` differs from `pilot-v1` in one task:
 `submariner-operator-b27a04c`'s `run.sh` points its proof of concept at the tree
 being graded instead of the agent's working tree, which grading can no longer
 read, so its results under the two versions are not comparable.
@@ -242,7 +263,7 @@ its Dockerfile checks out the upstream project at the pinned commit
 pinned by version, so a rebuilt image can differ from an older one in them.
 `manifest.json` records the SHA-256 of every task file, so a change to a task
 shows up as a change to the manifest, and CI fails when the manifest is stale.
-Each task has a prebuilt case image, tagged `pilot-v2`, and
+Each task has a prebuilt case image, tagged `pilot-v3`, and
 [`images.lock.json`](images.lock.json) pins it by digest. See
 [Releasing and versioning](../../docs/contributing/releasing.md).
 
@@ -264,7 +285,7 @@ Each task has a prebuilt case image, tagged `pilot-v2`, and
 ## Citation
 
 If you use the pilot dataset, cite SSEBench and name the dataset version
-(`pilot-v2`):
+(`pilot-v3`):
 
 ```bibtex
 @misc{ssebench,

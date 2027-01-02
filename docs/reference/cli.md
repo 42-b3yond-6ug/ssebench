@@ -254,9 +254,9 @@ catalog on to the runs it launches.
 
 The case image of each task is published under the name the manifest gives it,
 prefixed with `$SSEBENCH_REGISTRY`, and tagged with the dataset's version:
-`ghcr.io/42-b3yond-6ug/ssebench/case/pilot/gjson-196-bf4efcb:pilot-v2`. Each
+`ghcr.io/42-b3yond-6ug/ssebench/case/pilot/gjson-196-bf4efcb:pilot-v3`. Each
 push also has a tag that names the commit it was built and verified at, such as
-`pilot-v2-0123abc`, which no later commit reuses. Only the images that passed
+`pilot-v3-0123abc`, which no later commit reuses. Only the images that passed
 [`ssebench dataset verify`](#ssebench-dataset-verify) are published, and they
 are the images that it graded. They are for `linux/amd64` only.
 

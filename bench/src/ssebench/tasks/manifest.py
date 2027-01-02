@@ -42,7 +42,7 @@ class DatasetInfo(_Model):
 
     model_config = ConfigDict(title="SSEBench dataset info")
 
-    version: str = Field(pattern=VERSION_PATTERN, description="Dataset version, such as pilot-v2.")
+    version: str = Field(pattern=VERSION_PATTERN, description="Dataset version, such as pilot-v3.")
     name: str | None = Field(
         default=None,
         min_length=1,

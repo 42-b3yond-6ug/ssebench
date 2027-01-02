@@ -116,7 +116,7 @@ have all four.
 A dataset is a folder under `datasets/` with one folder per task, plus three
 files:
 
-- `dataset.yaml` holds the dataset version, such as `pilot-v2`. It changes
+- `dataset.yaml` holds the dataset version, such as `pilot-v3`. It changes
   whenever tasks are added, removed or changed in a way that can change their
   results. Dataset versions are separate from the SSEBench version; see
   [Releasing and versioning](/contributing/releasing).

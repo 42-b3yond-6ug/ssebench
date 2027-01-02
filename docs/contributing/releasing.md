@@ -342,7 +342,7 @@ passes to `ghcr.io/42-b3yond-6ug/ssebench/case/pilot/<task>`:
 | Weekly run | every task | nothing |
 | Manual run | the tasks named, else every task | the same, when `publish` is set, and only from `main` |
 
-The weekly run only verifies, so `pilot-v2` moves only when a release tag or a
+The weekly run only verifies, so `pilot-v3` moves only when a release tag or a
 manual run publishes.
 
 ```sh
@@ -364,8 +364,8 @@ that verifies a task publishes it, in the same job:
   recorded one, and one that is not `amd64`. Case images are built without a
   provenance attestation: it records the time of the build, so with the
   containerd image store every rebuild, even a cached one, would get a new ID.
-- The image is pushed as `pilot-v2-<commit>` (the dataset version and the first
-  seven characters of the commit), and then as `pilot-v2`, so that the moving
+- The image is pushed as `pilot-v3-<commit>` (the dataset version and the first
+  seven characters of the commit), and then as `pilot-v3`, so that the moving
   tag never leads the record. The tasks are `linux/amd64` only. A task that
   fails is not pushed, and keeps the image it was last published with.
 
@@ -407,9 +407,9 @@ commit that the entry names. That needs the Git history back to that commit;
 without it, no image is kept. The other tasks have no entry until a run
 publishes their images, so the CLI pulls them by the tag of the new version.
 
-Never delete a published case image or move a `pilot-v2-<commit>` tag. A broken
+Never delete a published case image or move a `pilot-v3-<commit>` tag. A broken
 image is fixed forward: change the task, and the next publishing run moves
-`pilot-v2` to the fix and pins it in a new lock.
+`pilot-v3` to the fix and pins it in a new lock.
 
 ## Python packages
 
@@ -527,7 +527,7 @@ does the same locally. See
 
 ## Datasets
 
-Datasets have their own versions, such as `pilot-v2`, independent of the
+Datasets have their own versions, such as `pilot-v3`, independent of the
 SSEBench version. The bump tool never reads or changes anything under
 `datasets/`. A dataset's version is in its `dataset.yaml`, and its
 `manifest.json` records it; see [Dataset manifest](/dataset/manifest).
