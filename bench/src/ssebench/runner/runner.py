@@ -439,11 +439,14 @@ class BenchmarkRunner(ABC):
         """In a detect reference run, the finding the reference agent submits, while the run lasts."""
         self.hint_level = hint_level
         self.images: Images | None = None
+        self.task_files: str | None = None
 
     def build(self):
         """Make the images of the run available: build the layers, or with `prebuilt` pull the published ones."""
         if not self.prebuilt and not self.backend.builds_images:
             raise UserError(f"The {self.backend.name} backend cannot build images; use prebuilt images")
+        # Before the images, which hold these files: they can change during a build.
+        self.task_files = self.task.files_sha256()
         self.images = self.backend.prepare_images(self.image_request())
 
     @abstractmethod
@@ -525,7 +528,6 @@ class BenchmarkRunner(ABC):
         # Read before the run, which can outlast the task folder, for example when the checkout changes branch.
         # It goes into the run directory only afterwards, because the container mounts that.
         patch_file = read_reference_patch(self.task)
-        task_files = self.task.files_sha256()
         started_at = datetime.now(UTC)
         results_path = run_dir(self.task.name, self.agent.agent_name, self.model.model_name, self.run_id).absolute()
         staging = staging_dir(Path(RESULTS_DIR).absolute())
@@ -549,7 +551,7 @@ class BenchmarkRunner(ABC):
                 settled_spend=None if isinstance(self.model, NoModel) else self.model.settled_spend,
                 judge=self.judge,
                 container_over=container_over,
-                task_files_sha256=task_files,
+                task_files_sha256=self.task_files,
             )
 
         # A prebuilt run has no case image; the image it runs holds the same task files.

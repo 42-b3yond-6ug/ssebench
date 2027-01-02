@@ -102,15 +102,15 @@ run-all *args:
     left=$((${#tasks[@]} - ran - graded))
     if [ "$left" -gt 0 ]; then
         echo "Stopped after $limit runs in a row without a valid result; $left tasks are not run." >&2
-        echo "Check the provider's credit and Docker, then run the same command with --skip-graded to continue." >&2
+        echo "Check the provider's credit, Docker and the free disk space, then run the same command with --skip-graded to continue." >&2
         echo "If only these tasks fail, for example because their images do not build, add --keep-going." >&2
     fi
     if [ "$graded" -gt 0 ]; then echo "Skipped $graded tasks that already have a grade"; fi
     echo "Ran $ran tasks${counts:+: ${counts#, }}"
     if [ ${#failed[@]} -gt 0 ]; then
         echo "No valid result: ${failed[*]}" >&2
-        exit 1
     fi
+    if [ ${#failed[@]} -gt 0 ] || [ "$left" -gt 0 ]; then exit 1; fi
     exit "$unmet"
 
 # Start the LiteLLM proxy; its image is rebuilt first when models/ changed
