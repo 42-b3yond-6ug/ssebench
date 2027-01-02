@@ -101,7 +101,7 @@ Every recipe runs without prompts, except the fzf pickers that `just run` and
 | `just doctor` | Check Docker, disk, CPU, `.env`, the LiteLLM proxy and provider keys. |
 | `just demo` / `just demo-down` | Start the demo stack (proxy, catalog, web UI), apply the known fix to a pilot task, grade it and show the run in the web UI, without an API key; `--agent <agent> --model <model>` uses your own key. `demo-down` removes what it created. |
 | `just run --task <id> --agent <agent> --model <model>` | Run an agent × model × task on the pilot dataset; other options go to `ssebench run`. Without arguments it opens the fzf pickers (`just pick`). |
-| `just run-all --agent <agent> --model <model>` | Run one agent × model on every pilot task, one after the other. Costs real money with a real agent. |
+| `just run-all --agent <agent> --model <model> [--jobs <n>]` | Run one agent × model on every pilot task, one after the other or `n` at a time. Costs real money with a real agent. |
 | `just launch` / `just stop` | Start (rebuilding when `models/` changed) or stop the LiteLLM proxy. |
 | `just report [preset] [runs]` | Build the PDF report from `results/` (needs Typst). It counts the latest run of each task, model, agent, task kind, hint level, difficulty level and grader, or every run with `all`; reference runs are left out of the scores. |
 | `just test [components]` | Unit tests: pytest, `cargo test`, `go test`, `bun test` in webui. |
