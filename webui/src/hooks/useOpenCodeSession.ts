@@ -504,6 +504,12 @@ export function useOpenCodeSession({
           setProblem(health.problem ?? null)
           setIsProcessRunning(health.processRunning || false)
           setIsInitializing(false)
+          if (!health.healthy) {
+            // The next server reads the conversation from disk, and knows
+            // nothing of what this one asked
+            createdSessionRef.current = null
+            setPendingPermissions([])
+          }
 
           // If process is running but not healthy, we're connecting
           if (health.processRunning && !health.healthy) {
