@@ -285,6 +285,14 @@ async function fetchSDKData(
   }
 }
 
+/**
+ * The highest `seq` of `entries`. The agent writes the dialog, which
+ * can have more entries than a call may have arguments.
+ */
+function lastSeqOf(entries: DialogEntry[]): number {
+  return entries.reduce((seq, entry) => Math.max(seq, entry.seq), -1)
+}
+
 async function pollSDK(conn: SDKConnection): Promise<void> {
   if (!conn.sdkUrl || conn.clients.size === 0 || conn.isPolling) {
     return
@@ -300,11 +308,14 @@ async function pollSDK(conn: SDKConnection): Promise<void> {
       `/agent/dialog${conn.dialogLastSeq >= 0 ? `?since=${conn.dialogLastSeq}` : ""}`
     )) as { entries?: DialogEntry[] } | null
 
-    if (dialogData?.entries && dialogData.entries.length > 0) {
+    // A number too large for JavaScript is rounded, and its entry comes again.
+    const newEntries = (dialogData?.entries ?? []).filter(
+      (entry) => entry.seq > conn.dialogLastSeq
+    )
+    if (newEntries.length > 0) {
       hasChanges = true
-      const newEntries = dialogData.entries
       conn.dialogEntries = [...conn.dialogEntries, ...newEntries]
-      conn.dialogLastSeq = Math.max(...newEntries.map((e) => e.seq))
+      conn.dialogLastSeq = lastSeqOf(newEntries)
       broadcastToClients(conn, {
         type: "dialog",
         entries: newEntries,
@@ -450,7 +461,7 @@ async function fetchInitialData(conn: SDKConnection): Promise<void> {
     // Broadcast dialog entries
     if (dialogData?.entries && dialogData.entries.length > 0) {
       conn.dialogEntries = dialogData.entries
-      conn.dialogLastSeq = Math.max(...dialogData.entries.map((e) => e.seq))
+      conn.dialogLastSeq = lastSeqOf(dialogData.entries)
       broadcastToClients(conn, {
         type: "dialog",
         entries: dialogData.entries,
@@ -554,7 +565,7 @@ function sendRunFiles(
   const entries = readDialog(dir, conn.dialogLastSeq) ?? []
   if (entries.length > 0) {
     conn.dialogEntries = [...conn.dialogEntries, ...entries]
-    conn.dialogLastSeq = Math.max(...entries.map((e) => e.seq))
+    conn.dialogLastSeq = lastSeqOf(entries)
     broadcastToClients(conn, {
       type: "dialog",
       entries,

@@ -126,7 +126,7 @@ async function replaySdk(
     send({
       type: "dialog",
       entries: run.dialog,
-      lastSeq: Math.max(...run.dialog.map((e) => e.seq)),
+      lastSeq: run.dialog.reduce((seq, e) => Math.max(seq, e.seq), -1),
     })
   }
   if (run.result) send({ type: "result", result: run.result })
