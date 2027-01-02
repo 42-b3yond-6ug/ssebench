@@ -193,10 +193,14 @@ describe("resolveRun for a finished run it knows", () => {
     setState(fakes, { past: [pastJson("listed", runDir("listed"))] })
     await listContainers()
     expire()
-    writeFileSync(fakes.callsLog, "")
+    const hold = join(fakes.dir, "runner", "hold")
+    writeFileSync(hold, "")
 
-    expect((await resolveRun("listed"))?.source).toBe("results")
-    expect(await invocations(fakes.callsLog)).toEqual([])
+    try {
+      expect((await resolveRun("listed"))?.source).toBe("results")
+    } finally {
+      rmSync(hold)
+    }
   })
 
   test("survives a listing that it cannot read", async () => {

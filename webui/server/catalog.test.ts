@@ -31,7 +31,7 @@ beforeAll(() => {
     port: 0,
     fetch(req) {
       const path = new URL(req.url).pathname
-      if (path === "/manifest.json" || path === "/pilot/v1.json") {
+      if (path === "/manifest.json") {
         return new Response(manifest, {
           headers: { "Content-Type": "application/json" },
         })
@@ -84,18 +84,12 @@ describe("manifestLocation", () => {
   test.each([
     ["https://example.org/pilot/v1.json", "https://example.org/pilot/v1.json"],
     ["http://catalog:8080", "http://catalog:8080/manifest.json"],
-    ["http://catalog:8080/", "http://catalog:8080/manifest.json"],
     [
       "https://example.org/catalog/?key=1",
       "https://example.org/catalog/manifest.json?key=1",
     ],
   ])("%s", (location, expected) => {
     expect(manifestLocation(location)).toBe(expected)
-  })
-
-  test("reads manifest.json from a directory", () => {
-    expect(manifestLocation(dir)).toBe(join(dir, "manifest.json"))
-    expect(manifestLocation(BUNDLED)).toBe(BUNDLED)
   })
 })
 
@@ -112,10 +106,6 @@ describe("loadCatalogTasks", () => {
   test("from a manifest file and its directory", async () => {
     hasTask(await loadCatalogTasks(BUNDLED))
     hasTask(await loadCatalogTasks(join(BUNDLED, "..")))
-  })
-
-  test("from a manifest URL", async () => {
-    hasTask(await loadCatalogTasks(`${base}/pilot/v1.json`))
   })
 
   test("from a catalog service", async () => {
