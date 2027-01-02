@@ -1,10 +1,11 @@
 use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, lchown};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Owner to give copied files, as (uid, gid).
 pub type Owner = (u32, u32);
@@ -57,6 +58,52 @@ pub fn write_new_file(
         .open(dst)?;
     io::Write::write_all(&mut output, content)?;
     finish(dst, mode, owner)
+}
+
+/// A value that changes whenever a file or link below `root` does, except those
+/// that `ignored` names and everything in a `.git`. Like [`copy_tree`], it
+/// follows no link and may run while the agent changes the tree.
+pub fn tree_state(root: &Path, ignored: fn(&OsStr) -> bool) -> io::Result<u64> {
+    let dir = open_dir(libc::AT_FDCWD, &cstring(root.as_os_str())?)?;
+    let mut hasher = DefaultHasher::new();
+    hash_files(&dir, &mut PathBuf::new(), ignored, &mut hasher)?;
+    Ok(hasher.finish())
+}
+
+fn hash_files(
+    dir: &OwnedFd,
+    path: &mut PathBuf,
+    ignored: fn(&OsStr) -> bool,
+    hasher: &mut DefaultHasher,
+) -> io::Result<()> {
+    for name in list(dir)? {
+        if name == ".git" {
+            continue;
+        }
+        let cname = cstring(&name)?;
+        let st = match fstatat(dir.as_raw_fd(), &cname) {
+            Ok(st) => st,
+            Err(e) if vanished(&e) => continue,
+            Err(e) => return Err(e),
+        };
+        path.push(&name);
+        match st.st_mode & libc::S_IFMT {
+            libc::S_IFDIR => match open_dir(dir.as_raw_fd(), &cname) {
+                Ok(sub) => hash_files(&sub, path, ignored, hasher)?,
+                Err(e) if vanished(&e) => {}
+                Err(e) => return Err(e),
+            },
+            // Whoever changes a file can set its modification time back, but
+            // not the time of the change itself.
+            libc::S_IFREG | libc::S_IFLNK if !ignored(&name) => {
+                (&*path, st.st_ino, st.st_size).hash(hasher);
+                (st.st_ctime, st.st_ctime_nsec).hash(hasher);
+            }
+            _ => {}
+        }
+        path.pop();
+    }
+    Ok(())
 }
 
 /// Remove a tree if it exists.

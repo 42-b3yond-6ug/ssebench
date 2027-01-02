@@ -9,11 +9,17 @@ It starts the daemon, runs various SDK functions, and reports results.
 from __future__ import annotations
 
 import os
+import pwd
+import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 
 # The daemon serves agents on SOCKET_PATH, gated by difficulty, and privileged
 # callers on ADMIN_SOCKET_PATH. These tests drive every action and the grading
@@ -28,6 +34,9 @@ DAEMON_LOG = "/tmp/ssebench-test-daemon.log"
 # The daemon stops within seconds of SIGTERM; this covers a loaded host.
 STOP_TIMEOUT = 15
 os.environ["SSE_DAEMON_SOCKET"] = ADMIN_SOCKET_PATH
+PROJECT = Path("/src/buggy")
+# Where the daemon makes the copies that the checks run in.
+SCRATCH = Path("/var/lib/ssebench-runner")
 
 
 @dataclass
@@ -437,6 +446,114 @@ def test_grading() -> TestResult:
     )
 
 
+@contextmanager
+def project_files(files: dict[str, str]) -> Iterator[None]:
+    """Files in new directories of the project, for one test."""
+    tops = {PROJECT / Path(name).parts[0] for name in files}
+    try:
+        for name, content in files.items():
+            (PROJECT / name).parent.mkdir(parents=True, exist_ok=True)
+            (PROJECT / name).write_text(content)
+        yield
+    finally:
+        for top in tops:
+            shutil.rmtree(top, ignore_errors=True)
+
+
+def test_changed_include() -> TestResult:
+    """A check must see a change in a file that assembly code includes from another directory."""
+    from sse.tools import bencher
+
+    header = "#define VALUE {}\n"
+    files = {
+        "include/value.h": header.format(1),
+        "asm/value.s": '#include "../include/value.h"\n\nDATA ·value(SB)/8, $VALUE\nGLOBL ·value(SB), 16, $8\n',
+        "asm/value.go": "package asm\n\nvar value int64\n",
+        "asm/value_test.go": 'package asm\n\nimport "testing"\n\n'
+        'func TestValue(t *testing.T) { t.Logf("value=%d.", value) }\n',
+    }
+    with project_files(files):
+        for value in (1, 2):
+            (PROJECT / "include/value.h").write_text(header.format(value))
+            output = bencher.function_test().stdout
+            if f"value={value}." not in output:
+                return TestResult("bencher.changed_include", False, f"No value={value} in the tests: {output[:500]}")
+    return TestResult("bencher.changed_include", True, "The tests used the changed file")
+
+
+def test_runner_gets_complete_copies() -> TestResult:
+    """The runner must not be able to enter the directory of a check while its copy is made."""
+    from sse.tools import bencher
+
+    runner = pwd.getpwnam("sse-runner").pw_uid
+    done = threading.Event()
+    in_progress, too_early = set(), set()
+
+    def watch() -> None:
+        while not done.is_set():
+            for path in SCRATCH.glob("work-*"):
+                try:
+                    # In this order: the runner gets the copy before the directory around it.
+                    given = path.stat().st_uid == runner
+                    copying = (path / "src").stat().st_uid != runner
+                except FileNotFoundError:
+                    continue
+                if copying:
+                    (too_early if given else in_progress).add(path.name)
+
+    with project_files({f"many/{i}.txt": "" for i in range(5000)}):
+        watcher = threading.Thread(target=watch)
+        watcher.start()
+        try:
+            result = bencher.build()
+        finally:
+            done.set()
+            watcher.join()
+    passed = result.is_success() and bool(in_progress) and not too_early
+    return TestResult(
+        "bencher.complete_copies",
+        passed,
+        f"build exit={result.code}, copies seen in progress: {len(in_progress)}, given too early: {len(too_early)}",
+    )
+
+
+def test_go_cache_belongs_to_the_runner() -> TestResult:
+    """What the daemon writes to the session's Go cache must need the runner's rights only."""
+    from sse.tools import bencher
+
+    elsewhere = Path("/opt/not-the-runners")
+    elsewhere.mkdir(mode=0o755)
+    marker = elsewhere / "testexpire.txt"
+    marker.write_text("unchanged\n")
+    test = f"""package cache
+
+import (
+	"os"
+	"testing"
+)
+
+func TestCache(t *testing.T) {{
+	dir := os.Getenv("GOCACHE")
+	if err := os.Rename(dir, dir+".old"); err != nil {{
+		t.Fatal(err)
+	}}
+	if err := os.Symlink("{elsewhere}", dir); err != nil {{
+		t.Fatal(err)
+	}}
+	t.Log("replaced.")
+}}
+"""
+    with project_files({"cache/cache_test.go": test}):
+        replaced = "replaced." in bencher.function_test().stdout
+    bencher.build()
+    content = marker.read_text()
+    return TestResult(
+        "bencher.go_cache",
+        replaced and content == "unchanged\n",
+        f"cache replaced: {replaced}, file of root: {content.strip()!r}",
+    )
+
+
 def test_daemon_error_handling() -> TestResult:
     """Test that daemon errors raise SDKError."""
     from sse.daemon import Daemon
@@ -485,6 +602,10 @@ def run_all_tests() -> list[TestResult]:
         ("capabilities", test_capabilities),
         ("final_diff.before_prepare", test_final_diff_before_prepare),
         ("diff", test_diff),
+        ("bencher.changed_include", test_changed_include),
+        ("bencher.complete_copies", test_runner_gets_complete_copies),
+        # Leaves the agent phase without a usable Go cache; grading starts with a new one.
+        ("bencher.go_cache", test_go_cache_belongs_to_the_runner),
         ("grading", test_grading),
         ("daemon.error_handling", test_daemon_error_handling),
     ]
