@@ -90,6 +90,10 @@ class KubernetesRun(RunHandle):
     """The grace period of a `stop` that did not reach the cluster; `wait` makes it again."""
     unread: bool = False
     """Whether results that this host does not have may still be in the pod."""
+    begun: bool = False
+    """Whether `wait` saw that the task container had started."""
+    abandoned: bool = False
+    """Whether `wait` gave up before that. Nobody would read the run if it started later, so its Job goes, kept or not."""
     forwarder: threading.Thread | None = field(default=None, repr=False)
     finished: threading.Event = field(default_factory=threading.Event, repr=False)
     """Set when the run no longer needs its log forwarded."""
@@ -469,7 +473,8 @@ class KubernetesBackend(Backend):
                         return
                 failures = 0
             except KubeError as e:
-                failures += 1
+                # Until the run starts, `wait` decides how long an outage may last.
+                failures = failures + 1 if handle.begun else 0
                 if failures >= MAX_API_FAILURES:
                     logger.warning(f"Stopped forwarding the output of {handle.name}: {e}")
                     return
@@ -484,6 +489,13 @@ class KubernetesBackend(Backend):
     @override
     def wait(self, handle: RunHandle, timeout: float | None = None) -> int:
         assert isinstance(handle, KubernetesRun)
+        try:
+            return self._wait(handle, timeout)
+        except BackendError:
+            handle.abandoned = not handle.begun
+            raise
+
+    def _wait(self, handle: KubernetesRun, timeout: float | None) -> int:
         give_up = None if timeout is None else time.monotonic() + timeout
         start_by = time.monotonic() + self.config.start_timeout
         failures = 0
@@ -493,9 +505,18 @@ class KubernetesBackend(Backend):
                 failures = 0
             except KubeError as e:
                 failures += 1
-                if failures >= MAX_API_FAILURES:
-                    handle.unread = not handle.stopped
-                    raise BackendError(f"Lost the cluster while waiting for {handle.name}: {e}") from e
+                # A run that has not started loses nothing in an outage, and could still start after it.
+                patient = not (handle.begun or handle.stopped or e.status in REFUSED) and time.monotonic() <= start_by
+                if failures >= MAX_API_FAILURES and not patient:
+                    handle.unread = handle.begun and not handle.stopped
+                    raise BackendError(
+                        f"Lost the cluster while waiting for {handle.name}: {e}", public="the cluster did not answer"
+                    ) from e
+                if failures == MAX_API_FAILURES:
+                    logger.warning(
+                        "The cluster does not answer. The run had not started, so it stays in the cluster and is asked "
+                        f"for again, {_duration(self.config.start_timeout)} at most since it was launched: {e}"
+                    )
                 status = None
             if status is not None:
                 self._join_forwarder(handle)
@@ -514,29 +535,40 @@ class KubernetesBackend(Backend):
             if job is None:
                 if handle.stopped:
                     return 128 + signal.SIGTERM
-                raise BackendError(f"The job {handle.name} is gone")
+                raise BackendError(f"The job {handle.name} is gone", public="the run's job was deleted")
             failed = self._failed_condition(job)
             if failed is not None:
-                raise BackendError(f"The job {handle.name} failed, and its pod is gone: {failed}")
+                raise BackendError(
+                    f"The job {handle.name} failed, and its pod is gone: {failed}", public="the cluster ended the run"
+                )
             self._check_start(handle, start_by, "the cluster has not made its pod, for example because of a quota")
             return None
 
         state, detail = _state(_status(pod, manifests.TASK_CONTAINER))
         phase = pod.get("status", {}).get("phase", "")
+        handle.begun = handle.begun or state != "waiting"
         if state == "terminated":
             return int(detail.get("exitCode", 1))
         if phase in ("Succeeded", "Failed"):
             if handle.stopped:
                 return 128 + signal.SIGKILL
-            raise BackendError(f"The pod {handle.pod} ended without a result: {_describe_pod(pod)}")
+            raise BackendError(
+                f"The pod {handle.pod} ended without a result: {_describe_pod(pod)}", public="the cluster ended the run"
+            )
         if state == "waiting":
             reason = detail.get("reason", "")
             if reason in FATAL_WAITING:
-                raise BackendError(f"The run's container cannot start: {reason}: {detail.get('message', '')}")
+                raise BackendError(
+                    f"The run's container cannot start: {reason}: {detail.get('message', '')}",
+                    public=f"the run's container could not start: {reason}",
+                )
             if reason in IMAGE_PULL_ERRORS:
                 handle.pulling_since = handle.pulling_since or time.monotonic()
                 if time.monotonic() - handle.pulling_since > IMAGE_PULL_PATIENCE:
-                    raise BackendError(f"Cannot pull the image of the run: {reason}: {detail.get('message', '')}")
+                    raise BackendError(
+                        f"Cannot pull the image of the run: {reason}: {detail.get('message', '')}",
+                        public=f"the image of the run could not be pulled: {reason}",
+                    )
             if pod.get("spec", {}).get("nodeName"):
                 handle.placed_since = handle.placed_since or time.monotonic()
             self._check_start(handle, start_by, _describe_pod(pod))
@@ -551,7 +583,8 @@ class KubernetesBackend(Backend):
             start_by = handle.placed_since + manifests.PULL_SECONDS
             limit, where = manifests.PULL_SECONDS, "its container to start"
         if now > start_by:
-            raise BackendError(f"The run waited {_duration(limit)} for {where} and never started: {why}")
+            waited = f"run waited {_duration(limit)} for {where} and never started"
+            raise BackendError(f"The {waited}: {why}", public=f"the {waited}")
         handle.log_waiting_at = handle.log_waiting_at or now + WAITING_LOG_AFTER
         if now >= handle.log_waiting_at:
             handle.log_waiting_at = now + WAITING_LOG_SECONDS
@@ -708,7 +741,7 @@ class KubernetesBackend(Backend):
                 f"then remove it with `ssebench runs remove {handle.run_id} --backend kubernetes`"
             )
             return
-        if handle.keep:
+        if handle.keep and not handle.abandoned:
             try:
                 pod = self._pod(handle)
                 if pod is not None and _state(_status(pod, manifests.COLLECTOR_CONTAINER))[0] == "running":

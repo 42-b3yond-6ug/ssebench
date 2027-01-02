@@ -531,9 +531,13 @@ the Job's creation time as `created_at`.
   can launch more runs than the cluster holds at once. Once it has a node, its container
   has 30 minutes to start. After half a minute, and then every 15 minutes, the log says
   what the run waits for.
-- A run that never starts fails, with the reason from the pod in the log and in
-  `error_msg`: no node with room in that time, an image that could not be pulled for 90
-  seconds, or a missing Secret.
+- A run that never starts fails, with the reason from the pod in the log and a short form
+  of it in `error_msg`: no node with room in that time, an image that could not be pulled for 90
+  seconds, or a missing Secret. `ssebench` then removes it, with `--keep-container` too, so
+  that it cannot start later.
+- When the API stops answering while a run still waits to start, `ssebench` keeps asking
+  until those 24 hours are over. Once the run has started, it gives up after 10 calls in a
+  row and leaves the run in place.
 - A run that still waits when its `ssebench` process is killed stays in the cluster and can
   start later. Remove it with `ssebench runs remove <id> --backend kubernetes`.
 

@@ -74,7 +74,15 @@ PAIR_LABEL: Final = "ssebench.run"
 
 
 class BackendError(RuntimeError):
-    """The backend could not start, watch or stop a run. The message is safe to show: it carries no secret."""
+    """The backend could not start, watch or stop a run. The message is safe to show: it carries no secret.
+
+    It can name a host or a path of this machine, though. `public` is the reason without those, for the run's
+    summary, which may be published.
+    """
+
+    def __init__(self, message: str, *, public: str | None = None) -> None:
+        super().__init__(message)
+        self.public = public
 
 
 class ImageUnavailableError(UserError):

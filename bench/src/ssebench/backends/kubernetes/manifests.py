@@ -150,8 +150,7 @@ def job(spec: RunSpec, config: KubernetesConfig, name: str, artifacts: Mapping[s
     """
     labels = run_labels(spec)
     annotations = run_annotations(spec)
-    work = spec.timeout + config.deadline_slack
-    on_node = PULL_SECONDS + work
+    on_node = PULL_SECONDS + spec.timeout + config.deadline_slack
 
     volumes: list[dict[str, Any]] = [
         {"name": "results", "emptyDir": {"sizeLimit": VOLUME_SIZE_LIMIT}},
@@ -191,7 +190,7 @@ def job(spec: RunSpec, config: KubernetesConfig, name: str, artifacts: Mapping[s
         "name": COLLECTOR_CONTAINER,
         "image": spec.image,
         "imagePullPolicy": config.image_pull_policy,
-        "command": _collector_command(work),
+        "command": _collector_command(on_node),
         "resources": {
             "requests": {"cpu": "10m", "memory": "16Mi"},
             "limits": {"cpu": "200m", "memory": "256Mi"},

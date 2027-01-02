@@ -54,7 +54,7 @@ class FakeBackend(Backend):
 
     name = "fake"
 
-    def __init__(self, *, builds: bool = True, start_error: str | None = None) -> None:
+    def __init__(self, *, builds: bool = True, start_error: BackendError | None = None) -> None:
         self.builds_images = builds
         self.start_error = start_error
         self.calls: list[str] = []
@@ -82,7 +82,7 @@ class FakeBackend(Backend):
         self.calls.append("start")
         self.specs.append(spec)
         if self.start_error:
-            raise BackendError(self.start_error)
+            raise self.start_error
         return RunHandle(run_id=spec.run_id, name="fake-1", keep=spec.keep)
 
     @override
@@ -236,17 +236,28 @@ def test_a_sidecar_spec_carries_the_pair(task: LocalTask) -> None:
     assert set(spec.env) == {"SSE_API_KEY", "SSE_BASE_URL", "SSE_MODEL_NAME", "TIMEOUT"}
 
 
-def test_a_run_that_cannot_start_still_records_its_summary(task: LocalTask, caplog: pytest.LogCaptureFixture) -> None:
-    backend = FakeBackend(start_error="no capacity")
+@pytest.mark.parametrize(
+    ("public", "recorded"),
+    [
+        ("the cluster did not answer", "the cluster did not answer"),
+        (None, "the backend could not finish the run, and the log of ssebench says why"),
+    ],
+)
+def test_a_run_that_cannot_start_still_records_its_summary(
+    public: str | None, recorded: str, task: LocalTask, caplog: pytest.LogCaptureFixture
+) -> None:
+    backend = FakeBackend(start_error=BackendError("no answer from https://10.0.0.1:6443", public=public))
     runner = sidecar(task, backend)
     runner.build()
 
     runner.run()
 
-    assert "Sidecar run failed: no capacity" in caplog.text
+    assert "Sidecar run failed: no answer from https://10.0.0.1:6443" in caplog.text
     assert backend.calls == ["prepare_images", "start"]
+    for name in ("summary.json", "result.json"):
+        assert "10.0.0.1" not in (run_dir() / name).read_text(), "summaries get published"
     summary = json.loads((run_dir() / "summary.json").read_text())
-    assert summary["patch_result"]["error_msg"] == "No result: evaluator did not produce output: no capacity"
+    assert summary["patch_result"]["error_msg"] == f"No result: evaluator did not produce output: {recorded}"
 
 
 def test_the_backend_cleans_up_when_waiting_is_interrupted(task: LocalTask) -> None:

@@ -115,6 +115,12 @@ def job_of(kube: FakeKube) -> dict[str, Any]:
     return next(obj for (kind, _), obj in kube.objects.items() if kind == "job")
 
 
+def see_it_run(backend: KubernetesBackend, handle: RunHandle) -> None:
+    """Let `wait` look at the run once, so it knows that the container has started."""
+    with pytest.raises(TimeoutError):
+        _ = backend.wait(handle, timeout=0)
+
+
 def container(job: dict[str, Any], name: str) -> dict[str, Any]:
     return next(c for c in job["spec"]["template"]["spec"]["containers"] if c["name"] == name)
 
@@ -154,6 +160,8 @@ def test_the_job_runs_once_with_a_deadline_from_the_timeout_and_a_time_to_live(
     on_node = spec["template"]["spec"]["activeDeadlineSeconds"]
     assert on_node == work + manifests.PULL_SECONDS
     assert spec["activeDeadlineSeconds"] == on_node + KubernetesConfig().start_timeout
+    # A kept run can be ended at any time before the pod's deadline, and its results are read after that.
+    assert f'[ "$i" -lt {on_node} ]' in container(job_of(kube), "collector")["command"][-1]
     assert spec["ttlSecondsAfterFinished"] == KubernetesConfig().ttl_seconds
     assert spec["template"]["spec"]["restartPolicy"] == "Never"
 
@@ -623,8 +631,11 @@ def test_a_container_that_cannot_start_fails_the_run_with_the_reason(
     kube.task = waiting("CreateContainerConfigError", 'secret "x" not found')
     handle = backend.start(make_spec(tmp_path))
 
-    with pytest.raises(BackendError, match=r"cannot start: CreateContainerConfigError: secret \"x\" not found"):
+    with pytest.raises(
+        BackendError, match=r"cannot start: CreateContainerConfigError: secret \"x\" not found"
+    ) as error:
         _ = backend.wait(handle)
+    assert error.value.public == "the run's container could not start: CreateContainerConfigError"
     backend.cleanup(handle)
 
 
@@ -632,11 +643,12 @@ def test_an_image_that_cannot_be_pulled_fails_the_run_after_a_while(
     tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(backend_module, "IMAGE_PULL_PATIENCE", 0.0)
-    kube.task = waiting("ImagePullBackOff", "Back-off pulling image")
+    kube.task = waiting("ImagePullBackOff", "Back-off pulling image registry.internal/x")
     handle = backend.start(make_spec(tmp_path))
 
-    with pytest.raises(BackendError, match="Cannot pull the image of the run: ImagePullBackOff"):
+    with pytest.raises(BackendError, match="Cannot pull the image of the run: ImagePullBackOff") as error:
         _ = backend.wait(handle)
+    assert error.value.public == "the image of the run could not be pulled: ImagePullBackOff"
     backend.cleanup(handle)
 
 
@@ -649,8 +661,9 @@ def test_a_pod_that_never_starts_fails_the_run_with_the_scheduler_message(tmp_pa
 
     with pytest.raises(
         BackendError, match="waited 0 seconds for a node and never started: Unschedulable: 0/1 nodes: Insufficient cpu"
-    ):
+    ) as error:
         _ = backend.wait(handle)
+    assert error.value.public == "the run waited 0 seconds for a node and never started"
     backend.cleanup(handle)
 
 
@@ -706,10 +719,66 @@ def test_lost_api_calls_are_retried_and_then_reported(
 ) -> None:
     kube.task = running()
     handle = backend.start(make_spec(tmp_path))
-    kube.fail["find pod"] = KubeError("connection refused")
+    see_it_run(backend, handle)
+    kube.fail["find pod"] = KubeError("https://10.0.0.1:6443: connection refused")
 
-    with pytest.raises(BackendError, match="Lost the cluster while waiting .*connection refused"):
+    with pytest.raises(BackendError, match="Lost the cluster while waiting .*connection refused") as error:
         _ = backend.wait(handle)
+    assert error.value.public == "the cluster did not answer"
+
+
+def test_an_outage_while_a_run_waits_for_a_node_does_not_end_it(
+    tmp_path: Path,
+    backend: KubernetesBackend,
+    kube: FakeKube,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    kube.task = {}
+    now = 1000.0
+
+    def sleep(_seconds: float) -> None:
+        nonlocal now
+        now += 60
+        kube.down = 1200 < now < 9000
+        if now >= 9000:
+            kube.task = terminated(0) if now > 9000 + 60 * 50 else running()
+        # The log is copied by another thread, which has to get through the same outage.
+        real_time.sleep(0.005)
+
+    real_time = backend_module.time
+    monkeypatch.setattr(backend_module, "time", SimpleNamespace(monotonic=lambda: now, sleep=sleep))
+    handle = backend.start(make_spec(tmp_path))
+
+    assert backend.wait(handle) == 0
+    assert capsys.readouterr().out == "first line\nsecond line\n"
+
+
+@pytest.mark.parametrize("keep", [False, True])
+@pytest.mark.parametrize("error", [None, KubeError("forbidden", 403)], ids=["outage", "refused"])
+def test_a_run_that_is_given_up_before_it_starts_leaves_no_job(
+    error: KubeError | None, keep: bool, tmp_path: Path, kube: FakeKube, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Started later, it would spend its budget with nobody to read its results."""
+    kube.task = {}
+    now = 0.0
+
+    def sleep(_seconds: float) -> None:
+        nonlocal now
+        now += 60
+
+    monkeypatch.setattr(backend_module, "time", SimpleNamespace(monotonic=lambda: now, sleep=sleep))
+    backend = KubernetesBackend(KubernetesConfig(start_timeout=7200), api=kube)
+    handle = backend.start(make_spec(tmp_path, keep=keep))
+    kube.fail["find pod"] = error or KubeError("connection refused")
+
+    with pytest.raises(BackendError, match="Lost the cluster"):
+        _ = backend.wait(handle)
+    assert (now > 7200) is (error is None)
+    kube.fail.clear()
+    backend.cleanup(handle)
+
+    assert kube.objects == {}
 
 
 STAMP = "2026-01-01T00:00:00.123456789Z"
@@ -1096,6 +1165,7 @@ def test_cleanup_leaves_a_run_that_was_lost_from_sight(
 ) -> None:
     kube.task = running()
     handle = backend.start(make_spec(tmp_path))
+    see_it_run(backend, handle)
     kube.down = True
     with pytest.raises(BackendError, match="Lost the cluster"):
         _ = backend.wait(handle)
