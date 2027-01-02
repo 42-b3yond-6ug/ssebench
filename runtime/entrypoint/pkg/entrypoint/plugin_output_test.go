@@ -165,6 +165,7 @@ func TestNoGradingPluginRunsWhenTheAgentPhaseDidNotEndSafely(t *testing.T) {
 
 	rt.EndAgentPhase()
 	rt.phaseErr = errors.New("a process survived")
+	useSave(t, "true")
 	rt.Evaluate(AgentResult{})
 
 	if _, err := os.Stat(ran); !os.IsNotExist(err) {

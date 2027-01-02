@@ -181,6 +181,7 @@ func TestTheJudgesSettingsGoWhenThePhaseDoesNotEndSafely(t *testing.T) {
 	rt.cfg.JudgePath = judgePath
 	rt.hasJudge = true
 	rt.phaseErr = errors.New("a process is still there")
+	useSave(t, "true")
 
 	rt.Evaluate(AgentResult{})
 

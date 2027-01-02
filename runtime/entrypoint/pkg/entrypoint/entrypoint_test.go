@@ -288,6 +288,14 @@ func useEvaluator(t *testing.T, script string) {
 	t.Cleanup(func() { evaluatorArgv = saved })
 }
 
+// useSave makes Evaluate run script instead of save.py.
+func useSave(t *testing.T, script string) {
+	t.Helper()
+	saved := saveArgv
+	saveArgv = []string{"/bin/sh", "-c", script}
+	t.Cleanup(func() { saveArgv = saved })
+}
+
 func readEnv(t *testing.T, path string) map[string]string {
 	t.Helper()
 	data, err := os.ReadFile(path)

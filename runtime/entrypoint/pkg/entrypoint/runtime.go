@@ -456,11 +456,15 @@ func (rt *Runtime) shutAgentOut() {
 	if err := rt.agentUser.hold(); err != nil {
 		failed("the agent's user could not be locked", err)
 	}
-	if err := stopAgentProcesses(); err != nil {
-		failed("the agent's processes could not be stopped", err)
-	}
+	stuck := stopAgentProcesses()
 	if err := rt.notifyAgentExited(); err != nil {
 		failed("the daemon could not end the agent phase", err)
+	} else if stuck != nil {
+		// The daemon has waited for them as well.
+		stuck = stopAgentProcesses()
+	}
+	if stuck != nil {
+		failed("the agent's processes could not be stopped", stuck)
 	}
 }
 
@@ -600,7 +604,9 @@ func (rt *Runtime) EndAgentPhase() {
 // Evaluate ends the agent phase if it has not ended, then runs the evaluator
 // and waits for it. The evaluator reaches the daemon through the admin socket,
 // so grading runs every check whatever the difficulty level, and it writes the
-// grade to result.json in the results directory.
+// grade to result.json in the results directory. If nothing is graded, Evaluate
+// writes an error there, which says at what step grading failed; a run that is
+// stopped meanwhile has no result at all.
 func (rt *Runtime) Evaluate(result AgentResult) {
 	rt.EndAgentPhase()
 
@@ -618,6 +624,8 @@ func (rt *Runtime) Evaluate(result AgentResult) {
 		if rt.plugins != nil {
 			rt.plugins.refuse(PhaseGrading, rt.phaseErr)
 		}
+		byRun := rt.saveUngraded() || readMemoryCounts().usedUpSince(memoryCounts{})
+		rt.recordUngraded(result, gradingFailure{Step: "agent_phase_end", ByRun: byRun}, rt.phaseErr)
 		return
 	}
 	rt.runHook(Before, PhaseGrading)
@@ -632,6 +640,7 @@ func (rt *Runtime) Evaluate(result AgentResult) {
 	logFile, logStart, err := openLog(rt.logFiles["evaluator"])
 	if err != nil {
 		logger.Error("Failed to open evaluator log", "err", err)
+		rt.recordUngraded(result, gradingFailure{Step: "grading"}, err)
 		return
 	}
 	tailProc := rt.sm.startLogTail(rt.logFiles["evaluator"], logStart)
@@ -656,10 +665,21 @@ func (rt *Runtime) Evaluate(result AgentResult) {
 	}
 	cmd.Env = env
 
-	if err := rt.evaluator.run(cmd); err != nil {
+	before := readMemoryCounts()
+	err = rt.evaluator.run(cmd)
+	if err != nil {
 		logger.Warn("Evaluator exited with error", "err", err)
 	}
 	logFile.Close()
+	ended := errors.New("the evaluator ended without a grade")
+	if err != nil {
+		ended = fmt.Errorf("%w: %w", ended, err)
+	}
+	memory := readMemoryCounts()
+	if memory.kills > before.kills {
+		ended = fmt.Errorf("%w; the kernel killed processes for want of memory", ended)
+	}
+	rt.recordUngraded(result, gradingFailure{Step: "grading", ByRun: memory.usedUpSince(before)}, ended)
 
 	rt.sm.stopLogTail(tailProc)
 	logger.Info("Evaluators complete.")
