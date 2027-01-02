@@ -11,9 +11,11 @@
 //! Grading starts from an empty index, so git reads every file. The live view,
 //! which a viewer polls, starts from a copy of one kept index, whose stat data
 //! lets git skip the files that did not change. It can therefore differ from
-//! the graded patch in one way: a `.gitattributes` the agent edits applies only
-//! to the files it also changed. A live capture has a time limit, and those who
-//! ask for one while another runs share the next (see [`LiveView`]).
+//! the graded patch, which is taken separately: a `.gitattributes` the agent
+//! edits applies only to the files it also changed, and the live view may miss
+//! a file that changes while the index is made. A live capture has a time
+//! limit, and those who ask for one while another runs share the next (see
+//! [`LiveView`]).
 //!
 //! When the daemon runs as root, git runs as the owner of the source tree, the
 //! agent's user: whatever the agent put in the tree is read with the agent's
