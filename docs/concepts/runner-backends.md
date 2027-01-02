@@ -202,7 +202,7 @@ the run as usual. A second Ctrl+C ends the process at once. SIGTERM and SIGHUP
 do so too, but only a second after the first signal: `timeout` and service
 managers send one request several times. Under `nohup`, the run goes on when the
 terminal closes. `nohup` has no effect on a recipe such as `just run-all`; use
-`setsid -f` or `tmux` there.
+`setsid -f` (on Linux) or `tmux` there.
 
 ## Results
 
@@ -236,6 +236,7 @@ A tool finds the runs of `ssebench run` by label, through `list_runs` and
 | `ssebench.webui` | `true` |
 | `ssebench.task-id` | The task |
 | `ssebench.model` | The model, or `none` |
+| `ssebench.judge` | The judge's model, on a run that has a judge |
 | `ssebench.agent` | The agent |
 | `ssebench.results` | The run directory on the runner's host |
 | `ssebench.reference-run` | `true` for a reference run only |

@@ -652,6 +652,7 @@ environment container:
 | `ssebench.webui` | `true` |
 | `ssebench.task-id` | The task ID |
 | `ssebench.model` | The model name, or `none` |
+| `ssebench.judge` | The judge's model name; only on a run that has a judge |
 | `ssebench.agent` | The agent name |
 | `ssebench.results` | The run directory on the runner's host |
 | `ssebench.reference-run` | `true` on a [reference run](/reference/cli#reference-runs); absent otherwise |

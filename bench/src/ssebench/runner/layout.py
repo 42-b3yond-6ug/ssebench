@@ -61,10 +61,16 @@ def summary_path(task: str, agent: str, model: str, run_id: str, root: Path = Pa
     return run_dir(task, agent, model, run_id, root) / SUMMARY_FILE
 
 
+def staged(link: Path) -> bool:
+    """Whether the link `link` is a run directory whose container still runs."""
+    return Path(os.readlink(link)).parent.name == STAGING_DIR
+
+
 def find_summaries(root: Path) -> list[Path]:
     """The `summary.json` of every run directory under `root`, at any depth: a model name can hold '/'.
 
-    The directory of a run whose container is kept is still a link into the staging directory.
+    The directory of a run whose container is kept is still a link into the staging directory. Other links are
+    the user's, and the runs behind them are not counted once more.
     """
     found: list[Path] = []
     for directory, subdirectories, files in os.walk(root):
@@ -76,7 +82,7 @@ def find_summaries(root: Path) -> list[Path]:
         subdirectories[:] = sorted(name for name in subdirectories if not name.startswith("."))
         for name in subdirectories:
             summary = Path(directory) / name / SUMMARY_FILE
-            if name != LATEST and summary.parent.is_symlink() and summary.is_file():
+            if summary.parent.is_symlink() and staged(summary.parent) and summary.is_file():
                 found.append(summary)
     return sorted(found)
 

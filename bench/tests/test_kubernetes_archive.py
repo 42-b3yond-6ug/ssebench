@@ -46,6 +46,16 @@ def test_files_and_directories_are_unpacked_with_plain_permissions(tmp_path: Pat
     assert (tmp_path / "top.txt").stat().st_mode & 0o777 == 0o644
 
 
+def test_a_file_keeps_its_time_and_an_impossible_one_is_ignored(tmp_path: Path) -> None:
+    graded, odd = regular("result.json"), regular("odd")
+    graded.mtime, odd.mtime = 1_700_000_000, 2**70
+
+    _ = archive.unpack(make_tar(graded, odd, contents={"result.json": b"{}", "odd": b"x"}), tmp_path)
+
+    assert (tmp_path / "result.json").stat().st_mtime == 1_700_000_000
+    assert (tmp_path / "odd").read_bytes() == b"x"
+
+
 def test_an_existing_file_is_replaced_and_a_link_at_its_name_is_not_followed(tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     _ = outside.write_text("keep")

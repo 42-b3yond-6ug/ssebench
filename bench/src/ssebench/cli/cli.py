@@ -344,7 +344,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         report_outcome(outcome)
         sys.stdout.flush()
     except OSError as e:
-        if e.errno != errno.EIO:
+        # EPIPE when the output goes through a pipe, as in `just run-all`.
+        if e.errno not in (errno.EIO, errno.EPIPE):
             raise
         # The terminal was closed, and the run is recorded; keep Python from reporting it at exit.
         _ = os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())

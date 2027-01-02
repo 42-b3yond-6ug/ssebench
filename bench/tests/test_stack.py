@@ -3,12 +3,15 @@ import threading
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 
 from ssebench import paths, stack
 from ssebench.errors import UserError
+
+real_run = subprocess.run
 
 VARIABLES = ("LITELLM_MASTER_KEY", "POSTGRES_PASSWORD", "LITELLM_PORT", "COMPOSE_PROJECT_NAME")
 
@@ -154,7 +157,7 @@ class RunningStack(Docker):
         return subprocess.CompletedProcess(cmd, 0, out, "")
 
 
-WORKING = "run-1\tdemo-1\tsome-model\t/nowhere\n"
+WORKING = "run-1\tdemo-1\tsome-model\t\t/nowhere\n"
 
 
 @pytest.fixture
@@ -186,6 +189,7 @@ def test_up_waits_for_the_runs_that_a_restart_would_break(
     [warning] = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
     assert "demo-1 (run run-1)" in warning
     assert "ssebench proxy up --force" in warning
+    assert "ssebench runs stop" in warning
 
 
 def test_up_does_not_wait_when_the_proxy_stays(running: RunningStack) -> None:
@@ -208,9 +212,30 @@ def test_runs_that_no_longer_need_the_proxy_are_not_waited_for(tmp_path: Path, r
     for directory, grade in ((graded, "{}"), (working, "")):
         directory.mkdir()
         _ = (directory / "result.json").write_text(grade)
-    running.polls = [f"kept\tdemo-1\tm\t{graded}\nbusy\tdemo-2\tm\t{working}\nreference\tdemo-3\tnone\t{working}\n"]
+    running.polls = [
+        f"kept\tdemo-1\tm\t\t{graded}\nbusy\tdemo-2\tm\t\t{working}\nreference\tdemo-3\tnone\t\t{working}\n"
+        f"judged\tdemo-4\tnone\tjudge-model\t{working}\n"
+    ]
 
-    assert stack.runs_in_progress() == ["demo-2 (run busy)"]
+    assert stack.runs_in_progress() == ["demo-2 (run busy)", "demo-4 (run judged)"]
+
+
+def test_compose_says_itself_what_is_wrong_with_the_settings(
+    home: Path, running: RunningStack, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    run = subprocess.run
+
+    def docker(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if "--hash" in cmd:
+            return real_run(["sh", "-c", "echo invalid IP address: nonsense >&2; exit 1"], **kwargs)
+        return run(cmd, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", docker)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        stack.up()
+
+    assert "invalid IP address: nonsense" in capfd.readouterr().err
 
 
 def test_up_needs_the_secrets(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

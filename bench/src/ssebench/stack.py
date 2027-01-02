@@ -25,7 +25,7 @@ from typing import NamedTuple
 import httpx
 
 from ssebench import paths, settings
-from ssebench.backends.base import MODEL_LABEL, RESULTS_LABEL, RUN_ID_LABEL, TASK_LABEL
+from ssebench.backends.base import JUDGE_LABEL, MODEL_LABEL, RESULTS_LABEL, RUN_ID_LABEL, TASK_LABEL
 from ssebench.errors import UserError
 from ssebench.pipe import REGISTRY, TAG
 
@@ -225,9 +225,9 @@ def _would_restart(current: str) -> bool:
     used = _docker_output("container", "inspect", "--format", "{{.Image}}", found[0])
     if used != _docker_output("image", "inspect", "--format", "{{.Id}}", image()):
         return True
-    hashes = subprocess.run(
-        _compose_command("config", "--hash", "*"), env=compose_env(), capture_output=True, text=True, check=True
-    )
+    # Compose's own words on stderr say what is wrong with the settings.
+    command = _compose_command("config", "--hash", "*")
+    hashes = subprocess.run(command, env=compose_env(), stdout=subprocess.PIPE, text=True, check=True)
     for line in hashes.stdout.splitlines():
         service, _, wanted = line.partition(" ")
         container = _service_container(service)
@@ -247,11 +247,11 @@ def _graded(results: str) -> bool:
 def runs_in_progress() -> list[str]:
     """The runs whose agent or grader may be calling the proxy, as `<task> (run <ID>)`.
 
-    A kept container that has its grade and a run without a model do not count.
+    A kept container that has its grade and a run without a model or a judge do not count.
     """
     from ssebench.models.model import NO_MODEL  # imports this module
 
-    labels = (RUN_ID_LABEL, TASK_LABEL, MODEL_LABEL, RESULTS_LABEL)
+    labels = (RUN_ID_LABEL, TASK_LABEL, MODEL_LABEL, JUDGE_LABEL, RESULTS_LABEL)
     networks = (option for name in (network(), agents_network()) for option in ("--filter", f"network={name}"))
     out = subprocess.run(
         ["docker", "ps", *networks, "--filter", f"label={RUN_ID_LABEL}"]
@@ -262,7 +262,9 @@ def runs_in_progress() -> list[str]:
     ).stdout
     runs = (line.split("\t") for line in out.splitlines())
     return sorted(
-        f"{task} (run {run})" for run, task, model, results in runs if model != NO_MODEL and not _graded(results)
+        f"{task} (run {run})"
+        for run, task, model, judge, results in runs
+        if (model != NO_MODEL or judge) and not _graded(results)
     )
 
 
@@ -287,7 +289,8 @@ def up(rebuild: bool = False, force: bool = False) -> None:
             logger.warning(
                 "The LiteLLM proxy has to restart to take its new configuration (models/, .env or version), which "
                 f"would break the runs that use it. Waiting for {len(runs)} to end: {', '.join(runs)}. "
-                "To restart it now, run `ssebench proxy up --force`."
+                "To restart it now, run `ssebench proxy up --force`. A kept container whose results are gone "
+                "counts too; end it with `ssebench runs stop <run ID>`."
             )
             waiting_for = runs
         time.sleep(RUNS_POLL_SECONDS)

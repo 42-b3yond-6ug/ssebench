@@ -31,6 +31,7 @@ from ssebench.backends import (
     ARCHIVE_PATH,
     DIFFICULTY_LABEL,
     HINT_LEVEL_LABEL,
+    JUDGE_LABEL,
     JUDGE_SETTINGS_FILE,
     MODEL_LABEL,
     RESULTS_LABEL,
@@ -53,7 +54,7 @@ from ssebench.backends import (
 from ssebench.errors import UserError
 from ssebench.extensions import DEFAULT_BACKEND, DEFAULT_TOOL_LAYER, get_backend, get_tool_layer
 from ssebench.models import Model, NoModel
-from ssebench.models.model import SPEND_SETTLE_SECONDS
+from ssebench.models.model import SPEND_ATTEMPTS, SPEND_RETRY_SECONDS, SPEND_SETTLE_SECONDS
 from ssebench.runner.judge import Judge
 from ssebench.runner.layout import (
     LATEST,
@@ -65,7 +66,7 @@ from ssebench.runner.layout import (
     run_dir,
     staging_dir,
 )
-from ssebench.runner.lifecycle import execute
+from ssebench.runner.lifecycle import execute, stopped_at
 from ssebench.runner.plugin_report import read_plugin_report
 from ssebench.runner.reference import (
     is_reference_run,
@@ -278,10 +279,11 @@ def judged_cost(path: Path) -> float:
         return 0.0
 
 
-def read_evaluation(path: Path) -> EvaluationResult | str:
+def read_evaluation(path: Path, container_over: bool = True) -> EvaluationResult | str:
     """The evaluator's result.json, or why there is no result.
 
-    A file that is there but cannot be parsed, such as one that was cut off, is kept as `INVALID_RESULT_FILE`.
+    A file that is there but cannot be parsed, such as one that was cut off, is kept as `INVALID_RESULT_FILE`
+    once the container is over; until then it is left alone.
     """
     try:
         content = path.read_text().strip()
@@ -291,6 +293,8 @@ def read_evaluation(path: Path) -> EvaluationResult | str:
         return f"{path.name} cannot be read: {e.strerror or e}"
     except ValueError as e:  # not UTF-8, not JSON or not a grade
         logger.error(f"{path} is not a grade: {e}")
+        if not container_over:
+            return f"{path.name} is not a grade"
         with suppress(OSError):
             _ = path.replace(path.with_name(INVALID_RESULT_FILE))
         return f"{path.name} is not a grade; it is kept as {INVALID_RESULT_FILE}"
@@ -310,6 +314,7 @@ def record_results(
     proxy_broke: Callable[[float], bool] | None = None,
     failure: str | None = None,
     task_files_sha256: str | None = None,
+    stopped_at: float | None = None,
 ) -> PerTaskEvaluationResult:
     """Complete the run's result.json with the run settings, write the summary beside it, and return it.
 
@@ -323,11 +328,13 @@ def record_results(
     A run with no `settled_spend` uses no model. `judge` is the judge of a detect run, whose spend is recorded
     apart from the agent's. `failure` is why the backend could not finish the run, in words that
     may be published; it is recorded when the run has no result.
+    `stopped_at` is when somebody stopped the run. A grade `failed` from after that says nothing: the build or a
+    test was stopped too.
 
     Raises:
         UserError: If the summary cannot be written, for example because the disk is full. It holds the summary.
     """
-    evaluation = read_evaluation(evaluator_file)
+    evaluation = read_evaluation(evaluator_file, container_over)
     if isinstance(evaluation, EvaluationResult):
         container_result = evaluation
         if container_result.kind != run_config.task_kind:
@@ -353,6 +360,12 @@ def record_results(
                 "runtime_result": RuntimeResult(agent_duration=0, agent_timeout=False, evaluator_timeout=False),
             }
         )
+    grade = container_result.grade
+    if stopped_at is not None and grade.status == "failed" and evaluator_file.stat().st_mtime > stopped_at:
+        reason = "The run was stopped before its grading was over; run it again"
+        logger.error(reason)
+        grade.error_msg = f"{reason}; grading said: {grade.error_msg}" if grade.error_msg else reason
+        grade.status = "error"
     if settled_spend is not None and container_result.runtime_result.agent_exit_code not in (None, 0):
         if spend == 0:
             spend = settled_spend()
@@ -515,6 +528,7 @@ class BenchmarkRunner(ABC):
             WEBUI_LABEL: "true",
             TASK_LABEL: self.task.name,
             MODEL_LABEL: self.model.model_name,
+            **({JUDGE_LABEL: self.judge.model_name} if self.judge is not None else {}),
             AGENT_LABEL: self.agent.agent_name,
             **reference_run_labels(self.agent.agent_name),
             RUN_ID_LABEL: self.run_id,
@@ -569,7 +583,8 @@ class BenchmarkRunner(ABC):
 
         def record(result_file: Path, container_over: bool = True) -> PerTaskEvaluationResult:
             nonlocal known_spend
-            spend = self.model.get_spend()
+            # While a kept container runs, the watcher has waited for the proxy already.
+            spend = self.model.get_spend() if container_over else self.model.get_spend(attempts=1)
             # The proxy can be gone by the time somebody stops a kept container.
             known_spend = known_spend if spend is None else spend
             return record_results(
@@ -585,6 +600,7 @@ class BenchmarkRunner(ABC):
                 proxy_broke=proxy_broke,
                 failure=failure,
                 task_files_sha256=self.task_files,
+                stopped_at=stopped_at(),
             )
 
         # A prebuilt run has no case image; the image it runs holds the same task files.
@@ -641,6 +657,12 @@ class BenchmarkRunner(ABC):
             # The proxy books the last calls with a delay.
             if over.wait(0 if isinstance(self.model, NoModel) else SPEND_SETTLE_SECONDS):
                 return
+            # Not one long `get_spend`, which would hold up the end of the run while the proxy is down.
+            for _ in range(SPEND_ATTEMPTS):
+                if self.model.get_spend(attempts=1) is not None:
+                    break
+                if over.wait(SPEND_RETRY_SECONDS):
+                    return
             try:
                 summary = record(result_file, False)
             except Exception as e:
