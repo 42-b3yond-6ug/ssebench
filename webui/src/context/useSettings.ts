@@ -12,7 +12,6 @@ export type DockTabPosition = "top" | "bottom" | "left" | "right"
 
 export interface Settings {
   terminalTheme: TerminalThemeName
-  anthropicApiKey: string | null
   centerTabPosition: DockTabPosition
   bottomTabPosition: DockTabPosition
 }
@@ -20,8 +19,6 @@ export interface Settings {
 export interface SettingsContextValue extends Settings {
   setTerminalTheme: (theme: TerminalThemeName) => void
   getTerminalTheme: () => ITheme
-  setAnthropicApiKey: (key: string | null) => void
-  hasAnthropicApiKey: () => boolean
   setCenterTabPosition: (pos: DockTabPosition) => void
   setBottomTabPosition: (pos: DockTabPosition) => void
 }

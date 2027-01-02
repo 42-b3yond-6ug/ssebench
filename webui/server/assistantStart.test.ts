@@ -1,13 +1,15 @@
-import { afterAll, beforeAll, expect, spyOn, test } from "bun:test"
+import { afterAll, beforeAll, expect, test } from "bun:test"
 import { readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { checkHealth, shutdownOpenCode } from "./opencode"
+import { checkHealth, listSessions, shutdownOpenCode } from "./opencode"
 import { refreshRuns } from "./runner"
 import { createFakes, runJson, setState, type Fakes } from "./testing"
 
 let fakes: Fakes
 let started: string
 let busy: string
+let proxy: ReturnType<typeof Bun.serve>
+let proxyStatus = 200
 const savedEnv: Record<string, string | undefined> = {}
 
 beforeAll(() => {
@@ -35,8 +37,19 @@ if (process.argv.includes("serve")) {
 }
 `
   )
-  setEnv({ ...fakes.env, SSEBENCH_CLI: `${process.execPath} ${cli}` })
-  show("run-start", { "4096": freeUrl() })
+  proxy = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () =>
+      Response.json({ key: "sk-assistant" }, { status: proxyStatus }),
+  })
+  setEnv({
+    ...fakes.env,
+    SSEBENCH_CLI: `${process.execPath} ${cli}`,
+    LITELLM_PORT: String(proxy.port),
+    LITELLM_MASTER_KEY: "sk-master",
+  })
+  show("run-start", { "4098": freeUrl() })
 })
 
 function setEnv(env: Record<string, string>) {
@@ -55,11 +68,11 @@ function freeUrl(): string {
 }
 
 /** Makes one run the only one, with the URLs of its container's ports */
-function show(
-  id: string,
-  endpoints: Record<string, string>,
-  env: Record<string, string> = {}
-) {
+function show(id: string, endpoints: Record<string, string>) {
+  const env = {
+    SSE_BASE_URL: "http://litellm:4000",
+    SSE_MODEL_NAME: "model-x",
+  }
   setState(fakes, { runs: [runJson(id)], endpoints, env: { [id]: env } })
   refreshRuns()
   rmSync(started, { force: true })
@@ -67,6 +80,7 @@ function show(
 
 afterAll(async () => {
   await shutdownOpenCode()
+  proxy.stop(true)
   for (const [key, value] of Object.entries(savedEnv)) {
     if (value === undefined) delete process.env[key]
     else process.env[key] = value
@@ -84,7 +98,7 @@ test("the assistant starts once, and is healthy when it answers", async () => {
   ])
   expect(first.healthy).toBe(true)
   expect(second.healthy).toBe(true)
-  expect(starts()).toEqual(["4096"])
+  expect(starts()).toEqual(["4098"])
 }, 20_000)
 
 test("a busy assistant is not started again", async () => {
@@ -92,46 +106,24 @@ test("a busy assistant is not started again", async () => {
   const { healthy } = await checkHealth("run-start")
   rmSync(busy)
   expect(healthy).toBe(true)
-  expect(starts()).toEqual(["4096"])
+  expect(starts()).toEqual(["4098"])
 }, 20_000)
 
-test("the assistant moves to the proxy's model when the proxy is back", async () => {
-  let isBroken = true
-  using proxy = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () =>
-      isBroken
-        ? new Response(null, { status: 500 })
-        : Response.json({ key: "sk-assistant" }),
-  })
-  setEnv({
-    LITELLM_PORT: String(proxy.port),
-    LITELLM_MASTER_KEY: "sk-master",
-  })
-  show(
-    "run-move",
-    { "4096": freeUrl(), "4098": freeUrl() },
-    { SSE_BASE_URL: "http://litellm:4000", SSE_MODEL_NAME: "model-x" }
-  )
-  expect((await checkHealth("run-move")).healthy).toBe(true)
-  expect(starts()).toEqual(["4096"])
+test("the assistant says why it cannot start, and starts when asked again", async () => {
+  show("run-refused", { "4098": freeUrl() })
+  proxyStatus = 500
+  const refused = await checkHealth("run-refused")
+  expect(refused.healthy).toBe(false)
+  expect(refused.problem).toContain("HTTP 500")
 
-  isBroken = false
-  const now = Date.now
-  const later = spyOn(Date, "now").mockImplementation(() => now() + 31_000)
-  try {
-    expect(await checkHealth("run-move")).toMatchObject({
-      healthy: true,
-      proxyModel: "model-x",
-    })
-    // Again, when the first server has had the time to exit
-    expect((await checkHealth("run-move")).healthy).toBe(true)
-  } finally {
-    later.mockRestore()
-  }
-  expect(starts()).toEqual(["4096", "4098"])
-}, 60_000)
+  proxyStatus = 200
+  // Only the user's own check tries again at once, not the list's refresh
+  expect((await listSessions("run-refused")).status).toBe(503)
+  expect(await checkHealth("run-refused")).toMatchObject({
+    healthy: true,
+    model: "model-x",
+  })
+}, 20_000)
 
 test("a server that stops in the middle of its answer does not hold up the start", async () => {
   using stalled = Bun.serve({
@@ -143,7 +135,7 @@ test("a server that stops in the middle of its answer does not hold up the start
         new ReadableStream({ start: (body) => body.enqueue(Buffer.from("[")) })
       ),
   })
-  show("run-stall", { "4096": `http://127.0.0.1:${stalled.port}` })
+  show("run-stall", { "4098": `http://127.0.0.1:${stalled.port}` })
   expect((await checkHealth("run-stall")).healthy).toBe(false)
-  expect(starts()).toEqual(["4096"])
+  expect(starts()).toEqual(["4098"])
 }, 20_000)

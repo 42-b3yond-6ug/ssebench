@@ -49,7 +49,7 @@ beforeEach(() => {
     const [, id, rest] =
       /^\/api\/containers\/([^/]+)\/opencode\/([^?]+)/.exec(path) ?? []
     if (rest === "health") {
-      return Response.json({ healthy: true, proxyModel: "test-model" })
+      return Response.json({ healthy: true, model: "test-model" })
     }
     if (rest === "sessions") {
       return Response.json([{ id: `ses_${id}`, title: `Chat in ${id}` }])

@@ -156,8 +156,10 @@ export interface SendMessageResponse {
 
 export interface HealthResponse {
   healthy: boolean
-  /** The assistant's model when it goes through the LiteLLM proxy; absent when it needs your own key */
-  proxyModel?: string
+  /** The assistant's model */
+  model?: string
+  /** Why there is no assistant, in words for the user */
+  problem?: string
   version?: string
   processRunning?: boolean
   pid?: number

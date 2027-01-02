@@ -11,7 +11,6 @@ import { ChatInput } from "./ChatInput"
 import { PermissionDialogContainer } from "./PermissionDialog"
 import { useOpenCodeSession } from "../../hooks/useOpenCodeSession"
 import { useSDKDataContext } from "../../context/useSDKDataContext"
-import { useSettingsPanel } from "../../context/usePanels"
 import { ViewContainer } from "../layout/ViewContainer"
 
 interface ChatInterfaceProps {
@@ -28,7 +27,6 @@ export function ChatInterface({
   onSessionCreated,
 }: ChatInterfaceProps) {
   const { project } = useSDKDataContext()
-  const { openSettings } = useSettingsPanel()
 
   const {
     sessionId: currentSessionId,
@@ -44,9 +42,9 @@ export function ChatInterface({
     reasoningContent,
     sendMessage,
     replyToPermission,
-    needsApiKey,
-    hasApiKey,
-    proxyModel,
+    model,
+    problem,
+    retry,
     retryNotice,
   } = useOpenCodeSession({
     containerId,
@@ -62,43 +60,6 @@ export function ChatInterface({
       onSessionCreated(currentSessionId)
     }
   }, [currentSessionId, sessionId, onSessionCreated])
-
-  // Show API key prompt if no key is set
-  if (needsApiKey) {
-    return (
-      <ViewContainer centered className="p-8">
-        <div className="bg-gruvbox-orange/10 border-gruvbox-orange max-w-md rounded-lg border p-6 text-center">
-          <svg
-            className="text-gruvbox-orange mx-auto mb-4 h-12 w-12"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
-            />
-          </svg>
-          <h3 className="text-fg mb-2 text-lg font-semibold">
-            API Key Required
-          </h3>
-          <p className="text-fg-3 mb-4 text-sm">
-            Please set your Anthropic API key in Settings to use the OpenCode
-            debug assistant. A run that has a model needs no key: its assistant
-            goes through the run&apos;s LiteLLM proxy.
-          </p>
-          <button
-            onClick={openSettings}
-            className="bg-gruvbox-orange hover:bg-gruvbox-orange/80 text-bg rounded px-4 py-2 text-sm font-medium transition-colors"
-          >
-            Open Settings
-          </button>
-        </div>
-      </ViewContainer>
-    )
-  }
 
   // Show connecting state if OpenCode is starting
   if (isConnecting && !isHealthy) {
@@ -139,21 +100,17 @@ export function ChatInterface({
             />
           </svg>
           <h3 className="text-fg mb-2 text-lg font-semibold">
-            OpenCode Server Unavailable
+            Assistant unavailable
           </h3>
-          <p className="text-fg-3 mb-2 text-sm">
-            The OpenCode server is not responding. This could mean:
+          <p className="text-fg-3 mb-4 text-sm">
+            {problem ?? "The web UI's server does not answer."}
           </p>
-          <ul className="text-fg-4 mb-4 text-left text-xs">
-            <li className="mb-1">• Container is not running</li>
-            <li className="mb-1">
-              • OpenCode is not installed in the container
-            </li>
-            <li className="mb-1">• Server failed to start</li>
-          </ul>
-          <p className="text-fg-4 text-xs">
-            Try rebuilding the container with OpenCode support.
-          </p>
+          <button
+            onClick={retry}
+            className="bg-gruvbox-orange hover:bg-gruvbox-orange/80 text-bg rounded px-4 py-2 text-sm font-medium transition-colors"
+          >
+            Try again
+          </button>
         </div>
       </ViewContainer>
     )
@@ -258,9 +215,7 @@ export function ChatInterface({
             <div className="bg-gruvbox-green h-2 w-2 rounded-full" />
             <p className="text-fg-3 text-xs">
               OpenCode connected
-              {proxyModel
-                ? ` · ${proxyModel} through the LiteLLM proxy`
-                : " · your Anthropic API key"}
+              {model && ` · ${model} through the LiteLLM proxy`}
             </p>
           </div>
         </div>
@@ -295,9 +250,7 @@ export function ChatInterface({
           placeholder={
             !isHealthy
               ? "Waiting for OpenCode server..."
-              : hasApiKey
-                ? "Ask OpenCode about this codebase..."
-                : "Type a message..."
+              : "Ask OpenCode about this codebase..."
           }
         />
       </div>

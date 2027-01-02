@@ -19,7 +19,6 @@ import type {
   OpenCodeErrorInfo,
 } from "../types/opencode"
 import type { DialogEntry } from "../types/container"
-import { useSettings } from "../context/useSettings"
 import { useOpenCodeEvents, type SessionRetryDetail } from "./useOpenCodeEvents"
 import { describeOpenCodeError, isReportable } from "../lib/opencodeErrors"
 
@@ -90,11 +89,12 @@ interface UseOpenCodeSessionResult {
     alwaysAllow?: boolean
   ) => Promise<void>
 
-  // API key management
-  hasApiKey: boolean
-  needsApiKey: boolean
-  /** The model the assistant uses through the LiteLLM proxy, if it does */
-  proxyModel: string | null
+  /** The assistant's model */
+  model: string | null
+  /** Why there is no assistant, in words for the user */
+  problem: string | null
+  /** Try again to start the assistant */
+  retry: () => void
   /** Why the provider is not answering yet, while OpenCode retries */
   retryNotice: string | null
 }
@@ -107,8 +107,6 @@ function allowedKey(permission: PendingPermission): string {
 /**
  * Hook to manage OpenCode session
  */
-const MISSING_API_KEY = "Please set your Anthropic API key in Settings"
-
 export function useOpenCodeSession({
   containerId,
   workingDir,
@@ -116,8 +114,6 @@ export function useOpenCodeSession({
   initialMessage,
   autoCreate = true,
 }: UseOpenCodeSessionOptions): UseOpenCodeSessionResult {
-  const { anthropicApiKey, hasAnthropicApiKey } = useSettings()
-
   const [sessionId, setSessionId] = useState<string | null>(
     existingSessionId || null
   )
@@ -128,8 +124,10 @@ export function useOpenCodeSession({
   const [isInitializing, setIsInitializing] = useState(true)
   const [isConnecting, setIsConnecting] = useState(false)
   const [isProcessRunning, setIsProcessRunning] = useState(false)
-  // The model when the assistant goes through the LiteLLM proxy
-  const [proxyModel, setProxyModel] = useState<string | null>(null)
+  const [model, setModel] = useState<string | null>(null)
+  const [problem, setProblem] = useState<string | null>(null)
+  // Counts the checks that the user asked for
+  const [retries, setRetries] = useState(0)
   // Why the provider is not answering yet, while OpenCode retries
   const [retryNotice, setRetryNotice] = useState<string | null>(null)
 
@@ -173,10 +171,6 @@ export function useOpenCodeSession({
   >(new Map())
 
   const client = useMemo(() => new OpenCodeClient(containerId), [containerId])
-
-  const hasApiKey = hasAnthropicApiKey()
-  // The proxy needs no key of the user's
-  const needsApiKey = !hasApiKey && !proxyModel && !sessionId && !isInitializing
 
   const applyMessages = useCallback((msgs: OpenCodeMessage[]) => {
     console.log("[OpenCode] Messages refreshed:", msgs.length)
@@ -282,21 +276,12 @@ export function useOpenCodeSession({
   const createdSessionRef = useRef<string | null>(null)
 
   const createSessionInternal = useCallback(async () => {
-    if (!hasApiKey && !proxyModel) {
-      setError(MISSING_API_KEY)
-      return
-    }
-
     setIsLoading(true)
     setError(null)
 
     try {
       console.log("[OpenCode] Creating session...")
-      const session = await client.createSession(
-        "Debug Session",
-        workingDir,
-        anthropicApiKey || undefined
-      )
+      const session = await client.createSession("Debug Session", workingDir)
       console.log("[OpenCode] Session created:", session.id)
       createdSessionRef.current = session.id
       setSessionId(session.id)
@@ -314,15 +299,7 @@ export function useOpenCodeSession({
     } finally {
       setIsLoading(false)
     }
-  }, [
-    hasApiKey,
-    proxyModel,
-    client,
-    workingDir,
-    anthropicApiKey,
-    initialMessage,
-    sendMessageInternal,
-  ])
+  }, [client, workingDir, initialMessage, sendMessageInternal])
 
   // Handle streaming message part updates
   const handleMessagePartUpdate = useCallback(
@@ -526,7 +503,8 @@ export function useOpenCodeSession({
         const health = await client.checkHealth()
         if (mounted) {
           setIsHealthy(health.healthy)
-          setProxyModel(health.proxyModel ?? null)
+          setModel(health.model ?? null)
+          setProblem(health.problem ?? null)
           setIsProcessRunning(health.processRunning || false)
           setIsInitializing(false)
 
@@ -567,7 +545,12 @@ export function useOpenCodeSession({
         clearInterval(pollInterval)
       }
     }
-  }, [client])
+  }, [client, retries])
+
+  const retry = useCallback(() => {
+    setIsInitializing(true)
+    setRetries((n) => n + 1)
+  }, [])
 
   // Adopt the existing session when the caller switches to another one
   const [adoptedSessionId, setAdoptedSessionId] = useState(existingSessionId)
@@ -600,12 +583,11 @@ export function useOpenCodeSession({
 
   // Create session on mount if autoCreate is enabled
   const wantsSession = autoCreate && !sessionId && isHealthy && !isInitializing
-  const canCreate = hasApiKey || !!proxyModel
   useEffect(() => {
     // Creating the session shows its loading state before the request starts
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (wantsSession && canCreate) createSessionInternal()
-  }, [wantsSession, canCreate, createSessionInternal])
+    if (wantsSession) createSessionInternal()
+  }, [wantsSession, createSessionInternal])
 
   const createSession = useCallback(async () => {
     await createSessionInternal()
@@ -853,7 +835,7 @@ export function useOpenCodeSession({
     messages: displayMessages,
     dialogEntries,
     isLoading: isLoading || isBusy || isInitializing,
-    error: error ?? (wantsSession && !canCreate ? MISSING_API_KEY : null),
+    error,
     isHealthy,
     isConnecting,
     isProcessRunning,
@@ -868,9 +850,9 @@ export function useOpenCodeSession({
     refreshMessages,
     reset,
     replyToPermission,
-    hasApiKey,
-    needsApiKey,
-    proxyModel,
+    model,
+    problem,
+    retry,
     retryNotice,
   }
 }

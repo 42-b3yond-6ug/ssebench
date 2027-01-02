@@ -79,7 +79,7 @@ describe("proxyProviderFor", () => {
       },
     ])
     // Not the run's own key, whose spend the run's summary records
-    expect(provider?.apiKey).not.toBe("sk-of-the-run")
+    expect(provider.apiKey).not.toBe("sk-of-the-run")
   })
 
   test("asks the proxy once per container", async () => {
@@ -89,20 +89,37 @@ describe("proxyProviderFor", () => {
     expect(requests.length).toBe(before)
   })
 
-  test("has no provider for a container without a model", async () => {
+  test("says that a container without a model has no assistant", async () => {
     const { proxyProviderFor } = await import("./assistantProxy")
     const other = "f".repeat(12)
     runWithEnv(other, { SSE_BASE_URL: "", SSE_MODEL_NAME: "" })
-    expect(await proxyProviderFor(other)).toBeNull()
+    expect(proxyProviderFor(other)).rejects.toThrow("the run's model")
   })
 
-  test("has no provider when the proxy refuses", async () => {
-    const { proxyProviderFor } = await import("./assistantProxy")
+  test("says what to set up when the proxy makes no key", async () => {
+    const { AssistantUnavailable, proxyProviderFor } =
+      await import("./assistantProxy")
     const id = "a".repeat(12)
     runWithEnv(id, runEnv)
+    const problem = async () => {
+      const error = await proxyProviderFor(id).catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(AssistantUnavailable)
+      return (error as Error).message
+    }
+
     proxyStatus = 401
-    expect(await proxyProviderFor(id)).toBeNull()
+    expect(await problem()).toContain("HTTP 401")
     proxyStatus = 200
+
+    const { LITELLM_PORT, LITELLM_MASTER_KEY } = process.env
+    process.env.LITELLM_PORT = "1"
+    expect(await problem()).toContain("does not answer")
+    process.env.LITELLM_PORT = LITELLM_PORT
+    delete process.env.LITELLM_MASTER_KEY
+    expect(await problem()).toContain("LITELLM_MASTER_KEY")
+    process.env.LITELLM_MASTER_KEY = LITELLM_MASTER_KEY
+
+    expect((await proxyProviderFor(id)).model).toBe("claude-x")
   })
 })
 

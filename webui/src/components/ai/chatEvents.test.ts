@@ -492,3 +492,16 @@ describe("the list of messages", () => {
     expect(box.scrollTop).toBe(1200)
   })
 })
+
+test("a run without an assistant says why, and can be tried again", async () => {
+  assistant.problem = "The LiteLLM proxy does not answer."
+  await render(chat({ sessionId: "ses_a" }))
+  expect(text()).toContain("The LiteLLM proxy does not answer.")
+
+  assistant.problem = undefined
+  const again = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent === "Try again"
+  )
+  await act(async () => again!.click())
+  expect(text()).toContain("test-model through the LiteLLM proxy")
+})

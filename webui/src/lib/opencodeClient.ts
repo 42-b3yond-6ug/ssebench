@@ -48,20 +48,18 @@ export class OpenCodeClient {
    *
    * @param title Optional session title
    * @param workingDir Working directory for the session
-   * @param apiKey Anthropic API key
    * @returns Session ID
    */
   async createSession(
     title?: string,
-    workingDir?: string,
-    apiKey?: string
+    workingDir?: string
   ): Promise<CreateSessionResponse> {
     const response = await apiFetch(
       `/api/containers/${this.containerId}/opencode/sessions`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, workingDir, apiKey }),
+        body: JSON.stringify({ title, workingDir }),
       }
     )
 

@@ -22,31 +22,31 @@ beforeEach(() => localStorage.clear())
 
 test("a change keeps what another page saved", async () => {
   const page = await open()
-  changeElsewhere({ anthropicApiKey: "made-up" })
+  changeElsewhere({ centerTabPosition: "left" })
   await act(async () => page.current().setTerminalTheme("dracula"))
   expect(stored()).toMatchObject({
-    anthropicApiKey: "made-up",
+    centerTabPosition: "left",
     terminalTheme: "dracula",
   })
+  expect(page.current().centerTabPosition).toBe("left")
 })
 
-test("a change does not bring back a key that another page deleted", async () => {
-  changeElsewhere({ anthropicApiKey: "made-up" })
+test("a provider key that an earlier version stored is deleted", async () => {
+  changeElsewhere({ anthropicApiKey: "made-up", terminalTheme: "dracula" })
   const page = await open()
-  expect(page.current().anthropicApiKey).toBe("made-up")
-  changeElsewhere({ anthropicApiKey: null })
-  await act(async () => page.current().setTerminalTheme("dracula"))
-  expect(stored().anthropicApiKey).toBeNull()
-  expect(page.current().anthropicApiKey).toBeNull()
+  expect(stored()).toEqual({ terminalTheme: "dracula" })
+  expect(page.current().terminalTheme).toBe("dracula")
+  await act(async () => page.current().setCenterTabPosition("left"))
+  expect(localStorage.getItem(KEY)).not.toContain("made-up")
 })
 
 test("a page takes over what another page changes", async () => {
   const page = await open()
-  changeElsewhere({ anthropicApiKey: "made-up", terminalTheme: "solarized" })
+  changeElsewhere({ centerTabPosition: "left", terminalTheme: "solarized" })
   const { StorageEvent } = window as unknown as typeof globalThis
   await act(async () =>
     window.dispatchEvent(new StorageEvent("storage", { key: KEY }))
   )
-  expect(page.current().anthropicApiKey).toBe("made-up")
+  expect(page.current().centerTabPosition).toBe("left")
   expect(page.current().terminalTheme).toBe("solarized")
 })
