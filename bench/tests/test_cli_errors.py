@@ -149,20 +149,21 @@ def test_a_model_uses_the_urls_of_a_backends_proxy(monkeypatch: pytest.MonkeyPat
 
     def handler(request: httpx.Request) -> httpx.Response:
         urls.append(str(request.url))
-        if request.method == "POST":
-            budgets.append(json.loads(request.content)["max_budget"])
+        sent = json.loads(request.content) if request.method == "POST" else {}
+        if sent:
+            budgets.append(sent["max_budget"])
         # A slash in a model name rules out asking for /models/<name>.
-        body = {"user_id": "u", "key": "sk-run"} if request.method == "POST" else {"data": [{"id": "google/beta"}]}
-        return httpx.Response(200, json=body, request=request)
+        body = {"user_id": "u", "key": "sk-run", "data": [{"id": "google/beta"}]}
+        return httpx.Response(200, json=body | {"allowed_routes": sent.get("allowed_routes")}, request=request)
 
     model_with_proxy(monkeypatch, handler, models_dir)
 
     proxy = ProxyEndpoint(host_url="http://proxy.test:4000", service_url="http://litellm.ns.svc:4000")
     model = Model("google/beta", proxy, budget=0.5)
 
-    assert budgets == [0.5] and model.budget == 0.5
+    assert budgets == [0.5, 0.5] and model.budget == 0.5
 
-    assert urls == ["http://proxy.test:4000/models", "http://proxy.test:4000/user/new"]
+    assert urls == [f"http://proxy.test:4000{path}" for path in ("/models", "/user/new", "/key/generate")]
     assert model.service_url == "http://litellm.ns.svc:4000" and model.api_key == "sk-run"
 
 
