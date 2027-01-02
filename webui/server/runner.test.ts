@@ -313,7 +313,6 @@ describe("commands in a run", () => {
     expect(
       execCommand(RUN_ID, ["opencode", "run", payload], {
         user: "model",
-        workdir: "/src",
         tty: true,
         stdin: true,
         envNames: ["OPENCODE_CONFIG_CONTENT"],
@@ -324,8 +323,6 @@ describe("commands in a run", () => {
       "exec",
       "--user",
       "model",
-      "--workdir",
-      "/src",
       "--tty",
       "--stdin",
       "--env",

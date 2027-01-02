@@ -382,7 +382,6 @@ export async function checkSDKHealth(sdkUrl: string): Promise<boolean> {
 /** Options of `ssebench runs exec` that the server uses */
 export interface ExecOptions {
   user?: string
-  workdir?: string
   tty?: boolean
   stdin?: boolean
   /** Variables the command gets, by name; their values come from the CLI's environment */
@@ -400,7 +399,6 @@ export function execCommand(
     "runs",
     "exec",
     ...(options.user ? ["--user", options.user] : []),
-    ...(options.workdir ? ["--workdir", options.workdir] : []),
     ...(options.tty ? ["--tty"] : []),
     ...(options.stdin ? ["--stdin"] : []),
     ...(options.envNames ?? []).flatMap((name) => ["--env", name]),

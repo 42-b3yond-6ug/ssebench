@@ -170,20 +170,12 @@ export async function createPTYSession(
   ws: ServerWebSocket<unknown>,
   cols: number = 80,
   rows: number = 24,
-  command: string[] = [],
-  workDir?: string
+  command: string[] = []
 ): Promise<PTYSession | null> {
   // The client sends the size of its terminal as soon as it is connected
   const early: (string | Buffer)[] = []
   earlyMessages.set(ws, early)
-  const session = await startSession(
-    containerId,
-    ws,
-    cols,
-    rows,
-    command,
-    workDir
-  )
+  const session = await startSession(containerId, ws, cols, rows, command)
   earlyMessages.delete(ws)
   if (session) for (const message of early) handleMessage(ws, message)
   return session
@@ -194,8 +186,7 @@ async function startSession(
   ws: ServerWebSocket<unknown>,
   cols: number,
   rows: number,
-  command: string[],
-  workDir?: string
+  command: string[]
 ): Promise<PTYSession | null> {
   // Validate the run exists, has a container, and is running
   const run = await resolveRun(containerId)
@@ -254,7 +245,7 @@ async function startSession(
           marker(sessionId),
           ...(command.length > 0 ? command : ["bash"]),
         ],
-        { tty: true, workdir: workDir }
+        { tty: true }
       ),
     ]
 

@@ -119,9 +119,7 @@ const security = loadSecurityOrExit()
 // WebSocket data attached to each connection
 interface WSData {
   containerId?: string
-  type?:
-    "bash" | "debug" | "launch" | "container-logs" | "opencode-events" | "sdk" // Type of connection
-  initialMessage?: string // Initial message to send to opencode (for debug type)
+  type?: "bash" | "launch" | "container-logs" | "opencode-events" | "sdk" // Type of connection
   sessionId?: string // Session ID for opencode-events
   directory?: string // Working directory for opencode-events
   events?: AbortController // Ends the stream from OpenCode for opencode-events
@@ -668,7 +666,7 @@ const openSockets = keepAlive<WSData>()
 
 /** Run ID segment of WebSocket routes (see isRunId) */
 const WS_CONTAINER_ID = `(${RUN_ID_SOURCE})`
-const TERMINAL_WS_PATH = /^\/api\/pty(-debug)?\//
+const TERMINAL_WS_PATH = /^\/api\/pty\//
 
 export default {
   port: PORT,
@@ -724,30 +722,6 @@ export default {
       if (success) {
         // Return undefined to indicate upgrade was handled
         // Bun expects this for successful upgrades
-        return new Response(null, { status: 101 })
-      }
-
-      return new Response("WebSocket upgrade failed", { status: 500 })
-    }
-
-    // Handle WebSocket upgrade for Debug PTY connections (OpenCode)
-    // Route: /api/pty-debug/:containerId?message=...
-    const ptyDebugMatch = url.pathname.match(
-      new RegExp(`^/api/pty-debug/${WS_CONTAINER_ID}$`)
-    )
-    if (ptyDebugMatch && request.headers.get("upgrade") === "websocket") {
-      const containerId = ptyDebugMatch[1]
-
-      // Extract initial message from query parameter
-      const initialMessage = url.searchParams.get("message") || undefined
-
-      // Upgrade to WebSocket with debug type
-      const success = server.upgrade(request, {
-        data: { containerId, type: "debug", initialMessage } satisfies WSData,
-        headers: upgradeHeaders,
-      })
-
-      if (success) {
         return new Response(null, { status: 101 })
       }
 
@@ -865,11 +839,10 @@ export default {
 
     // Called when a WebSocket connection is opened
     async open(ws: ServerWebSocket<WSData>) {
-      const { containerId, type, initialMessage, sessionId, directory } =
-        ws.data
+      const { containerId, type, sessionId, directory } = ws.data
       openSockets.add(ws)
       console.log(
-        `[WS] Connection opened for container: ${containerId}, type: ${type || "bash"}, hasMessage: ${!!initialMessage}`
+        `[WS] Connection opened for container: ${containerId}, type: ${type || "bash"}`
       )
 
       // Handle unified launch WebSocket (status + logs)
@@ -1024,39 +997,7 @@ export default {
         return
       }
 
-      // Handle debug terminal (OpenCode)
-      if (type === "debug") {
-        // The message is one argument to opencode, never shell text
-        const command = initialMessage
-          ? ["opencode", "run", initialMessage]
-          : ["opencode"]
-        if (initialMessage) {
-          console.log(
-            `[WS] Starting OpenCode with message: ${initialMessage.substring(0, 100)}...`
-          )
-        }
-
-        let sourceDir = "/src"
-        try {
-          const { data } = await runData(containerId, "/project")
-          const source = (data as { source?: unknown } | null)?.source
-          if (typeof source === "string" && source.startsWith("/")) {
-            sourceDir = source
-          }
-        } catch (error) {
-          // Fall back to /src if we can't get project info
-          console.error(
-            `[WS] Failed to get source directory for debug session:`,
-            error
-          )
-        }
-        console.log(`[WS] Debug session - source directory: ${sourceDir}`)
-
-        await createPTYSession(containerId, ws, 80, 24, command, sourceDir)
-      } else {
-        // Regular bash terminal
-        await createPTYSession(containerId, ws, 80, 24)
-      }
+      await createPTYSession(containerId, ws, 80, 24)
     },
 
     // Called when a message is received from the client

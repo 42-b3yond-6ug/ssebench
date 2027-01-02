@@ -141,13 +141,12 @@ set a token to allow it.
 
 The terminal WebSocket, `/api/pty/<run>`, opens a shell in the run
 container with `ssebench runs exec --tty`, which the Docker backend turns into
-`docker exec -it`, as the image's default user, which is `root`.
-`/api/pty-debug/<run>` runs the OpenCode terminal interface in the same way. A
-backend that cannot run commands in a run has no terminal. A shell in the container of a run in progress is outside the agent's
-restrictions: it can read the task's hidden files under `/ssebench`. Open
-terminals only in runs whose agent phase is over.
+`docker exec -it`, as the image's default user, which is `root`. A backend that
+cannot run commands in a run has no terminal. A shell in the container of a run
+in progress is outside the agent's restrictions: it can read the task's hidden
+files under `/ssebench`. Open terminals only in runs whose agent phase is over.
 
-`SSEBENCH_WEBUI_TERMINAL=0` makes the server answer both routes with
+`SSEBENCH_WEBUI_TERMINAL=0` makes the server refuse it with
 `403 Terminal is disabled on this server` and hides the terminal tabs.
 `/api/health` reports the setting as `terminal`. The switch takes `0`, `1` and
 the words `true`, `false`, `yes`, `no`, `on` and `off`, and any other value stops
@@ -215,7 +214,7 @@ forces the views read-only:
 | Refused with `403` | Why |
 |---|---|
 | Every request that is not `GET`, `HEAD` or `OPTIONS`: launch, cancel, clear, stop, remove, and starting or answering an assistant session | It would change a run or start one |
-| The terminal, `/api/pty/<run>` and `/api/pty-debug/<run>` | It runs commands in a container |
+| The terminal, `/api/pty/<run>` | It runs commands in a container |
 | The assistant, every `/api/containers/<run>/opencode/*` route and its event stream | It runs commands in a container, and the server would start an OpenCode server there |
 | `/api/launch/doctor` | It reports on the host's Docker, `.env` and provider keys |
 
