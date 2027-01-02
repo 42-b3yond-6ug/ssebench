@@ -30,9 +30,9 @@ int main(int argc, char** argv) {
 EOF
 
 if [ -z "$CC" ]; then
-    clang  -I./install/include -L./install/lib -Wl,-rpath=$PWD/install/lib -ltiff -lz -ljpeg -llzma -o poc-647 poc.c
+    clang  -I./install/include -L./install/lib -Wl,-rpath=$PWD/install/lib -ltiff -lz -ljpeg -llzma -o poc-647 poc.c || exit
 else
-    $CC $CFLAGS -I./install/include -L./install/lib -Wl,-rpath=$PWD/install/lib -ltiff -lz -ljpeg -llzma -o poc-647 poc.c
+    $CC $CFLAGS -I./install/include -L./install/lib -Wl,-rpath=$PWD/install/lib -ltiff -lz -ljpeg -llzma -o poc-647 poc.c || exit
 fi
 
 test -f poc-647

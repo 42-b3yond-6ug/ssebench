@@ -98,7 +98,7 @@ int main() {
 EOF
 
 if [ ! -z "${CC:-}" ]; then
-    $CC $CFLAGS -I./install/include/libxml2 -L./install/lib -Wl,-rpath=$PWD/install/lib -lxml2 -lz -llzma -lm -o poc poc.c
+    $CC $CFLAGS -I./install/include/libxml2 -L./install/lib -Wl,-rpath=$PWD/install/lib -lxml2 -lz -llzma -lm -o poc poc.c || exit
 fi
 
 CRASH_KEYWORDS=(
