@@ -49,7 +49,7 @@ export const debugPresets: DebugPreset[] = [
         `An AI agent has attempted to fix a bug in this directory (${ctx.sourceDir}). ` +
         `The ground truth reference fix is provided below.${gtSection}\n\n` +
         `Please analyze both approaches:\n` +
-        `1. Compare the agent's changes (use git diff) against the ground truth above\n` +
+        `1. Compare the agent's changes against the ground truth above\n` +
         `2. Identify any differences in methodology or implementation\n` +
         `3. Highlight what the agent did well and what could be improved\n` +
         `4. Assess whether the agent's fix addresses the root cause\n` +
