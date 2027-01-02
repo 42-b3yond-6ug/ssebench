@@ -78,9 +78,19 @@ of the commits the agent made on top of the initial one as `commits.log`, for
 reference only; they are read from the agent's `HEAD` and objects with the
 private repository's configuration, so a setting the agent plants, such as a
 signature-checking program, runs nothing. Then the daemon applies the patch to
-`/ssebench-repo` with `git apply --binary`. If it does not apply, grading ends:
-the result records `Patch apply failed`, with the build, the functional tests
-and the intent tests as failed.
+`/ssebench-repo` with `git apply --binary`. A file there that git ignored
+makes way for a new file of the patch with the same name, for example when the
+agent changed `.gitignore`.
+
+What the agent leaves cannot keep its run from being graded. Before the
+capture, the daemon removes pipes, sockets and devices from the source tree,
+which a patch cannot hold and git may wait for forever, and makes the files and
+directories readable for their owner. When the agent phase ends, it has removed
+what is more than 256 folders deep. A file whose name git refuses, such as
+`.Git/config`, is left out of the patch. If git still cannot make a patch of the
+tree, needs more than five minutes or prints more than 1 GiB, or if the patch
+does not apply, grading ends: the result records `Patch apply failed`, with the build, the functional
+tests and the intent tests as failed.
 
 An empty patch is not an error: the grader then checks the unmodified project,
 which is what happens with the `dummy` agent.

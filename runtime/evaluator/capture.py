@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from sse.daemon import Daemon
+from sse.error import UngradablePatch
 from sse.exploit import PocError, deliverable, read_poc
 from sse.finding import FINDING_FILE, DeliverableError, read_finding
 from sse.verdict import task_kind_from_env
@@ -46,10 +47,14 @@ def capture(out: Path, *, archive: Path, results: Path, admin: Daemon | None = N
     match kind:
         case "repair":
             daemon = admin or Daemon(os.environ.get("SSE_ADMIN_SOCKET") or "/run/ssebench/admin.sock")
-            _ = daemon.prepare_grading()
-            patch = (results / "final.patch").read_bytes()
-            _write(out / PATCH_FILE, patch)
-            record["file"] = PATCH_FILE
+            try:
+                _ = daemon.prepare_grading()
+            except UngradablePatch as e:
+                record["refused"] = str(e)
+            else:
+                patch = (results / "final.patch").read_bytes()
+                _write(out / PATCH_FILE, patch)
+                record["file"] = PATCH_FILE
         case "exploit":
             from sse.project import metadata
 

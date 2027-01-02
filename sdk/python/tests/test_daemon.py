@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 
 import pytest
 
 from sse import daemon
+from sse.error import SDKError, UngradablePatch
 
 
 @pytest.mark.parametrize(
@@ -61,3 +63,15 @@ def test_warns_on_mismatch(monkeypatch, caplog):
     with caplog.at_level(logging.WARNING, logger=daemon.__name__):
         connect(monkeypatch, "1.0.0-rc.2")
     assert "does not match daemon version" in caplog.text
+
+
+@pytest.mark.parametrize(("status", "ungradable"), [(422, True), (500, False)])
+def test_only_what_the_agent_left_is_ungradable(monkeypatch, status, ungradable):
+    client = connect(monkeypatch, "1.0.0-rc.1")
+    answer = SimpleNamespace(
+        ok=False, status_code=status, json=lambda: {"error": "git took too long"}
+    )
+    monkeypatch.setattr(client.conn, "post", lambda *_, **__: answer, raising=False)
+    with pytest.raises(SDKError, match="git took too long") as raised:
+        client.prepare_grading()
+    assert isinstance(raised.value, UngradablePatch) is ungradable

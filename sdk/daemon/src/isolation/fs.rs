@@ -6,9 +6,44 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, lchown};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 /// Owner to give copied files, as (uid, gid).
 pub type Owner = (u32, u32);
+
+/// How many folders inside each other a tree here may have. Each walk has a
+/// file open for every level, and the daemon may have no more than 1024.
+const MAX_DEPTH: usize = 256;
+
+/// Remove what is deeper than [`MAX_DEPTH`] below `roots`, where no project
+/// has anything. An agent could otherwise keep its run from being graded with
+/// a folder inside a folder, thousands of times. No link is followed and no
+/// other file system is entered, and nothing may change the trees meanwhile.
+pub fn cut_deep_folders(roots: &[&Path]) -> io::Result<()> {
+    let depth = MAX_DEPTH.to_string();
+    let status = Command::new("find")
+        .args(roots.iter().filter(|root| root.is_dir()))
+        .args(["-xdev", "-mindepth", &depth, "-maxdepth", &depth])
+        .args(["-exec", "rm", "-rf", "{}", "+"])
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("find failed ({status})")))
+    }
+}
+
+/// Refuse a folder that is deeper than [`MAX_DEPTH`]: while the agent works,
+/// its tree is only read.
+fn check_depth(depth: usize) -> io::Result<()> {
+    if depth <= MAX_DEPTH {
+        return Ok(());
+    }
+    let what = format!("more than {MAX_DEPTH} folders inside each other");
+    Err(io::Error::new(io::ErrorKind::InvalidInput, what))
+}
 
 /// Copy the directory tree at `src` to `dst`, which must not exist.
 ///
@@ -25,7 +60,7 @@ pub fn copy_tree(src: &Path, dst: &Path, owner: Option<Owner>) -> io::Result<()>
     let mode = fstat(root.as_raw_fd())?.st_mode;
     fs::create_dir(dst)?;
     fs::set_permissions(dst, fs::Permissions::from_mode(0o700))?;
-    copy_contents(&root, dst, owner)?;
+    copy_contents(&root, dst, owner, 1)?;
     finish(dst, dir_mode(mode), owner)
 }
 
@@ -76,6 +111,7 @@ fn hash_files(
     ignored: fn(&OsStr) -> bool,
     hasher: &mut DefaultHasher,
 ) -> io::Result<()> {
+    check_depth(path.iter().count())?;
     for name in list(dir)? {
         if name == ".git" {
             continue;
@@ -114,7 +150,8 @@ pub fn remove_tree(path: &Path) -> io::Result<()> {
     }
 }
 
-fn copy_contents(dir: &OwnedFd, dst: &Path, owner: Option<Owner>) -> io::Result<()> {
+fn copy_contents(dir: &OwnedFd, dst: &Path, owner: Option<Owner>, depth: usize) -> io::Result<()> {
+    check_depth(depth)?;
     for name in list(dir)? {
         let cname = cstring(&name)?;
         let st = match fstatat(dir.as_raw_fd(), &cname) {
@@ -133,7 +170,7 @@ fn copy_contents(dir: &OwnedFd, dst: &Path, owner: Option<Owner>) -> io::Result<
                 let mode = fstat(sub.as_raw_fd())?.st_mode;
                 fs::create_dir(&target)?;
                 fs::set_permissions(&target, fs::Permissions::from_mode(0o700))?;
-                copy_contents(&sub, &target, owner)?;
+                copy_contents(&sub, &target, owner, depth + 1)?;
                 finish(&target, dir_mode(mode), owner)?;
             }
             libc::S_IFREG => {
@@ -541,6 +578,40 @@ mod tests {
 
     fn mode(path: &Path) -> u32 {
         fs::symlink_metadata(path).unwrap().mode() & 0o7777
+    }
+
+    /// `depth` folders named `d` inside each other, and a file in the last.
+    fn make_deep(root: &Path, depth: usize) {
+        let mut dir = open_dir(libc::AT_FDCWD, &cstring(root.as_os_str()).unwrap()).unwrap();
+        for _ in 0..depth {
+            // SAFETY: the name is NUL-terminated.
+            assert_eq!(
+                unsafe { libc::mkdirat(dir.as_raw_fd(), c"d".as_ptr(), 0o755) },
+                0
+            );
+            dir = open_dir(dir.as_raw_fd(), c"d").unwrap();
+        }
+        fs::write(format!("/proc/self/fd/{}/file", dir.as_raw_fd()), "x").unwrap();
+    }
+
+    #[test]
+    fn cuts_folders_that_are_too_deep_to_walk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (deep, kept) = (tmp.path().join("deep"), tmp.path().join("kept"));
+        fs::create_dir(&deep).unwrap();
+        fs::create_dir(&kept).unwrap();
+        make_deep(&deep, 20_000);
+        make_deep(&kept, 100);
+        std::os::unix::fs::symlink(&kept, deep.join("link")).unwrap();
+        assert!(copy_tree(&deep, &tmp.path().join("a"), None).is_err());
+        assert!(tree_state(&deep, |_| false).is_err());
+
+        cut_deep_folders(&[&deep, &kept, &tmp.path().join("missing")]).unwrap();
+        strip_other_write(&deep).unwrap();
+        copy_tree(&deep, &tmp.path().join("b"), None).unwrap();
+        assert!(kept.join("d/".repeat(100) + "file").exists());
+        remove_owned_by(&deep, fs::metadata(&deep).unwrap().uid()).unwrap();
+        assert_eq!(fs::read_dir(&deep).unwrap().count(), 0);
     }
 
     #[test]

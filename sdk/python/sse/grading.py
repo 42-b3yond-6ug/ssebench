@@ -101,7 +101,7 @@ def grade(*, time_limit: float | None = None) -> PatchResult:
     # Import here to avoid circular import at module level and to
     # allow the daemon to be started after the module is loaded.
     from sse.daemon import Daemon
-    from sse.error import SDKError
+    from sse.error import SDKError, UngradablePatch
     from sse.project import all_poc, capabilities
 
     result = PatchResult()
@@ -128,17 +128,12 @@ def grade(*, time_limit: float | None = None) -> PatchResult:
     # -- 0. Prepare source folder for grading ----------------------------
     # Captures the agent's diff, resets the repo, removes build artifacts
     # and other junk, then re-applies only the meaningful code changes.
-    # NOTE: We catch SDKError for "git apply failed" here intentionally.
-    # If the agent produced a malformed or conflicting patch, the daemon
-    # raises an error when applying it to $SSE_REPO_PATH. We treat this as
-    # a grading failure (all test steps marked failed) rather than a crash,
-    # because an unapplicable patch is a valid — if terminal — agent outcome.
-    # All other SDKErrors (network issues, etc.) are re-raised as usual.
+    # NOTE: A tree that gives no patch, or a patch that does not apply, is a
+    # valid -- if terminal -- agent outcome: every step counts as failed. All
+    # other SDKErrors (network issues, etc.) are raised as usual.
     try:
         Daemon().prepare_grading()
-    except SDKError as e:
-        if not e.message.startswith("git apply failed"):
-            raise
+    except UngradablePatch as e:
         result.mark_failure("Patch apply failed", e.message)
         result.build_success = False
         result.func_test_success = False

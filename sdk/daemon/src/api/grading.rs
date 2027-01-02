@@ -1,12 +1,16 @@
-use std::io::Write;
-use std::path::Path;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 
 use crate::util::ssebench_repo_path;
 
-use super::diff::Baseline;
+use super::diff::{Baseline, blame_the_tree, run_until};
+
+/// How long each of the steps that read what the agent left may take, so that
+/// the checks keep most of the time that grading has.
+const STEP_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 /// Prepare the grading environment.
 ///
@@ -21,54 +25,100 @@ use super::diff::Baseline;
 /// The live source folder is **not** modified, so no build artifacts or cached
 /// dependencies are destroyed.  Tests and builds during grading must use
 /// `$SSE_REPO_PATH` as their source root (see `Bencher` with `grading = true`).
+///
+/// An error is [`Ungradable`](super::diff::Ungradable) when what the agent left
+/// is the reason.
 pub fn prepare_grading(baseline: &Baseline, archive_dir: &Path) -> Result<()> {
     // 1. Capture the agent's diff and commit messages
-    let diff = baseline.diff().context("failed to capture agent diff")?;
-    let commits = baseline.commit_messages();
+    let changes = baseline
+        .diff(STEP_LIMIT)
+        .context("failed to capture agent diff")?;
+    let commits = baseline.commit_messages(STEP_LIMIT);
 
     // 2. Save to archive
     std::fs::create_dir_all(archive_dir)
         .with_context(|| format!("failed to create archive dir: {}", archive_dir.display()))?;
-    std::fs::write(archive_dir.join("final.patch"), &diff)
+    std::fs::write(archive_dir.join("final.patch"), &changes.patch)
         .context("failed to write final.patch")?;
     std::fs::write(archive_dir.join("commits.log"), &commits)
         .context("failed to write commits.log")?;
 
     // 3. Apply the agent's diff to $SSE_REPO_PATH (only if non-empty)
     let repo = ssebench_repo_path();
-    if !diff.trim_ascii().is_empty() {
-        apply_patch(&repo, &diff).context("failed to apply agent patch to repo")?;
+    if !changes.patch.trim_ascii().is_empty() {
+        make_room(&repo, &changes.new_files).context("failed to prepare the repo")?;
+        apply_patch(&repo, &changes.patch, STEP_LIMIT)
+            .context("failed to apply agent patch to repo")?;
     }
 
     Ok(())
 }
 
-/// Pipe a patch into `git apply --binary` via stdin.
-fn apply_patch(cwd: &Path, patch: &[u8]) -> Result<()> {
-    let mut child = Command::new("git")
-        .args(["apply", "--binary"])
-        .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("failed to spawn git apply")?;
+/// Remove the files of `repo` that `new_files` take the place of.
+///
+/// `repo` has files that git ignores, such as `vendor`. An agent that changes
+/// `.gitignore` makes them new files of its patch, and git refuses to create a
+/// file that is there.
+fn make_room(repo: &Path, new_files: &[PathBuf]) -> Result<()> {
+    for path in new_files {
+        // The patch removes a link that has become a folder.
+        let behind_link = (path.ancestors().skip(1)).any(|dir| repo.join(dir).is_symlink());
+        let file = repo.join(path);
+        if !behind_link && file.symlink_metadata().is_ok_and(|meta| !meta.is_dir()) {
+            std::fs::remove_file(&file)
+                .with_context(|| format!("failed to remove {}", file.display()))?;
+        }
+    }
+    Ok(())
+}
 
-    child
-        .stdin
-        .take()
-        .expect("stdin was piped")
-        .write_all(patch)
-        .context("failed to write patch to git apply stdin")?;
+/// Pipe a patch into `git apply --binary` via stdin. The error is
+/// [`Ungradable`](super::diff::Ungradable) when git refuses the patch.
+fn apply_patch(cwd: &Path, patch: &[u8], limit: Duration) -> Result<()> {
+    let mut apply = Command::new("git");
+    apply.args(["apply", "--binary"]).current_dir(cwd);
+    run_until(apply, Some(patch), Instant::now() + limit).map_err(blame_the_tree)?;
+    Ok(())
+}
 
-    let output = child
-        .wait_with_output()
-        .context("failed to wait for git apply")?;
+#[cfg(test)]
+mod tests {
+    use super::super::diff::Ungradable;
+    use super::*;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        bail!("git apply failed: {}", stderr);
+    #[test]
+    fn a_patch_that_does_not_apply_is_the_agents_doing() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let limit = STEP_LIMIT;
+        let patch = b"diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n";
+        let error = apply_patch(dir.path(), patch, limit).unwrap_err();
+        assert!(error.is::<Ungradable>(), "{error:#}");
+
+        let error = apply_patch(&dir.path().join("gone"), patch, limit).unwrap_err();
+        assert!(!error.is::<Ungradable>(), "{error:#}");
     }
 
-    Ok(())
+    /// A graded copy has the files that git ignores, and the agent can make
+    /// them part of its patch.
+    #[test]
+    fn a_patch_replaces_files_that_git_ignored() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let (src, repo) = (dir.path().join("src"), dir.path().join("repo"));
+        let sh = |script: &str| {
+            let mut sh = Command::new("sh");
+            sh.args(["-ec", script]).current_dir(dir.path());
+            assert!(sh.status().unwrap().success(), "{script}");
+        };
+        sh("mkdir -p src/vendor/lib src/docs; cd src; git init -q .
+            echo vendor > .gitignore; echo old | tee vendor/lib/a vendor/lib/b docs/a > /dev/null
+            ln -s docs link; git add .
+            git -c user.name=t -c user.email=t@t commit -qm base; cp -a . ../repo");
+        let baseline = Baseline::record(&src).unwrap();
+        sh("cd src; rm .gitignore link; echo new > vendor/lib/a; mkdir link; echo new > link/a");
+
+        let changes = baseline.diff(STEP_LIMIT).unwrap();
+        make_room(&repo, &changes.new_files).unwrap();
+        apply_patch(&repo, &changes.patch, STEP_LIMIT).unwrap();
+        sh("diff -r --exclude=.git src repo");
+    }
 }
