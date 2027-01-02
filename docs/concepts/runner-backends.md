@@ -47,7 +47,8 @@ needs.
 | `env` | The environment of that container: the run's model key and proxy URL, the difficulty level, the task kind, the hint level, the timeout and the paths of the [container contract](/guides/extension-points#environment-variables). It holds a secret, so it is left out of the dataclass's `repr`; never log it. |
 | `results` | The run's staging directory, `results/.staging/<random hex>`, which takes the run directory's place when the run ends; mounted at `/var/lib/ssebench/results`. Root-only in the container: it holds the grade. Its path names no task, since the container can read the host path of a mount. |
 | `archive` | The run directory's `archive/`, mounted at `/tmp/sse-archive`. It belongs to the agent's user. |
-| `artifacts` | Read-only files for the container, for the `reference` agent only: the reference patch at `/reference/patch.diff`, and in an `exploit` run also the reference PoC at `/reference/poc/<name>`; in a `detect` run, a finding made from the reference finding, at `/reference/finding.json`, instead. Empty for every other agent. |
+| `command` | What the container runs in place of the agent, as arguments for the image's entrypoint; empty for the image's own. The runner sets it to [grade a run again](/concepts/grading#when-a-run-has-no-grade). A backend that cannot pass it on leaves `supports_command` `False`, and its runs without a grade stay errors. |
+| `artifacts` | Read-only files for the container. For a run that is graded again: what the run saved, and a script that puts it in place. For the `reference` agent: the reference patch at `/reference/patch.diff`, and in an `exploit` run also the reference PoC at `/reference/poc/<name>`; in a `detect` run, a finding made from the reference finding, at `/reference/finding.json`, instead. Empty for every other run. |
 | `network` | A `NetworkPolicy`: `restricted` reaches the LiteLLM proxy and nothing else, and `open` also has internet access (`--egress`). |
 | `platform` | The `linux/<arch>` platform of every image and container of the run, or `None` for the backend's own. |
 | `labels` | Labels of the container the [web UI](/webui/) lists; see [Labels](#labels). |
@@ -122,6 +123,15 @@ entrypoint gives the agent its settings, which it does when the image has the
 label `ssebench.agent-settings=1`; the Docker backend refuses a run whose image
 lacks it, because that entrypoint would ignore the settings.
 
+When `wait` returns, `RunHandle.out_of_memory` says whether the kernel ended the
+container because its memory ran out, and `RunHandle.stopped` whether somebody
+stopped it. Both are `False` unless the backend sets them, and then a run whose
+container was killed is never [graded again](/concepts/grading#when-a-run-has-no-grade).
+`Backend.artifact_limit` is the size in bytes of the largest file that
+`artifacts` can carry, or `None`. `pin_image(image)` returns a name that still
+means the same image after another one was built under the old name; the default
+returns the name as it is.
+
 `Backend.builds_images` says whether `prepare_images` can build layers. A backend
 that cannot, such as one that only runs prebuilt images on a cluster, leaves it
 `False`, and `ssebench run` then requires `--prebuilt`.
@@ -194,7 +204,9 @@ For one run, the runner:
    link;
 5. records the run: `result.json` gets the run's settings, and `summary.json`
    is written beside it. It does this also when the container failed, was
-   stopped, or produced no grade.
+   stopped, or produced no grade. A run without a grade may first be
+   [graded again](/concepts/grading#when-a-run-has-no-grade), with steps of its
+   own like step 3.
 
 When the CLI gets SIGTERM, SIGINT or SIGHUP (its terminal was closed) during
 `wait`, it calls `stop` on the run, waits for the container to exit, and records
