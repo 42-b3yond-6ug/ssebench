@@ -611,10 +611,10 @@ Also:
   gjson's proof of concept shows the problem: its `go.mod` replaces the module
   with `/src/gjson`, so its `run.sh` rewrites that path to the working
   directory.
-- The evaluator grades under the same time limit as the agent (`TIMEOUT`, 3600
-  seconds by default), and a run executes `test.sh` more than once, for
-  `test_patch` and for each test check of grading. Keep the scripts fast and
-  deterministic.
+- Each check of grading has a [time limit](/concepts/grading#time-limit), about 13
+  minutes for the first of four by default, and one that hits it has failed. A run
+  executes `test.sh` more than once, for `test_patch` and for each test check of
+  grading. Keep the scripts fast and deterministic.
 
 ### How a proof of concept is judged
 

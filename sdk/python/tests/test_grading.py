@@ -1,8 +1,17 @@
-"""Unit tests for sse.grading module (PatchResult only, no daemon needed)."""
+"""Unit tests for sse.grading module (no daemon needed)."""
 
 from __future__ import annotations
 
-from sse.grading import PatchResult
+import sys
+from collections.abc import Callable
+from types import SimpleNamespace
+
+import pytest
+
+from sse import daemon, grading
+from sse.error import SDKError
+from sse.grading import PatchResult, grade
+from sse.helper import ScriptResult
 
 
 class TestPatchResultSuccess:
@@ -63,3 +72,88 @@ class TestPatchResultMarkFailure:
         result.mark_failure("second error", "second log")
         assert result.error_msg == "first error"
         assert result.error_log == "first log"
+
+
+class Checks:
+    """The daemon's checks of a task with two PoCs; each takes the seconds it is given, up to its limit."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, **seconds: float) -> None:
+        self.now = 0.0
+        self.seconds = seconds
+        self.limits: dict[str, float | None] = {}
+        task = SimpleNamespace(
+            all_poc=["a", "b"],
+            capabilities=SimpleNamespace(
+                can_build=True,
+                can_run_poc=True,
+                has_function_test=True,
+                has_intent_test=True,
+            ),
+        )
+        monkeypatch.setitem(sys.modules, "sse.project", task)
+        monkeypatch.setattr(
+            daemon,
+            "Daemon",
+            lambda: SimpleNamespace(prepare_grading=lambda: self.take("prepare")),
+        )
+        monkeypatch.setattr(grading.time, "monotonic", lambda: self.now)
+        bencher = grading.tools.bencher
+        monkeypatch.setattr(bencher, "build", self.check("build"))
+        monkeypatch.setattr(bencher, "function_test", self.check("function_test"))
+        monkeypatch.setattr(bencher, "intent_test", self.check("intent_test"))
+        monkeypatch.setattr(
+            bencher, "run_poc", lambda poc, **options: self.check(poc)(**options)
+        )
+
+    def take(self, name: str) -> None:
+        self.now += self.seconds.get(name, 0)
+
+    def check(self, name: str) -> Callable[..., ScriptResult]:
+        def run(*, grading: bool, time_limit: float | None) -> ScriptResult:
+            assert grading
+            self.limits[name] = time_limit
+            seconds = self.seconds.get(name, 0)
+            killed = time_limit is not None and seconds > time_limit
+            self.now += time_limit if killed and time_limit is not None else seconds
+            return ScriptResult(code=124 if killed else 0, stdout="", stderr="")
+
+        return run
+
+
+class TestTimeLimit:
+    def test_a_quick_check_leaves_its_time_to_the_later_ones(self, monkeypatch):
+        checks = Checks(monkeypatch, build=100, function_test=400)
+        assert grade(time_limit=1000).status() == "passed"
+        assert checks.limits == {
+            "build": 1000 / 5,
+            "a": 900 / 4,
+            "b": 900 / 3,
+            "function_test": 900 / 2,
+            "intent_test": 500,
+        }
+
+    def test_checks_that_hang_fail_within_the_time(self, monkeypatch):
+        forever = float("inf")
+        checks = Checks(
+            monkeypatch,
+            a=forever,
+            b=forever,
+            function_test=forever,
+            intent_test=forever,
+        )
+        result = grade(time_limit=1000)
+        assert result.status() == "failed"
+        assert result.build_success
+        assert (result.pov_passed, result.pov_total) == (0, 2)
+        assert (result.func_test_success, result.intent_test_success) == (False, False)
+        assert checks.now == pytest.approx(1000)
+
+    def test_no_time_left_is_no_grade(self, monkeypatch):
+        _ = Checks(monkeypatch, prepare=1000)
+        with pytest.raises(SDKError, match="ran out of time"):
+            _ = grade(time_limit=1000)
+
+    def test_without_a_limit_the_checks_have_none(self, monkeypatch):
+        checks = Checks(monkeypatch, function_test=10**6)
+        assert grade().status() == "passed"
+        assert set(checks.limits.values()) == {None}

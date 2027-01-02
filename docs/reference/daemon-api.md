@@ -173,7 +173,7 @@ Served on: every listener.
 
 Run an action of a tool.
 
-`bencher` builds and tests a private copy of the source tree, running the task's scripts as the unprivileged runner user; `bash` runs a command in one interactive shell in the source tree, as the unprivileged user `model`. The daemon runs one action at a time. A script that runs and fails is a 200 with a non-zero `code`. The agent-facing listeners serve tools during the agent phase only, and never with `grading: true`; the task kind and the difficulty level withhold some `bencher` actions from them. `run_exploit` runs a proof of concept sent as content with the task's run script on a pristine build: the vulnerable project, or for grading only the project with the reference patch applied or the decoy, which the agent-facing listeners always refuse and the admin socket refuses until the agent phase has ended.
+`bencher` builds and tests a private copy of the source tree, running the task's scripts as the unprivileged runner user; `bash` runs a command in one interactive shell in the source tree, as the unprivileged user `model`. The daemon runs one action at a time. A script that runs and fails is a 200 with a non-zero `code`. The agent-facing listeners serve tools during the agent phase only, and never with `grading: true` or a `time_limit`; the task kind and the difficulty level withhold some `bencher` actions from them. `run_exploit` runs a proof of concept sent as content with the task's run script on a pristine build: the vulnerable project, or for grading only the project with the reference patch applied or the decoy, which the agent-facing listeners always refuse and the admin socket refuses until the agent phase has ended.
 
 Served on: every listener, until the agent phase ends; then admin socket only.
 
@@ -188,7 +188,7 @@ Request body (`application/json`): [GradingArgument](#gradingargument) \| [PocAr
 |---|---|---|
 | `200` | [ScriptResult](#scriptresult) \| [ExploitRun](#exploitrun) | The action ran: its script's exit code and output, or for `run_exploit` the build and the verdict. |
 | `400` |  | The `action` parameter is missing, the body is not a JSON object, or the `build` of `run_exploit` is not one of its names as a string. |
-| `403` | [Error](#error) | On an agent-facing listener: a `bencher` action that the task kind or the difficulty level withholds, an argument with `grading: true`, `run_exploit` on the patched build or the decoy, or any tool after the agent phase. On the admin socket: `run_exploit` on those builds before the agent phase has ended. |
+| `403` | [Error](#error) | On an agent-facing listener: a `bencher` action that the task kind or the difficulty level withholds, an argument with `grading: true` or a `time_limit`, `run_exploit` on the patched build or the decoy, or any tool after the agent phase. On the admin socket: `run_exploit` on those builds before the agent phase has ended. |
 | `500` | [Error](#error) | An unknown tool or action, an invalid argument, a script the task does not have, hidden tests that do not apply (`git apply failed`), or for `run_exploit` a task without `exploit` or a proof of concept that is empty or larger than 1 MiB. |
 
 ### `GET /diff`
@@ -471,6 +471,7 @@ The argument of `build`, `function_test` and `intent_test`.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `grading` | `boolean` | no | Use the graded copy of the repository in `$SSE_REPO_PATH` instead of the source tree that the agent edits. Default: `false`. |
+| `time_limit` | [TimeLimit](#timelimit) | no |  |
 
 ### PocArgument
 
@@ -480,6 +481,14 @@ The argument of `run_poc`: exactly one of `poc` and `index`. It runs in the outp
 |---|---|---|---|
 | `poc` | `string` | no | Path of the proof of concept, one of `poc` in the metadata. |
 | `index` | `integer` | no | Position of the proof of concept in the task config's `files.poc`, from 0 to `poc_count` - 1 of `GET /capabilities`. |
+| `time_limit` | [TimeLimit](#timelimit) | no |  |
+
+### TimeLimit
+
+Seconds that the check may take, for grading only. One that is still running then is killed with every process it started, and its result has the output up to then and exit code 124. Without it the check has no limit of its own.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
 
 ### ExploitArgument
 

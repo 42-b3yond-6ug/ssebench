@@ -262,6 +262,7 @@ def grade() -> int:
         "SSE_ARCHIVE": ARCHIVE,
         "SSE_RESULTS": str(RESULTS),
         "TIMEOUT": str(task["grading_timeout"]),
+        "SSE_GRADING_TIMEOUT": str(task["grading_timeout"]),
     }
     if grader is not None:
         env |= {"SSE_DETECT_GRADER": grader, "SSE_LINE_TOLERANCE": str(task.get("line_tolerance", 5))}

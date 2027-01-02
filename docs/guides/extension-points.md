@@ -489,7 +489,8 @@ get the two `detect` variables.
 | `SSE_DIFFICULTY` | The [difficulty level](/concepts/difficulty-levels), from 0 to 4 |
 | `SSE_TASK_KIND` | The [task kind](/concepts/task-kinds): `repair`, `exploit` or `detect` |
 | `SSE_HINT_LEVEL` | The [hint level](/concepts/hint-levels), from 0 to 5 |
-| `TIMEOUT` | The agent's time limit in seconds (`--timeout`); the evaluator uses the same limit |
+| `TIMEOUT` | The agent's time limit in seconds (`--timeout`) |
+| `SSE_GRADING_TIMEOUT` | The time limit of [grading](/concepts/grading#time-limit) in seconds |
 | `SSE_KEEP_ALIVE` | `1` keeps the container running after the run (`--keep-container`), otherwise `0` |
 | `SSE_DAEMON_SOCKET` | The daemon's agent-facing Unix socket: `/tmp/sse.sock`, or `/run/ssebench/sse.sock` in sidecar mode |
 
@@ -513,7 +514,8 @@ generated from the [environment variable registry](/reference/environment).
 | `SSE_HINT_LEVEL` | `5` | daemon | The [hint level](/concepts/hint-levels) (`--hint-level`), 0 to 5: what the prompt reveals about the vulnerability. The daemon reads it at startup and gives its agent-facing listeners, in `GET /project`, the hint text of that level only, and below level 5 neither the report, the PoC paths nor the real task ID. A value other than 0 to 5, or a level the task does not support (1 to 4 without a hints file), stops the daemon from starting. |
 | `SSE_DETECT_GRADER` | `vulngym` | agents, MCP server, evaluator | How a `detect` run's finding is graded (`--detect-grader`): `vulngym`, VulnGym's location match, or `judge`, the LLM judge; set in `detect` runs only. The prompt asks for the parts of the finding that the grader reads, without saying how it grades them, `check_finding` requires the paths, entry point and root-cause location, that `vulngym` scores, and the evaluator grades with it. Any other value, an empty one included, stops the MCP server from starting and leaves the run ungraded. See [Grading a finding](/concepts/grading#grading-a-finding). |
 | `SSE_LINE_TOLERANCE` | `5` | evaluator | How many lines a location may be from the reference's under the `vulngym` grader (`--line-tolerance`); set in `detect` runs only. The prompt does not state it: it asks for the exact lines. |
-| `TIMEOUT` | `14400` in the entrypoint, `1800` in the evaluator | entrypoint, evaluator, agents | How long the agent may run, in seconds (`--timeout`). The evaluator uses the same limit for grading. |
+| `TIMEOUT` | `14400` in the entrypoint | entrypoint, agents | How long the agent may run, in seconds (`--timeout`). |
+| `SSE_GRADING_TIMEOUT` | `3600` | evaluator | How long grading may take, in seconds. The CLI sets it to an hour, or to `--timeout` if that is longer. The checks share 90% of it, see [Time limit](/concepts/grading#time-limit). |
 | `SSE_KEEP_ALIVE` | `0` | entrypoint | `1` keeps the container running after grading (`--keep-container`), for the web UI. |
 | `SSE_PLUGINS` | the plugins `plugins.yaml` enables | entrypoint | Comma-separated plugins to run, set by `ssebench run --plugin`; when it is set, it replaces the `enabled` field of `plugins.yaml`, and an empty value runs none. See [Plugins and hooks](/concepts/plugins-and-hooks). |
 | `SSE_DAEMON_SOCKET` | `/tmp/sse.sock` | entrypoint, daemon, SDK | The daemon's agent-facing Unix socket, mode `0666`. The entrypoint sets it for every process it starts; in sidecar mode `ssebench run` sets it to `/run/ssebench/sse.sock`, on a root-owned volume the two containers share. Without it, the daemon serves HTTP only. |

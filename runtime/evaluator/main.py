@@ -3,6 +3,7 @@ import logging
 import os
 import tempfile
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -130,6 +131,11 @@ Grade = PatchResult | ExploitResult | DetectResult | NotGraded
 Grader = Callable[[], Grade]
 
 
+CHECKS_SHARE = 0.9
+"""How much of the time for grading the checks share. The rest is for what goes on around them, so that a check
+that hangs is stopped as a failed check before grading is given up as an error."""
+
+
 def not_graded(kind: TaskKind, error_msg: str) -> Grade:
     match kind:
         case "repair":
@@ -218,7 +224,7 @@ def grader_for(kind: TaskKind) -> Grader:
     """What grades a run of `kind`."""
     match kind:
         case "repair":
-            return repair_grader()
+            return repair_grader(partial(grade, time_limit=CHECKS_SHARE * grading_timeout()))
         case "exploit":
             return exploit_grader()
         case "detect":
@@ -249,6 +255,12 @@ class EvaluationResult(BaseModel):
         """The JSON of result.json, without the grade objects of the other kinds."""
         absent = {key for key in RESULT_KEYS.values() if getattr(self, key) is None}
         return self.model_dump_json(exclude=absent, indent=indent)
+
+
+def grading_timeout() -> int:
+    """How long grading may take, in seconds. The agent's time limit does not count: a short one must not fail
+    the checks."""
+    return int(os.getenv("SSE_GRADING_TIMEOUT") or 3600)
 
 
 async def run_grading(timeout: float, grader: Grader, kind: TaskKind = "repair") -> tuple[Grade, bool]:
@@ -305,7 +317,7 @@ async def main_async():
     # archive asks the daemon for the task on import.
     from archive import backup_src
 
-    evaluator_timeout = int(os.getenv("TIMEOUT", 30 * 60))
+    evaluator_timeout = grading_timeout()
 
     kind: TaskKind
     try:

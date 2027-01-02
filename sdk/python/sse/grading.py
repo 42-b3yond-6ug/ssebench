@@ -6,6 +6,7 @@ and returns a structured PatchResult describing what passed and what failed.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -77,7 +78,7 @@ def _log_from(result: ScriptResult) -> str:
     return f"{result.stdout}\n{result.stderr}"
 
 
-def grade() -> PatchResult:
+def grade(*, time_limit: float | None = None) -> PatchResult:
     """Run all available tests and return a :class:`PatchResult`.
 
     The pipeline is driven entirely by the case's capabilities:
@@ -87,11 +88,15 @@ def grade() -> PatchResult:
     3. **Function test** -- runs the project's own test suite.
     4. **Intent test** -- runs the test suite with the intent patch applied.
 
+    With ``time_limit``, in seconds, the checks share that time: each one may take an equal part of
+    what is left when it starts, so a quick check leaves its time to the later ones. A check that
+    needs longer is killed and has failed, whether the patch makes it hang or only slow.
+
     Call it over the daemon's admin socket, after the agent has finished: it applies the agent's
     diff to the copy of the repository that is graded, and the agent-facing socket refuses that.
 
     Raises :class:`~sse.error.SDKError` on infrastructure failures
-    (daemon unreachable, etc.) -- those are *not* test failures.
+    (daemon unreachable, no time left for the checks, etc.) -- those are *not* test failures.
     """
     # Import here to avoid circular import at module level and to
     # allow the daemon to be started after the module is loaded.
@@ -100,6 +105,25 @@ def grade() -> PatchResult:
     from sse.project import all_poc, capabilities
 
     result = PatchResult()
+    deadline = None if time_limit is None else time.monotonic() + time_limit
+    pocs: list[Path] = (all_poc or []) if capabilities.can_run_poc else []
+    checks_left = (
+        capabilities.can_build
+        + len(pocs)
+        + capabilities.has_function_test
+        + capabilities.has_intent_test
+    )
+
+    def share() -> float | None:
+        """The time limit of the next check."""
+        nonlocal checks_left
+        checks, checks_left = checks_left, checks_left - 1
+        if deadline is None:
+            return None
+        seconds = (deadline - time.monotonic()) / checks
+        if seconds < 1:
+            raise SDKError("grading ran out of time before the checks")
+        return seconds
 
     # -- 0. Prepare source folder for grading ----------------------------
     # Captures the agent's diff, resets the repo, removes build artifacts
@@ -123,7 +147,7 @@ def grade() -> PatchResult:
 
     # -- 1. Build --------------------------------------------------------
     if capabilities.can_build:
-        build_result = tools.bencher.build(grading=True)
+        build_result = tools.bencher.build(grading=True, time_limit=share())
         result.build_success = build_result.is_success()
         if not result.build_success:
             result.mark_failure("Build failed", _log_from(build_result))
@@ -131,11 +155,10 @@ def grade() -> PatchResult:
 
     # -- 2. Security tests ----------------------------------------------------
     if capabilities.can_run_poc:
-        pocs: list[Path] = all_poc or []
         result.pov_total = len(pocs)
         result.pov_passed = 0
         for poc in pocs:
-            poc_result = tools.bencher.run_poc(poc, grading=True)
+            poc_result = tools.bencher.run_poc(poc, grading=True, time_limit=share())
             if poc_result.is_success():
                 result.pov_passed += 1
             else:
@@ -146,14 +169,14 @@ def grade() -> PatchResult:
 
     # -- 3. Function test ------------------------------------------------
     if capabilities.has_function_test:
-        func_result = tools.bencher.function_test(grading=True)
+        func_result = tools.bencher.function_test(grading=True, time_limit=share())
         result.func_test_success = func_result.is_success()
         if not result.func_test_success:
             result.mark_failure("Function test failed", _log_from(func_result))
 
     # -- 4. Intent test --------------------------------------------------
     if capabilities.has_intent_test:
-        intent_result = tools.bencher.intent_test(grading=True)
+        intent_result = tools.bencher.intent_test(grading=True, time_limit=share())
         result.intent_test_success = intent_result.is_success()
         if not result.intent_test_success:
             result.mark_failure("Intent test failed", _log_from(intent_result))

@@ -316,9 +316,10 @@ with it. The name is the run ID made into a DNS label; the exact ID is in the la
 
 - **One pod, one attempt** (`backoffLimit: 0`, `restartPolicy: Never`): a failed
   run is not repeated.
-- **`activeDeadlineSeconds` of the pod** is the run's `--timeout` plus
-  `SSEBENCH_K8S_DEADLINE_SLACK` (30 minutes), for grading and reading the results, plus
-  30 minutes for pulling the image. The cluster counts it from when a node has accepted
+- **`activeDeadlineSeconds` of the pod** is the run's `--timeout` plus the time for
+  [grading](/concepts/grading#time-limit) (an hour, or `--timeout` if that is longer),
+  `SSEBENCH_K8S_DEADLINE_SLACK` (30 minutes) for reading the results, and 30 minutes
+  for pulling the image. The cluster counts it from when a node has accepted
   the pod, so a run that waits for a node loses nothing. The container enforces the
   timeout itself; the deadline is the cluster's backstop. When it passes the cluster ends
   the pod, and results that were not read yet are lost.

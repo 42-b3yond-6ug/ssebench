@@ -114,7 +114,9 @@ def add_parser(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]"
         "makes no judge call",
     )
     _ = check.add_argument("--difficulty", type=int, default=2, help="Difficulty level of the runs (default: 2)")
-    _ = check.add_argument("--timeout", type=int, default=3600, help="Time limit of each run's agent and grading")
+    _ = check.add_argument(
+        "--timeout", type=int, default=3600, help="Time limit of each run's agent, and of its grading if over an hour"
+    )
     _ = check.add_argument(
         "--retries",
         type=int,

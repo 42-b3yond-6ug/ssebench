@@ -31,9 +31,11 @@ litellm:
   # A LiteLLM configuration file that replaces the one baked into the image, which lists the models in
   # the repository's models/ directory. It must set `master_key: os.environ/LITELLM_MASTER_KEY`.
   config: ""
+  # The proxy takes no more requests at a time than fit in 4Gi beside what LiteLLM itself needs
+  # (images/litellm/ssebench_proxy.py), so give it no less.
   resources:
     requests: {cpu: 100m, memory: 512Mi}
-    limits: {memory: 2Gi}
+    limits: {memory: 4Gi}
 
 postgres:
   # false: use the database in the Secret below instead of one from this chart.
@@ -98,7 +100,7 @@ runs:
   imagePullSecrets: []
   # requests and limits of the task container. Empty: the backend's, 1 CPU and 2Gi to 4 CPUs and 8Gi.
   resources: {}
-  # How long the cluster keeps a finished Job, and the seconds it adds to a run's timeout before it stops the run.
+  # How long the cluster keeps a finished Job, and the seconds it adds to a run's time before it stops the run.
   ttlSecondsAfterFinished: 3600
   deadlineSlackSeconds: 1800
   # How long a run may wait for a node with room before it fails.

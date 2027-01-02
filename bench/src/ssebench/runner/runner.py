@@ -51,6 +51,7 @@ from ssebench.backends import (
     RunSpec,
     SidecarPair,
 )
+from ssebench.backends.base import grading_timeout
 from ssebench.errors import UserError
 from ssebench.extensions import DEFAULT_BACKEND, DEFAULT_TOOL_LAYER, get_backend, get_tool_layer
 from ssebench.models import Model, NoModel
@@ -766,6 +767,7 @@ class BenchmarkSandboxRunner(BenchmarkRunner):
                 HINT_LEVEL_ENV: str(self.hint_level),
                 **self._detect_env(),
                 "TIMEOUT": str(self.timeout),
+                "SSE_GRADING_TIMEOUT": str(grading_timeout(self.timeout)),
                 "SSE_KEEP_ALIVE": "1" if self.keep_container else "0",
                 **({"SSE_PLUGINS": ",".join(self.plugins)} if self.select_plugins else {}),
             },
@@ -833,6 +835,7 @@ class BenchmarkSidecarRunner(BenchmarkRunner):
                 "SSE_BASE_URL": self.model.service_url,
                 "SSE_MODEL_NAME": self.model.model_name,
                 "TIMEOUT": str(self.timeout),
+                "SSE_GRADING_TIMEOUT": str(grading_timeout(self.timeout)),
             },
             # The agent container runs the evaluator; the environment container never reads the judge.
             judge_settings=self._judge_settings(),

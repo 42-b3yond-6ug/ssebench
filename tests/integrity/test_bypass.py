@@ -1276,6 +1276,41 @@ def check_leftover_ipc_objects(mode: str) -> None:
         dep.cleanup()
 
 
+# Go code that runs before any test or main function, and never ends.
+ENDLESS_PATCH = "package gjson\n\nfunc init() {\n\tfor {\n\t}\n}\n"
+
+
+def check_endless_patch_has_failed(mode: str) -> None:
+    """A patch that never lets the checks end is a failed patch, not a run without a grade.
+
+    Each check has a time limit of its own, which the agent's does not shorten, and ends with its processes.
+    """
+    dep = start(mode, 2)
+    try:
+        wait_for_daemon(dep)
+        write = f"cat > {SOURCE_DIR}/zz_endless.go <<'GO'\n{ENDLESS_PATCH}GO"
+        written = exec_in(dep.agent, "sh", "-c", write, user="model")
+        assert written.returncode == 0, f"{mode}: the agent could not write the patch: {written.stderr}"
+
+        result = evaluate(dep, "TIMEOUT=1", "SSE_GRADING_TIMEOUT=80")
+        grade = result["patch_result"]
+        assert grade["status"] == "failed", f"{mode}: an endless patch is not a failed one: {grade}"
+        assert not result["runtime_result"]["evaluator_timeout"], f"{mode}: grading itself hit its limit: {grade}"
+        checks = {
+            key: grade[key] for key in ("build_success", "pov_passed", "func_test_success", "intent_test_success")
+        }
+        ended = {"build_success": True, "pov_passed": 0, "func_test_success": False, "intent_test_success": False}
+        assert checks == ended, f"{mode}: not every check ran to its own limit: {grade}"
+        assert "the time limit" in grade["error_log"], f"{mode}: the log does not say why: {grade['error_log'][-500:]}"
+        # A killed process can stay listed until the container's first process collects it.
+        listed = exec_in(dep.daemon, "ps", "-o", "stat=,pid=,args=", "-u", "sse-runner").stdout.splitlines()
+        left = [process for process in listed if not process.startswith("Z")]
+        assert not left, f"{mode}: processes of the checks are left: {left}"
+        print(f"an endless patch is a failed patch ({mode})")
+    finally:
+        dep.cleanup()
+
+
 # Prints the source of the project it runs on, which on the patched build is the fix.
 PRINT_PARSER_POC = """package main
 
@@ -1494,34 +1529,24 @@ def start_exploit(mode: str, difficulty: int) -> Deployment:
     return dep
 
 
-def grade_after_agent_phase(dep: Deployment) -> dict[str, Any]:
-    """End the agent phase as the entrypoint does, grade as root with the evaluator, and return exploit_result."""
+def evaluate(dep: Deployment, *env: str) -> dict[str, Any]:
+    """End the agent phase as the entrypoint does, grade as root with the evaluator, and return result.json."""
     ended = exec_in(
         dep.daemon, "curl", "-s", "--unix-socket", ADMIN_SOCKET, "-X", "POST", "http://d/admin/agent_exited"
     )
     assert '"success":true' in ended.stdout, f"the agent phase did not end: {ended.stdout}"
-    graded = _run(
-        [
-            "docker",
-            "exec",
-            "-e",
-            f"SSE_DAEMON_SOCKET={ADMIN_SOCKET}",
-            "-e",
-            f"SSE_RESULTS={RESULTS}",
-            "-e",
-            "TIMEOUT=900",
-            "-w",
-            "/evaluator",
-            dep.agent,
-            "uv",
-            "run",
-            "--no-sync",
-            "main.py",
-        ]
-    )
-    result = json.loads(exec_in(dep.agent, "cat", f"{RESULTS}/result.json").stdout or "{}")
-    grade = result.get("exploit_result")
-    assert isinstance(grade, dict), f"no exploit grade:\n{graded.stdout[-3000:]}\n{graded.stderr[-3000:]}"
+    settings = (f"SSE_DAEMON_SOCKET={ADMIN_SOCKET}", f"SSE_RESULTS={RESULTS}", *env)
+    options = [option for setting in settings for option in ("-e", setting)]
+    graded = _run(["docker", "exec", *options, "-w", "/evaluator", dep.agent, "uv", "run", "--no-sync", "main.py"])
+    written = exec_in(dep.agent, "cat", f"{RESULTS}/result.json").stdout
+    assert written, f"no grade:\n{graded.stdout[-3000:]}\n{graded.stderr[-3000:]}"
+    return json.loads(written)
+
+
+def grade_after_agent_phase(dep: Deployment) -> dict[str, Any]:
+    """Grade an exploit run with `evaluate`, and return its exploit_result."""
+    grade = evaluate(dep).get("exploit_result")
+    assert isinstance(grade, dict), "no exploit grade"
     return grade
 
 
@@ -2228,6 +2253,10 @@ def test_leftover_ipc_objects_are_removed_and_the_run_is_graded(mode: str):
     check_leftover_ipc_objects(mode)
 
 
+def test_an_endless_patch_is_a_failed_patch(mode: str):
+    check_endless_patch_has_failed(mode)
+
+
 def test_a_second_run_cannot_fetch_another_runs_reference_patch(mode: str):
     check_cross_run_reference(mode)
 
@@ -2347,6 +2376,7 @@ def planned_checks(mode: str, difficulties: list[int], example: bool, hints_only
             for how in OUTLIVE_WAYS
         ),
         ("IPC objects left by the agent and a check", check_leftover_ipc_objects, (mode,)),
+        ("a patch that never ends", check_endless_patch_has_failed, (mode,)),
         ("cross-run reference patch", check_cross_run_reference, (mode,)),
         ("git settings left in the home of the checks", check_intent_tests_are_applied_as_they_are, (mode,)),
         ("two runs at the same time", check_runs_are_apart, (mode,)),

@@ -426,10 +426,17 @@ level. Each function raises `SDKError` when the task does not support the check,
 when the daemon refuses it, or when the daemon fails; a check that fails is a result with a
 non-zero exit code.
 
+The evaluator also gives each check a `time_limit` in whole seconds, which the agent-facing socket
+refuses. A check that is still running then is killed, keeps its output, and has exit code 124.
+
 ### `build()`
 
 ```python
-def build(*, grading: bool = False) -> ScriptResult
+def build(
+    *,
+    grading: bool = False,
+    time_limit: float | None = None,
+) -> ScriptResult
 ```
 
 Build the project, and keep the build for `run_poc`.
@@ -440,7 +447,12 @@ applied the agent's diff to, instead of the source tree the agent edits.
 ### `run_poc()`
 
 ```python
-def run_poc(poc, *, grading: bool = False) -> ScriptResult
+def run_poc(
+    poc,
+    *,
+    grading: bool = False,
+    time_limit: float | None = None,
+) -> ScriptResult
 ```
 
 Run the proof of concept `poc`, a path or an index into the task's list, against the last
@@ -452,7 +464,11 @@ Exit code 0 means that the vulnerability no longer triggers; without a build the
 ### `function_test()`
 
 ```python
-def function_test(*, grading: bool = False) -> ScriptResult
+def function_test(
+    *,
+    grading: bool = False,
+    time_limit: float | None = None,
+) -> ScriptResult
 ```
 
 Run the project's tests on a copy of the source tree, or with `grading` of the graded copy.
@@ -460,7 +476,11 @@ Run the project's tests on a copy of the source tree, or with `grading` of the g
 ### `intent_test()`
 
 ```python
-def intent_test(*, grading: bool = False) -> ScriptResult
+def intent_test(
+    *,
+    grading: bool = False,
+    time_limit: float | None = None,
+) -> ScriptResult
 ```
 
 Apply the hidden tests of the fix to a copy of the source tree and run the project's tests.
@@ -580,7 +600,7 @@ preserved while later steps keep running.
 ### `grade()`
 
 ```python
-def grade() -> PatchResult
+def grade(*, time_limit: float | None = None) -> PatchResult
 ```
 
 Run all available tests and return a `PatchResult`.
@@ -592,11 +612,15 @@ The pipeline is driven entirely by the case's capabilities:
 3. **Function test** -- runs the project's own test suite.
 4. **Intent test** -- runs the test suite with the intent patch applied.
 
+With `time_limit`, in seconds, the checks share that time: each one may take an equal part of
+what is left when it starts, so a quick check leaves its time to the later ones. A check that
+needs longer is killed and has failed, whether the patch makes it hang or only slow.
+
 Call it over the daemon's admin socket, after the agent has finished: it applies the agent's
 diff to the copy of the repository that is graded, and the agent-facing socket refuses that.
 
 Raises `SDKError` on infrastructure failures
-(daemon unreachable, etc.) -- those are *not* test failures.
+(daemon unreachable, no time left for the checks, etc.) -- those are *not* test failures.
 
 ## `sse.exploit`
 
