@@ -119,6 +119,14 @@ RUN case "$TARGETARCH" in \
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY sdk/daemon/Cargo.toml sdk/daemon/
+# The dependencies in a layer of their own, built for an empty daemon, so a
+# change to the daemon's source compiles the daemon alone.
+RUN mkdir sdk/daemon/src && \
+    touch sdk/daemon/src/lib.rs && \
+    echo 'fn main() {}' > sdk/daemon/src/main.rs && \
+    cargo zigbuild --release --locked --bin ssebench-daemon --target "$(cat /rust-target)" && \
+    cargo clean --release --locked --package ssebench --target "$(cat /rust-target)" && \
+    rm -r sdk/daemon/src
 COPY sdk/daemon/src/ sdk/daemon/src/
 RUN target="$(cat /rust-target)" && \
     cargo zigbuild --release --locked --bin ssebench-daemon --target "$target" && \
