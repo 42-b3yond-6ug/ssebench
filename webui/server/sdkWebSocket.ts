@@ -509,12 +509,34 @@ function syncFromFiles(
 ): void {
   const dir = run.resultsDir
   conn.status = "ready"
+  if (dir) sendRunFiles(conn, dir, initial)
+  // Last, since the page then says what the run did not leave. Before it has
+  // everything, a graded run would look like one without a grade.
   if (initial || conn.changesPending) {
     conn.changesPending = false
     broadcastToClients(conn, { type: "status", status: "ready" })
   }
   if (!dir) return
 
+  // The connection's timer, so that the last client leaving stops it
+  if (
+    (!existsSync(join(dir, "summary.json")) || awaitsSummary(conn.result)) &&
+    conn.filesRechecks < FILES_RECHECKS
+  ) {
+    conn.filesRechecks++
+    conn.pollTimeout = setTimeout(
+      () => syncFromFiles(conn, run),
+      FILES_RECHECK_MS
+    )
+  }
+}
+
+/** The part of syncFromFiles that reads the directory */
+function sendRunFiles(
+  conn: SDKConnection,
+  dir: string,
+  initial: boolean
+): void {
   const project = readProject(dir)
   if (project && !conn.project) {
     conn.project = project
@@ -544,18 +566,6 @@ function syncFromFiles(
   if (grade && JSON.stringify(grade) !== JSON.stringify(conn.result)) {
     conn.result = grade
     broadcastToClients(conn, { type: "result", result: grade })
-  }
-
-  // The connection's timer, so that the last client leaving stops it
-  if (
-    (!existsSync(join(dir, "summary.json")) || awaitsSummary(conn.result)) &&
-    conn.filesRechecks < FILES_RECHECKS
-  ) {
-    conn.filesRechecks++
-    conn.pollTimeout = setTimeout(
-      () => syncFromFiles(conn, run),
-      FILES_RECHECK_MS
-    )
   }
 }
 
@@ -593,15 +603,6 @@ export async function startSDKConnection(
 
     // Send current state to new client
     if (conn.status === "ready") {
-      sendJson(
-        ws,
-        JSON.stringify({
-          type: "status",
-          status: "ready",
-          changesPending: conn.changesPending,
-        })
-      )
-
       // Send cached data
       if (conn.project) {
         sendJson(ws, JSON.stringify({ type: "project", data: conn.project }))
@@ -625,6 +626,16 @@ export async function startSDKConnection(
       if (conn.result) {
         sendJson(ws, JSON.stringify({ type: "result", result: conn.result }))
       }
+
+      // Last, as in syncFromFiles
+      sendJson(
+        ws,
+        JSON.stringify({
+          type: "status",
+          status: "ready",
+          changesPending: conn.changesPending,
+        })
+      )
     } else if (conn.status === "connecting") {
       sendJson(ws, JSON.stringify({ type: "status", status: "connecting" }))
     }
