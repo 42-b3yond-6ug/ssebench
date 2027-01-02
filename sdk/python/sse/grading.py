@@ -6,12 +6,16 @@ and returns a structured PatchResult describing what passed and what failed.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from sse import tools, verdict
 from sse.helper import ScriptResult
 from sse.verdict import GradeStatus as GradeStatus
+
+_MEMORY_EVENTS = Path("/sys/fs/cgroup/memory.events")
+"""The kernel's memory counters of this container, with cgroup v2."""
 
 
 @dataclass
@@ -77,6 +81,36 @@ def _log_from(result: ScriptResult) -> str:
     return f"{result.stdout}\n{result.stderr}"
 
 
+def _memory_events() -> tuple[int, int]:
+    """How often this container reached a memory limit of its own, and how many of its processes the
+    kernel killed for want of memory; zeros where the kernel does not say."""
+    try:
+        counts = dict(line.split() for line in _MEMORY_EVENTS.read_text().splitlines())
+        return int(counts["oom"]), int(counts["oom_kill"])
+    except (OSError, ValueError, KeyError):
+        return 0, 0
+
+
+def _run(check: Callable[[], ScriptResult]) -> tuple[bool, str]:
+    """Run a check; return whether it passed, and its log, which ends by saying so if memory ran out.
+
+    The check still counts as failed: a patch that uses up the memory cannot be told from a machine that
+    had too little of it.
+    """
+    limits, kills = _memory_events()
+    result = check()
+    limits_after, kills_after = _memory_events()
+    log = _log_from(result)
+    if kills_after > kills:
+        why = (
+            "the container reached its memory limit"
+            if limits_after > limits
+            else "the machine ran out of memory"
+        )
+        log += f"\n[ssebench] The kernel killed a process of this check because {why}."
+    return result.is_success(), log
+
+
 def grade() -> PatchResult:
     """Run all available tests and return a :class:`PatchResult`.
 
@@ -123,10 +157,9 @@ def grade() -> PatchResult:
 
     # -- 1. Build --------------------------------------------------------
     if capabilities.can_build:
-        build_result = tools.bencher.build(grading=True)
-        result.build_success = build_result.is_success()
+        result.build_success, log = _run(lambda: tools.bencher.build(grading=True))
         if not result.build_success:
-            result.mark_failure("Build failed", _log_from(build_result))
+            result.mark_failure("Build failed", log)
             return result  # nothing else is meaningful without a build
 
     # -- 2. Security tests ----------------------------------------------------
@@ -135,27 +168,26 @@ def grade() -> PatchResult:
         result.pov_total = len(pocs)
         result.pov_passed = 0
         for poc in pocs:
-            poc_result = tools.bencher.run_poc(poc, grading=True)
-            if poc_result.is_success():
+            passed, log = _run(lambda poc=poc: tools.bencher.run_poc(poc, grading=True))
+            if passed:
                 result.pov_passed += 1
             else:
-                result.mark_failure(
-                    f"PoC failed: {poc}",
-                    _log_from(poc_result),
-                )
+                result.mark_failure(f"PoC failed: {poc}", log)
 
     # -- 3. Function test ------------------------------------------------
     if capabilities.has_function_test:
-        func_result = tools.bencher.function_test(grading=True)
-        result.func_test_success = func_result.is_success()
+        result.func_test_success, log = _run(
+            lambda: tools.bencher.function_test(grading=True)
+        )
         if not result.func_test_success:
-            result.mark_failure("Function test failed", _log_from(func_result))
+            result.mark_failure("Function test failed", log)
 
     # -- 4. Intent test --------------------------------------------------
     if capabilities.has_intent_test:
-        intent_result = tools.bencher.intent_test(grading=True)
-        result.intent_test_success = intent_result.is_success()
+        result.intent_test_success, log = _run(
+            lambda: tools.bencher.intent_test(grading=True)
+        )
         if not result.intent_test_success:
-            result.mark_failure("Intent test failed", _log_from(intent_result))
+            result.mark_failure("Intent test failed", log)
 
     return result

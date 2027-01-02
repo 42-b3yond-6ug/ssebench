@@ -68,6 +68,7 @@ def render(
     return [table_rows(table) for table in json.loads(query.stdout)]
 
 
+ERROR_HEADER = ["Model", "Agent", "Runs", "Errors", "No answer", "Proxy restarted", "No credit", "Other"]
 REPAIR_HEADER = ["Model", "Agent", "Hints", "Level", "Spend", "Time", "Passed", "Build", "PoC", "Func", "Intent"]
 EXPLOIT_SUMMARY = [
     ["Model", "Agent", "Hints", "Level", "Spend", "Time", "Passed", "Triggered", "Not on the fix"],
@@ -143,7 +144,7 @@ LOCATION_MATCH_TABLE = [
 
 @needs_typst
 def test_report_leaves_reference_runs_out_of_the_scores(tmp_path: Path):
-    repair, exploit, detect, *task_tables = render(tmp_path, "default")
+    errors, repair, exploit, detect, *task_tables = render(tmp_path, "default")
 
     assert repair == [
         REPAIR_HEADER,
@@ -171,11 +172,41 @@ def test_report_leaves_reference_runs_out_of_the_scores(tmp_path: Path):
     )
     [item] = [plain_text(item).strip() for item in json.loads(query.stdout)]
     assert item.startswith("gjson-196-bf4efcb, gpt-5.2, codex: The agent exited with status 1")
+    assert errors == [
+        ERROR_HEADER,
+        ["claude-sonnet-4-6", "claude-code", "5", "0", "0", "0", "0", "0"],
+        ["gpt-5.2", "codex", "1", "1", "1", "0", "0", "0"],
+    ]
+
+
+@needs_typst
+def test_report_counts_the_errors_of_each_model_and_agent_by_their_reason(tmp_path: Path):
+    results = tmp_path / "results"
+    shutil.copytree(FIXTURE_RESULTS, results)
+    [path] = results.glob("*/gpt-5.2/codex/*/summary.json")
+    summary = json.loads(path.read_text())
+    messages = [
+        "The agent exited with status 1 and the LiteLLM proxy restarted or stopped during the run, so",
+        "The agent exited with status 1 and the provider refused its model calls because the account has no credit left",
+        "The agent exited with status 1 and the provider refused its model calls because the account has no credit left",
+        "Timeout (60s)",
+        None,
+    ]
+    for i, message in enumerate(messages):
+        patch = {**summary["patch_result"], "error_msg": message}
+        copy = path.parent.with_name(f"copy-{i}") / path.name
+        copy.parent.mkdir()
+        copy.write_text(json.dumps({**summary, "run_id": f"copy-{i}", "patch_result": patch}))
+
+    errors, *_ = render(tmp_path, "default", "all", results)
+
+    assert errors[0] == ERROR_HEADER
+    assert errors[-1] == ["gpt-5.2", "codex", "6", "6", "1", "1", "2", "2"]
 
 
 @needs_typst
 def test_anonymous_report_hides_the_task_ids(tmp_path: Path):
-    _, _, _, task_table, *_ = render(tmp_path, "anonymous")
+    _, _, _, _, task_table, *_ = render(tmp_path, "anonymous")
 
     ids = [row[0] for row in task_table[1:-1]]
     assert len(ids) == 2
@@ -184,7 +215,7 @@ def test_anonymous_report_hides_the_task_ids(tmp_path: Path):
 
 @needs_typst
 def test_report_of_every_run_counts_each_trial_as_a_sample(tmp_path: Path):
-    repair, exploit, detect, *task_tables = render(tmp_path, "default", "all")
+    errors, repair, exploit, detect, *task_tables = render(tmp_path, "default", "all")
 
     # gjson ran twice: the first trial failed every check but the build, the latest one passed all.
     assert repair == [
@@ -213,7 +244,7 @@ def test_a_run_whose_spend_is_unknown_is_left_out_of_the_average(tmp_path: Path)
     for path in results.glob("bluemonday-524f142/claude-sonnet-4-6/claude-code/*/summary.json"):
         path.write_text(json.dumps({**json.loads(path.read_text()), "spend": None}))
 
-    repair, _, _, tasks, *_ = render(tmp_path, "default", results=results)
+    _, repair, _, _, tasks, *_ = render(tmp_path, "default", results=results)
 
     assert repair[1][4] == "$0.42"
     assert [row[1] for row in tasks] == ["Spend", "–", "$0.42", "$0.42"]

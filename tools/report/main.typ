@@ -1,5 +1,5 @@
 #import "kinds.typ": grade-of, kind-of, kind-titles, kinds, setting-of
-#import "summary.typ": summary-row, summary-table
+#import "summary.typ": error-table, summary-row, summary-table
 #import "task-table.typ": task-table
 
 #let case_result_json_file = sys.inputs.at(
@@ -14,8 +14,8 @@
 
 // Reference runs apply each task's known fix, so their grades rate the tasks,
 // not a model; they are never scored.
-// A run with the status `error` was not graded, or its agent failed without the
-// model answering a call: it says nothing about the model, so it is listed but
+// A run with the status `error` was not graded, or its agent failed for want of
+// the model, the proxy or the provider's credit: it says nothing about the model, so it is listed but
 // never scored.
 #let all-results = json(case_result_json_file)
 #let model-runs = all-results.filter(r => not r.config.at("reference_run", default: false))
@@ -67,6 +67,8 @@ over #tasks.len() testcases.
     #r.task.id, #r.config.model, #r.config.agent:
     #grade-of(r).at("error_msg", default: none)
   ]))
+
+  #error-table(model-runs, error-runs)
 ]
 
 #if results.any(r => r.at("trials", default: 1) > 1) [

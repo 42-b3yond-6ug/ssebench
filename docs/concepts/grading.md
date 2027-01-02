@@ -179,7 +179,7 @@ later failures are recorded only in their fields. See
 |---|---|---|
 | `passed` | Grading ran, and every check that ran passed: the build succeeded, `pov_passed` equals `pov_total`, and the functional and intent tests passed. The patch fixes the task. | `[result] Patch success` |
 | `failed` | Grading ran, and a check failed or the patch did not apply. | `[result] Patch failed` |
-| `error` | The patch was not graded (no check ran), or the agent failed because the model answered no call or while the proxy restarted. | `[result] Not graded: <error_msg>` |
+| `error` | The patch was not graded (no check ran), or the agent failed because the model answered no call, the provider's credit ran out or the proxy restarted. | `[result] Not graded: <error_msg>` |
 
 A run is `error` when grading raised an exception (`error_msg` starts with
 `Exception:`), when it ran out of time (`Timeout (<seconds>s)`, with
@@ -203,11 +203,34 @@ the same stays `passed`, and so does every grade of an agent that exited with 0.
 The CLI compares the proxy's container from before the run with the one
 afterwards, so this covers the local proxy, not one in a Kubernetes cluster. If
 Docker does not tell, or the stack is gone by then, the run stays `failed`.
+
+The same holds when the provider's account ran out of credit: a run that fails
+is an `error` when its agent exited with a non-zero status and the provider
+refused a model call for that reason after the last one that it answered. The CLI
+reads this from the proxy's log, never from what the agent printed. It knows the
+answers of Anthropic and OpenAI, and status 402 from any provider but OpenRouter,
+which also sends it for a single request that is too expensive. With another
+provider such a run stays `failed`, and so does one that used up
+[its own budget](/concepts/litellm-proxy#one-key-per-run).
 See [Results format](/concepts/results#result-json).
 
 `just report` shows, for each agent and model, the share of runs that passed
 each check; it counts the latest run of each task, or every run if you ask, see
 [Reports](/concepts/results#reports).
+
+## Out of memory
+
+When a machine has no memory left, the kernel kills a large process, often a
+compiler. A check that loses a process that way fails, and the run is `failed`:
+a patch that makes the build or the tests use up the memory looks the same, and
+it must not count as an `error`. The last line of `error_log` says so when the
+check was the first that failed. If the patch does not explain it, free some
+memory, or run fewer tasks at the same time, and run the task again. The
+[reference agent](/concepts/results#reference-runs) shows whether the known fix
+passes on the machine.
+
+SSEBench reads the kernel's counters of the container (`memory.events`), which
+need cgroup v2. Without them the log says nothing about it.
 
 ## Time limit
 
