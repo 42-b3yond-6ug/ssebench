@@ -30,7 +30,7 @@ import {
   readProject,
   readReview,
   readRunFile,
-  awaitsJudgeSpend,
+  awaitsSummary,
 } from "./pastRuns"
 import { gradeOf } from "./results"
 import { startSDKConnection, stopSDKConnection } from "./sdkWebSocket"
@@ -459,7 +459,7 @@ describe("gradeOf for a detect run with a daemon", () => {
       judgment: { summary: "Matches the reference." },
       judge_spend: 0.005,
     })
-    expect(awaitsJudgeSpend(grade)).toBe(false)
+    expect(awaitsSummary(grade)).toBe(false)
   })
 
   test("a repair grade from the daemon is used as it is", async () => {
@@ -482,14 +482,53 @@ describe("gradeOf for a detect run with a daemon", () => {
     expect(await gradeOf("repair-live", fromDaemon)).toBe(fromDaemon)
   })
 
+  test("a run whose model never answered is an error once the summary says so", async () => {
+    const graded = (status: string, error_msg: string) => ({
+      patch_result: { status, error_msg },
+      runtime_result: { agent_duration: 1, agent_exit_code: 1 },
+    })
+    const fromDaemon = {
+      available: true,
+      ...graded("failed", "PoC failed"),
+      // The daemon does not say how the agent ended
+      runtime_result: { agent_duration: 1 },
+    } as never
+    const dir = runDir("kept")
+    // A kept container's result.json stays as it is
+    writeFileSync(
+      join(dir, "result.json"),
+      JSON.stringify(graded("failed", "PoC failed"))
+    )
+    const look = () => gradeOf("kept", fromDaemon, dir)
+
+    expect(await look()).toMatchObject(graded("failed", "PoC failed"))
+    expect(awaitsSummary(await look())).toBe(true)
+
+    writeFileSync(
+      join(dir, "summary.json"),
+      JSON.stringify(graded("error", "The model answered no call"))
+    )
+    const expected = graded("error", "The model answered no call")
+    expect(await look()).toMatchObject(expected)
+    expect(awaitsSummary(await look())).toBe(false)
+    expect(await gradeOf("kept", null, dir)).toMatchObject(expected)
+
+    writeFileSync(
+      join(dir, "summary.json"),
+      JSON.stringify(graded("failed", "PoC failed"))
+    )
+    expect(await look()).toMatchObject(graded("failed", "PoC failed"))
+    expect(awaitsSummary(await look())).toBe(false)
+  })
+
   test("a detect grade waits for the judge's spend until the summary has it", () => {
-    expect(
-      awaitsJudgeSpend({ available: true, detect_result: {} } as never)
-    ).toBe(true)
-    expect(
-      awaitsJudgeSpend({ available: true, patch_result: {} } as never)
-    ).toBe(false)
-    expect(awaitsJudgeSpend(null)).toBe(false)
+    expect(awaitsSummary({ available: true, detect_result: {} } as never)).toBe(
+      true
+    )
+    expect(awaitsSummary({ available: true, patch_result: {} } as never)).toBe(
+      false
+    )
+    expect(awaitsSummary(null)).toBe(false)
   })
 })
 
