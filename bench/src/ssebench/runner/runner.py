@@ -306,6 +306,7 @@ def record_results(
     settled_spend: Callable[[], float | None] | None = None,
     judge: Judge | None = None,
     container_over: bool = True,
+    failure: str | None = None,
     task_files_sha256: str | None = None,
 ) -> PerTaskEvaluationResult:
     """Complete the run's result.json with the run settings, write the summary beside it, and return it.
@@ -316,7 +317,8 @@ def record_results(
     proxy's delay in booking it, before the run is recorded as an error for which the model is not to blame.
     A failed agent whose spend the proxy does not report, None, is recorded as such an error too.
     A run with no `settled_spend` uses no model. `judge` is the judge of a detect run, whose spend is recorded
-    apart from the agent's.
+    apart from the agent's. `failure` is why the backend could not finish the run, in words that
+    may be published; it is recorded when the run has no result.
 
     Raises:
         UserError: If the summary cannot be written, for example because the disk is full. It holds the summary.
@@ -337,6 +339,8 @@ def record_results(
                 }
             )
     else:
+        if failure is not None:
+            evaluation = f"{evaluation}: {failure}"
         logger.error(f"No result: {evaluation}; recording framework failure.")
         grade = not_graded(run_config.task_kind, f"No result: {evaluation}")
         container_result = EvaluationResult.model_validate(
@@ -535,6 +539,7 @@ class BenchmarkRunner(ABC):
         mark_latest(results_path)
 
         known_spend: float | None = None
+        failure: str | None = None
 
         def record(result_file: Path, container_over: bool = True) -> PerTaskEvaluationResult:
             nonlocal known_spend
@@ -551,6 +556,7 @@ class BenchmarkRunner(ABC):
                 settled_spend=None if isinstance(self.model, NoModel) else self.model.settled_spend,
                 judge=self.judge,
                 container_over=container_over,
+                failure=failure,
                 task_files_sha256=self.task_files,
             )
 
@@ -570,6 +576,7 @@ class BenchmarkRunner(ABC):
                         status = execute(self.backend, spec, results_path)
                 except BackendError as e:
                     logger.error(f"{self.mode.capitalize()} run failed: {e}")
+                    failure = e.public or "the backend could not finish the run, and the log of ssebench says why"
                 else:
                     self._report_exit(status, evaluator_file)
                 finally:

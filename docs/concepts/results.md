@@ -248,7 +248,8 @@ comes from the CLI. For the dummy run (the task config shortened):
 When the container leaves `result.json` empty, for example because it failed to
 start, the CLI still writes it and the summary, with `status` `error`, every
 check `null`, `error_msg` set to `No result: evaluator did not produce output`,
-and `agent_duration` 0. When `result.json` has no `status`, as from an
+followed by a short reason when the backend could not finish the run, and
+`agent_duration` 0. The log of `ssebench` has the details of that reason. When `result.json` has no `status`, as from an
 evaluator that predates the field, the CLI derives it from the checks in the
 same way.
 

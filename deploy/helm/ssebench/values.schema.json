@@ -93,7 +93,8 @@
           "additionalProperties": false
         },
         "ttlSecondsAfterFinished": {"type": "integer", "minimum": 1},
-        "deadlineSlackSeconds": {"type": "integer", "minimum": 1}
+        "deadlineSlackSeconds": {"type": "integer", "minimum": 1},
+        "startTimeoutSeconds": {"type": "integer", "minimum": 1}
       }
     },
     "rbac": {

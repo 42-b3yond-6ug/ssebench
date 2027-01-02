@@ -102,9 +102,9 @@ class KubernetesConfig:
     ttl_seconds: int = 3600
     """How long a finished Job, its pod and its logs stay, before the cluster removes them."""
     deadline_slack: int = 1800
-    """Seconds on top of the agent's timeout before the cluster stops the Job: image pulls, the build and grading."""
-    start_timeout: int = 600
-    """Seconds a run's container may take to start before the run fails."""
+    """Seconds on top of the agent's timeout before the cluster ends a run that has started: grading and reading it."""
+    start_timeout: int = 86400
+    """Seconds a run may wait for a node with room before it fails."""
     capabilities: tuple[str, ...] = CAPABILITIES
 
     @classmethod
@@ -123,6 +123,7 @@ class KubernetesConfig:
             resources=_resources(settings.get("SSEBENCH_K8S_RESOURCES")),
             ttl_seconds=_positive("SSEBENCH_K8S_TTL_SECONDS", 3600),
             deadline_slack=_positive("SSEBENCH_K8S_DEADLINE_SLACK", 1800),
+            start_timeout=_positive("SSEBENCH_K8S_START_TIMEOUT", 86400),
         )
 
 
