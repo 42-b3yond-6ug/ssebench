@@ -635,7 +635,9 @@ The command starts the [LiteLLM proxy](/concepts/litellm-proxy) once, like
 built first, with its output in `logs/<task>.build.log`, and a job with no task left
 to start helps with the runs of another task, as long as at most two runs of one
 project go side by side. Tests that depend on timing can fail under that load:
-grade such a task again with `--jobs 1`.
+grade such a task again with `--jobs 1`. Runs side by side also add up their
+memory: two runs of a CPython task, whose tests start a process per core, needed
+13 GiB together on 8 cores, and two runs of a Go or a small C task under 1 GiB.
 
 ```sh
 uv run ssebench dataset verify gjson-196-bf4efcb
