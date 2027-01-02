@@ -1,141 +1,158 @@
-import { afterAll, beforeAll, expect, test } from "bun:test"
-import { readFileSync, rmSync, writeFileSync } from "node:fs"
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test"
+import { readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
-import { checkHealth, listSessions, shutdownOpenCode } from "./opencode"
+import { stopAssistants } from "./assistantServer"
+import { checkHealth, createSession, listSessions } from "./opencode"
 import { refreshRuns } from "./runner"
-import { createFakes, runJson, setState, type Fakes } from "./testing"
+import {
+  createFakes,
+  fakeAssistant,
+  setState,
+  until,
+  type Fakes,
+} from "./testing"
 
 let fakes: Fakes
-let started: string
-let busy: string
-let proxy: ReturnType<typeof Bun.serve>
-let proxyStatus = 200
+let assistant: ReturnType<typeof fakeAssistant>
+/** How long OpenCode takes to answer */
+let delay = 0
 const savedEnv: Record<string, string | undefined> = {}
 
 beforeAll(() => {
   fakes = createFakes()
-  started = join(fakes.dir, "started")
-  busy = join(fakes.dir, "busy")
-  // A CLI whose `opencode serve` answers a moment after it started, as the
-  // real one does. A second one cannot have the port. The state says which
-  // port of this machine stands for which one of the container.
-  const cli = join(fakes.dir, "cli.ts")
-  writeFileSync(
-    cli,
-    `import { appendFileSync, existsSync } from "node:fs"
-if (process.argv.includes("serve")) {
-  const port = process.argv[process.argv.indexOf("--port") + 1]
-  appendFileSync(${JSON.stringify(started)}, port + "\\n")
-  await Bun.sleep(1500)
-  const { endpoints } = await Bun.file(process.env.FAKE_RUNNER_DIR + "/state.json").json()
-  Bun.serve({ hostname: "127.0.0.1", port: new URL(endpoints[port]).port, async fetch() {
-    if (existsSync(${JSON.stringify(busy)})) await Bun.sleep(2500)
-    return Response.json([])
-  } })
-} else {
-  await import(${JSON.stringify(join(import.meta.dir, "fakeRunner.ts"))})
-}
-`
-  )
-  proxy = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    fetch: () =>
-      Response.json({ key: "sk-assistant" }, { status: proxyStatus }),
+  assistant = fakeAssistant(fakes, async (req) => {
+    await Bun.sleep(delay)
+    return Response.json(req.method === "POST" ? { id: "ses_a" } : [])
   })
-  setEnv({
-    ...fakes.env,
-    SSEBENCH_CLI: `${process.execPath} ${cli}`,
-    LITELLM_PORT: String(proxy.port),
-    LITELLM_MASTER_KEY: "sk-master",
-  })
-  show("run-start", { "4098": freeUrl() })
+  setEnv({ ...fakes.env, ...assistant.env })
 })
 
-function setEnv(env: Record<string, string>) {
-  for (const [key, value] of Object.entries(env)) {
-    savedEnv[key] = process.env[key]
-    process.env[key] = value
-  }
-}
-
-/** A URL of this machine where nothing listens yet */
-function freeUrl(): string {
-  const probe = Bun.serve({ port: 0, fetch: () => new Response() })
-  const url = `http://127.0.0.1:${probe.port}`
-  probe.stop(true)
-  return url
-}
-
-/** Makes one run the only one, with the URLs of its container's ports */
-function show(id: string, endpoints: Record<string, string>) {
-  const env = {
-    SSE_BASE_URL: "http://litellm:4000",
-    SSE_MODEL_NAME: "model-x",
-  }
-  setState(fakes, { runs: [runJson(id)], endpoints, env: { [id]: env } })
-  refreshRuns()
-  rmSync(started, { force: true })
-}
+beforeEach(() => {
+  delay = 0
+  assistant.setOpenCode(assistant.listens)
+  rmSync(join(fakes.runnerDir, "opencode.log"), { force: true })
+})
 
 afterAll(async () => {
-  await shutdownOpenCode()
-  proxy.stop(true)
-  for (const [key, value] of Object.entries(savedEnv)) {
-    if (value === undefined) delete process.env[key]
-    else process.env[key] = value
-  }
+  await stopAssistants()
+  assistant.stop()
+  setEnv(savedEnv)
   rmSync(fakes.dir, { recursive: true, force: true })
 })
 
-/** The container's ports for which a server was started, in order */
-const starts = () => readFileSync(started, "utf-8").trim().split("\n")
+function setEnv(env: Record<string, string | undefined>) {
+  for (const [key, value] of Object.entries(env)) {
+    savedEnv[key] = process.env[key]
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+}
 
-test("the assistant starts once, and is healthy when it answers", async () => {
-  const [first, second] = await Promise.all([
+/** Makes one run the only one */
+function show(id: string, state = assistant.state(id)) {
+  setState(fakes, state)
+  refreshRuns()
+}
+
+test("the assistant starts once, with the run's model, and answers", async () => {
+  show("run-start")
+  const both = await Promise.all([
     checkHealth("run-start"),
     checkHealth("run-start"),
   ])
-  expect(first.healthy).toBe(true)
-  expect(second.healthy).toBe(true)
-  expect(starts()).toEqual(["4098"])
-}, 20_000)
+  for (const health of both) {
+    expect(health).toMatchObject({ healthy: true, model: "model-x" })
+  }
+  expect(assistant.starts()).toHaveLength(1)
+  expect(assistant.starts()[0].config.model).toBe("ssebench/model-x")
+})
 
 test("a busy assistant is not started again", async () => {
-  writeFileSync(busy, "")
-  const { healthy } = await checkHealth("run-start")
-  rmSync(busy)
-  expect(healthy).toBe(true)
-  expect(starts()).toEqual(["4098"])
-}, 20_000)
+  show("run-busy")
+  await checkHealth("run-busy")
+  delay = 2500
+  expect((await checkHealth("run-busy")).healthy).toBe(true)
+  expect(assistant.starts()).toHaveLength(1)
+})
 
-test("the assistant says why it cannot start, and starts when asked again", async () => {
-  show("run-refused", { "4098": freeUrl() })
-  proxyStatus = 500
-  const refused = await checkHealth("run-refused")
-  expect(refused.healthy).toBe(false)
-  expect(refused.problem).toContain("HTTP 500")
+test("each start has a password of its own, which no command line shows", async () => {
+  show("run-password")
+  await checkHealth("run-password")
+  await stopAssistants()
+  expect((await checkHealth("run-password")).healthy).toBe(true)
 
-  proxyStatus = 200
-  // Only the user's own check tries again at once, not the list's refresh
-  expect((await listSessions("run-refused")).status).toBe(503)
-  expect(await checkHealth("run-refused")).toMatchObject({
-    healthy: true,
-    model: "model-x",
-  })
-}, 20_000)
+  const [first, second] = assistant.starts().map((start) => start.password)
+  expect(first.length).toBeGreaterThanOrEqual(32)
+  expect(second).not.toBe(first)
+  const calls = readFileSync(fakes.callsLog, "utf-8")
+  for (const secret of [first, second, "sk-assistant"]) {
+    expect(calls).not.toContain(secret)
+  }
+})
 
-test("a server that stops in the middle of its answer does not hold up the start", async () => {
-  using stalled = Bun.serve({
+test("a server that the agent runs in the container gets no request", async () => {
+  const requests: string[] = []
+  using planted = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    idleTimeout: 0,
-    fetch: () =>
-      new Response(
-        new ReadableStream({ start: (body) => body.enqueue(Buffer.from("[")) })
-      ),
+    fetch(req) {
+      requests.push(req.url)
+      return Response.json([])
+    },
   })
-  show("run-stall", { "4098": `http://127.0.0.1:${stalled.port}` })
-  expect((await checkHealth("run-stall")).healthy).toBe(false)
-  expect(starts()).toEqual(["4098"])
-}, 20_000)
+  const url = `http://127.0.0.1:${planted.port}`
+  const state = assistant.state("run-planted")
+  show("run-planted", {
+    ...state,
+    endpoints: { ...state.endpoints, "4096": url, "4098": url },
+  })
+  // OpenCode cannot start, so nothing but the planted server listens
+  assistant.setOpenCode("exit 1")
+  expect((await checkHealth("run-planted")).healthy).toBe(false)
+  expect((await createSession("run-planted", "Title")).status).toBe(503)
+
+  assistant.setOpenCode(assistant.listens)
+  expect((await checkHealth("run-planted")).healthy).toBe(true)
+  expect((await createSession("run-planted", "Title")).status).toBe(200)
+  expect(requests).toEqual([])
+})
+
+test("no request goes to the port of a server that has ended", async () => {
+  show("run-ended")
+  const pidFile = join(fakes.dir, "pid")
+  assistant.setOpenCode(`echo $$ > '${pidFile}'\n${assistant.listens}`)
+  await checkHealth("run-ended")
+  process.kill(Number(readFileSync(pidFile, "utf-8")))
+  await until("another start", () => {
+    void listSessions("run-ended")
+    return assistant.starts().length > 1
+  })
+  // The stand-in refuses the password of any start but the last
+  expect((await listSessions("run-ended")).status).toBe(200)
+})
+
+test("the server ends with the web UI", async () => {
+  show("run-stop")
+  const pidFile = join(fakes.dir, "pid-stop")
+  assistant.setOpenCode(`echo $$ > '${pidFile}'\n${assistant.listens}`)
+  await checkHealth("run-stop")
+  const pid = Number(readFileSync(pidFile, "utf-8"))
+  expect(process.kill(pid, 0)).toBe(true)
+  await stopAssistants()
+  expect(() => process.kill(pid, 0)).toThrow()
+})
+
+test("an assistant that cannot start says why, and starts when asked again", async () => {
+  const { LITELLM_PORT } = process.env
+  show("run-refused")
+  setEnv({ LITELLM_PORT: "1" })
+  const refused = await checkHealth("run-refused")
+  setEnv({ LITELLM_PORT })
+  expect(refused.healthy).toBe(false)
+  expect(refused.problem).toContain("The LiteLLM proxy does not answer")
+
+  // The list of conversations refreshes by itself, which starts nothing
+  expect((await listSessions("run-refused")).status).toBe(503)
+  expect(assistant.starts()).toHaveLength(0)
+  expect((await checkHealth("run-refused")).healthy).toBe(true)
+})

@@ -48,8 +48,8 @@ import {
   checkHealth as checkOpenCodeHealth,
   replyToPermission as replyOpenCodePermission,
   streamSessionEvents,
-  shutdownOpenCode,
 } from "./opencode"
+import { stopAssistants } from "./assistantServer"
 import {
   ptyProxyBuilt,
   createPTYSession,
@@ -1131,7 +1131,7 @@ async function handleShutdown(signal: string): Promise<void> {
   shutdownAllSDKConnections()
 
   // Shutdown OpenCode processes
-  await Promise.all([terminals, shutdownOpenCode()])
+  await Promise.all([terminals, stopAssistants()])
 
   process.exit(0)
 }

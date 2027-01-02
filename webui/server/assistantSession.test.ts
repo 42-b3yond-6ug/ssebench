@@ -2,10 +2,17 @@ import { afterAll, beforeAll, expect, test } from "bun:test"
 import { rmSync } from "node:fs"
 import { replyToPermission, sendMessage, streamSessionEvents } from "./opencode"
 import { refreshRuns } from "./runner"
-import { createFakes, runJson, setState, type Fakes } from "./testing"
+import {
+  createFakes,
+  fakeAssistant,
+  runJson,
+  setState,
+  type Fakes,
+} from "./testing"
+import { stopAssistants } from "./assistantServer"
 
 let fakes: Fakes
-let opencode: ReturnType<typeof Bun.serve>
+let assistant: ReturnType<typeof fakeAssistant>
 const savedEnv: Record<string, string | undefined> = {}
 let prompt: { tools?: Record<string, boolean> } = {}
 /** Set to make OpenCode answer nothing, as a busy one does */
@@ -23,86 +30,85 @@ const request = (id: string, sessionID: string) => ({
 
 beforeAll(() => {
   fakes = createFakes()
-  for (const [key, value] of Object.entries(fakes.env)) {
+  assistant = fakeAssistant(fakes, async (req) => {
+    const url = new URL(req.url)
+    if (isBusy) return new Response(null, { status: 500 })
+    if (url.pathname === "/session/ses_a") {
+      if (req.method === "PATCH") {
+        const update = (await req.json()) as { permission: Rule[] }
+        rules = [...rules, ...update.permission]
+      }
+      return Response.json({ id: "ses_a", permission: rules })
+    }
+    if (url.pathname === "/session") return Response.json([])
+    if (url.pathname === "/session/status") {
+      return Response.json({ ses_busy: { type: "busy" } })
+    }
+    if (url.pathname === "/permission") {
+      // OpenCode keeps the requests of each directory apart
+      return Response.json(
+        url.searchParams.get("directory") === "/src"
+          ? [
+              request("per_other", "ses_b"),
+              request("per_1", "ses_a"),
+              request("per_sub", "ses_sub_sub"),
+            ]
+          : []
+      )
+    }
+    if (url.pathname === "/event") {
+      const events = [
+        { type: "server.connected", properties: {} },
+        { type: "message.updated", properties: { sessionID: "ses_sub" } },
+        { type: "permission.replied", properties: { sessionID: "ses_sub" } },
+        { type: "session.idle", properties: { sessionID: "ses_a" } },
+      ]
+      const body = events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("")
+      return new Response(body, {
+        headers: { "content-type": "text/event-stream" },
+      })
+    }
+    // A subagent of a subagent of ses_a; the other sessions have no parent
+    if (url.pathname === "/session/ses_sub_sub") {
+      return Response.json({ id: "ses_sub_sub", parentID: "ses_sub" })
+    }
+    if (url.pathname === "/session/ses_sub") {
+      return Response.json({ id: "ses_sub", parentID: "ses_a" })
+    }
+    if (url.pathname === "/session/ses_b") {
+      return Response.json({ id: "ses_b" })
+    }
+    if (url.pathname === "/session/ses_a/message") {
+      prompt = (await req.json()) as typeof prompt
+      return Response.json({})
+    }
+    // What OpenCode 1.19.6 says about a request that is no longer open
+    return Response.json(
+      { _tag: "PermissionNotFoundError", message: "not found" },
+      { status: 404 }
+    )
+  })
+  for (const [key, value] of Object.entries({
+    ...fakes.env,
+    ...assistant.env,
+  })) {
     savedEnv[key] = process.env[key]
     process.env[key] = value
   }
-  opencode = Bun.serve({
-    hostname: "127.0.0.1",
-    port: 0,
-    async fetch(req) {
-      const url = new URL(req.url)
-      if (isBusy) return new Response(null, { status: 500 })
-      if (url.pathname === "/session/ses_a") {
-        if (req.method === "PATCH") {
-          const update = (await req.json()) as { permission: Rule[] }
-          rules = [...rules, ...update.permission]
-        }
-        return Response.json({ id: "ses_a", permission: rules })
-      }
-      if (url.pathname === "/session") return Response.json([])
-      if (url.pathname === "/session/status") {
-        return Response.json({ ses_busy: { type: "busy" } })
-      }
-      if (url.pathname === "/permission") {
-        // OpenCode keeps the requests of each directory apart
-        return Response.json(
-          url.searchParams.get("directory") === "/src"
-            ? [
-                request("per_other", "ses_b"),
-                request("per_1", "ses_a"),
-                request("per_sub", "ses_sub_sub"),
-              ]
-            : []
-        )
-      }
-      if (url.pathname === "/event") {
-        const events = [
-          { type: "server.connected", properties: {} },
-          { type: "message.updated", properties: { sessionID: "ses_sub" } },
-          { type: "permission.replied", properties: { sessionID: "ses_sub" } },
-          { type: "session.idle", properties: { sessionID: "ses_a" } },
-        ]
-        const body = events
-          .map((e) => `data: ${JSON.stringify(e)}\n\n`)
-          .join("")
-        return new Response(body, {
-          headers: { "content-type": "text/event-stream" },
-        })
-      }
-      // A subagent of a subagent of ses_a; the other sessions have no parent
-      if (url.pathname === "/session/ses_sub_sub") {
-        return Response.json({ id: "ses_sub_sub", parentID: "ses_sub" })
-      }
-      if (url.pathname === "/session/ses_sub") {
-        return Response.json({ id: "ses_sub", parentID: "ses_a" })
-      }
-      if (url.pathname === "/session/ses_b") {
-        return Response.json({ id: "ses_b" })
-      }
-      if (url.pathname === "/session/ses_a/message") {
-        prompt = (await req.json()) as typeof prompt
-        return Response.json({})
-      }
-      // What OpenCode 1.19.6 says about a request that is no longer open
-      return Response.json(
-        { _tag: "PermissionNotFoundError", message: "not found" },
-        { status: 404 }
-      )
-    },
-  })
+  const state = assistant.state("run-requests")
   setState(fakes, {
+    ...state,
     runs: [
-      runJson("run-requests"),
+      ...state.runs!,
       runJson("run-over", { state: "exited", exit_code: 0 }),
     ],
-    endpoints: { "4098": `http://127.0.0.1:${opencode.port}` },
   })
   refreshRuns()
 })
 
-afterAll(() => {
-  opencode.stop(true)
+afterAll(async () => {
+  await stopAssistants()
+  assistant.stop()
   for (const [key, value] of Object.entries(savedEnv)) {
     if (value === undefined) delete process.env[key]
     else process.env[key] = value
@@ -186,12 +192,12 @@ test("an answer that OpenCode cannot take says whether the run is gone", async (
   const cli = process.env.SSEBENCH_CLI
   isBusy = true
   try {
-    expect(await reply("run-requests")).toBe(500)
+    expect(await reply("run-requests")).toBe(400)
     expect(await reply("run-over")).toBe(503)
     // A listing that fails does not say that the run is gone
     process.env.SSEBENCH_CLI = "false"
     refreshRuns()
-    expect(await reply("run-requests")).toBe(500)
+    expect(await reply("run-over")).toBe(500)
   } finally {
     process.env.SSEBENCH_CLI = cli
     refreshRuns()

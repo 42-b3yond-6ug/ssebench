@@ -384,8 +384,6 @@ export interface ExecOptions {
   user?: string
   tty?: boolean
   stdin?: boolean
-  /** Variables the command gets, by name; their values come from the CLI's environment */
-  envNames?: string[]
 }
 
 /** The argument vector that runs `command` in a run, through the CLI. `command` is never parsed by a shell. */
@@ -401,7 +399,6 @@ export function execCommand(
     ...(options.user ? ["--user", options.user] : []),
     ...(options.tty ? ["--tty"] : []),
     ...(options.stdin ? ["--stdin"] : []),
-    ...(options.envNames ?? []).flatMap((name) => ["--env", name]),
     id,
     "--",
     ...command,
