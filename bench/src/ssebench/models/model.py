@@ -168,7 +168,11 @@ class Model:
                 return UserInfoResult.model_validate_json(response.text).user_info.spend
             except (httpx.HTTPError, ValidationError) as e:
                 if attempt == attempts:
-                    logger.error(f"The spend is unknown: the LiteLLM proxy at {self.host_url} did not report it: {e}")
+                    # A caller that makes a single attempt asks again later.
+                    level = logging.ERROR if attempts > 1 else logging.DEBUG
+                    logger.log(
+                        level, f"The spend is unknown: the LiteLLM proxy at {self.host_url} did not report it: {e}"
+                    )
                 else:
                     time.sleep(SPEND_RETRY_SECONDS)
         return None
