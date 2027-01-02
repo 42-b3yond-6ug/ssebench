@@ -1582,6 +1582,9 @@ def start_exploit(mode: str, difficulty: int) -> Deployment:
 
 def evaluate(dep: Deployment, *env: str) -> dict[str, Any]:
     """End the agent phase as the entrypoint does, grade as root with the evaluator, and return result.json."""
+    if dep.agent == dep.daemon:
+        # The end of the phase ends the stand-in for the agent, and the entrypoint would then grade as well.
+        _ = subprocess.run(["docker", "kill", "--signal", "STOP", dep.agent], check=True, stdout=subprocess.DEVNULL)
     ended = exec_in(
         dep.daemon, "curl", "-s", "--unix-socket", ADMIN_SOCKET, "-X", "POST", "http://d/admin/agent_exited"
     )

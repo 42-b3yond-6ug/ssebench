@@ -393,8 +393,10 @@ reach:
   from reaching the internet, not the model: requests to the proxy go to the
   provider. SSEBench's own proxy [refuses](/concepts/litellm-proxy#the-stack)
   what would make the provider open a page for the model, such as web search or
-  the URL of a document; with your own proxy, it works. A model may also know
-  the upstream fix from its training data, which SSEBench does not detect.
+  the URL of a document. A LiteLLM proxy of your own needs [SSEBench's
+  file](/concepts/litellm-proxy#the-stack) for that, and to hold a run to its
+  model and its budget. A model may also know the upstream fix from its training
+  data, which SSEBench does not detect.
 - **Runs share the proxy.** It is on the network of every run, so what an agent
   can make the proxy do is not limited to its own run. Give each experiment its
   own Compose project, and so its own proxy, if that matters.

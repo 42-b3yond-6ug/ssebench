@@ -183,8 +183,12 @@ def test_a_proxy_that_is_gone_does_not_hold_up_the_end_of_a_kept_run(
 FAILED = GRADED.replace('"build_success": true', '"build_success": false')
 
 
-@pytest.mark.parametrize(("graded_after_the_stop", "grade"), [(True, "error"), (False, "failed")])
+@pytest.mark.parametrize(
+    ("result", "graded_after_the_stop", "grade"),
+    [(FAILED, True, "error"), (FAILED, False, "failed"), (GRADED, True, "passed")],
+)
 def test_a_grading_that_was_stopped_does_not_blame_the_model(
+    result: str,
     graded_after_the_stop: bool,
     grade: str,
     task: LocalTask,
@@ -198,7 +202,7 @@ def test_a_grading_that_was_stopped_does_not_blame_the_model(
 
     def container(cmd: list[str]) -> int:
         [results] = [Path(v.removesuffix(f":{RESULTS_PATH}")) for v in options(cmd, "-v") if v.endswith(RESULTS_PATH)]
-        _ = (results / "result.json").write_text(FAILED)
+        _ = (results / "result.json").write_text(result)
         graded_at = now + (1 if graded_after_the_stop else -1)
         os.utime(results / "result.json", (graded_at, graded_at))
         return 0

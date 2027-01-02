@@ -142,8 +142,9 @@ comparable.
   proxy](/concepts/litellm-proxy#one-key-per-run) it may call. SSEBench's own
   proxy also [refuses](/concepts/litellm-proxy#the-stack) a request that turns
   on a tool of the provider, such as web search, or that names an image or a
-  document by its URL. Your own proxy forwards both, unless you add that check
-  to it.
+  document by its URL. A LiteLLM proxy of your own needs [SSEBench's
+  file](/concepts/litellm-proxy#the-stack) for that, and to hold a run to its
+  model and its budget.
 - **The shared proxy.** All runs of a Compose project use one proxy, which is on
   the network of each. What an agent can make the proxy do can therefore affect
   other runs, for example by overloading it. Use a separate Compose project for
