@@ -6,6 +6,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -76,8 +77,10 @@ class TestPatchResultMarkFailure:
         assert result.error_log == "first log"
 
 
-MACHINE = "because the machine ran out of memory."
-LIMIT = "because the container reached its memory limit."
+KILLED = "[ssebench] The kernel killed a process of this check because "
+LIMIT = KILLED + "the container reached its memory limit."
+MACHINE = KILLED + "the machine ran out of memory."
+AGAIN = "[ssebench] This was the second attempt: in the first one, the machine ran out of memory."
 
 
 @pytest.mark.parametrize(
@@ -90,20 +93,28 @@ LIMIT = "because the container reached its memory limit."
     ],
 )
 @pytest.mark.parametrize(
-    ("before", "after", "end"),
+    ("counts", "end"),
     [
-        ((0, 1), (0, 2), MACHINE),
-        ((0, 1), (1, 2), LIMIT),
-        ((1, 1), (1, 1), "output"),
-        (None, None, "output"),
+        ([(0, 1), (0, 2), (0, 2)], f"output\n{AGAIN}"),
+        ([(0, 1), (0, 2), (0, 3)], f"output\n{MACHINE}\n{AGAIN}"),
+        ([(0, 1), (0, 2), (1, 3)], f"output\n{LIMIT}\n{AGAIN}"),
+        ([(0, 1), (1, 2)], f"output\n{LIMIT}"),
+        ([(1, 1), (1, 1)], "output"),
+        ([None, None], "output"),
     ],
-    ids=["machine", "own-limit", "killed-earlier", "not-counted"],
+    ids=[
+        "machine, and the second attempt fails by itself",
+        "machine, twice",
+        "machine, then own limit",
+        "own limit",
+        "killed earlier",
+        "not counted",
+    ],
 )
 def test_the_log_of_a_failed_check_says_that_memory_ran_out(
     check: str,
     message: str,
-    before: tuple[int, int] | None,
-    after: tuple[int, int] | None,
+    counts: list[tuple[int, int] | None],
     end: str,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -123,10 +134,12 @@ def test_the_log_of_a_failed_check_says_that_memory_ran_out(
         if counts:
             _ = events.write_text("max 7\noom {}\noom_kill {}\n".format(*counts))
 
+    before, *after = counts
+
     def run(name: str) -> ScriptResult:
         if name != check:
             return ScriptResult(0, "", "")
-        count(after)
+        count(after.pop(0))
         return ScriptResult(1, "", "output")
 
     count(before)
@@ -139,6 +152,7 @@ def test_the_log_of_a_failed_check_says_that_memory_ran_out(
     # Never an error: a patch that eats the memory must not escape its grade.
     assert (result.status(), result.error_msg) == ("failed", message)
     assert result.error_log is not None and result.error_log.endswith(end)
+    assert not after, "a check runs twice only when the machine ran out of memory"
 
 
 class Checks:
@@ -188,6 +202,39 @@ class Checks:
             return ScriptResult(code=124 if killed else 0, stdout="", stderr="")
 
         return run
+
+
+def test_a_check_that_the_machine_had_no_memory_for_gets_a_second_attempt(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """Its second result counts, and it takes the time that is left, not that of the checks after it."""
+    events = tmp_path / "memory.events"
+    monkeypatch.setattr(grading, "_MEMORY_EVENTS", events)
+    _ = events.write_text("oom 0\noom_kill 0\n")
+    checks = Checks(monkeypatch, build=100)
+    build = grading.tools.bencher.build
+    limits: list[float | None] = []
+
+    def killed_once(**options: Any) -> ScriptResult:
+        result = build(**options)
+        limits.append(options["time_limit"])
+        if len(limits) > 1:
+            return result
+        _ = events.write_text("oom 0\noom_kill 1\n")
+        return ScriptResult(code=1, stdout="", stderr="")
+
+    monkeypatch.setattr(grading.tools.bencher, "build", killed_once)
+    result = grade(time_limit=1000)
+
+    assert (result.status(), result.error_log) == ("passed", None)
+    assert limits == [1000 / 2, 900 / 2]
+    assert checks.limits == {
+        "build": 900 / 2,
+        "a": 800 / 2,
+        "b": 800 / 2,
+        "function_test": 800 / 2,
+        "intent_test": 800,
+    }
 
 
 class TestTimeLimit:

@@ -234,16 +234,25 @@ each check; it counts the latest run of each task, or every run if you ask, see
 ## Out of memory
 
 When a machine has no memory left, the kernel kills a large process, often a
-compiler. A check that loses a process that way fails, and the run is `failed`:
-a patch that makes the build or the tests use up the memory looks the same. The
-last line of `error_log` says so when the check was the first that failed. If the
-patch does not explain it, free some memory, or run fewer tasks at the same time,
-and run the task again. The [reference agent](/concepts/results#reference-runs)
+compiler. When a check fails and lost a process that way, the evaluator runs it
+once more, in the time that is left for grading, and the second result counts:
+the memory may have gone to other programs on the machine. A check that fails
+again has failed, and so has the run, never an `error`, since a patch that makes
+the build or the tests use up the memory looks the same. The price is that such a
+check takes up to twice as long, and that a patch that passes only sometimes gets
+a second try. A check is not repeated when the container reached a memory limit of
+its own, as on [Kubernetes](/deployment/kubernetes#the-job).
+
+The end of `error_log` says when memory ran out, if the check was the first that
+failed. If the patch does not explain it, free some memory, or run fewer tasks at
+the same time, and run the task again. The [reference agent](/concepts/results#reference-runs)
 shows whether the known fix passes on the machine. When the kernel kills the
 grader itself, there is no result, and the run is an `error`.
 
 SSEBench reads the kernel's counters of the container (`memory.events`), which
-need cgroup v2. Without them the log says nothing about it.
+need cgroup v2. Without them no check is repeated, and the log says nothing about
+it. Only the checks of a patch are repeated, not those of a proof of concept in an
+[`exploit` run](#grading-an-exploit).
 
 ## Time limit
 

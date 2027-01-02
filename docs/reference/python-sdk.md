@@ -616,6 +616,9 @@ With `time_limit`, in seconds, the checks share that time: each one may take hal
 left when it starts, and the last one all of it. A check that needs longer is killed and has
 failed, whether the patch makes it hang or only slow.
 
+A check that failed while the kernel killed one of its processes, because the machine and not
+only the container ran out of memory, runs once more, in the time that is left.
+
 Call it over the daemon's admin socket, after the agent has finished: it applies the agent's
 diff to the copy of the repository that is graded, and the agent-facing socket refuses that.
 
