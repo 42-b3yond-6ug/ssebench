@@ -323,6 +323,9 @@ part_kind() {
 	baseline=$(run_id docker-baseline)
 	uv run ssebench run --agent reference --task "$TASK" --mode sandbox --local datasets/pilot --run-id "$baseline"
 	jq -e '.patch_result.status == "passed"' "results/$TASK/none/reference/$baseline/result.json"
+	# For the web UI's assistant, which needs a run with a model. Nothing calls it.
+	docker build -t "$SSEBENCH_REGISTRY/agent-dummy/$TASK:$v" \
+		--build-context "ssebench-agent=docker-image://$SSEBENCH_REGISTRY/tool/$TASK:$v" agents/dummy
 
 	if ! wait "$cluster_pid"; then
 		echo "The cluster did not come up; log: $LOGDIR/kind.cluster.log"
@@ -331,7 +334,7 @@ part_kind() {
 	fi
 	kind load docker-image --name "$cluster" \
 		"$SSEBENCH_REGISTRY/litellm:$v" "$SSEBENCH_REGISTRY/catalog:$v" "$SSEBENCH_REGISTRY/webui:$v" \
-		"$SSEBENCH_REGISTRY/agent-reference/$TASK:$v" postgres:16
+		"$SSEBENCH_REGISTRY/agent-reference/$TASK:$v" "$SSEBENCH_REGISTRY/agent-dummy/$TASK:$v" postgres:16
 
 	kubectl create namespace ssebench-runs
 	kubectl create namespace ssebench
@@ -346,7 +349,7 @@ part_kind() {
 		--set 'litellm.providerKeySecrets={provider-keys}'
 
 	local status=0
-	IMAGE_PULL_POLICY=Never PROBE_IMAGE="$SSEBENCH_REGISTRY/litellm:$v" tests/helm/smoke.sh || status=$?
+	IMAGE_PULL_POLICY=Never PROBE_IMAGE="$SSEBENCH_REGISTRY/litellm:$v" ASSISTANT_MODEL=$MODEL tests/helm/smoke.sh || status=$?
 	if [ "$status" -ne 0 ]; then
 		kubectl get pods,jobs,networkpolicy -A -o wide || true
 		kubectl -n ssebench describe pods || true
