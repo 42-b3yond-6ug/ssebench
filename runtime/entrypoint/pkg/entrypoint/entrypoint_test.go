@@ -2,6 +2,7 @@ package entrypoint
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"maps"
 	"net"
@@ -565,6 +566,44 @@ func TestStopSignalBeforeGradingInterruptsTheRun(t *testing.T) {
 
 	if status := rt.stopOn(syscall.SIGTERM); status != 1 {
 		t.Errorf("exit status = %d, want 1", status)
+	}
+}
+
+func TestStopSignalWhileGradingLeavesNoGrade(t *testing.T) {
+	rt, _ := testRuntime(t, newAdminServer(t), time.Minute, "true")
+	fifo := filepath.Join(t.TempDir(), "evaluator")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A child of the evaluator holds the FIFO open, as the evaluator itself is a child of uv.
+	useEvaluator(t, "(sleep 60) >"+fifo+"; true")
+	ended := make(chan error, 1)
+	started := make(chan struct{})
+	go func() {
+		f, err := os.Open(fifo)
+		close(started)
+		if err == nil {
+			defer f.Close()
+			_, err = io.ReadAll(f)
+		}
+		ended <- err
+	}()
+	go rt.Evaluate(AgentResult{})
+	select {
+	case <-started:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the evaluator did not start")
+	}
+	if status := rt.stopOn(syscall.SIGTERM); status != 1 {
+		t.Errorf("exit status = %d, want 1", status)
+	}
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the evaluator runs on after the run was stopped, so it could write a grade")
 	}
 }
 
