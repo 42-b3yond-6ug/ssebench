@@ -358,11 +358,11 @@ def cmd_proxy(args: argparse.Namespace) -> int:
             case "build":
                 _ = stack.build(stack.config_hash(), force=args.rebuild)
             case "down":
-                stack.down(volumes=args.volumes)
+                stack.down(volumes=args.volumes, force=args.force)
             case _:
                 logger.error(f"Unknown action: {args.action}")
                 return 1
-    except TimeoutError as e:
+    except (TimeoutError, UserError) as e:
         logger.error(e)
         return 1
     except subprocess.CalledProcessError as e:
@@ -684,7 +684,7 @@ def build_parser(commands: Sequence[Command] = ()) -> tuple[argparse.ArgumentPar
         "--force",
         action="store_true",
         help="With up, restart a proxy whose configuration changed at once; without it, up waits for the runs "
-        "in progress, whose model calls would fail",
+        "in progress, whose model calls would fail. With down, stop the stack although runs in progress use it",
     )
 
     # ==================== init subcommand ====================
