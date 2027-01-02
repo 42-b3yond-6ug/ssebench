@@ -290,6 +290,12 @@ def test_compose_publishes_the_proxy_on_loopback_unless_told_otherwise() -> None
     assert service["ports"] == ["${LITELLM_BIND:-127.0.0.1}:${LITELLM_PORT:-4000}:4000"]
 
 
+def test_compose_restarts_a_proxy_that_crashes() -> None:
+    service = yaml.safe_load(paths.compose_file().read_text())["services"]["litellm"]
+
+    assert service["restart"] == "on-failure:5"
+
+
 def test_compose_healthcheck_uses_a_tool_the_image_has() -> None:
     check = yaml.safe_load(paths.compose_file().read_text())["services"]["litellm"]["healthcheck"]["test"]
 
@@ -305,9 +311,10 @@ def test_the_published_proxy_image_carries_the_config_label() -> None:
 
 
 class Containers:
-    """Answers `docker ps` and `docker logs` for the stack's services."""
+    """Answers `docker ps`, `docker logs` and, from `restarts`, `docker inspect` for the stack's services."""
 
-    def __init__(self, states: dict[str, str], logs: dict[str, str]) -> None:
+    def __init__(self, states: dict[str, str], logs: dict[str, str], restarts: list[int] | None = None) -> None:
+        self.restarts = restarts or []
         self.states = states
         self.logs = logs
         self.commands: list[list[str]] = []
@@ -320,6 +327,10 @@ class Containers:
             return subprocess.CompletedProcess(cmd, 0, f"id-{service} {state}\n" if state else "", "")
         if cmd[:2] == ["docker", "logs"]:
             return subprocess.CompletedProcess(cmd, 0, "", self.logs[cmd[-1].removeprefix("id-")])
+        if cmd[:2] == ["docker", "inspect"] and self.restarts:
+            return subprocess.CompletedProcess(
+                cmd, 0, f"{self.restarts.pop(0)}\n", "WARNING: Error parsing config file\n"
+            )
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
 
@@ -376,6 +387,18 @@ def test_wait_names_the_reset_of_the_caller(home: Path, monkeypatch: pytest.Monk
 
     with pytest.raises(stack.ProxyError, match="ssebench demo down"):
         stack.wait_healthy(reset="ssebench demo down")
+
+
+def test_wait_fails_when_docker_restarts_the_proxy_meanwhile(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    docker = Containers({"litellm": "running"}, {"litellm": "ImportError: boom\n"}, restarts=[2, 2, 3])
+    monkeypatch.setattr(stack, "is_healthy", lambda *args, **kwargs: False)
+    monkeypatch.setattr(stack.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(subprocess, "run", docker)
+
+    with pytest.raises(stack.ProxyError, match="ImportError: boom"):
+        stack.wait_healthy()
+
+    assert docker.restarts == []
 
 
 def test_wait_times_out_while_the_proxy_runs(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

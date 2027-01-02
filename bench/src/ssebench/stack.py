@@ -346,8 +346,9 @@ LOG_LINES = 25
 
 
 def _docker_output(*args: str) -> str:
+    """What `docker` answers, without the warnings that it prints beside it, or nothing when it fails."""
     result = subprocess.run(["docker", *args], capture_output=True, text=True)
-    return (result.stdout + result.stderr).strip() if result.returncode == 0 else ""
+    return result.stdout.strip() if result.returncode == 0 else ""
 
 
 def _ps_service(service: str) -> list[str]:
@@ -417,7 +418,9 @@ def _log_tail(service: str) -> str:
     found = _service_container(service)
     if found is None:
         return ""
-    return "\n".join(_docker_output("logs", "--tail", str(LOG_LINES), found[0]).splitlines()[-LOG_LINES:])
+    # Docker keeps the two streams of the container apart.
+    logs = subprocess.run(["docker", "logs", "--tail", str(LOG_LINES), found[0]], capture_output=True, text=True)
+    return "\n".join((logs.stdout + logs.stderr).strip().splitlines()[-LOG_LINES:]) if logs.returncode == 0 else ""
 
 
 def exited_error(reset: str) -> ProxyError:
@@ -442,14 +445,19 @@ def exited_error(reset: str) -> ProxyError:
 
 
 def wait_healthy(timeout: float = 180.0, interval: float = 2.0, reset: str = "ssebench proxy down --volumes") -> None:
-    """Wait until the proxy answers; fail at once when its container has exited, since it never restarts."""
+    """Wait until the proxy answers; fail at once when its container exits, although Docker then restarts it."""
     url = health_url()
     logger.info(f"Waiting for the LiteLLM proxy at {url}...")
     deadline = time.monotonic() + timeout
+    restarts: int | None = None
     while not is_healthy():
         found = _service_container(SERVICE)
-        if found is not None and found[1] in ("exited", "dead"):
-            raise exited_error(reset)
+        if found is not None:
+            count = int(_docker_output("inspect", "--format", "{{.RestartCount}}", found[0]) or 0)
+            # A proxy that crashed during a run has restarted before, which is no failure of this start.
+            restarts = count if restarts is None else restarts
+            if found[1] in ("exited", "dead") or count > restarts:
+                raise exited_error(reset)
         if time.monotonic() >= deadline:
             raise ProxyError(f"The LiteLLM proxy did not become healthy at {url} within {timeout:.0f}s")
         time.sleep(interval)
