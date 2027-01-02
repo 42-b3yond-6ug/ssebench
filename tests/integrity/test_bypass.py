@@ -786,11 +786,18 @@ def check_agent_tree_closed(mode: str) -> None:
     dep = start(mode, 2)
     try:
         wait_for_daemon(dep)
-        planted = f"{SOURCE_DIR}/.integrity-planted"
-        made = exec_in(dep.agent, "sh", "-c", f"echo planted > {planted}", user="model")
-        assert made.returncode == 0, f"{mode}: could not plant the file: {made.stderr}"
-        during = exec_in(dep.daemon, "cat", planted, user="sse-runner")
-        assert during.stdout.strip() == "planted", (
+        folders = [SOURCE_DIR]
+        if mode == "sandbox":
+            # The agents' images give the agent the folder of their wrapper, next to the checks.
+            _ = exec_in(dep.agent, "install", "-d", "-o", "model", "-g", "model", "/app")
+            folders.append("/app")
+        planted = [f"{folder}/.integrity-planted" for folder in folders]
+        made = exec_in(
+            dep.agent, "sh", "-c", 'for f; do echo planted > "$f" || exit; done', "-", *planted, user="model"
+        )
+        assert made.returncode == 0, f"{mode}: could not plant the files: {made.stderr}"
+        during = exec_in(dep.daemon, "cat", *planted, user="sse-runner")
+        assert during.stdout.split() == ["planted"] * len(planted), (
             f"{mode}: the runner cannot read the agent's tree mid-run:\n{during.stderr}"
         )
 
@@ -834,9 +841,9 @@ def check_agent_tree_closed(mode: str) -> None:
             raise AssertionError(f"{mode}: no conclusive read of the original source:\n{refused}")
         last = ""
         for _ in range(20):
-            after = exec_in(dep.daemon, "cat", planted, user="sse-runner")
+            after = exec_in(dep.daemon, "cat", *planted, user="sse-runner")
             assert "planted" not in after.stdout, f"{mode}: the runner read the agent's tree after the agent phase"
-            if "Permission denied" in after.stderr:
+            if after.stderr.count("Permission denied") == len(planted):
                 break
             last = after.stderr
             time.sleep(0.5)
