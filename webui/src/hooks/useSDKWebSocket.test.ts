@@ -124,11 +124,11 @@ describe("the live view of a run", () => {
     expect(hook.current().changesPending).toBe(true)
   })
 
-  const panel = () =>
+  const panel = (activeContainer: unknown = null) =>
     render(
       createElement(
         ContainerContext.Provider,
-        { value: { activeContainer: null } as ContainerContextValue },
+        { value: { activeContainer } as ContainerContextValue },
         createElement(
           SDKDataProvider,
           { containerId: "run-a", children: null },
@@ -137,6 +137,30 @@ describe("the live view of a run", () => {
       )
     )
   const text = () => document.body.textContent
+
+  test("a graded run never passes for one without a grade while it opens", async () => {
+    await panel({ id: "run-a", status: "exited" })
+    const [ws] = FakeWebSocket.all
+    await act(async () => ws.accept())
+    // In the order in which the server sends a run that is over
+    for (const message of [
+      { type: "status", status: "connecting" },
+      { type: "files", files: [] },
+      { type: "diff", diff: "" },
+      { type: "dialog", entries: [entry(0)], lastSeq: 0 },
+      {
+        type: "result",
+        result: { available: true, patch_result: { status: "passed" } },
+      },
+      { type: "status", status: "ready" },
+    ]) {
+      await act(async () => ws.receive(message))
+      expect(text()).not.toContain("without a grade")
+      expect(text()).not.toContain("No agent dialog recorded")
+    }
+    expect(text()).toContain("entry 0")
+    expect(text()).toContain("Passed")
+  })
 
   test("the dialog stays readable while the server is away", async () => {
     await panel()

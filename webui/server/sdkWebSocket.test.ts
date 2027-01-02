@@ -128,8 +128,38 @@ test("a run that ends before its daemon answers shows what it left", async () =>
   await Promise.race([connected, Bun.sleep(3000)])
   stopSDKConnection("run-a", ws)
   const kinds = sent.slice(-3).map((m) => m.status ?? m.type)
-  expect(kinds).toEqual(["ready", "files", "diff"])
+  expect(kinds).toEqual(["files", "diff", "ready"])
 }, 20_000)
+
+test("a run that is over is ready only once all of it has been sent", async () => {
+  const dir = join(fakes.dir, "results", "run-graded")
+  mkdirSync(join(dir, "archive"), { recursive: true })
+  writeFileSync(join(dir, "final.patch"), "diff --git a/a.c b/a.c\n")
+  writeFileSync(
+    join(dir, "archive", "dialog.jsonl"),
+    JSON.stringify({ type: "message", seq: 0, content: "Done" }) + "\n"
+  )
+  writeFileSync(
+    join(dir, "result.json"),
+    JSON.stringify({ patch_result: { status: "passed" }, runtime_result: {} })
+  )
+  writeFileSync(join(dir, "summary.json"), "{}")
+  const run = { state: "exited", results_dir: dir }
+  setState(fakes, { runs: [runJson("run-graded", run)] })
+  refreshRuns()
+
+  // The second client gets what the server kept for the first
+  const [first, second] = [client(), client()]
+  await startSDKConnection("run-graded", first.ws)
+  await startSDKConnection("run-graded", second.ws)
+  stopSDKConnection("run-graded", first.ws)
+  stopSDKConnection("run-graded", second.ws)
+
+  const all = ["files", "diff", "dialog", "result", "ready"]
+  const order = (sent: Sent[]) => sent.map((m) => m.status ?? m.type)
+  expect(order(first.sent)).toEqual(["connecting", ...all])
+  expect(order(second.sent)).toEqual(all)
+})
 
 test("files that come after the end of a run are shown", async () => {
   const dir = join(fakes.dir, "results", "run-late")
@@ -266,7 +296,7 @@ test("the dialog does not wait for the daemon's first look at the changes", asyn
       { type: "diff", diff },
     ])
   }
-  expect(third.sent[0].changesPending).toBe(false)
+  expect(third.sent.at(-1)?.changesPending).toBe(false)
 }, 20_000)
 
 /** A run whose daemon tells the changes only as `look` does */
