@@ -102,6 +102,15 @@ remove_containers() {
 		xargs -r docker rm -f >/dev/null 2>&1 || true
 }
 
+# Containers and networks that a test named "<project>-test-<id>", whose images other parts use too.
+remove_test_objects() {
+	local prefix=$1-test-
+	docker ps -a --format '{{.Names}}' | awk -v p="$prefix" 'index($0, p) == 1' |
+		xargs -r docker rm -f >/dev/null 2>&1 || true
+	docker network ls --format '{{.Name}}' | awk -v p="$prefix" 'index($0, p) == 1' |
+		xargs -r docker network rm >/dev/null 2>&1 || true
+}
+
 # Remove what a part created, apart from its images unless --prune.
 cleanup_part() {
 	local part=$1
@@ -124,6 +133,7 @@ remove_part_objects() {
 	local part=$1 project
 	project=$(project_of "$part")
 	remove_containers "$(registry_of "$part")"
+	remove_test_objects "$project"
 	docker compose -p "$project" -f "$COMPOSE_FILE" down -v --remove-orphans >/dev/null 2>&1 || true
 	local mode
 	for mode in sandbox sidecar; do docker network rm "$project-integrity-$mode" >/dev/null 2>&1 || true; done

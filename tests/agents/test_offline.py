@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import shutil
 import subprocess
 import threading
@@ -273,7 +274,8 @@ def offline_network(capture_image: None, request: pytest.FixtureRequest) -> Iter
     Parametrized indirectly, the parameter is the list of the stub's extra arguments.
     """
     stub_args: list[str] = getattr(request, "param", [])
-    name = f"ssebench-offline-{uuid.uuid4().hex[:8]}"
+    # By this name, tools/verify/verify.sh removes what a stopped run leaves.
+    name = f"{os.environ.get('COMPOSE_PROJECT_NAME', 'ssebench')}-test-{uuid.uuid4().hex[:8]}"
     _ = docker("network", "create", "--internal", name)
     stub = f"{name}-stub"
     captures: list[str] = []
