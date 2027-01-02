@@ -389,9 +389,9 @@ trial's `verifier/ssebench/`.
   SSEBench's agents, so their scores are not comparable with SSEBench runs.
 - **Grading runs twice as long.** The verifier builds the project again from
   scratch, as SSEBench's evaluator does, after the agent's container is gone.
-  `--verifier-timeout` (default one hour) must cover that build and every
-  check. A container short of resources can stall until that timeout rather
-  than fail: Wireshark's pilot task ran past two hours with `--cpus 16
+  `--verifier-timeout` (default two hours) must cover that build and every
+  check. In a container short of resources a check can exceed its
+  [time limit](/concepts/grading#time-limit) and fail: Wireshark's pilot task ran past two hours with `--cpus 16
   --memory-mb 32768` and graded in 11 minutes with `--cpus 32 --memory-mb
   65536`.
 - **`GOMAXPROCS` follows `--cpus` in the grader and the verifier only.**

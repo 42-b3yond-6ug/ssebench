@@ -207,7 +207,8 @@ impl Bencher {
             // It can have exited with 0 just before it was killed.
             output.code = TIMED_OUT;
             let seconds = limit.unwrap_or_default().as_secs();
-            output.stderr += &format!("\nkilled after {seconds} seconds, the time limit\n");
+            output.stderr +=
+                &format!("\nkilled: it exceeded its time limit of {seconds} seconds\n");
         }
         Ok(output)
     }

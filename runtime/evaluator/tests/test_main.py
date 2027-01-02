@@ -65,12 +65,12 @@ def test_the_checks_have_their_own_time(monkeypatch: pytest.MonkeyPatch) -> None
     # The agent's limit shortens neither grading nor its checks.
     monkeypatch.setenv("TIMEOUT", "90")
     monkeypatch.delenv("SSE_GRADING_TIMEOUT", raising=False)
-    for timeout in (3600, 7200):
+    for timeout in (7200, 3600):
         assert evaluator.grading_timeout() == timeout
         _ = evaluator.grader_for("repair")()
-        monkeypatch.setenv("SSE_GRADING_TIMEOUT", "7200")
+        monkeypatch.setenv("SSE_GRADING_TIMEOUT", "3600")
 
-    assert limits == [3240, 6480]
+    assert limits == [6480, 3240]
 
 
 RUNTIME = evaluator.RuntimeResult(agent_duration=0, agent_timeout=False, evaluator_timeout=False)

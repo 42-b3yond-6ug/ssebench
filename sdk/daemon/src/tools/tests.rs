@@ -66,7 +66,10 @@ mod bencher {
         let out = bencher.build(false, Some(Duration::from_secs(1))).unwrap();
         assert_eq!(out.code, 124);
         assert_eq!(out.stdout, "so far\n");
-        assert!(out.stderr.contains("killed after 1 seconds"), "{out:?}");
+        assert!(
+            out.stderr.contains("exceeded its time limit of 1 seconds"),
+            "{out:?}"
+        );
     }
 
     #[test]
@@ -200,7 +203,7 @@ echo '*.c filter=x' > "$HOME/.config/git/attributes"
             .unwrap();
         }
         let config = fs::read_to_string(root.join("config.yaml")).unwrap();
-        let config = config.replace("scripts:\n", "scripts:\n  test: scripts/build.sh\n");
+        let config = config.replace("scripts/test.sh", "scripts/build.sh");
         fs::write(root.join("config.yaml"), config).unwrap();
         let bench = Arc::new(BenchCore::new(&root).unwrap());
         let runner = TaskRunner::unprivileged(&dir.path().join("scratch")).unwrap();

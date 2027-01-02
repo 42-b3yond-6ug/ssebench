@@ -884,7 +884,7 @@ def test_the_verifier_gets_the_task_s_settings(example: tuple[Path, dict[str, An
         "difficulty": 2,
         "source": "/src/gjson",
         "poc": "poc.go",
-        "grading_timeout": 3540,
+        "grading_timeout": 7140,
     }
     [t] = tasks_of(index, kind="repair", hint_level=1)
     settings = json.loads((out / t["dir"] / "tests" / "task.json").read_text())

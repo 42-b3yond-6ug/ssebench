@@ -29,6 +29,7 @@ class FakeDocker:
         self.containers: dict[str, tuple[str, set[str]]] = {PROXY: ("litellm", {"ssebench_agents", "ssebench_default"})}
         """Each container's Compose service and networks."""
         self.before_create: Callable[[list[str]], None] = lambda command: None
+        self.before_connect: Callable[[str], None] = lambda network: None
 
     def add(self, name: str, subnet: str, labels: dict[str, str]) -> None:
         self.networks[name] = {"Name": name, "Labels": labels, "IPAM": {"Config": [{"Subnet": subnet}]}}
@@ -48,9 +49,8 @@ class FakeDocker:
             case ["network", "inspect", *names]:
                 out = json.dumps([self.networks[n] for n in names])
             case ["network", "connect", "--alias", "litellm", name, container]:
-                joined = self.containers[container][1]
-                error = f"endpoint already exists in network {name}" if name in joined else ""
-                joined.add(name)
+                self.before_connect(name)
+                error = self._connect(name, container)
             case ["network", "disconnect", "--force", name, container]:
                 self.containers[container][1].discard(name)
             case ["network", "rm", name]:
@@ -75,6 +75,17 @@ class FakeDocker:
             return "invalid pool request: Pool overlaps with other one on this address space"
         self.add(name, subnet, labels)
         self.networks[name]["internal"] = "--internal" in options
+        return ""
+
+    def _connect(self, name: str, container: str) -> str:
+        if name not in self.networks:
+            return f"Error response from daemon: network {name} not found"
+        if container not in self.containers:
+            return f"Error response from daemon: No such container: {container}"
+        joined = self.containers[container][1]
+        if name in joined:
+            return f"endpoint already exists in network {name}"
+        joined.add(name)
         return ""
 
     @staticmethod
@@ -203,6 +214,22 @@ def test_a_replaced_proxy_joins_the_runs_again(docker: FakeDocker) -> None:
     stack.join_run_networks()
     stack.join_run_networks()
     assert networks < docker.containers[PROXY][1]
+
+
+def test_a_run_that_ends_while_the_proxy_joins_the_others_is_no_error(docker: FakeDocker) -> None:
+    ended, running = create("r1"), create("r2")
+    docker.containers[PROXY][1].difference_update({ended, running})
+    docker.before_connect = lambda _: run_networks.remove([ended])
+
+    stack.join_run_networks()
+    assert run_networks.names() == [running] and running in docker.containers[PROXY][1]
+
+
+def test_a_proxy_that_cannot_join_a_running_run_is_an_error(docker: FakeDocker) -> None:
+    _ = create("r1")
+    docker.before_connect = lambda _: docker.containers.clear()
+    with pytest.raises(BackendError, match="could not join"):
+        stack.join_run_networks()
 
 
 @pytest.mark.parametrize("age", [0, run_networks.UNUSED_SECONDS + 1])

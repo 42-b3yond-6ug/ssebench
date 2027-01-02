@@ -317,7 +317,7 @@ with it. The name is the run ID made into a DNS label; the exact ID is in the la
 - **One pod, one attempt** (`backoffLimit: 0`, `restartPolicy: Never`): a failed
   run is not repeated.
 - **`activeDeadlineSeconds` of the pod** is the run's `--timeout` plus the time for
-  [grading](/concepts/grading#time-limit) (an hour, or `--timeout` if that is longer),
+  [grading](/concepts/grading#time-limit) (two hours, or `--timeout` if that is longer),
   `SSEBENCH_K8S_DEADLINE_SLACK` (30 minutes) for reading the results, and 30 minutes
   for pulling the image. The cluster counts it from when a node has accepted
   the pod, so a run that waits for a node loses nothing. The container enforces the
@@ -523,7 +523,7 @@ the Job's creation time as `created_at`.
   to live.
 - `--keep-container` keeps the Job, the pod, the Secret and the policy, and the task
   container keeps running after grading, until the pod's [deadline](#the-job): `--timeout`
-  plus an hour, counted from when it got a node. End it, and so the run, with
+  plus the time for grading and an hour, counted from when it got a node. End it, and so the run, with
   `kubectl exec -n <ns> <pod> -c task -- sh -c 'kill -TERM 1'`, and remove the objects with
   `kubectl delete job,secret,networkpolicy -n <ns> -l ssebench.run-id=<id>`.
 - When the API does not answer while `ssebench` removes a run, the log names the

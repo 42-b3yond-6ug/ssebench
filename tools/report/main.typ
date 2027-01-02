@@ -1,5 +1,5 @@
 #import "kinds.typ": grade-of, kind-of, kind-titles, kinds, setting-of
-#import "summary.typ": summary-row, summary-table
+#import "summary.typ": error-table, summary-row, summary-table
 #import "task-table.typ": task-table
 
 #let case_result_json_file = sys.inputs.at(
@@ -67,6 +67,8 @@ over #tasks.len() testcases.
     #r.task.id, #r.config.model, #r.config.agent:
     #grade-of(r).at("error_msg", default: none)
   ]))
+
+  #error-table(model-runs, error-runs)
 ]
 
 #if results.any(r => r.at("trials", default: 1) > 1) [

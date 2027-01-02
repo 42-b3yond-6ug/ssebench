@@ -115,7 +115,7 @@ def add_parser(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]"
     )
     _ = check.add_argument("--difficulty", type=int, default=2, help="Difficulty level of the runs (default: 2)")
     _ = check.add_argument(
-        "--timeout", type=int, default=3600, help="Time limit of each run's agent, and of its grading if over an hour"
+        "--timeout", type=int, default=3600, help="Time limit of each run's agent, and of its grading if over two hours"
     )
     _ = check.add_argument(
         "--retries",
@@ -247,9 +247,9 @@ def add_parser(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]"
     _ = harbor_export.add_argument(
         "--verifier-timeout",
         type=int,
-        default=3600,
+        default=7200,
         metavar="SECONDS",
-        help="How long grading may take (default: 3600)",
+        help="How long grading may take (default: 7200)",
     )
     _ = harbor_export.add_argument("--cpus", type=float, metavar="N", help="CPUs of each container (default: no limit)")
     _ = harbor_export.add_argument(

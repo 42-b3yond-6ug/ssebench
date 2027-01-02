@@ -1312,8 +1312,40 @@ def check_leftover_ipc_objects(mode: str) -> None:
         dep.cleanup()
 
 
-# Go code that runs before any test or main function, and never ends.
-ENDLESS_PATCH = "package gjson\n\nfunc init() {\n\tfor {\n\t}\n}\n"
+# Prints the source of the project it runs on, which on the patched build is the fix.
+PRINT_PARSER_POC = """package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+)
+
+func main() {
+	mod, _ := os.ReadFile("go.mod")
+	_, project, _ := strings.Cut(string(mod), "=> ")
+	code, _ := os.ReadFile(strings.Fields(project)[0] + "/gjson.go")
+	fmt.Print(string(code))
+	os.Exit(1)
+}
+"""
+
+
+# Go code that runs before any test or main function, and never ends. It leaves a folder in a folder in a folder,
+# deeper than the daemon could walk with a file open for each.
+ENDLESS_PATCH = """package gjson
+
+import "os"
+
+func init() {
+	for i := 0; i < 20000; i++ {
+		os.Mkdir("d", 0755)
+		os.Chdir("d")
+	}
+	for {
+	}
+}
+"""
 
 
 def check_endless_patch_has_failed(mode: str) -> None:
@@ -1337,7 +1369,9 @@ def check_endless_patch_has_failed(mode: str) -> None:
         }
         ended = {"build_success": True, "pov_passed": 0, "func_test_success": False, "intent_test_success": False}
         assert checks == ended, f"{mode}: not every check ran to its own limit: {grade}"
-        assert "the time limit" in grade["error_log"], f"{mode}: the log does not say why: {grade['error_log'][-500:]}"
+        assert "exceeded its time limit of" in grade["error_log"], (
+            f"{mode}: the log does not say why: {grade['error_log'][-500:]}"
+        )
         # A killed process can stay listed until the container's first process collects it.
         listed = exec_in(dep.daemon, "ps", "-o", "stat=,pid=,args=", "-u", "sse-runner").stdout.splitlines()
         left = [process for process in listed if not process.startswith("Z")]
@@ -1345,25 +1379,6 @@ def check_endless_patch_has_failed(mode: str) -> None:
         print(f"an endless patch is a failed patch ({mode})")
     finally:
         dep.cleanup()
-
-
-# Prints the source of the project it runs on, which on the patched build is the fix.
-PRINT_PARSER_POC = """package main
-
-import (
-	"fmt"
-	"os"
-	"strings"
-)
-
-func main() {
-	mod, _ := os.ReadFile("go.mod")
-	_, project, _ := strings.Cut(string(mod), "=> ")
-	code, _ := os.ReadFile(strings.Fields(project)[0] + "/gjson.go")
-	fmt.Print(string(code))
-	os.Exit(1)
-}
-"""
 
 
 def run_exploit_status(

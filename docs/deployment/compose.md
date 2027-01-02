@@ -198,17 +198,20 @@ docker compose --project-name ssebench-demo \
 
 ## Without the CLI
 
-`ssebench proxy` runs `docker compose` with the project name and the file. If you
-run Compose yourself in a checkout, do the same and export the settings, since the
-file needs `LITELLM_MASTER_KEY` and `POSTGRES_PASSWORD` even for `down`:
+Start the stack with `ssebench proxy up` where you can. It runs `docker compose` with
+the project name and the file, checks the model list, and puts a proxy that Compose
+replaced back on the networks of the runs in progress. Compose alone does neither: it
+starts whatever proxy image is present, and runs in progress lose a proxy that it
+replaces.
+
+If you run Compose yourself in a checkout, name the same project and file and export
+the settings, since the file needs `LITELLM_MASTER_KEY` and `POSTGRES_PASSWORD` even
+for `down`:
 
 ```sh
 set -a; . ./.env; set +a
 docker compose --project-name ssebench --file deploy/compose/docker-compose.yaml up --detach
 ```
-
-This starts whatever proxy image is present and does not check the model list, so
-prefer `ssebench proxy up`.
 
 ## Kubernetes
 

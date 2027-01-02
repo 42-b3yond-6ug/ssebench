@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable
-from types import SimpleNamespace
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
 from sse import daemon, grading
+from sse.daemon import Daemon
 from sse.error import SDKError, UngradablePatch
 from sse.grading import PatchResult, grade
 from sse.helper import ScriptResult
@@ -74,12 +76,79 @@ class TestPatchResultMarkFailure:
         assert result.error_log == "first log"
 
 
+MACHINE = "because the machine ran out of memory."
+LIMIT = "because the container reached its memory limit."
+
+
+@pytest.mark.parametrize(
+    ("check", "message"),
+    [
+        ("build", "Build failed"),
+        ("run_poc", "PoC failed: poc"),
+        ("function_test", "Function test failed"),
+        ("intent_test", "Intent test failed"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("before", "after", "end"),
+    [
+        ((0, 1), (0, 2), MACHINE),
+        ((0, 1), (1, 2), LIMIT),
+        ((1, 1), (1, 1), "output"),
+        (None, None, "output"),
+    ],
+    ids=["machine", "own-limit", "killed-earlier", "not-counted"],
+)
+def test_the_log_of_a_failed_check_says_that_memory_ran_out(
+    check: str,
+    message: str,
+    before: tuple[int, int] | None,
+    after: tuple[int, int] | None,
+    end: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    events = tmp_path / "memory.events"
+    monkeypatch.setattr(grading, "_MEMORY_EVENTS", events)
+    project = ModuleType("sse.project")
+    can = ("can_build", "can_run_poc", "has_function_test", "has_intent_test")
+    project.__dict__.update(
+        all_poc=["poc"], capabilities=SimpleNamespace(**dict.fromkeys(can, True))
+    )
+    monkeypatch.setitem(sys.modules, "sse.project", project)
+    monkeypatch.setattr(Daemon, "__init__", lambda self: None)
+    monkeypatch.setattr(Daemon, "prepare_grading", lambda self: None)
+
+    def count(counts: tuple[int, int] | None) -> None:
+        if counts:
+            _ = events.write_text("max 7\noom {}\noom_kill {}\n".format(*counts))
+
+    def run(name: str) -> ScriptResult:
+        if name != check:
+            return ScriptResult(0, "", "")
+        count(after)
+        return ScriptResult(1, "", "output")
+
+    count(before)
+    for name in ("build", "run_poc", "function_test", "intent_test"):
+        monkeypatch.setattr(
+            grading.tools.bencher, name, lambda *_, name=name, **__: run(name)
+        )
+    result = grading.grade()
+
+    # Never an error: a patch that eats the memory must not escape its grade.
+    assert (result.status(), result.error_msg) == ("failed", message)
+    assert result.error_log is not None and result.error_log.endswith(end)
+
+
 class Checks:
     """The daemon's checks of a task with two PoCs; each takes the seconds it is given, up to its limit."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch, **seconds: float) -> None:
         self.now = 0.0
         self.seconds = seconds
+        self.after: dict[str, float] = {}
+        """What goes on after a check, before its answer comes."""
         self.limits: dict[str, float | None] = {}
         task = SimpleNamespace(
             all_poc=["a", "b"],
@@ -115,19 +184,20 @@ class Checks:
             seconds = self.seconds.get(name, 0)
             killed = time_limit is not None and seconds > time_limit
             self.now += time_limit if killed and time_limit is not None else seconds
+            self.now += self.after.get(name, 0)
             return ScriptResult(code=124 if killed else 0, stdout="", stderr="")
 
         return run
 
 
 class TestTimeLimit:
-    def test_a_quick_check_leaves_its_time_to_the_later_ones(self, monkeypatch):
+    def test_each_check_may_take_half_of_what_is_left(self, monkeypatch):
         checks = Checks(monkeypatch, build=100, function_test=400)
         assert grade(time_limit=1000).status() == "passed"
         assert checks.limits == {
-            "build": 1000 / 5,
-            "a": 900 / 4,
-            "b": 900 / 3,
+            "build": 1000 / 2,
+            "a": 900 / 2,
+            "b": 900 / 2,
             "function_test": 900 / 2,
             "intent_test": 500,
         }
@@ -148,6 +218,13 @@ class TestTimeLimit:
         assert (result.func_test_success, result.intent_test_success) == (False, False)
         assert checks.now == pytest.approx(1000)
 
+    def test_checks_that_used_up_the_time_do_not_prevent_the_grade(self, monkeypatch):
+        checks = Checks(monkeypatch, a=499, b=250)
+        # Cleaning up after a check is part of its request, but not of its limit.
+        checks.after["b"] = 1000
+        assert grade(time_limit=1000).status() == "passed"
+        assert checks.limits["function_test"] == checks.limits["intent_test"] == 1
+
     def test_no_time_left_is_no_grade(self, monkeypatch):
         _ = Checks(monkeypatch, prepare=1000)
         with pytest.raises(SDKError, match="ran out of time"):
@@ -165,7 +242,9 @@ class TestGradeWithoutAPatch:
     @pytest.fixture
     def answer(self, monkeypatch):
         """Make ``prepare_grading`` raise the error given."""
-        project = SimpleNamespace(all_poc=[], capabilities=None)
+        names = ("can_build", "can_run_poc", "has_function_test", "has_intent_test")
+        capabilities = SimpleNamespace(**dict.fromkeys(names, False))
+        project = SimpleNamespace(all_poc=[], capabilities=capabilities)
         monkeypatch.setitem(sys.modules, "sse.project", project)
 
         def prepare(error):
