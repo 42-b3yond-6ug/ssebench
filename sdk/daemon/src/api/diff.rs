@@ -475,6 +475,12 @@ impl Baseline {
         run(read, None).ok()
     }
 
+    /// The daemon's folder for the private repository and what git writes,
+    /// which the task runner cannot enter.
+    pub fn folder(&self) -> &Path {
+        self.dir.path()
+    }
+
     fn repo(&self) -> PathBuf {
         self.dir.path().join("repo.git")
     }

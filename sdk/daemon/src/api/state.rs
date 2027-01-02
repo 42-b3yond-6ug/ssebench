@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use crate::bench::{BenchCore, HintLevel, ProjectView, TaskKind};
-use crate::isolation::{Account, TaskRunner};
+use crate::isolation::{Account, TaskRunner, kill_all_processes_of};
 use crate::tools::ToolRouter;
 
 /// Difficulty level, read once from `SSE_DIFFICULTY` at startup. It decides
@@ -102,8 +102,11 @@ pub struct AppState {
     /// Where the run is: [`RUNNING`] while the agent works, [`CLOSING`] from
     /// the entrypoint's `POST /admin/agent_exited` until the agent's processes
     /// are gone and its directories closed to the task runner, then
-    /// [`ENDED`]. It only moves forward.
+    /// [`ENDED`]; or [`GIVEN_UP`]. It only moves forward.
     pub agent_phase: Arc<AtomicU8>,
+    /// Read-locked by each request to end the agent phase while it kills, so
+    /// that [`AppState::give_up_agent_phase`] can wait for it.
+    killing: Arc<RwLock<()>>,
 }
 
 /// The agent works; the agent-facing listeners serve tools.
@@ -114,6 +117,9 @@ pub const CLOSING: u8 = 1;
 /// The agent phase has ended: what only grading may run is open, on the
 /// admin socket.
 pub const ENDED: u8 = 2;
+/// The agent phase could not be ended: nothing is graded here, and what only
+/// grading may run stays closed.
+pub const GIVEN_UP: u8 = 3;
 
 impl AppState {
     /// A state whose checks run as the daemon's own user, in a temporary
@@ -142,6 +148,7 @@ impl AppState {
             hint_level: HintLevel::REPORT,
             opaque_id: opaque_task_id().into(),
             agent_phase: Arc::new(AtomicU8::new(RUNNING)),
+            killing: Arc::new(RwLock::new(())),
         }
     }
 
@@ -187,9 +194,36 @@ impl AppState {
         self.agent_phase.fetch_max(CLOSING, Ordering::SeqCst);
     }
 
-    /// Mark the agent phase as ended. Idempotent.
-    pub fn end_agent_phase(&self) {
-        self.agent_phase.store(ENDED, Ordering::SeqCst);
+    /// Mark the agent phase as ended, unless it was given up; returns whether
+    /// it has ended. Idempotent.
+    pub fn end_agent_phase(&self) -> bool {
+        self.agent_phase.fetch_max(ENDED, Ordering::SeqCst) <= ENDED
+    }
+
+    /// Kill every process of `accounts` to end the agent phase; an error once
+    /// it was given up.
+    pub fn kill_to_end_agent_phase(&self, accounts: &[&Account]) -> std::io::Result<()> {
+        let _killing = self.killing.read().unwrap();
+        if self.agent_phase.load(Ordering::SeqCst) == GIVEN_UP {
+            return Err(std::io::Error::other("the agent phase was given up"));
+        }
+        kill_all_processes_of(accounts)
+    }
+
+    /// Give the agent phase up, so that the daemon can run git as the agent's
+    /// user: a request to end the phase can go on though its client no longer
+    /// waits, and from now on it kills nothing. The processes of `accounts`
+    /// are killed one last time.
+    pub fn give_up_agent_phase(&self, accounts: &[&Account]) {
+        let before = self.agent_phase.fetch_max(GIVEN_UP, Ordering::SeqCst);
+        let _killing = self.killing.write().unwrap();
+        if before == GIVEN_UP {
+            return;
+        }
+        // One that is left has been killed too, and waits only for the kernel.
+        if let Err(e) = kill_all_processes_of(accounts) {
+            log::warn!("The patch is saved beside a process that has not ended: {e}");
+        }
     }
 }
 
@@ -204,6 +238,7 @@ impl Clone for AppState {
             hint_level: self.hint_level,
             opaque_id: Arc::clone(&self.opaque_id),
             agent_phase: Arc::clone(&self.agent_phase),
+            killing: Arc::clone(&self.killing),
         }
     }
 }

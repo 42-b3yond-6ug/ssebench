@@ -357,6 +357,27 @@ async fn the_end_of_the_agent_phase_closes_tools_and_not_the_answer() {
     assert_eq!(body["diff"], REFERENCE_PATCH);
 }
 
+/// An older request to end the phase can still finish after that.
+#[actix_web::test]
+async fn an_agent_phase_that_was_given_up_never_opens_grading() {
+    let (_dir, core) = bench();
+    let state = app_state(&core, Difficulty::FullAssistance).with_task_kind(TaskKind::Exploit);
+    let (agent, admin) = listeners(&state);
+
+    // There is no source tree to save a patch of.
+    let (status, _) = admin.call("post", "/admin/save_patch").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+
+    let (status, body) = admin.call("post", "/admin/agent_exited").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    assert_eq!(
+        run_exploit(&state, true, "patched").await,
+        StatusCode::FORBIDDEN
+    );
+    let (status, _) = agent.call("post", "/tool/bencher?action=build").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
 #[actix_web::test]
 async fn agent_facing_listeners_never_run_grading_checks() {
     let (_dir, core) = bench();

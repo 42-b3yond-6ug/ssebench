@@ -169,8 +169,13 @@ impl Bencher {
     }
 
     /// See [`TaskRunner::seal`].
-    pub fn seal(&mut self, dirs: &[&Path], users: &[&crate::isolation::Account]) -> Result<()> {
-        self.runner.seal(dirs, users)
+    pub fn seal(
+        &mut self,
+        dirs: &[&Path],
+        kept: &[&Path],
+        users: &[&crate::isolation::Account],
+    ) -> Result<()> {
+        self.runner.seal(dirs, kept, users)
     }
 
     /// Return the source folder to use: `$SSE_REPO_PATH` when grading, otherwise
