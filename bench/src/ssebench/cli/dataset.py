@@ -166,8 +166,9 @@ def add_parser(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]"
         "lock",
         help="Write the images lock, which pins the published case images by digest",
         description=f"Writes {IMAGES_LOCK} into the dataset: the images it already lists whose task files are "
-        "unchanged, and the images that the records of `ssebench dataset publish` describe. `ssebench run` pulls "
-        "a task's image by the digest in the lock. The output depends only on those inputs.",
+        "unchanged, and the images that the records of `ssebench dataset publish` describe. After a change of the "
+        "dataset's version, an image also stays only if Git shows that its base image is unchanged. `ssebench run` "
+        "pulls a task's image by the digest in the lock.",
     )
     _ = lock.add_argument(
         "dir", nargs="?", metavar="DIR", help="Dataset directory (default: datasets/pilot in the SSEBench home)"

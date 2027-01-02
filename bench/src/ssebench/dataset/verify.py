@@ -779,6 +779,19 @@ def git(repo: Path, *args: str) -> str:
     return proc.stdout
 
 
+def repository(dataset: Path) -> Path:
+    return Path(git(dataset, "rev-parse", "--show-toplevel").strip())
+
+
+def changed_bases(repo: Path, since: str) -> set[str]:
+    """The folders under images/base-images with a file that differs from the one at the commit `since`."""
+    return {
+        parts[2]
+        for line in git(repo, "diff", "--name-only", since, "--", BASE_IMAGES_DIR).splitlines()
+        if len(parts := line.split("/")) > 3
+    }
+
+
 def changed_tasks(report: DatasetReport, since: str) -> list[TaskReport]:
     """The tasks that differ from the dataset at the merge base of `since` and HEAD.
 
@@ -786,7 +799,7 @@ def changed_tasks(report: DatasetReport, since: str) -> list[TaskReport]:
     the manifest at that commit), or when a file of its base image under images/base-images did.
     """
     dataset = report.path.resolve()
-    repo = Path(git(dataset, "rev-parse", "--show-toplevel").strip())
+    repo = repository(dataset)
     base = git(repo, "merge-base", since, "HEAD").strip()
     manifest = (dataset / MANIFEST).relative_to(repo).as_posix()
     try:
@@ -795,11 +808,7 @@ def changed_tasks(report: DatasetReport, since: str) -> list[TaskReport]:
     except SelectionError:
         return list(report.tasks)
 
-    changed_bases = {
-        parts[2]
-        for line in git(repo, "diff", "--name-only", base, "--", BASE_IMAGES_DIR).splitlines()
-        if len(parts := line.split("/")) > 3
-    }
+    bases = changed_bases(repo, base)
     selected: list[TaskReport] = []
     for task in report.tasks:
         previous = old_tasks.get(task.id)
@@ -807,7 +816,7 @@ def changed_tasks(report: DatasetReport, since: str) -> list[TaskReport]:
             previous is None
             or previous.get("files") != task_files(task.path)
             or previous.get("base") != task.base
-            or base_dir_name(task.base) in changed_bases
+            or base_dir_name(task.base) in bases
         ):
             selected.append(task)
     return selected
