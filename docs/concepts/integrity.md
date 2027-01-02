@@ -200,7 +200,7 @@ On the agent-facing listeners:
 |---|---|---|
 | `POST /tool/bencher?action=…` (`build`, `run_poc`, `function_test`, `intent_test`, `run_exploit`) | during the agent phase, only the actions the difficulty level and the task kind allow; a `grading` argument or any call after the phase returns 403 | every action; `run_exploit` on the patched build or the decoy only after the agent phase |
 | `POST /tool/bash` | during the agent phase; runs commands as `model` | allowed |
-| `POST /prepare_grading` | 403 | allowed |
+| `POST /prepare_grading`, `/admin/save_patch` | 403 | allowed |
 | `POST /admin/agent_exited` | 403 | allowed |
 | `GET /reference/patch` | 403 | allowed |
 | `GET /admin/reference/finding`, `/admin/source/{file,list,grep}` (the judge's view of a `detect` task) | 403 | allowed |
@@ -266,10 +266,12 @@ kills the processes of the agent's user, of the assistant's and of `sse-runner`
 in one step, and again before each check, so nothing the agent left running
 takes part in grading, and closes the directories of the first two to
 `sse-runner`. It does not open
-the reference patch to those listeners. If the agent's processes cannot be
-killed or the daemon cannot end the phase, nothing is graded and the run has no
-result, since what the agent left could still run next to grading. A kept
-container gets both users back once the run is graded.
+the reference patch to those listeners. If a killed process is still there after
+a minute or the daemon cannot end the phase, nothing is graded in this
+container, since what the agent left could still run next to grading. The
+evaluator then only saves the patch, and the CLI
+[grades it in a fresh container](/concepts/grading#when-a-run-has-no-grade). A
+kept container gets both users back once the run is graded.
 
 Post-run consumers get the patch elsewhere:
 
@@ -427,6 +429,14 @@ reach:
 - **`--egress open` gives the agent the internet**, and with it the upstream
   repository and its fix. Use it only for tasks that need the network, and do
   not compare its results with restricted runs.
+- **An agent can end its own run.** While it works, it can use up the memory of
+  the container or the machine, or fill the disk so that its patch cannot be
+  saved, and then nothing shows whether the agent or something else was the
+  reason. Such a run is an `error` and not a failure. A run that loses its grade
+  in another way is
+  [looked into](/concepts/grading#when-a-run-has-no-grade). Look at the
+  **Ended early** column and the error rate in the
+  [report](/concepts/results#reports) before you compare two models or agents.
 - **The agent's working files are not protected from the agent.** It owns its
   source tree and its home directory, and writes `dialog.jsonl` to the archive
   directory. Treat `dialog.jsonl` and the other agent-written files as the
@@ -562,6 +572,10 @@ uv run pytest tests/integrity -m integrity
 `tests/integrity/test_run_key.py` checks what a run's proxy key and the judge's key
 open in the proxy image, and, while the proxy runs (`ssebench proxy up`), tries
 both keys on it.
+
+`tests/integrity/test_ungraded.py` runs patches that use up the container's memory,
+which must count as failed, and runs that somebody stopped or whose image is gone,
+which must stay errors. It builds its images itself.
 
 `uv run python tests/integrity/test_bypass.py [--mode sidecar] [--hints-only] [--jobs N] [LEVEL ...]`
 runs the same checks as a script. `SSEBENCH_INTEGRITY_IMAGE` selects another

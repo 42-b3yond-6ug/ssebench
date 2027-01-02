@@ -390,9 +390,15 @@ untrusted file.
 The Job is also left when the runner's host cannot store the results, above all when its
 disk is full. Free some space, then run the command from the log before the deadline.
 
-A run whose pod is gone before the results are read, for example after the deadline
-or a node failure, has no results. The runner records it as it does any run without a
-grade.
+A run whose pod is gone before the results are read, for example after the deadline,
+an eviction or a node failure, has no results. The runner records it as an `error`.
+
+A run that ends without a grade is [graded again](/concepts/grading#when-a-run-has-no-grade)
+in pods of its own. Its patch goes into the pod through the run's Secret, which Kubernetes
+limits to 1 MiB, so the patch may have 512 KiB after compression. A larger one stays an
+`error`, and the report counts it under **Patch too large**. The task container has a
+memory limit here, unlike in Docker, so a patch that uses up the memory is more likely to
+end the whole container.
 
 ## Security properties
 

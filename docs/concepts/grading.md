@@ -196,12 +196,15 @@ A run is `error` when grading raised an exception (`error_msg` starts with
 `Exception:`), when it ran out of time (`Timeout (<seconds>s)`, with
 `evaluator_timeout` set), when the task has no check at all (`No check ran`),
 or when the container wrote no result (`No result: evaluator did not produce
-output`). Such a run says nothing about the patch: it is never a success. Count
-it apart from failures, or run it again.
+output`). Such a run is never a success. The CLI then
+[finds out](#when-a-run-has-no-grade) whether the run itself is the reason, and
+only if nothing shows that, the run stays an `error`. Count it apart from
+failures, or run it again.
 
 The CLI also records `error`, after the evaluator, for a run whose agent exited
 with a non-zero status (`runtime_result.agent_exit_code`) while the proxy
-booked no spend for it, or did not report its spend. The agent never started,
+booked no spend for it and its log has no call that was answered, or while the
+proxy did not report the spend. The agent never started,
 or every model call failed, most often because the provider key is invalid or
 the proxy was down, and the agent gave up. The checks keep the values from
 grading the unmodified project, but the run does not show what the model can
@@ -231,6 +234,51 @@ See [Results format](/concepts/results#result-json).
 each check; it counts the latest run of each task, or every run if you ask, see
 [Reports](/concepts/results#reports).
 
+## When a run has no grade
+
+The report leaves errors out of its rates. So an agent that expects to fail must
+not gain by causing one, for example with a patch that uses up the memory of the
+container. When the model has answered at least one call and the run still ends
+in an `error`, `ssebench run` starts up to two fresh containers of the image that
+the run had, without the agent, its model key and plugins:
+
+1. The first one grades what the run saved: the patch, or in the other kinds the
+   proof of concept or the finding. If that gives `passed` or `failed`, it is
+   the run's grade.
+2. If that gives no grade, or a `failed` without a working build and passing
+   functional tests, the second one grades the untouched project, or in the other
+   kinds the task's own proof of concept or finding. This shows whether the
+   checks work on this machine: the untouched project must build and pass its
+   functional tests, and the task's own proof of concept or finding must pass.
+   If so, the run has `failed`. Otherwise it stays an `error`, since a failed
+   check says nothing about the agent here.
+
+This needs something that shows that nobody stopped or killed the run from
+outside:
+
+| Why the run has no grade | What happens |
+|---|---|
+| Grading ended in an error, or the kernel killed the whole container during grading because the memory ran out | The run is graded again as above |
+| The agent phase could not be ended, for example because a killed process still waits for the disk after a minute, or because what the agent left could not be removed in time | The patch is only saved in this container, and graded as above |
+| No patch was saved, because what the agent left gives none, or because the container used up a memory limit of its own | Only the untouched project is graded: if its checks work, the run has `failed` |
+| The container ended while the agent was still working | `error`, since nothing shows whether the agent or the machine was the reason. The [report](/concepts/results#reports) counts these runs for each model and agent |
+| You stopped the run or its container, the terminal was closed, Docker restarted, the disk is full, or the image is gone | `error` |
+| No patch was saved for another reason, for example because the daemon was gone after the whole machine ran out of memory | `error` |
+| A [judge](#the-judge) graded the finding | `error`, since a second judgment would cost money |
+
+`regrade` in the [summary](/concepts/results#the-summary) says at which step the
+run ended, what grading it again gave, and why an `error` stayed one. Each of the
+two gradings has the [time limit](#time-limit) of the first.
+
+The rules above for an agent that exited with a non-zero status apply to the new
+grade too. A run that has `failed` this way is still an `error` if the proxy
+restarted or the provider's credit ran out. `ssebench dataset verify` and the
+`reference` agent use no model, so their runs are not graded again.
+
+On Kubernetes, the patch goes into the pod through a Secret, which has a size
+limit. A patch of more than 512 KiB after compression
+[stays an `error`](/deployment/kubernetes#results) with a reason of its own.
+
 ## Out of memory
 
 When a machine has no memory left, the kernel kills a large process, often a
@@ -247,7 +295,8 @@ The end of `error_log` says when memory ran out, if the check was the first that
 failed. If the patch does not explain it, free some memory, or run fewer tasks at
 the same time, and run the task again. The [reference agent](/concepts/results#reference-runs)
 shows whether the known fix passes on the machine. When the kernel kills the
-grader itself, there is no result, and the run is an `error`.
+grader itself, there is no result, and the run is
+[graded again](#when-a-run-has-no-grade).
 
 SSEBench reads the kernel's counters of the container (`memory.events`), which
 need cgroup v2. Without them no check is repeated, and the log says nothing about
@@ -273,8 +322,9 @@ a limit that a check exceeded while it still made progress points to a busy mach
 grade the run's `final.patch` again there, or on a faster one.
 
 The other 10% is for what goes on around the checks, such as copying the
-project. When grading as a whole takes too long, the run is not graded: its status
-is `error`, with `evaluator_timeout: true` and `error_msg: "Timeout (<seconds>s)"`.
+project. When grading as a whole takes too long, its status is `error`, with
+`evaluator_timeout: true` and `error_msg: "Timeout (<seconds>s)"`, and the run is
+[graded again](#when-a-run-has-no-grade).
 
 ## Grading and `test_patch`
 
@@ -558,10 +608,10 @@ evaluator that has none.
 | `detect` | the finding is valid and one of its paths matches a reference entry, so its F1 is above 0 (`vulngym`), or its score reaches the pass score and its levels reach the required ones (`judge`) | no valid finding, a path that cannot be scored, no match, or the judgment falls short | the reference has no usable entry (`vulngym`), or the judge returned no judgment: a provider error, or no `submit_judgment` |
 
 For every kind, a run is also `error` when grading raised an exception, ran out
-of time, or the container wrote no result, and the CLI sets `error` when the
-agent exited non-zero while the proxy booked no spend for the run, or did not
-report it, as [above](#the-result). An `error` says nothing about the model;
-count it apart from failures, or run it again.
+of time, or the container wrote no result, unless it turns out that
+[the run itself is the reason](#when-a-run-has-no-grade). The CLI sets `error`
+when the agent exited non-zero and the model never answered, as
+[above](#the-result). Count an `error` apart from failures, or run it again.
 
 ## Next steps
 
