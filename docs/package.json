@@ -1,7 +1,7 @@
 {
   "name": "ssebench-docs",
   "private": true,
-  "version": "1.3.0-dev",
+  "version": "1.3.0",
   "devDependencies": {
     "vitepress": "^2.0.0-alpha.21"
   },
