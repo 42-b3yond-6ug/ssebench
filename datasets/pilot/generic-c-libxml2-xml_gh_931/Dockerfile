@@ -25,7 +25,7 @@ RUN DEBIAN_FRONTEND=noninteractive apt-get update && \
     libicu-dev \
     python3-dev \
     python3-setuptools \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* /usr/share/doc/libxml2*/changelog*
 
 RUN ln -s /usr/bin/python3-config /usr/bin/python-config && \
     pip install setuptools --break-system-packages
