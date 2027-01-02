@@ -1,9 +1,13 @@
 """`ssebench runs`: the JSON interface that the web UI drives, on any backend, and the finished runs in results/."""
 
+import contextlib
 import json
 import os
+import signal
 import subprocess
-from collections.abc import Iterator, Mapping
+import sys
+import time
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path, PurePosixPath
 from typing import override
 
@@ -224,11 +228,45 @@ def test_remove_fails_when_the_backend_left_the_run(
     assert status == 1 and "still there" in err
 
 
+def wait_until(condition: Callable[[], bool], seconds: float = 20) -> None:
+    deadline = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+
+
 def test_logs_are_printed_line_by_line(cluster: ClusterBackend, capsys: pytest.CaptureFixture[str]) -> None:
     status, out, _ = run_cli(capsys, "logs", "a", "--follow")
 
     assert status == 0
     assert out == "job-running-a follow=True\nsecond line\n"
+
+
+def test_following_logs_leaves_no_process_behind(tmp_path: Path) -> None:
+    started = tmp_path / "started"
+    docker = tmp_path / "docker"
+    # A container that is silent: `docker logs --follow` never notices that nobody reads it
+    _ = docker.write_text(f"#!/bin/sh\necho $$ > {started}.new\nmv {started}.new {started}\nexec sleep 60\n")
+    docker.chmod(0o755)
+    script = (
+        "import argparse; from ssebench.backends import DockerBackend, DockerRun, RunInfo; "
+        "from ssebench.cli import runs; "
+        "runs._backend = lambda args: DockerBackend(); "
+        "runs.find_run = lambda backend, run_id: argparse.Namespace(handle=DockerRun(run_id='a', container='abc')); "
+        "runs.cmd_logs(argparse.Namespace(run_id='a', follow=True))"
+    )
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    cli = subprocess.Popen([sys.executable, "-c", script], env=env)
+    wait_until(started.exists)
+    follower = int(started.read_text())
+    try:
+        cli.terminate()
+        assert cli.wait(timeout=10) == 128 + signal.SIGTERM
+        with pytest.raises(ProcessLookupError):
+            os.kill(follower, 0)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(follower, signal.SIGKILL)
 
 
 def test_endpoint_prints_the_url_the_backend_gives(cluster: ClusterBackend, capsys: pytest.CaptureFixture[str]) -> None:

@@ -364,7 +364,20 @@ part_agents() {
 	need docker uv
 	docker_up
 	build_base_image generic-go generic-node generic-jvm generic-python
-	uv run pytest tests/agents -m agents -q
+	# The tests of one file can build different agents under one image name, so a file stays in one lane. Only
+	# test_offline.py, whose tests build the real agents, is split, by agent. `rest` is whatever no other lane
+	# names, and `offline` whatever no agent's lane selects, so a new test always runs.
+	local pytest='uv run pytest -m agents -q' offline=tests/agents/test_offline.py
+	# The longest lanes first, so that none of them is left to run alone at the end.
+	printf '%s\t%s\n' \
+		offline "$pytest $offline -k 'not claude-code and not codex and not opencode'" \
+		claude-code "$pytest $offline -k claude-code" \
+		codex "$pytest $offline -k codex" \
+		opencode "$pytest $offline -k opencode" \
+		gradle "$pytest tests/agents/test_gradle.py" \
+		rest "$pytest tests/agents --ignore=tests/agents/test_gradle.py --ignore=$offline --ignore=tests/agents/test_node.py" \
+		node "$pytest tests/agents/test_node.py" |
+		bounded "${VERIFY_AGENTS_JOBS:-3}"
 }
 
 part_images() {

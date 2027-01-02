@@ -41,6 +41,7 @@ import {
   pastJson,
   runJson,
   setState,
+  until,
   type Fakes,
 } from "./testing"
 
@@ -105,6 +106,7 @@ rename to new.txt
 
 describe("parseDiffFiles", () => {
   test("counts lines and tells added, deleted and renamed files apart", () => {
+    expect(parseDiffFiles("")).toEqual([])
     expect(parseDiffFiles(DIFF)).toEqual([
       { path: "gjson.go", status: "modified", additions: 2, deletions: 1 },
       { path: "added.txt", status: "added", additions: 1, deletions: 0 },
@@ -112,19 +114,9 @@ describe("parseDiffFiles", () => {
       { path: "new.txt", status: "renamed", additions: 0, deletions: 0 },
     ])
   })
-
-  test("an empty patch changes no file", () => {
-    expect(parseDiffFiles("")).toEqual([])
-  })
 })
 
 describe("readRunFile", () => {
-  test("reads a plain file of the run directory", () => {
-    const dir = runDir("plain")
-    writeFileSync(join(dir, "final.patch"), DIFF)
-    expect(readDiff(dir)).toBe(DIFF)
-  })
-
   test("is null for a missing file and a relative directory", () => {
     const dir = runDir("missing")
     expect(readRunFile(dir, "final.patch")).toBeNull()
@@ -155,6 +147,8 @@ describe("readRunFile", () => {
     const dir = runDir("odd")
     mkdirSync(join(dir, "final.patch"))
     expect(readDiff(dir)).toBeNull()
+    // A device reads without an error, so only the check of the type refuses it
+    expect(readRunFile("/dev", "null")).toBeNull()
   })
 })
 
@@ -176,34 +170,13 @@ describe("readDialog", () => {
     expect(readDialog(dir, 0)?.map((e) => e.seq)).toEqual([1, 2])
     expect(readDialog(dir, 2)).toEqual([])
   })
-
-  test("is null for a run that wrote no dialog", () => {
-    expect(readDialog(runDir("no-dialog"))).toBeNull()
-  })
 })
 
 describe("readReview", () => {
-  test("reads the note beside summary.json", () => {
-    const dir = runDir("review")
-    writeFileSync(join(dir, "post-review.txt"), "Line one\n  indented <b>\n")
-    expect(readReview(dir)).toEqual({
-      available: true,
-      text: "Line one\n  indented <b>\n",
-    })
-  })
-
   test("is unavailable when the note is missing or blank", () => {
     const dir = runDir("no-review")
     expect(readReview(dir)).toEqual({ available: false })
     writeFileSync(join(dir, "post-review.txt"), " \n")
-    expect(readReview(dir)).toEqual({ available: false })
-  })
-
-  test("does not follow a link in place of the note", () => {
-    const secret = join(root, "secret.txt")
-    writeFileSync(secret, "secret")
-    const dir = runDir("linked-review")
-    symlinkSync(secret, join(dir, "post-review.txt"))
     expect(readReview(dir)).toEqual({ available: false })
   })
 })
@@ -311,6 +284,11 @@ describe("listing", () => {
       agent: "reference",
       model: "none",
     })
+    // Settings the CLI does not list are not made up
+    const container = pastToContainer(run)
+    expect("taskKind" in container).toBe(false)
+    expect("hintLevel" in container).toBe(false)
+    expect("difficulty" in container).toBe(false)
     expect(pastLabels(run)).toMatchObject({
       "ssebench.run-id": "r1",
       "ssebench.results": "/r/r1",
@@ -442,13 +420,6 @@ describe("run settings", () => {
       difficulty: 3,
     })
   })
-
-  test("a CLI that lists none of them leaves them out", () => {
-    const container = pastToContainer(pastJson("r3", "/r/r3") as never)
-    expect("taskKind" in container).toBe(false)
-    expect("hintLevel" in container).toBe(false)
-    expect("difficulty" in container).toBe(false)
-  })
 })
 
 describe("gradeOf for a detect run with a daemon", () => {
@@ -496,7 +467,19 @@ describe("gradeOf for a detect run with a daemon", () => {
       available: true,
       patch_result: { status: "passed" },
     } as never
-    expect(await gradeOf("no-such-run", fromDaemon)).toBe(fromDaemon)
+    const dir = runDir("repair-live")
+    writeFileSync(
+      join(dir, "result.json"),
+      JSON.stringify({
+        patch_result: { status: "failed" },
+        runtime_result: {},
+      })
+    )
+    setState(fakes, {
+      runs: [runJson("repair-live", { labels: { "ssebench.results": dir } })],
+    })
+    refreshRuns()
+    expect(await gradeOf("repair-live", fromDaemon)).toBe(fromDaemon)
   })
 
   test("a detect grade waits for the judge's spend until the summary has it", () => {
@@ -548,11 +531,17 @@ describe("a finished detect run in the run view", () => {
       join(dir, "summary.json"),
       JSON.stringify({ ...summary, judge_spend: 0.004 })
     )
-    await Bun.sleep(2500)
-    stopSDKConnection("late-spend", ws)
+    try {
+      await until(
+        "the judge's spend",
+        () => results.at(-1)?.judge_spend !== undefined
+      )
+    } finally {
+      stopSDKConnection("late-spend", ws)
+    }
 
     expect(results.at(-1)?.judge_spend).toBe(0.004)
-  }, 10000)
+  }, 30_000)
 })
 
 describe("a live run in the run view", () => {

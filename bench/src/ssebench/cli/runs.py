@@ -8,6 +8,7 @@ container name or ID, which only the backend understands.
 import argparse
 import json
 import os
+import signal
 import sys
 from pathlib import Path
 from typing import Any, Final
@@ -293,6 +294,9 @@ def cmd_inspect(args: argparse.Namespace) -> int:
 
 
 def cmd_logs(args: argparse.Namespace) -> int:
+    # As an exception, so that the backend ends the command that it follows the logs with. That would otherwise
+    # stay until the container prints its next line, which a kept one may never do.
+    _ = signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(128 + signum))
     try:
         backend = _backend(args)
         info = find_run(backend, args.run_id)

@@ -185,3 +185,12 @@ export async function invocations(logFile: string): Promise<string[][]> {
   }
   return calls
 }
+
+/** Wait until `done` is true, and fail naming `what` if it never is */
+export async function until(what: string, done: () => boolean): Promise<void> {
+  const deadline = Date.now() + 15_000
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await Bun.sleep(10)
+  }
+}

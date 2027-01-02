@@ -165,6 +165,15 @@ export function listRuns(): Promise<RunnerList> {
   return listing.result
 }
 
+/** Whether the run was running when the runs were last listed, however long ago */
+export function wasRunning(id: string): boolean {
+  return (
+    lastList?.runs.some(
+      (run) => run.run_id === id && run.state === "running"
+    ) ?? false
+  )
+}
+
 /** Forget the last listing, so the next one asks the backend */
 export function refreshRuns(): void {
   listing = null
@@ -295,21 +304,29 @@ export function removeRun(id: string): Promise<RunOp> {
 
 const ENDPOINT_TTL_MS = 30_000
 
-const endpoints = new Map<string, { at: number; url: string }>()
+const endpoints = new Map<string, { at: number; url: Promise<string | null> }>()
 
 /**
  * The URL at which the server can reach `port` of a run's container, or null
  * when the run is not running or the backend cannot reach it. It is
- * remembered for a while, since one run is asked for many times.
+ * remembered for a while, since one run is asked for many times, and callers
+ * at the same time share one command.
  */
-export async function endpointOf(
-  id: string,
-  port: number
-): Promise<string | null> {
-  if (!isRunId(id)) return null
+export function endpointOf(id: string, port: number): Promise<string | null> {
+  if (!isRunId(id)) return Promise.resolve(null)
   const key = `${id}:${port}`
   const known = endpoints.get(key)
   if (known && Date.now() - known.at < ENDPOINT_TTL_MS) return known.url
+  const lookup = { at: Date.now(), url: fetchEndpoint(id, port) }
+  endpoints.set(key, lookup)
+  void lookup.url.then((url) => {
+    // A run that cannot be reached yet may be reachable a moment later
+    if (!url && endpoints.get(key) === lookup) endpoints.delete(key)
+  })
+  return lookup.url
+}
+
+async function fetchEndpoint(id: string, port: number): Promise<string | null> {
   try {
     const result = await runCli([
       "runs",
@@ -318,14 +335,9 @@ export async function endpointOf(
       id,
       String(port),
     ])
-    if (result.code !== 0) {
-      endpoints.delete(key)
-      return null
-    }
+    if (result.code !== 0) return null
     const { url } = JSON.parse(result.stdout) as { url?: unknown }
-    if (typeof url !== "string" || !/^https?:\/\//.test(url)) return null
-    endpoints.set(key, { at: Date.now(), url })
-    return url
+    return typeof url === "string" && /^https?:\/\//.test(url) ? url : null
   } catch (error) {
     console.error(`Could not reach port ${port} of run ${id}:`, error)
     return null

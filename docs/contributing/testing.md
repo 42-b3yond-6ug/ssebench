@@ -47,7 +47,7 @@ just verify --list
 | `sdk` | The Python SDK against the daemon, in a container | Verify: SDK integration |
 | `kind` | `helm lint`, then the chart on a kind cluster with Calico and a pilot task with the `reference` agent, from `ssebench run` and from the web UI (`tests/helm/smoke.sh`) | Helm: install on kind |
 | `nix` | `nix flake check` | Verify: Nix flake check |
-| `agents` | Every bundled agent runs offline against a stub model, in both modes; the built-in tools of Claude Code, Codex, OpenCode and pi search, read, write and edit offline; on the Node example task the agent works with the task's Node.js; and on the Gradle example task the agent builds and tests offline, and grading uses a Gradle home of its own (`uv run pytest tests/agents -m agents`) | none |
+| `agents` | Every bundled agent runs offline against a stub model, in both modes; the built-in tools of Claude Code, Codex, OpenCode and pi search, read, write and edit offline; no agent has a web search; on the Node example task the agent works with the task's Node.js; and on the Gradle example task the agent builds and tests offline, and grading uses a Gradle home of its own (`uv run pytest tests/agents -m agents`) | none |
 | `images` | The base, runtime, LiteLLM, catalog and web UI images, for linux/amd64 | Images |
 | `binaries` | The daemon, entrypoint, catalog and pty-proxy for linux/amd64 and linux/arm64, and their versions | Binaries |
 | `dataset` | `ssebench dataset verify --changed-since <rev>`: the tasks your branch changes, and the tasks whose base image it changes; `--since` or `VERIFY_SINCE` sets the revision, `origin/main` by default | Dataset |
@@ -92,7 +92,7 @@ Logs are in `.verify/<time>/<part>.log` (`.verify/latest` points at the newest,
 and the directory is ignored by git). The run ends with a summary of each part's
 result, duration and log. `e2e` runs five lanes side by side, `sandbox`,
 `sidecar`, `java`, `csharp` and `python`, each with its own log,
-`e2e.<lane>.log`:
+`e2e.<lane>.log`. `agents` splits its tests the same way, by agent and by file:
 
 ```text
 PART       RESULT     TIME  LOG
@@ -103,9 +103,9 @@ verify: passed
 
 The exit status is 0 only when no part failed. Environment variables:
 `VERIFY_JOBS` (parts at a time, 4), `VERIFY_BUILD_JOBS` (image builds at a time
-in `images`, 4), `VERIFY_E2E_JOBS` (lanes of `e2e` at a time, 3),
-`VERIFY_DATASET_JOBS` (runs at a time, 2), `VERIFY_SINCE`, `VERIFY_ID` and
-`VERIFY_PRUNE=1`.
+in `images`, 4), `VERIFY_E2E_JOBS` and `VERIFY_AGENTS_JOBS` (lanes of `e2e` and
+of `agents` at a time, 3), `VERIFY_DATASET_JOBS` (runs at a time, 2),
+`VERIFY_SINCE`, `VERIFY_ID` and `VERIFY_PRUNE=1`.
 
 State what you ran in the pull request, on the "Verified locally" line of the
 template: the parts and their result, for example `just verify e2e kind: pass`.

@@ -177,8 +177,8 @@ export function ChatInterface({
         {/* OpenCode waits for an answer, whatever else went wrong */}
         {permissionDialog}
 
-        {/* Messages area - fills remaining space, scrollable */}
-        <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
+        {/* Messages area - fills remaining space, the list scrolls */}
+        <div className="min-h-0 min-w-0 flex-1">
           <MessageList
             entries={dialogEntries}
             isStreaming={isStreaming}
@@ -276,8 +276,8 @@ export function ChatInterface({
         </div>
       )}
 
-      {/* Messages area - fills remaining space, scrollable */}
-      <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto">
+      {/* Messages area - fills remaining space, the list scrolls */}
+      <div className="min-h-0 min-w-0 flex-1">
         <MessageList
           entries={dialogEntries}
           isLoading={isLoading}
