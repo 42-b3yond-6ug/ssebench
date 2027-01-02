@@ -38,7 +38,7 @@ pub fn prepare_grading(baseline: &Baseline, archive_dir: &Path) -> Result<()> {
     // 2. Save to archive
     std::fs::create_dir_all(archive_dir)
         .with_context(|| format!("failed to create archive dir: {}", archive_dir.display()))?;
-    std::fs::write(archive_dir.join("final.patch"), &changes.patch)
+    write_whole(&archive_dir.join("final.patch"), &changes.patch)
         .context("failed to write final.patch")?;
     std::fs::write(archive_dir.join("commits.log"), &commits)
         .context("failed to write commits.log")?;
@@ -52,6 +52,17 @@ pub fn prepare_grading(baseline: &Baseline, archive_dir: &Path) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// Write `path` in one step: the run may be graded again from this file, so a
+/// full disk must not leave a part of it.
+fn write_whole(path: &Path, content: &[u8]) -> std::io::Result<()> {
+    let part = path.with_extension("part");
+    std::fs::write(&part, content)
+        .and_then(|()| std::fs::rename(&part, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&part);
+        })
 }
 
 /// Remove the files of `repo` that `new_files` take the place of.
@@ -96,6 +107,20 @@ mod tests {
 
         let error = apply_patch(&dir.path().join("gone"), patch, limit).unwrap_err();
         assert!(!error.is::<Ungradable>(), "{error:#}");
+    }
+
+    #[test]
+    fn a_patch_that_cannot_be_written_whole_leaves_nothing() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let patch = dir.path().join("final.patch");
+        write_whole(&patch, b"all of it").unwrap();
+        assert_eq!(std::fs::read(&patch).unwrap(), b"all of it");
+
+        // Nothing can take the place of a folder that is not empty.
+        let taken = dir.path().join("taken");
+        std::fs::create_dir_all(taken.join("in")).unwrap();
+        write_whole(&taken, b"all of it").unwrap_err();
+        assert!(!dir.path().join("taken.part").exists());
     }
 
     /// A graded copy has the files that git ignores, and the agent can make
