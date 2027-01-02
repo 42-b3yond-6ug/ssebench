@@ -109,6 +109,12 @@ place where a plugin will write:
 - If the agent phase does not end safely, because a process of the agent cannot
   be stopped, no grading plugin runs, and each is recorded as `error`.
 
+The rest is up to the plugin. A program that builds the agent's files, takes its
+configuration from them or is a model that reads them does what the agent wrote there, so a
+grading plugin must not run one as root. The `oracle` plugin gives its model a copy of
+the project and runs it as `sse-runner`, which can reach neither the grade nor the
+task's files.
+
 ## The contract
 
 When its hook comes, the entrypoint executes the plugin's `run.sh`, which must be

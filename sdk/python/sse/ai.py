@@ -20,6 +20,8 @@ import asyncio
 import json
 import logging
 import os
+import pwd
+import tempfile
 import time
 from dataclasses import dataclass
 from typing import Any, Literal, Required
@@ -260,6 +262,22 @@ class OpenCodeAgent:
     the ``ANTHROPIC_API_KEY`` environment variable in the process that runs
     this agent.
 
+    OpenCode runs what its configuration names, and what the model asks for. In a directory that
+    the agent under test wrote, both are the agent's to choose. So the server ignores the
+    configuration in ``directory``, such as ``opencode.json``, ``.opencode`` and ``.claude/skills``,
+    unless the environment sets ``OPENCODE_DISABLE_PROJECT_CONFIG`` and
+    ``OPENCODE_DISABLE_EXTERNAL_SKILLS`` to ``0``, and a caller that runs as root should pass
+    ``user``.
+
+    Args:
+        directory: The project directory that the server works in.
+        config: OpenCode's configuration; see :func:`build_opencode_config`.
+        port: The port the server listens on.
+        hostname: The address the server listens on.
+        user: Run the server as this user, with a temporary home, which also holds its
+            temporary files, and, of this process's environment, only ``PATH``. Needs root.
+            The user must be able to read ``directory``.
+
     Usage::
 
         from sse.ai import OpenCodeAgent, build_opencode_config
@@ -277,12 +295,15 @@ class OpenCodeAgent:
         config: dict[str, Any],
         port: int = 4097,
         hostname: str = "127.0.0.1",
+        user: str | None = None,
     ) -> None:
         self.directory = directory
         self.config = config
         self.port = port
         self.hostname = hostname
+        self.user = user
         self.base_url = f"http://{hostname}:{port}"
+        self._home: tempfile.TemporaryDirectory[str] | None = None
         self._process: asyncio.subprocess.Process | None = None
         self._client: httpx.AsyncClient | None = None
 
@@ -300,33 +321,57 @@ class OpenCodeAgent:
             RuntimeError: If the server process exits prematurely.
             TimeoutError: If the server does not become ready in time.
         """
-        env = {
-            **os.environ,
-            "OPENCODE_CONFIG_CONTENT": json.dumps(self.config),
-            # Two servers that set up one database at once can end one of them
-            # with "database is locked", and the entrypoint starts one too.
-            "OPENCODE_DB": f"port-{self.port}.db",
-        }
-        self._process = await asyncio.create_subprocess_exec(
-            "opencode",
-            "serve",
-            "--port",
-            str(self.port),
-            "--hostname",
-            self.hostname,
-            cwd=self.directory,
-            env=env,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        log.info("Server started (PID %s) on port %s", self._process.pid, self.port)
-
-        self._client = httpx.AsyncClient(
-            base_url=self.base_url,
-            headers={"x-opencode-directory": self.directory},
-        )
-
         try:
+            env = dict(os.environ)
+            identity: dict[str, Any] = {}
+            if self.user is not None:
+                account = pwd.getpwnam(self.user)
+                # What the model started may still write there when the server has ended.
+                self._home = tempfile.TemporaryDirectory(
+                    prefix="opencode-", ignore_cleanup_errors=True
+                )
+                os.chown(self._home.name, account.pw_uid, account.pw_gid)
+                env = {
+                    "PATH": os.environ.get("PATH", os.defpath),
+                    "HOME": self._home.name,
+                    # OpenCode unpacks libraries to fixed names there and loads what it finds, and in /tmp the
+                    # code under test can have left its own.
+                    "TMPDIR": self._home.name,
+                }
+                identity = {
+                    "user": account.pw_uid,
+                    "group": account.pw_gid,
+                    "extra_groups": [],
+                }
+            env = {
+                "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
+                "OPENCODE_DISABLE_EXTERNAL_SKILLS": "1",
+                **env,
+                "OPENCODE_CONFIG_CONTENT": json.dumps(self.config),
+                # Two servers that set up one database at once can end one of them
+                # with "database is locked", and the entrypoint starts one too.
+                "OPENCODE_DB": f"port-{self.port}.db",
+            }
+            self._process = await asyncio.create_subprocess_exec(
+                "opencode",
+                "serve",
+                "--port",
+                str(self.port),
+                "--hostname",
+                self.hostname,
+                cwd=self.directory,
+                env=env,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+                **identity,
+            )
+            log.info("Server started (PID %s) on port %s", self._process.pid, self.port)
+
+            self._client = httpx.AsyncClient(
+                base_url=self.base_url,
+                headers={"x-opencode-directory": self.directory},
+            )
+
             start_time = time.monotonic()
             while time.monotonic() - start_time < timeout:
                 try:
@@ -335,7 +380,7 @@ class OpenCodeAgent:
                         elapsed = int(time.monotonic() - start_time)
                         log.info("Server ready after %ss", elapsed)
                         return
-                except (httpx.ConnectError, httpx.ReadError, httpx.ConnectTimeout):
+                except (httpx.ConnectError, httpx.ReadError, httpx.TimeoutException):
                     pass
                 if self._process.returncode is not None:
                     raise RuntimeError(
@@ -368,6 +413,9 @@ class OpenCodeAgent:
                     proc.kill()
                     await proc.wait()
                 log.info("Server stopped")
+            if self._home is not None:
+                self._home.cleanup()
+                self._home = None
 
     async def __aenter__(self) -> OpenCodeAgent:
         await self.start()

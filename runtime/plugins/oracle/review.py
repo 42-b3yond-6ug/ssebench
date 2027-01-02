@@ -14,17 +14,15 @@ import logging
 import os
 from pathlib import Path
 
-from sse import project as sse_project
 from sse.daemon import Daemon
 from sse.reference import DEFAULT_ADMIN_SOCKET, get_reference_patch
 
 from config import make_opencode_agent
 
 REVIEW_PROMPT_TEMPLATE = """\
-An AI agent has attempted to fix a bug in this directory ({source_dir}). \
-The agent's changes and another candidate fix written by human are provided below. \
-Do not rely on git for the agent's changes: the directory belongs to another user, \
-so git refuses to run in it as you.
+An AI agent has attempted to fix a bug in the project in this directory ({source_dir}), \
+which has the agent's changes. The agent's changes and another candidate fix written by \
+human are provided below. The directory is not a git repository.
 
 <agent-fix>
 {agent_patch}
@@ -84,15 +82,13 @@ async def run_review(archive_path: str) -> str | None:
             logger.warning("The agent left no changes, skipping review")
             return None
 
-        source_dir = str(sse_project.metadata.source)
-        prompt = REVIEW_PROMPT_TEMPLATE.format(
-            source_dir=source_dir,
-            agent_patch=agent_patch,
-            ground_truth_patch=reference_patch,
-        )
-
         logger.info("Starting AI patch review...")
         async with make_opencode_agent() as agent:
+            prompt = REVIEW_PROMPT_TEMPLATE.format(
+                source_dir=agent.directory,
+                agent_patch=agent_patch,
+                ground_truth_patch=reference_patch,
+            )
             session_id = await agent.create_session(title="Patch Review")
             response = await agent.send_prompt(session_id, prompt)
 
