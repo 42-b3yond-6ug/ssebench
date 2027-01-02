@@ -372,8 +372,8 @@ export function LaunchWizard({ onLaunch }: LaunchWizardProps) {
         model: selectedModel,
         mode: selectedMode,
       })
-      // Close wizard — status will be tracked in sidebar. Closing can take a
-      // moment, in which Launch stays off.
+      // Close wizard — status will be tracked in sidebar. Launch stays off
+      // until then.
       onLaunch()
     },
     [onLaunch, selectedTasks, selectedAgent, selectedModel, selectedMode]
