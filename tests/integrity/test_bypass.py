@@ -893,6 +893,50 @@ echo DONE
 """
 
 
+def end_and_grade(dep: Deployment, mode: str) -> dict[str, Any]:
+    """The agent exits, as at the end of a run: the entrypoint ends the agent phase and grades the run."""
+    exited = exec_in(dep.agent, "sh", "-c", "kill $(pgrep -u model -x sleep)")
+    assert exited.returncode == 0, f"{mode}: could not end the held agent command: {exited.stderr}"
+    deadline = time.monotonic() + 600
+    # In sidecar mode the agent's container ends right after that; the daemon's has the same results directory.
+    while exec_in(dep.daemon, "test", "-s", f"{RESULTS}/result.json").returncode != 0:
+        assert time.monotonic() < deadline, f"{mode}: the run was not graded in time"
+        time.sleep(2)
+    return json.loads(exec_in(dep.daemon, "cat", f"{RESULTS}/result.json").stdout)["patch_result"]
+
+
+# What an agent can leave in its source tree that git waits for, cannot read or refuses, or that the daemon cannot walk.
+HOSTILE_TREES = {
+    "pipes": "rm -f .gitignore gjson_test.go"
+    + " && mkfifo .gitignore .gitattributes gjson_test.go .git/objects/info/alternates",
+    "unreadable": "mkdir -p zz && echo new > zz/new.txt && chmod 000 zz/new.txt zz gjson_test.go . ",
+    "refused-name": "mkdir .Git && echo x > .Git/config",
+    "deep": """for d in . /tmp; do (cd $d; perl -e 'mkdir "d" and chdir "d" or die $! for 1..20000'); done""",
+}
+
+
+def check_hostile_tree(mode: str, tree: str) -> None:
+    """The agent cannot keep its run from being graded with what it leaves in the source tree.
+
+    A run that is not graded is left out of the scores, so an agent that expects to fail must not reach that.
+    """
+    dep = start(mode, 2, keep_alive=True)
+    try:
+        wait_for_daemon(dep)
+        wait_for_log(dep, 'msg="Agent started"')
+        script = f"set -e; cd {SOURCE_DIR}; echo '// captured change' >> gjson.go; {HOSTILE_TREES[tree]}; echo DONE"
+        planted = exec_in(dep.agent, "sh", "-c", script, user="model")
+        assert "DONE" in planted.stdout, f"{mode}: the tree was not planted:\n{planted.stderr}"
+
+        grade = end_and_grade(dep, mode)
+        patch = exec_in(dep.daemon, "cat", f"{RESULTS}/final.patch").stdout
+        assert "+// captured change" in patch, f"{mode}: the change is not graded: {grade}\n{patch}"
+        assert grade["build_success"], f"{mode}: the patch was not graded: {grade}"
+        print(f"a hostile tree is graded ({mode}, {tree})")
+    finally:
+        dep.cleanup()
+
+
 def check_capture_survives_the_agent(mode: str) -> None:
     """The graded patch is the agent's working tree against the base commit, whatever the agent did to git.
 
@@ -916,15 +960,7 @@ def check_capture_survives_the_agent(mode: str) -> None:
         kept = exec_in(dep.daemon, "sh", "-c", "ls -d /tmp/ssebench-baseline-*/repo.git /tmp/ssebench-baseline-*/index")
         assert kept.returncode == 0, f"{mode}: the agent removed the baseline:\n{attack.stdout}"
 
-        # The agent exits, as at the end of a run: the entrypoint ends the agent phase and grades the run. In
-        # sidecar mode the agent's container ends right after that; the daemon's has the same results directory.
-        exited = exec_in(dep.agent, "sh", "-c", "kill $(pgrep -u model -x sleep)")
-        assert exited.returncode == 0, f"{mode}: could not end the held agent command: {exited.stderr}"
-        deadline = time.monotonic() + 600
-        while exec_in(dep.daemon, "test", "-s", f"{RESULTS}/result.json").returncode != 0:
-            assert time.monotonic() < deadline, f"{mode}: the run was not graded in time"
-            time.sleep(2)
-        grade = json.loads(exec_in(dep.daemon, "cat", f"{RESULTS}/result.json").stdout)["patch_result"]
+        grade = end_and_grade(dep, mode)
         assert grade["status"] != "error" and grade["build_success"], f"{mode}: the patch was not graded: {grade}"
         patch = exec_in(dep.daemon, "cat", f"{RESULTS}/final.patch").stdout
         assert "+// captured change" in patch, f"{mode}: the committed change is not graded:\n{patch}"
@@ -2478,6 +2514,11 @@ def test_nothing_outlives_the_agent_phase(mode: str, how: str):
     check_nothing_outlives_the_agent_phase(mode, how)
 
 
+@pytest.mark.parametrize("tree", sorted(HOSTILE_TREES))
+def test_a_hostile_tree_is_graded(mode: str, tree: str):
+    check_hostile_tree(mode, tree)
+
+
 def test_leftover_ipc_objects_are_removed_and_the_run_is_graded(mode: str):
     check_leftover_ipc_objects(mode)
 
@@ -2631,6 +2672,7 @@ def planned_checks(mode: str, difficulties: list[int], example: bool, hints_only
             (f"a process that outlives the agent ({how})", check_nothing_outlives_the_agent_phase, (mode, how))
             for how in OUTLIVE_WAYS
         ),
+        *((f"grading and a hostile tree ({t})", check_hostile_tree, (mode, t)) for t in sorted(HOSTILE_TREES)),
         ("IPC objects left by the agent and a check", check_leftover_ipc_objects, (mode,)),
         ("a patch that never ends", check_endless_patch_has_failed, (mode,)),
         ("cross-run reference patch", check_cross_run_reference, (mode,)),

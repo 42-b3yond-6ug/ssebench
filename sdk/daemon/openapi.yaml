@@ -319,7 +319,9 @@ paths:
         directory (`$SSE_RESULTS`), then applies the diff to the clean clone of
         the repository in `$SSE_REPO_PATH`, which the `bencher` actions use with
         `grading: true`. The evaluator calls it once, after the agent has
-        finished.
+        finished: it first removes the pipes, sockets and devices in the
+        agent's source tree, which a diff cannot hold, and makes the rest
+        readable. Each step may take five minutes.
       operationId: prepareGrading
       x-access: admin
       responses:
@@ -335,8 +337,17 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "422":
+          description: >-
+            What the agent left gives no diff that can be graded: git cannot
+            read it, takes too long or prints more than 1 GiB, or the diff does
+            not apply. The run is graded as failed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "500":
-          description: git failed, or the diff does not apply (`git apply failed`).
+          description: The daemon could not prepare the copy.
           content:
             application/json:
               schema:

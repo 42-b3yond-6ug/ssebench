@@ -270,7 +270,7 @@ them with `403` at all times.
 
 Save the agent's diff and apply it to the copy of the repository that is graded.
 
-Starts a new session of the runner user, which kills its processes and discards its caches and workspaces, writes the agent's diff to `final.patch` and its commit messages to `commits.log` in the results directory (`$SSE_RESULTS`), then applies the diff to the clean clone of the repository in `$SSE_REPO_PATH`, which the `bencher` actions use with `grading: true`. The evaluator calls it once, after the agent has finished.
+Starts a new session of the runner user, which kills its processes and discards its caches and workspaces, writes the agent's diff to `final.patch` and its commit messages to `commits.log` in the results directory (`$SSE_RESULTS`), then applies the diff to the clean clone of the repository in `$SSE_REPO_PATH`, which the `bencher` actions use with `grading: true`. The evaluator calls it once, after the agent has finished: it first removes the pipes, sockets and devices in the agent's source tree, which a diff cannot hold, and makes the rest readable. Each step may take five minutes.
 
 Served on: admin socket only.
 
@@ -278,7 +278,8 @@ Served on: admin socket only.
 |---|---|---|
 | `200` | [Success](#success) | The diff is saved and applied. |
 | `403` | [Error](#error) | The request came from an agent-facing listener. |
-| `500` | [Error](#error) | git failed, or the diff does not apply (`git apply failed`). |
+| `422` | [Error](#error) | What the agent left gives no diff that can be graded: git cannot read it, takes too long or prints more than 1 GiB, or the diff does not apply. The run is graded as failed. |
+| `500` | [Error](#error) | The daemon could not prepare the copy. |
 
 ### `POST /admin/agent_exited`
 

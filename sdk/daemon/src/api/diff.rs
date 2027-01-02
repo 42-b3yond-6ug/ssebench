@@ -26,8 +26,10 @@
 //! to a scratch directory made for that capture alone.
 
 use std::ffi::OsStr;
+use std::fmt;
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -46,6 +48,33 @@ const INDEX_USER: (u32, u32) = (65534, 65534);
 
 /// How long a live capture, or making its index, may take.
 const LIVE_LIMIT: Duration = Duration::from_secs(60);
+
+/// How much a command may print, so that a capture cannot use up the memory.
+const MAX_OUTPUT: u64 = if cfg!(test) { 1 << 24 } else { 1 << 30 };
+
+/// How much of a command's error output is kept.
+const MAX_STDERR: u64 = 16 << 10;
+
+/// Marks the error of a step that failed on what the agent left, and not on
+/// something the daemon lacks: the run is graded as failed, since an agent
+/// could otherwise keep a run that fails from being graded.
+#[derive(Debug)]
+pub struct Ungradable;
+
+impl fmt::Display for Ungradable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the agent's changes cannot be graded")
+    }
+}
+
+/// Mark `error` as [`Ungradable`], unless the system failed to run the command.
+pub fn blame_the_tree(error: anyhow::Error) -> anyhow::Error {
+    if error.is::<io::Error>() {
+        error
+    } else {
+        error.context(Ungradable)
+    }
+}
 
 static BASELINE: OnceLock<std::result::Result<Baseline, String>> = OnceLock::new();
 
@@ -127,6 +156,14 @@ pub fn index_account() -> Account {
         gid: INDEX_USER.1,
         home: "/".into(),
     }
+}
+
+/// What the agent changed, for grading.
+pub struct Changes {
+    /// A patch from the base commit to the working tree.
+    pub patch: Vec<u8>,
+    /// The files in the patch that the base commit does not have.
+    pub new_files: Vec<PathBuf>,
 }
 
 /// One file the agent changed, for `GET /files`.
@@ -269,20 +306,53 @@ impl Baseline {
     /// with binary changes and new files that are not ignored.
     ///
     /// This is what is graded, so git reads every file again, whatever its
-    /// stat data says.
-    pub fn diff(&self) -> Result<Vec<u8>> {
-        self.diff_in(&self.capture(None)?)
+    /// stat data says. Call it once the agent has ended: it first clears the
+    /// tree of what git cannot read. That and the capture have `limit` each.
+    /// An error is [`Ungradable`] when the tree is the reason.
+    pub fn diff(&self, limit: Duration) -> Result<Changes> {
+        self.make_readable(limit);
+        let mut capture = self.capture(None)?.within(limit);
+        capture.git(&["read-tree", &self.base])?;
+        capture.has_index = true;
+        self.diff_in(&capture).map_err(blame_the_tree)
+    }
+
+    /// Remove the pipes, sockets and devices in the working tree, which git
+    /// does not track but would wait for when one has the name of a file it
+    /// reads, and let the owner read everything else. Git judges what is left,
+    /// so a failure here is not one of the capture.
+    fn make_readable(&self, limit: Duration) {
+        let mut find = Command::new("find");
+        find.env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("LC_ALL", "C")
+            .current_dir("/")
+            .arg(&self.worktree)
+            // Before find enters the directory.
+            .args(["-type", "d", "!", "-perm", "-u=rwx"])
+            .args(["-exec", "chmod", "u+rwx", "{}", ";"])
+            .args(["-o", "-type", "f", "!", "-perm", "-u=r"])
+            .args(["-exec", "chmod", "u+r", "{}", "+"])
+            .args(["-o", "(", "-type", "p", "-o", "-type", "s"])
+            .args(["-o", "-type", "b", "-o", "-type", "c", ")"])
+            .args(["-exec", "rm", "-f", "{}", "+"]);
+        if let Some((uid, gid)) = self.user {
+            find.uid(uid).gid(gid);
+        }
+        if let Err(e) = run_until(find, None, Instant::now() + limit) {
+            log::warn!("Some of the source tree may be unreadable: {e:#}");
+        }
     }
 
     /// [`Baseline::diff`] for display: git reads only the files whose stat
     /// data differs from the kept index.
     pub fn live_diff(&self) -> Result<Vec<u8>> {
-        self.diff_in(&self.live_capture()?)
+        Ok(self.diff_in(&self.live_capture()?)?.patch)
     }
 
-    fn diff_in(&self, capture: &Capture<'_>) -> Result<Vec<u8>> {
-        capture.stage_working_tree()?;
-        capture.git(&[
+    fn diff_in(&self, capture: &Capture<'_>) -> Result<Changes> {
+        let new_files = capture.stage_working_tree()?;
+        let patch = capture.git(&[
             "diff",
             "--binary",
             "--no-color",
@@ -290,7 +360,8 @@ impl Baseline {
             "--no-textconv",
             "--no-renames",
             &self.base,
-        ])
+        ])?;
+        Ok(Changes { patch, new_files })
     }
 
     /// The files [`Baseline::live_diff`] changes, with their line counts, for
@@ -334,10 +405,10 @@ impl Baseline {
     }
 
     /// Hash, subject and body of each commit the agent made on top of the
-    /// base, from the agent's own repository; empty when it made none or its
-    /// repository no longer has them.
-    pub fn commit_messages(&self) -> String {
-        match self.agent_commits() {
+    /// base, from the agent's own repository; empty when it made none, its
+    /// repository no longer has them or git needs longer than `limit`.
+    pub fn commit_messages(&self, limit: Duration) -> String {
+        match self.agent_commits(limit) {
             Ok(messages) => messages,
             Err(e) => {
                 log::warn!("No commit messages: {e:#}");
@@ -349,7 +420,7 @@ impl Baseline {
     /// The agent's repository is read for its `HEAD` and its objects only:
     /// git runs on the private repository, so no setting of the agent's (a
     /// signature program, a fetch of missing objects) applies.
-    fn agent_commits(&self) -> Result<String> {
+    fn agent_commits(&self, limit: Duration) -> Result<String> {
         let Some(head) = self.agent_head() else {
             return Ok(String::new());
         };
@@ -358,7 +429,8 @@ impl Baseline {
         let mut log = capture.command(&[&objects]);
         log.args(["log", "--no-show-signature", "--format=%H%n%s%n%b%n---"])
             .arg(format!("{}..{head}", self.base));
-        run(log, None).map(|out| String::from_utf8_lossy(&out).into_owned())
+        run_until(log, None, Instant::now() + limit)
+            .map(|out| String::from_utf8_lossy(&out).into_owned())
     }
 
     /// The commit at `HEAD` of the agent's repository, read from its files as
@@ -494,10 +566,10 @@ impl Baseline {
 struct Capture<'a> {
     baseline: &'a Baseline,
     scratch: TempDir,
-    /// Whether the scratch directory started with an index of the base commit.
+    /// Whether the index has the base commit.
     has_index: bool,
     user: Option<(u32, u32)>,
-    /// When its git commands are killed; never for grading.
+    /// When its commands are killed.
     deadline: Option<Instant>,
 }
 
@@ -527,11 +599,11 @@ impl Capture<'_> {
         }
     }
 
-    /// Set the index to the base commit, unless it started so, and add the
-    /// untracked files that are not ignored, without their content, so that
-    /// `git diff <base>` covers them. Only git's empty blob is written, to the
-    /// scratch directory.
-    fn stage_working_tree(&self) -> Result<()> {
+    /// Set the index to the base commit, unless it has it, and add the
+    /// untracked files that are not ignored, which it returns, so that
+    /// `git diff <base>` covers them. They are added as empty files without
+    /// stat data, so the diff reads each from the working tree.
+    fn stage_working_tree(&self) -> Result<Vec<PathBuf>> {
         if !self.has_index {
             self.git(&["read-tree", &self.baseline.base])?;
         }
@@ -542,19 +614,25 @@ impl Capture<'_> {
             .filter(|p| !p.ends_with(b"/"))
             .collect();
         if !paths.is_empty() {
-            self.git_with(
-                &[
-                    "add",
-                    "--intent-to-add",
-                    "--pathspec-from-file=-",
-                    "--pathspec-file-nul",
-                ],
-                Some(&paths.join(&0u8)),
-            )
-            .context("failed to list the new files")?;
+            let empty = self.git(&["hash-object", "--stdin"])?;
+            // Not `git add`, whose time grows with the square of their number.
+            let mut entries = Vec::new();
+            for path in &paths {
+                entries.extend_from_slice(b"100644 ");
+                entries.extend_from_slice(empty.trim_ascii());
+                entries.push(b'\t');
+                entries.extend_from_slice(path);
+                entries.push(0);
+            }
+            self.git_with(&["update-index", "-z", "--index-info"], Some(&entries))
+                .context("failed to list the new files")?;
         }
-        Ok(())
+        Ok(paths.into_iter().map(path_of).collect())
     }
+}
+
+fn path_of(bytes: &[u8]) -> PathBuf {
+    OsStr::from_bytes(bytes).into()
 }
 
 /// Give `path` to `user`, if git runs as another user than the daemon; a link
@@ -647,8 +725,9 @@ fn changed_since(entries: &[u8], since: i64) -> Result<Vec<u8>> {
     Ok(recent)
 }
 
-/// [`run`], with the command and what it started killed at `deadline`.
-fn run_until(mut cmd: Command, stdin: Option<&[u8]>, deadline: Instant) -> Result<Vec<u8>> {
+/// [`run`], with the command and what it started killed at `deadline` or when
+/// it prints more than [`MAX_OUTPUT`].
+pub fn run_until(mut cmd: Command, stdin: Option<&[u8]>, deadline: Instant) -> Result<Vec<u8>> {
     let what = describe(&cmd);
     cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -658,7 +737,7 @@ fn run_until(mut cmd: Command, stdin: Option<&[u8]>, deadline: Instant) -> Resul
         TrackedGroup::spawn(&mut cmd).with_context(|| format!("failed to run {what}"))?;
     let pid = child.id();
     let input = child.stdin.take().expect("stdin is piped");
-    let mut stdout = child.stdout.take().expect("stdout is piped");
+    let stdout = child.stdout.take().expect("stdout is piped");
     let mut stderr = child.stderr.take().expect("stderr is piped");
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let (exited, exit) = mpsc::channel::<()>();
@@ -680,8 +759,12 @@ fn run_until(mut cmd: Command, stdin: Option<&[u8]>, deadline: Instant) -> Resul
             let mut input = input;
             let _ = input.write_all(stdin.unwrap_or_default());
         });
-        s.spawn(|| stderr.read_to_end(&mut err));
-        let _ = stdout.read_to_end(&mut out);
+        s.spawn(|| {
+            let _ = (&mut stderr).take(MAX_STDERR).read_to_end(&mut err);
+            io::copy(&mut stderr, &mut io::sink())
+        });
+        // Closes the pipe at the limit, which ends the command.
+        let _ = stdout.take(MAX_OUTPUT + 1).read_to_end(&mut out);
         wait_without_reaping(pid);
         drop(exited);
         watch.join().unwrap_or(false)
@@ -689,6 +772,9 @@ fn run_until(mut cmd: Command, stdin: Option<&[u8]>, deadline: Instant) -> Resul
     let status = child.wait()?;
     if !in_time {
         bail!("{what} took too long");
+    }
+    if out.len() as u64 > MAX_OUTPUT {
+        bail!("{what} printed more than {MAX_OUTPUT} bytes");
     }
     check(&what, status, &err)?;
     Ok(out)
@@ -707,7 +793,7 @@ fn wait_without_reaping(pid: u32) {
 
 fn describe(cmd: &Command) -> String {
     let args: Vec<_> = cmd.get_args().map(OsStr::to_string_lossy).collect();
-    format!("git {}", args.join(" "))
+    format!("{} {}", cmd.get_program().to_string_lossy(), args.join(" "))
 }
 
 fn check(what: &str, status: ExitStatus, stderr: &[u8]) -> Result<()> {

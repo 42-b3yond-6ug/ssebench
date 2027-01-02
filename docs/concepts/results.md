@@ -154,7 +154,7 @@ above produces:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `patch_result.status` | string | The verdict: `passed` when every check that ran passed, `failed` when a check failed or the patch did not apply, `error` when the patch was not graded because no check ran, or the agent failed because the model answered no call or while the proxy restarted. See [Grading pipeline](/concepts/grading#the-result). |
+| `patch_result.status` | string | The verdict: `passed` when every check that ran passed, `failed` when a check failed or the agent's tree gave no patch that applies, `error` when the patch was not graded because no check ran, or the agent failed because the model answered no call or while the proxy restarted. See [Grading pipeline](/concepts/grading#the-result). |
 | `patch_result.build_success` | bool or null | The patched project built. |
 | `patch_result.pov_passed` | int or null | Proofs of concept that no longer trigger the vulnerability. |
 | `patch_result.pov_total` | int or null | Proofs of concept the task has. |

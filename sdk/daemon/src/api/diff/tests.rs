@@ -1,6 +1,8 @@
 use std::fs;
+use std::io::Read;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
-use std::path::Path;
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 use std::thread;
@@ -8,7 +10,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tempfile::TempDir;
 
-use super::{Baseline, ChangedFile, changed_since};
+use super::{Baseline, ChangedFile, MAX_OUTPUT, Ungradable, changed_since, run_until};
+
+const LIMIT: Duration = Duration::from_secs(60);
 
 /// Run git in `dir` as a user would, with a throwaway identity.
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -43,10 +47,21 @@ fn write(dir: &Path, path: &str, content: impl AsRef<[u8]>) {
     fs::write(path, content).unwrap();
 }
 
+fn mkfifo(path: &Path) {
+    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: a valid C path; mkfifo has no other preconditions.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o644) }, 0);
+}
+
 /// A source tree committed once, as the tool image leaves it, and its baseline.
 fn task() -> (TempDir, Baseline) {
     let dir = TempDir::new().unwrap();
-    let src = dir.path();
+    let (_, baseline) = task_in(dir.path());
+    (dir, baseline)
+}
+
+/// [`task`] in the directory `src`.
+fn task_in(src: &Path) -> (PathBuf, Baseline) {
     write(src, "lib.c", "int a;\nint b;\n");
     write(src, "sub/util.c", "void f(void) {}\n");
     write(src, "data.bin", [0u8, 1, 2, 3, 255]);
@@ -55,13 +70,12 @@ fn task() -> (TempDir, Baseline) {
     git(src, &["init", "-q"]);
     git(src, &["add", "-A"]);
     git(src, &["commit", "-qm", "buggy commit"]);
-    let baseline = Baseline::record(src).unwrap();
-    (dir, baseline)
+    (src.to_path_buf(), Baseline::record(src).unwrap())
 }
 
 /// The grading diff, which the live diff and file list must equal.
 fn diff(baseline: &Baseline) -> String {
-    let graded = String::from_utf8(baseline.diff().unwrap()).unwrap();
+    let graded = String::from_utf8(baseline.diff(LIMIT).unwrap().patch).unwrap();
     assert_eq!(live_diff(baseline), graded);
     let mut files = files_in(&graded);
     // A file that became a link is a deletion and an addition in the patch.
@@ -147,7 +161,7 @@ fn leaves_out_ignored_files_and_nested_repositories() {
 
     assert_eq!(diff(&baseline), "");
     assert_eq!(baseline.changed_files().unwrap(), vec![]);
-    assert_eq!(baseline.commit_messages(), "");
+    assert_eq!(baseline.commit_messages(LIMIT), "");
 }
 
 #[test]
@@ -166,7 +180,7 @@ fn takes_changes_before_and_after_the_agents_commits() {
         files_in(&patch),
         ["added.c", "later.c", "lib.c", "sub/util.c"]
     );
-    let messages = baseline.commit_messages();
+    let messages = baseline.commit_messages(LIMIT);
     assert!(
         messages.contains("\nfix the bug\nin detail\n\n---"),
         "{messages}"
@@ -188,7 +202,7 @@ fn ignores_the_agents_history_and_repository() {
     assert_eq!(diff(&baseline), expected);
     fs::remove_dir_all(src.join(".git")).unwrap();
     assert_eq!(diff(&baseline), expected);
-    assert_eq!(baseline.commit_messages(), "");
+    assert_eq!(baseline.commit_messages(LIMIT), "");
 }
 
 #[test]
@@ -239,7 +253,7 @@ fn ignores_the_agents_git_configuration() {
 
     let patch = diff(&baseline);
     baseline.changed_files().unwrap();
-    let messages = baseline.commit_messages();
+    let messages = baseline.commit_messages(LIMIT);
     assert!(
         !marker.exists(),
         "a command from the agent's repository ran"
@@ -260,7 +274,7 @@ fn reads_the_commits_on_any_branch_detached_or_packed() {
     git(src, &["commit", "-qa", "--amend", "-m", "amended"]);
     let expected = diff(&baseline);
     let subjects = |b: &Baseline| -> Vec<String> {
-        b.commit_messages()
+        b.commit_messages(LIMIT)
             .split("---\n")
             .filter_map(|c| c.lines().nth(1).map(str::to_string))
             .collect()
@@ -289,17 +303,15 @@ fn a_head_that_never_ends_gives_no_commit_messages() {
     let head = src.join(".git/HEAD");
     fs::remove_file(&head).unwrap();
     symlink("/dev/zero", &head).unwrap();
-    assert_eq!(baseline.commit_messages(), "");
+    assert_eq!(baseline.commit_messages(LIMIT), "");
     assert_eq!(diff(&baseline), expected);
 
     fs::remove_file(&head).unwrap();
     fs::write(&head, "ref: refs/heads/main\n").unwrap();
     let branch = src.join(".git/refs/heads/main");
     fs::remove_file(&branch).unwrap();
-    let fifo = std::ffi::CString::new(branch.as_os_str().as_encoded_bytes()).unwrap();
-    // SAFETY: a valid C path; mkfifo has no other preconditions.
-    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o644) }, 0);
-    assert_eq!(baseline.commit_messages(), "");
+    mkfifo(&branch);
+    assert_eq!(baseline.commit_messages(LIMIT), "");
 }
 
 #[test]
@@ -318,7 +330,7 @@ fn captures_share_nothing_and_leave_the_repository_as_recorded() {
             .map(|_| {
                 s.spawn(|| {
                     baseline.changed_files().unwrap();
-                    baseline.commit_messages();
+                    baseline.commit_messages(LIMIT);
                     baseline.live_diff().unwrap()
                 })
             })
@@ -394,7 +406,7 @@ fn the_patch_rebuilds_the_working_tree_from_the_base() {
     git(src, &["commit", "-qm", "partial"]);
     fs::remove_file(src.join("lib.c")).unwrap();
 
-    let applied = apply_to_base(&baseline, &baseline.diff().unwrap());
+    let applied = apply_to_base(&baseline, &baseline.diff(LIMIT).unwrap().patch);
     for path in [
         "odd name [x]*.c",
         "sub/new dir/é.c",
@@ -436,8 +448,8 @@ fn repeated_captures_agree_and_store_no_content() {
     };
     let before = stored();
 
-    let first = baseline.diff().unwrap();
-    assert_eq!(baseline.diff().unwrap(), first);
+    let first = baseline.diff(LIMIT).unwrap().patch;
+    assert_eq!(baseline.diff(LIMIT).unwrap().patch, first);
     // New files are listed without their content; at most git's empty blob is added.
     assert!(stored() <= before + 8, "{} KiB -> {} KiB", before, stored());
 
@@ -626,7 +638,7 @@ fn a_wrong_index_hides_nothing_from_grading() {
 
     assert_eq!(live_diff(&baseline), "");
     assert_eq!(
-        files_in(&String::from_utf8(baseline.diff().unwrap()).unwrap()),
+        files_in(&String::from_utf8(baseline.diff(LIMIT).unwrap().patch).unwrap()),
         ["lib.c"]
     );
 }
@@ -690,13 +702,7 @@ fn a_live_capture_that_hangs_is_killed() {
     baseline.live_limit = Duration::from_millis(300);
     // Git waits for a writer when it opens this.
     let fifo = dir.path().join(".gitattributes");
-    assert!(
-        Command::new("mkfifo")
-            .arg(&fifo)
-            .status()
-            .unwrap()
-            .success()
-    );
+    mkfifo(&fifo);
 
     let start = Instant::now();
     let error = baseline.live_diff().unwrap_err().to_string();
@@ -722,4 +728,144 @@ fn entries_without_stat_data_as_git_prints_it_are_an_error() {
     assert_eq!(changed_since(&listing, 9).unwrap(), b"");
     assert!(changed_since(&entry, 9).is_err());
     assert!(changed_since(&listing[..listing.len() - 1], 9).is_err());
+}
+
+#[test]
+fn grading_takes_the_tree_without_what_git_cannot_read() {
+    let chmod = |path: &Path, mode| fs::set_permissions(path, PermissionsExt::from_mode(mode));
+    type Plant = Box<dyn Fn(&Path)>;
+    let cases: [(&str, Plant, &[&str]); 9] = [
+        (
+            "pipes with the names git reads",
+            Box::new(|src| {
+                fs::remove_file(src.join(".gitignore")).unwrap();
+                mkfifo(&src.join(".gitignore"));
+                mkfifo(&src.join(".gitattributes"));
+                mkfifo(&src.join("sub/.gitignore"));
+            }),
+            // Without the ignore file, the ignored directory is new.
+            &[".gitignore", "lib.c", "vendor/dep.c"],
+        ),
+        (
+            "a tracked file that became a pipe",
+            Box::new(|src| {
+                fs::remove_file(src.join("sub/util.c")).unwrap();
+                mkfifo(&src.join("sub/util.c"));
+            }),
+            &["lib.c", "sub/util.c"],
+        ),
+        (
+            "a tracked file that became a socket",
+            Box::new(|src| {
+                fs::remove_file(src.join("data.bin")).unwrap();
+                UnixListener::bind(src.join("data.bin")).unwrap();
+            }),
+            &["data.bin", "lib.c"],
+        ),
+        (
+            "a new pipe and a new socket",
+            Box::new(|src| {
+                mkfifo(&src.join("pipe"));
+                UnixListener::bind(src.join("socket")).unwrap();
+            }),
+            &["lib.c"],
+        ),
+        (
+            "a pipe in the agent's repository",
+            Box::new(|src| {
+                fs::create_dir_all(src.join(".git/objects/info")).unwrap();
+                mkfifo(&src.join(".git/objects/info/alternates"));
+            }),
+            &["lib.c"],
+        ),
+        (
+            "files that nobody may read",
+            Box::new(move |src| {
+                write(src, "new.c", "new\n");
+                chmod(&src.join("new.c"), 0).unwrap();
+                chmod(&src.join("sub/util.c"), 0).unwrap();
+            }),
+            &["lib.c", "new.c"],
+        ),
+        (
+            "a directory that nobody may enter",
+            Box::new(move |src| {
+                write(src, "sub/deep/new.c", "new\n");
+                chmod(&src.join("sub/deep"), 0).unwrap();
+                chmod(&src.join("sub"), 0).unwrap();
+            }),
+            &["lib.c", "sub/deep/new.c"],
+        ),
+        (
+            "a tree that nobody may enter",
+            Box::new(move |src| chmod(src, 0).unwrap()),
+            &["lib.c"],
+        ),
+        (
+            "a pipe that a link names",
+            Box::new(|src| {
+                mkfifo(&src.join("../pipe-outside"));
+                symlink("../pipe-outside", src.join(".gitattributes")).unwrap();
+            }),
+            &[".gitattributes", "lib.c"],
+        ),
+    ];
+    for (what, plant, expected) in cases {
+        let outer = TempDir::new().unwrap();
+        let (dir, baseline) = task_in(&outer.path().join("src"));
+        write(&dir, "lib.c", "int fixed;\n");
+        git(&dir, &["commit", "-qam", "fix"]);
+        plant(&dir);
+
+        let start = Instant::now();
+        let patch = baseline
+            .diff(LIMIT)
+            .unwrap_or_else(|e| panic!("{what}: {e:#}"))
+            .patch;
+        assert_eq!(
+            files_in(&String::from_utf8(patch).unwrap()),
+            expected,
+            "{what}"
+        );
+        assert!(baseline.commit_messages(LIMIT).contains("fix"), "{what}");
+        assert!(start.elapsed() < LIMIT, "{what}");
+    }
+}
+
+#[test]
+fn grading_blames_the_tree_for_a_capture_that_fails() {
+    let (dir, baseline) = task();
+    // More than a capture may print, in a file that does not compress.
+    let mut noise = vec![0u8; MAX_OUTPUT as usize];
+    fs::File::open("/dev/urandom")
+        .unwrap()
+        .read_exact(&mut noise)
+        .unwrap();
+    write(dir.path(), "noise", &noise);
+    let error = baseline.diff(LIMIT).err().unwrap();
+    assert!(error.is::<Ungradable>(), "{error:#}");
+    assert!(
+        format!("{error:#}").contains("printed more than"),
+        "{error:#}"
+    );
+
+    fs::remove_file(dir.path().join("noise")).unwrap();
+    // No user may read a directory in the place of an ignore file.
+    fs::create_dir(dir.path().join("sub/.gitignore")).unwrap();
+    assert_eq!(diff(&baseline), "");
+
+    // A baseline that is gone is the daemon's own trouble.
+    fs::remove_dir_all(baseline.repo()).unwrap();
+    let error = baseline.diff(LIMIT).err().unwrap();
+    assert!(!error.is::<Ungradable>(), "{error:#}");
+}
+
+#[test]
+fn a_command_ends_at_its_deadline() {
+    let mut sleep = Command::new("sleep");
+    sleep.arg("60");
+    let start = Instant::now();
+    let error = run_until(sleep, None, start + Duration::from_millis(200)).unwrap_err();
+    assert_eq!(error.to_string(), "sleep 60 took too long");
+    assert!(start.elapsed() < Duration::from_secs(20));
 }

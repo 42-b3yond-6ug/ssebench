@@ -20,8 +20,8 @@ pub use exec::{
     processes_of, run_captured, run_captured_within,
 };
 pub use fs::{
-    chmod_dir, copy_file, copy_tree, remove_owned_by, remove_owned_by_except, remove_tree,
-    set_times, strip_other_write, write_new_file,
+    chmod_dir, copy_file, copy_tree, cut_deep_folders, remove_owned_by, remove_owned_by_except,
+    remove_tree, set_times, strip_other_write, write_new_file,
 };
 pub use runner::{TaskRunner, Workspace, pristine_dir};
 pub use state::{SHARED_DIRS, remove_ipc_of, remove_state_of};

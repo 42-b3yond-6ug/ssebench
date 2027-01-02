@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from sse import daemon, grading
-from sse.error import SDKError
+from sse.error import SDKError, UngradablePatch
 from sse.grading import PatchResult, grade
 from sse.helper import ScriptResult
 
@@ -157,3 +157,34 @@ class TestTimeLimit:
         checks = Checks(monkeypatch, function_test=10**6)
         assert grade().status() == "passed"
         assert set(checks.limits.values()) == {None}
+
+
+class TestGradeWithoutAPatch:
+    """Tests for grade() when the daemon prepares no copy to grade."""
+
+    @pytest.fixture
+    def answer(self, monkeypatch):
+        """Make ``prepare_grading`` raise the error given."""
+        project = SimpleNamespace(all_poc=[], capabilities=None)
+        monkeypatch.setitem(sys.modules, "sse.project", project)
+
+        def prepare(error):
+            def prepare_grading(_):
+                raise error
+
+            fake = type("Daemon", (), {"prepare_grading": prepare_grading})
+            monkeypatch.setattr(daemon, "Daemon", fake)
+
+        return prepare
+
+    def test_a_tree_that_gives_no_patch_fails_the_run(self, answer):
+        answer(UngradablePatch("git took too long", 422))
+        result = grade()
+        assert result.status() == "failed"
+        assert result.error_msg == "Patch apply failed"
+        assert result.error_log == "git took too long"
+
+    def test_an_error_of_the_daemon_is_raised(self, answer):
+        answer(SDKError("No space left on device", 500))
+        with pytest.raises(SDKError, match="No space left"):
+            grade()

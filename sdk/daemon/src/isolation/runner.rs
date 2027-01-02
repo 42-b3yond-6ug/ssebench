@@ -12,10 +12,10 @@ use anyhow::{Context, Result, bail};
 use super::account::Account;
 use super::exec::{kill_all_processes_of, kill_all_processes_of_both, run_captured_within};
 use super::fs::{
-    Owner, chmod_dir, copy_file, copy_tree, remove_owned_by, remove_tree, strip_other_write,
-    tree_state, write_new_file,
+    Owner, chmod_dir, copy_file, copy_tree, cut_deep_folders, remove_owned_by, remove_tree,
+    strip_other_write, tree_state, write_new_file,
 };
-use super::state::remove_state_of;
+use super::state::{SHARED_DIRS, remove_state_of};
 use super::task_files::TaskFiles;
 use crate::util::{ScriptOutput, log_script};
 
@@ -271,6 +271,7 @@ impl TaskRunner {
     pub fn new_session(&mut self) -> Result<()> {
         if let Some(account) = &self.account {
             kill_all_processes_of(account)?;
+            self.cut_deep_folders_in(&[]);
             remove_state_of(account.uid, &[])
                 .context("failed to remove what the task runner left behind")?;
         }
@@ -342,6 +343,17 @@ impl TaskRunner {
         Ok(())
     }
 
+    /// Make `dirs`, the shared directories and the runner's own shallow enough
+    /// for the daemon to walk.
+    fn cut_deep_folders_in(&self, dirs: &[&Path]) {
+        let mut roots = dirs.to_vec();
+        roots.extend(SHARED_DIRS.map(Path::new));
+        roots.extend([self.root.as_path(), self.tmp.as_path()]);
+        if let Err(e) = cut_deep_folders(&roots) {
+            log::warn!("Very deep folders may be left: {e}");
+        }
+    }
+
     fn remove_tmp(&self) -> Result<()> {
         if self.tmp.as_os_str().is_empty() {
             return Ok(());
@@ -364,6 +376,7 @@ impl TaskRunner {
         };
         self.sealed = Some(agent.clone());
         kill_all_processes_of_both(account, agent)?;
+        self.cut_deep_folders_in(dirs);
         remove_state_of(account.uid, dirs)
             .and_then(|()| remove_state_of(agent.uid, dirs))
             .context("failed to remove what the agent and the task runner left behind")?;

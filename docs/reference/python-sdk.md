@@ -1717,7 +1717,7 @@ Error types for SSEBench SDK.
 ### `class SDKError`
 
 ```python
-class SDKError(message: str)
+class SDKError(message: str, status: int | None = None)
 ```
 
 Subclass of `Exception`.
@@ -1729,6 +1729,19 @@ file not found, etc. - NOT for script execution failures (non-zero exit code).
 
 Script execution results (success or failure) are returned as ScriptResult.
 Use result.is_success() to check if the script succeeded.
+
+### `class UngradablePatch`
+
+```python
+class UngradablePatch()
+```
+
+Subclass of `SDKError`.
+
+Raised when what the agent left in the source tree gives no patch that can be graded.
+
+The run is then graded as failed: an agent could otherwise keep a run that fails out of the
+scores, which leave out runs that were not graded.
 
 ## `sse.daemon`
 
@@ -1792,6 +1805,11 @@ def prepare_grading()
 `POST /prepare_grading`: save the agent's diff and apply it to the copy that is graded.
 
 Only the admin socket accepts it.
+
+**Raises:**
+
+- `UngradablePatch`: What the agent left gives no patch that applies, so the run fails.
+- `SDKError`: The daemon could not prepare grading.
 
 #### `Daemon.version()`
 

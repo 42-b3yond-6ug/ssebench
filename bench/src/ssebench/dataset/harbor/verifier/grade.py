@@ -95,9 +95,14 @@ def replay_script(kind: str, staged: Path | None, source: str, poc: str | None) 
         match kind:
             case "repair":
                 # The capture is `git diff --binary` against the task's base commit, which this tree is at.
+                # It can create files that git ignored before, such as `vendor`, which git does not put over those here.
                 lines += [
                     f"cd {shlex.quote(source)}",
-                    f"if [ -s {file} ]; then git apply --binary --whitespace=nowarn {file}; fi",
+                    f"if [ -s {file} ]; then",
+                    f"git apply --numstat -z {file} | cut -z -f3- |"
+                    + " GIT_LITERAL_PATHSPECS=1 xargs -0r git ls-files -z --others -- | xargs -0r rm -f --",
+                    f"git apply --binary --whitespace=nowarn {file}",
+                    "fi",
                 ]
             case "exploit":
                 lines += [

@@ -7,6 +7,7 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import pytest
+from sse.error import SDKError, UngradablePatch
 from sse.exploit import MAX_POC_BYTES
 
 
@@ -60,6 +61,26 @@ def test_repair_captures_the_patch_the_daemon_prepared(
     assert daemon.calls == 1
     assert (out / "patch.diff").read_bytes() == b"diff --git a/x b/x\n"
     assert record(out) == {"kind": "repair", "file": "patch.diff"}
+
+
+def test_a_tree_without_a_gradable_patch_is_refused(
+    dirs: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out, archive, results = dirs
+    monkeypatch.setenv("SSE_TASK_KIND", "repair")
+
+    def answer(error: SDKError) -> SimpleNamespace:
+        def prepare_grading() -> None:
+            raise error
+
+        return SimpleNamespace(prepare_grading=prepare_grading)
+
+    with pytest.raises(SDKError, match="No space left"):
+        _ = capture.capture(out, archive=archive, results=results, admin=answer(SDKError("No space left", 500)))
+    assert not (out / "capture.json").exists()
+
+    _ = capture.capture(out, archive=archive, results=results, admin=answer(UngradablePatch("git took too long", 422)))
+    assert record(out) == {"kind": "repair", "file": None, "refused": "git took too long"}
 
 
 def exploit_run(monkeypatch: pytest.MonkeyPatch, poc: str = "poc.go") -> None:

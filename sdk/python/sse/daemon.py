@@ -16,7 +16,7 @@ import requests
 import requests_unixsocket
 from packaging.version import InvalidVersion, Version
 
-from sse.error import SDKError
+from sse.error import SDKError, UngradablePatch
 
 __version__ = version("ssebench.sdk")
 
@@ -88,7 +88,7 @@ class Daemon:
             response = self.conn.get(f"{self.base_url}{path}", headers=merged_headers)
             data = response.json()
             if not response.ok:
-                raise SDKError(data.get("error", "unknown error"))
+                raise SDKError(data.get("error", "unknown error"), response.status_code)
             return data
         except SDKError:
             raise
@@ -109,7 +109,9 @@ class Daemon:
             )
             result = response.json()
             if not response.ok:
-                raise SDKError(result.get("error", "unknown error"))
+                raise SDKError(
+                    result.get("error", "unknown error"), response.status_code
+                )
             return result
         except SDKError:
             raise
@@ -120,8 +122,17 @@ class Daemon:
         """``POST /prepare_grading``: save the agent's diff and apply it to the copy that is graded.
 
         Only the admin socket accepts it.
+
+        Raises:
+            UngradablePatch: What the agent left gives no patch that applies, so the run fails.
+            SDKError: The daemon could not prepare grading.
         """
-        return self.post("/prepare_grading", {})
+        try:
+            return self.post("/prepare_grading", {})
+        except SDKError as e:
+            if e.status == 422:
+                raise UngradablePatch(e.message, e.status) from None
+            raise
 
     def version(self):
         """``GET /version``: the daemon's version."""

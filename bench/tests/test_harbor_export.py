@@ -8,6 +8,8 @@ import json
 import math
 import os
 import re
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -722,6 +724,18 @@ def test_a_capture_error_is_not_graded(capture_dir: Path) -> None:
 def test_the_replay_quotes_what_it_is_given() -> None:
     script = grade.replay_script("exploit", Path("/run/r/deliverable"), "/src/x", "a b;c.go")
     assert "cp /run/r/deliverable \"$SSE_ARCHIVE/exploit/\"'a b;c.go'" in script
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="the script runs in a Linux container")
+def test_the_replay_replaces_files_that_git_ignored(tmp_path: Path) -> None:
+    def sh(script: str) -> None:
+        _ = subprocess.run(["sh", "-ec", script], cwd=tmp_path, check=True)
+
+    sh("""mkdir -p src/vendor; cd src; git init -q .; echo old > vendor/a; cp vendor/a 'vendor/odd [a]'; echo vendor > .gitignore
+        echo base > f; git add .; git -c user.name=t -c user.email=t@t commit -qm base; cp -a . ../replay
+        rm .gitignore; echo new > f; echo new > vendor/a; git add -A; git diff --cached --binary > ../patch.diff""")
+    sh(grade.replay_script("repair", tmp_path / "patch.diff", str(tmp_path / "replay"), None))
+    sh("diff -r --exclude=.git src replay")
 
 
 def judge_key_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str | None) -> Path:

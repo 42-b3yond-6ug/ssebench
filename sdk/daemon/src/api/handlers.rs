@@ -8,7 +8,7 @@ use log::debug;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::diff::{ChangedFile, LiveView, baseline, index_account};
+use super::diff::{ChangedFile, LiveView, Ungradable, baseline, index_account};
 use super::error::AppError;
 use super::grading::prepare_grading;
 use super::source::{self, GrepQuery, SourceError};
@@ -442,6 +442,9 @@ async fn result() -> Result<HttpResponse, AppError> {
 /// The captured diff is saved to final.patch in the results directory and
 /// can be retrieved later via GET /final_diff.
 ///
+/// When what the agent left is the reason that there is no diff to grade, the
+/// answer is 422, and the evaluator grades the run as failed.
+///
 /// IMPORTANT: This is an intrusive, destructive operation. It should only
 /// be called by the evaluator after the agent has finished working, and so is
 /// restricted to the privileged admin socket.
@@ -460,9 +463,19 @@ async fn prepare_grading_handler(
     web::block(move || router.lock().unwrap().start_grading())
         .await
         .map_err(|e| anyhow!("starting the grading session did not finish: {e}"))??;
-    prepare_grading(baseline()?, &results_dir())?;
-
-    Ok(HttpResponse::Ok().json(json!({ "success": true })))
+    let prepared = web::block(|| prepare_grading(baseline()?, &results_dir()))
+        .await
+        .map_err(|e| anyhow!("preparing the grading copy did not finish: {e}"))?;
+    match prepared {
+        Err(e) if e.is::<Ungradable>() => {
+            log::warn!("The run cannot pass: {e:#}");
+            Ok(HttpResponse::UnprocessableEntity().json(json!({ "error": format!("{e:#}") })))
+        }
+        prepared => {
+            prepared?;
+            Ok(HttpResponse::Ok().json(json!({ "success": true })))
+        }
+    }
 }
 
 /// GET /final_diff - Returns the agent's final diff captured during prepare_grading
