@@ -1,0 +1,4 @@
+# A build whose COPY has a wildcard walks the whole checkout, and fails at the first path that it cannot
+# read. Agents write into the runs' archives, and can leave such a path there. The CLI puts `results` into the folder
+# that it is started from.
+**/results/

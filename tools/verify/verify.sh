@@ -233,6 +233,7 @@ e2e_sandbox() {
 	jq -e '.exploit_result.status == "passed"' "$result"
 
 	e2e_bypass sandbox
+	uv run pytest tests/integrity/test_build_context.py -m integrity -ra
 }
 
 e2e_sidecar() {

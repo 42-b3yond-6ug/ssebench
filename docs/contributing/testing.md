@@ -43,7 +43,7 @@ just verify --list
 
 | Part | What it does | CI job it mirrors |
 |---|---|---|
-| `e2e` | The `dummy` agent on a pilot task in sandbox and in sidecar mode, with the graded result checked; `exploit` runs of the example task `tests/datasets/example/gjson-196-bf4efcb-example`, the `reference` agent in sandbox mode and the `dummy` agent in sidecar mode; the integrity bypass tests against both modes; the `reference` agent on the Java example task, every check passing; and `ssebench dataset verify` on the C# and Python example tasks, which grades repair, exploit and detect with the `reference` and `dummy` agents | Verify: end-to-end smoke run |
+| `e2e` | The `dummy` agent on a pilot task in sandbox and in sidecar mode, with the graded result checked; `exploit` runs of the example task `tests/datasets/example/gjson-196-bf4efcb-example`, the `reference` agent in sandbox mode and the `dummy` agent in sidecar mode; the integrity bypass tests against both modes; an image build next to what an agent can leave in a run's archive (`tests/integrity/test_build_context.py`); the `reference` agent on the Java example task, every check passing; and `ssebench dataset verify` on the C# and Python example tasks, which grades repair, exploit and detect with the `reference` and `dummy` agents | Verify: end-to-end smoke run |
 | `sdk` | The Python SDK against the daemon, in a container | Verify: SDK integration |
 | `kind` | `helm lint`, then the chart on a kind cluster with Calico and a pilot task with the `reference` agent, from `ssebench run` and from the web UI (`tests/helm/smoke.sh`) | Helm: install on kind |
 | `nix` | `nix flake check` | Verify: Nix flake check |

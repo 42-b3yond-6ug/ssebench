@@ -28,3 +28,5 @@ webui/pty-proxy/pty-proxy
 !datasets/pilot/manifest.json
 !datasets/pilot/images.lock.json
 !datasets/pilot/LICENSE
+# Runs that were started in one of these folders; see the .dockerignore of the repository.
+**/results/
