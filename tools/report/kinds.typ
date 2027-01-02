@@ -17,9 +17,11 @@
 // The grade object of the run's kind; a summary has exactly one.
 #let grade-of(r) = r.at(result-keys.at(kind-of(r)), default: (:))
 
-// Why a run ended in an error that says nothing about the model, by the words that the CLI writes for it
-// (record_results in bench/src/ssebench/runner/runner.py).
+// Why a run ended in an error that does not count against the model, by the words that the CLI writes for it
+// (record_results in bench/src/ssebench/runner/runner.py, and the constants in regrade.py beside it).
 #let error-reasons = (
+  "Ended early": "its container ended while the agent was still working",
+  "Patch too large": "is too large to be graded again",
   "No answer": "the model answered no call",
   "Proxy restarted": "the LiteLLM proxy restarted or stopped",
   "No credit": "the account has no credit left",
@@ -27,6 +29,12 @@
 #let error-reason(r) = {
   let message = grade-of(r).at("error_msg", default: none)
   error-reasons.keys().find(reason => error-reasons.at(reason) in if message == none { "" } else { message })
+}
+
+// Whether the run is one of those that failed because what it left behind could not be graded.
+#let ungradable(r) = {
+  let regrade = r.at("regrade", default: none)
+  grade-of(r).at("status", default: none) == "failed" and regrade != none and regrade.at("control", default: none) != none
 }
 
 // How a detect run's finding was graded, which collect.py works out; none in the other kinds.

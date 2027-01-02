@@ -1,4 +1,4 @@
-#import "kinds.typ": error-reason, error-reasons, fmt-avg-spend, fmt-mean, fmt-percent, grade-of
+#import "kinds.typ": error-reason, error-reasons, fmt-avg-spend, fmt-mean, fmt-percent, grade-of, ungradable
 
 #let c-header = gray.lighten(40%)
 
@@ -63,19 +63,35 @@
   )
 }
 
-// How many of each model and agent's runs ended in an error, and why.
+// The share of a model and agent's runs that may end in errors before the report marks it.
+#let many-errors = 10%
+
+// How many of each model and agent's runs ended in an error, and why. An agent can cause some of the errors, so a
+// high rate is marked.
 #let error-table(runs, error-runs) = {
   let reasons = error-reasons.keys()
-  let headers = ("Model", "Agent", "Runs", "Errors", ..reasons, "Other")
+  let headers = ("Model", "Agent", "Runs", "Errors", "Error rate", ..reasons, "Other", "Failed: not gradable")
+  set text(size: 8pt)
   table(
-    columns: headers.len(),
+    columns: (auto, auto) + (1fr,) * (headers.len() - 2),
     align: (col, row) => (if row != 0 and col == 0 { left } else { center }) + horizon,
     ..headers.map(t => table.cell(fill: c-header)[*#t*]),
     ..for (model, agent) in runs.map(r => (r.config.model, r.config.agent)).dedup().sorted() {
       let of(rs) = rs.filter(r => (r.config.model, r.config.agent) == (model, agent))
-      let found = of(error-runs).map(error-reason)
-      let counts = (of(runs).len(), found.len(), ..(..reasons, none).map(reason => found.filter(f => f == reason).len()))
-      (cell-model(model), agent, ..counts.map(n => [#n]))
+      let (total, found) = (of(runs).len(), of(error-runs).map(error-reason))
+      let marked(n) = if n > 1 and n / total > many-errors / 100% { red.lighten(70%) }
+      let count(reason) = found.filter(f => f == reason).len()
+      (
+        cell-model(model),
+        agent,
+        [#total],
+        [#found.len()],
+        table.cell(fill: marked(found.len()))[#fmt-percent(found.len(), total)],
+        ..(..reasons, none).map(reason => table.cell(
+          fill: if reason == "Ended early" { marked(count(reason)) },
+        )[#count(reason)]),
+        [#of(runs).filter(ungradable).len()],
+      )
     },
   )
 }
