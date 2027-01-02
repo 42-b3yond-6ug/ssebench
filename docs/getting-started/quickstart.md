@@ -223,9 +223,9 @@ files. Runs from before SSEBench recorded the task files run again.
 `--jobs <n>` runs `n` tasks at a time, for example
 `just run-all --jobs 4 --agent <agent> --model <model>`. Each line of output then
 starts with its task, and <kbd>Ctrl</kbd>+<kbd>C</kbd> stops all runs in progress
-and waits until their results are recorded. Runs count as in a row in the order in
-which they end, and those in progress still finish when the command stops. Choose
-the number by what the host has to spare:
+and waits until their results are recorded. "Three in a row" then goes by the order
+in which runs end, and the runs in progress still finish after the third. Choose the
+number by what the host has to spare:
 
 - **Memory:** SSEBench sets no limit. Plan for at least 4 GiB for each job, and for
   8 GiB when CPython tasks are among them: one CPython run took up to 6.3 GiB, and
