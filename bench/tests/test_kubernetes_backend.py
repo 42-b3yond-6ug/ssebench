@@ -391,6 +391,111 @@ def test_a_start_that_an_outage_cuts_off_leaves_nothing(
     assert kube.objects == {}
 
 
+@pytest.mark.parametrize("taken", [False, True])
+def test_a_first_object_whose_answer_was_lost_is_removed_if_it_is_this_starts_own(
+    taken: bool, tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if taken:
+        _ = backend.start(make_spec(tmp_path))
+    before, create = dict(kube.objects), kube.create
+
+    def lose_the_answer(kind: Kind, body: Mapping[str, Any]) -> dict[str, Any]:
+        if not taken:
+            _ = create(kind, body)
+        raise KubeError("the connection was reset")
+
+    monkeypatch.setattr(kube, "create", lose_the_answer)
+
+    with pytest.raises(BackendError, match="the connection was reset"):
+        _ = backend.start(make_spec(tmp_path))
+
+    assert kube.objects == before
+
+
+@pytest.mark.parametrize("patch_status", [None, 401, 403, 404])
+def test_a_first_object_that_cannot_be_checked_is_named(
+    patch_status: int | None,
+    tmp_path: Path,
+    kube: FakeKube,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    backend = KubernetesBackend(KubernetesConfig(context="lab"), api=kube)
+    create = kube.create
+
+    def lose_the_answer(kind: Kind, body: Mapping[str, Any]) -> dict[str, Any]:
+        _ = create(kind, body)
+        raise KubeError("the connection was reset")
+
+    monkeypatch.setattr(kube, "create", lose_the_answer)
+    kube.fail["patch networkpolicy"] = KubeError("no", patch_status)
+
+    with pytest.raises(BackendError, match="the connection was reset"):
+        _ = backend.start(make_spec(tmp_path))
+
+    [(_, name)] = kube.objects
+    command = f"`kubectl --context lab delete -n runs networkpolicy/{name}`"
+    assert (command in caplog.text and "another run of that name" in caplog.text) is (patch_status != 404)
+
+
+def test_a_cluster_that_refuses_the_first_object_leaves_nothing_to_report(
+    tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, caplog: pytest.LogCaptureFixture
+) -> None:
+    kube.fail["create networkpolicy"] = kube.fail["patch networkpolicy"] = KubeError("forbidden", 403)
+
+    with pytest.raises(BackendError, match="forbidden"):
+        _ = backend.start(make_spec(tmp_path))
+
+    assert "kubectl" not in caplog.text
+
+
+@pytest.mark.parametrize("kind", ["networkpolicy", "secret", "job"])
+def test_a_ctrl_c_while_a_run_is_created_leaves_nothing(
+    kind: str, tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    create = kube.create
+
+    def ctrl_c(made: Kind, body: Mapping[str, Any]) -> dict[str, Any]:
+        answer = create(made, body)
+        if made == kind:
+            raise KeyboardInterrupt
+        return answer
+
+    monkeypatch.setattr(kube, "create", ctrl_c)
+
+    with pytest.raises(KeyboardInterrupt):
+        _ = backend.start(make_spec(tmp_path))
+
+    assert kube.objects == {}
+
+
+def test_a_ctrl_c_while_the_first_object_is_checked_names_it(
+    tmp_path: Path,
+    backend: KubernetesBackend,
+    kube: FakeKube,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    create = kube.create
+
+    def go_down(kind: Kind, body: Mapping[str, Any]) -> dict[str, Any]:
+        _ = create(kind, body)
+        kube.down = True
+        raise KubeError("the connection was reset")
+
+    def ctrl_c(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(kube, "create", go_down)
+    monkeypatch.setattr("time.sleep", ctrl_c)
+
+    with pytest.raises(KeyboardInterrupt):
+        _ = backend.start(make_spec(tmp_path))
+
+    [(_, name)] = kube.objects
+    assert f"`kubectl delete -n runs networkpolicy/{name}`" in caplog.text
+
+
 def test_a_taken_name_is_reported_and_the_run_that_has_it_is_left_alone(
     tmp_path: Path, backend: KubernetesBackend, kube: FakeKube
 ) -> None:
@@ -889,6 +994,22 @@ def test_cleanup_leaves_a_run_that_was_lost_from_sight(
     assert ("job", handle.name) in kube.objects
 
 
+def test_a_ctrl_c_while_cleanup_waits_for_the_last_output_still_removes_the_run(
+    tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handle = backend.start(make_spec(tmp_path))
+
+    def ctrl_c(_handle: KubernetesRun) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(backend, "_join_forwarder", ctrl_c)
+
+    with pytest.raises(KeyboardInterrupt):
+        backend.cleanup(handle)
+
+    assert kube.objects == {}
+
+
 @pytest.mark.parametrize("back", [True, False])
 def test_cleanup_deletes_a_stopped_run_or_says_how_to(
     back: bool, tmp_path: Path, kube: FakeKube, caplog: pytest.LogCaptureFixture
@@ -907,6 +1028,30 @@ def test_cleanup_deletes_a_stopped_run_or_says_how_to(
     command = f"kubectl --context lab delete -n runs job/{handle.name} secret/{handle.name} networkpolicy/{handle.name}"
     assert (kube.objects == {}) is back
     assert (command in caplog.text) is not back
+
+
+@pytest.mark.parametrize("job_deleted", [True, False])
+def test_a_ctrl_c_while_cleanup_tries_again_still_says_what_is_left(
+    job_deleted: bool,
+    tmp_path: Path,
+    backend: KubernetesBackend,
+    kube: FakeKube,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    handle = backend.start(make_spec(tmp_path))
+    kube.fail[f"delete {'secret' if job_deleted else 'job'}"] = KubeError("connection refused")
+
+    def ctrl_c(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("time.sleep", ctrl_c)
+
+    with pytest.raises(KeyboardInterrupt):
+        backend.cleanup(handle)
+
+    left = f"secret/{handle.name} networkpolicy/{handle.name}"
+    assert f"`kubectl delete -n runs {left if job_deleted else f'job/{handle.name} {left}'}`" in caplog.text
 
 
 # ==================== stopping and cleaning up ====================
