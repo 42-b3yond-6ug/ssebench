@@ -64,11 +64,11 @@ export function NewPanel({
   }
 
   // Handle launch action (called when launch succeeds)
-  const handleLaunch = async () => {
-    // Refresh containers to get the newly launched one
-    await refreshContainers()
-    // Close the panel - the launch handler will auto-attach
+  const handleLaunch = () => {
     onClose()
+    // The sidebar shows the launch, and the run once it exists. That is after
+    // this listing, which need not be waited for.
+    void refreshContainers()
   }
 
   return (

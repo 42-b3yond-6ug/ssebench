@@ -350,6 +350,11 @@ export interface EvaluationResultResponse {
   judgment?: Judgment
   /** US dollars; present once the run's summary records it */
   judge_spend?: number
+  /**
+   * The run's summary has been looked at; only for a run whose agent failed,
+   * since the summary can say that the model is not to blame
+   */
+  recorded?: true
 }
 
 /**

@@ -191,13 +191,16 @@ tasks you changed with `just verify dataset`. See
   default egress policy the container reaches only the LiteLLM proxy, so
   everything the scripts need is already in the image. See
   [Network access](../../docs/dataset/manifest.md#network-access).
-- **A timing-sensitive CPython test.** The six CPython tasks run most of the
-  interpreter's test suite with `make test -j$(nproc)`. On a host loaded by many
-  CPython runs at once, the `test_daemon_threads_shutdown_*_deadlock` cases of
-  `test_io` can fail; one run failed at a load average of about 135 with six
-  CPython containers running together. Run the CPython tasks with fewer parallel
-  jobs, and repeat a task that fails only on those tests. `dataset verify`
-  already spreads the tasks of one project over a run.
+- **Timing-sensitive CPython tests.** The six CPython tasks run most of the
+  interpreter's test suite with `make test -j$(nproc)`. On a busy host, the
+  `test_daemon_threads_shutdown_*_deadlock` cases of `test_io` and
+  `test_4_daemon_threads` of `test_threading` can fail. CPython repeats a failed
+  test once, and the task fails only when the repeat fails too. That happened
+  with six CPython containers at a load average of about 135, but also with a
+  single run at a time. Run the CPython tasks with few parallel jobs, and repeat
+  a task that fails only on those tests. `dataset verify` already spreads the
+  tasks of one project over a run; with `--jobs 1`, a task's own runs do not
+  overlap either.
 - **Upstream tests adjusted for three tasks.** For `argo-workflows-2a2ecc9`,
   `gin-5929d52` and `opa-ad20632`, the upstream fix changes behavior and
   upstream rewrote the project's tests together with it, so the existing tests

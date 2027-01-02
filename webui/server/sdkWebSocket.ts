@@ -18,7 +18,7 @@ import {
   parseDiffFiles,
   readDiff,
   readDialog,
-  awaitsJudgeSpend,
+  awaitsSummary,
   readGrade as readRunGrade,
   readProject,
 } from "./pastRuns"
@@ -61,10 +61,13 @@ const CHANGES_MAX_WAIT_MS = 30_000
 
 /** SDK readiness check configuration */
 const SDK_READY_MAX_WAIT_MS = 25 * 60 * 1000 // 25 minutes max wait time
-const SDK_READY_POLL_INTERVAL_MS = 10000 // 10 seconds between checks after initial backoff
 
-/** SDK readiness check backoff delays (ms) - initial quick checks then steady polling */
-const READINESS_INITIAL_BACKOFF = [1000, 2000, 5000, 10000] // First 18 seconds: quick checks
+/**
+ * The delays between the first checks, then the one between all others. Each
+ * check starts two commands, and a container can take minutes to start.
+ */
+const READINESS_INITIAL_BACKOFF = [1000, 2000]
+const SDK_READY_POLL_INTERVAL_MS = 3000
 
 // =============================================================================
 // Types
@@ -353,9 +356,9 @@ async function pollSDK(conn: SDKConnection): Promise<void> {
       endChangesWait(conn)
     }
 
-    // 3. Check evaluation result, until it is there; a detect grade also
-    // until the summary records the judge's spend
-    if (!conn.result?.available || awaitsJudgeSpend(conn.result)) {
+    // 3. Check evaluation result, until it is there and the summary has
+    // nothing to add to it
+    if (!conn.result?.available || awaitsSummary(conn.result)) {
       const resultData = await gradeOf(
         conn.containerId,
         (await fetchSDKData(
@@ -517,7 +520,7 @@ function syncFromFiles(
 
   // The connection's timer, so that the last client leaving stops it
   if (
-    (!existsSync(join(dir, "summary.json")) || awaitsJudgeSpend(conn.result)) &&
+    (!existsSync(join(dir, "summary.json")) || awaitsSummary(conn.result)) &&
     conn.filesRechecks < FILES_RECHECKS
   ) {
     conn.filesRechecks++

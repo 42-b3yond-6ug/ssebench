@@ -449,11 +449,13 @@ let runOptions: Promise<RunOptions> | null = null
  */
 export function getRunOptions(): Promise<RunOptions> {
   if (!runOptions) {
+    // Both commands take a moment to start, and the wizard waits for both
+    const listing = listRuns().catch(() => null)
     const probe = runCli(["run", "--help"]).then(async (result) => {
       if (result.code !== 0) throw new Error(result.stderr.trim())
       const offered = parseRunHelp(result.stdout)
       if (offered.agentSetting) {
-        const backend = await listRuns().catch(() => null)
+        const backend = await listing
         offered.agentSetting = backend?.supports_agent_settings === true
       }
       return offered

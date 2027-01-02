@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { act } from "react"
+import { act, type ReactNode } from "react"
+import {
+  ContainerContext,
+  type ContainerContextValue,
+} from "../../context/useContainers"
 import { installDom, render } from "../../testing/dom"
+import { NewPanel } from "../modals/NewPanel"
 import { LaunchWizard } from "./LaunchWizard"
 
 installDom()
@@ -46,11 +51,11 @@ afterEach(() => {
 })
 
 /** The wizard on its review step, with both tasks selected */
-async function review() {
+async function review(
+  wizard = (close: () => void): ReactNode => <LaunchWizard onLaunch={close} />
+) {
   let closed = false
-  const { container } = await render(
-    <LaunchWizard onLaunch={() => (closed = true)} />
-  )
+  const { container } = await render(wizard(() => (closed = true)))
   const button = (label: string) =>
     [...container.querySelectorAll("button")].find((b) =>
       b.textContent?.trim().startsWith(label)
@@ -79,7 +84,6 @@ describe("launching from the wizard", () => {
 
     await act(async () => answer())
     expect(wizard.isClosed()).toBe(true)
-    // The panel around the wizard refreshes its list of runs before it closes
     await wizard.press("Launch")
     expect(launched).toEqual(["alpha", "beta"])
   })
@@ -116,5 +120,42 @@ describe("launching from the wizard", () => {
     refused = {}
     await wizard.press("Launch Task")
     expect(launched).toEqual(["alpha", "beta", "beta"])
+  })
+})
+
+describe("the panel around the wizard", () => {
+  const panel = (close: () => void) => (
+    <ContainerContext.Provider
+      value={
+        {
+          containers: [],
+          // The backend takes its time over the list
+          refreshContainers: () => new Promise(() => {}),
+        } as unknown as ContainerContextValue
+      }
+    >
+      <NewPanel isOpen onClose={close} defaultTab="launch" />
+    </ContainerContext.Provider>
+  )
+
+  test("closes as soon as the launch is accepted", async () => {
+    const wizard = await review(panel)
+    await wizard.press("Launch 2 Tasks")
+    expect(wizard.isClosed()).toBe(false)
+
+    await act(async () => answer())
+    expect(wizard.isClosed()).toBe(true)
+  })
+
+  test("stays open and says why when the launch is refused", async () => {
+    refused = { alpha: "Docker is not running", beta: "Docker is not running" }
+    const wizard = await review(panel)
+    await wizard.press("Launch 2 Tasks")
+    await act(async () => answer())
+
+    expect(wizard.isClosed()).toBe(false)
+    expect(
+      wizard.container.querySelector('[role="alert"]')?.textContent
+    ).toContain("Docker is not running")
   })
 })
