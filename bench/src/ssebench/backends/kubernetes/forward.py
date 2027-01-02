@@ -15,6 +15,7 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import tempfile
 import time
@@ -31,9 +32,26 @@ _LISTENING = re.compile(r"Forwarding from 127\.0\.0\.1:(\d+) ->")
 
 
 def state_dir() -> Path:
-    """A directory for the records of the forwards, private to this user."""
+    """A directory for the records of the forwards, private to this user.
+
+    Its name is known and the temporary directory is shared, so another user can make it first. A record of
+    theirs would choose the address that a run's URL names and the process that `stop_forwards` ends.
+
+    Raises:
+        BackendError: If what has the name is not a directory that only this user can use.
+    """
     directory = Path(tempfile.gettempdir()) / f"ssebench-k8s-{os.getuid()}"
-    directory.mkdir(mode=0o700, exist_ok=True)
+    try:
+        with contextlib.suppress(FileExistsError):
+            directory.mkdir(mode=0o700)
+        info = directory.lstat()
+    except OSError as e:
+        raise BackendError(f"Could not create {directory}: {e}") from e
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise BackendError(
+            f"{directory} is not a private directory of this user, so forwarded ports cannot be recorded there; "
+            "remove it, or set TMPDIR to another directory"
+        )
     return directory
 
 
@@ -123,7 +141,12 @@ def _start(record: Path, command: list[str]) -> int:
 
 def stop_forwards(namespace: str, pod: str) -> None:
     """End the forwards to `pod`. They end by themselves when the pod goes; this only makes it prompt."""
-    for record in state_dir().glob(f"{namespace}.{pod}.*.json"):
+    try:
+        directory = state_dir()
+    except BackendError as e:
+        logger.debug(f"There are no forwards to end: {e}")
+        return
+    for record in directory.glob(f"{namespace}.{pod}.*.json"):
         try:
             pid = int(json.loads(record.read_text())["pid"])
             if _alive(pid):

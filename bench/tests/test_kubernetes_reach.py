@@ -1,7 +1,10 @@
 """Reaching a Kubernetes run from outside: forwarded ports that outlive the command, and `kubectl exec` vectors."""
 
+import json
 import os
+import socket
 import stat
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -91,8 +94,6 @@ def test_endpoint_forwards_a_port_once_and_reuses_it(backend: KubernetesBackend,
 def test_the_forward_outlives_the_call_and_ends_with_the_run(
     backend: KubernetesBackend, tmp_path: Path, kubectl: Path
 ) -> None:
-    import json
-
     handle = start(backend, tmp_path)
     _ = backend.endpoint(handle, 4263)
     [record] = forward.state_dir().glob("*.json")
@@ -109,7 +110,6 @@ def test_the_forward_outlives_the_call_and_ends_with_the_run(
 
 
 def test_a_dead_forward_is_replaced(backend: KubernetesBackend, tmp_path: Path, kubectl: Path) -> None:
-    import json
     import signal
 
     handle = start(backend, tmp_path)
@@ -134,6 +134,41 @@ def test_a_forward_that_does_not_come_up_is_an_error_with_kubectls_words(
 
     with pytest.raises(BackendError, match="Could not forward the port: error: pods is forbidden"):
         _ = backend.endpoint(handle, 4263)
+
+
+@pytest.mark.parametrize("planted", ["another user's", "open to others", "a link", "a file"])
+def test_records_that_another_user_could_write_are_not_used(
+    backend: KubernetesBackend, tmp_path: Path, kubectl: Path, monkeypatch: pytest.MonkeyPatch, planted: str
+) -> None:
+    handle = start(backend, tmp_path)
+    if planted == "another user's":
+        uid = os.getuid() + 1
+        monkeypatch.setattr(forward.os, "getuid", lambda: uid)
+    directory = tmp_path / "tmp" / f"ssebench-k8s-{os.getuid()}"
+    target = tmp_path / "elsewhere" if planted == "a link" else directory
+    if planted == "a file":
+        directory.touch()
+    else:
+        target.mkdir(mode=0o700)
+        if planted == "open to others":
+            target.chmod(0o777)
+        if planted == "a link":
+            directory.symlink_to(target)
+    with subprocess.Popen(["sleep", "60"]) as bystander, socket.create_server(("127.0.0.1", 0)) as listener:
+        try:
+            if planted != "a file":
+                record = target / f"runs.{handle.name}-abcde.4263.json"
+                _ = record.write_text(json.dumps({"pid": bystander.pid, "local": listener.getsockname()[1]}))
+
+            with pytest.raises(BackendError, match="not a private directory"):
+                _ = backend.endpoint(handle, 4263)
+            backend.cleanup(handle)
+
+            time.sleep(0.1)
+            assert bystander.poll() is None
+            assert invocations(kubectl) == []
+        finally:
+            bystander.kill()
 
 
 def test_a_run_that_is_not_running_has_no_endpoint(
