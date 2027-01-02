@@ -321,7 +321,13 @@ outside:
 | The container ended while the agent was still working | `error`, since nothing shows whether the agent or the machine was the reason. The [report](/concepts/results#reports) counts these runs for each model and agent |
 | You stopped the run or its container, the terminal was closed, Docker restarted, the disk is full, or the image is gone | `error` |
 | No patch was saved for another reason, for example because the daemon was gone after the whole machine ran out of memory | `error` |
-| A [judge](#the-judge) graded the finding | `error`, since a second judgment would cost money |
+| The evaluator of a run with a [judge](#the-judge) had started | If the run saved a finding, `error`: the judge may have been asked, and a second judgment would cost money |
+
+In a run with a [judge](#the-judge) whose agent phase could not be ended, nobody
+has judged the saved finding yet, so the first of the fresh containers has it
+judged, once. If that gives no grade, the run stays an `error`, since the
+judge's provider can be the reason. The task's own finding is always graded by
+[the location match](#the-location-match), which costs nothing.
 
 `regrade` in the [summary](/concepts/results#the-summary) says at which step the
 run ended, what grading it again gave, and why an `error` stayed one. Each of the

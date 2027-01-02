@@ -18,7 +18,8 @@ import os
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, override
@@ -33,11 +34,13 @@ from ssebench.backends.kubernetes.config import KubernetesConfig
 from ssebench.models import Model
 from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner, RunOutcome
 from ssebench.runner import runner as runner_module
+from ssebench.runner.judge import Judge
 from ssebench.tasks import LocalTask
 
 pytestmark = pytest.mark.integrity
 
 TASK = "gjson-196-bf4efcb"
+EXAMPLE_TASK = "gjson-196-bf4efcb-example"
 MODES = ("sandbox", "sidecar")
 MEMORY = ["--memory", "1g", "--memory-swap", "1g", "--cpus", "4"]
 
@@ -71,6 +74,28 @@ func init() {
 """
 SLOW = 'package gjson\n\nimport "time"\n\nfunc init() { time.Sleep(time.Minute) }\n'
 
+# A judge that finds nothing right in a finding, and logs a line for each call.
+STAND_IN_JUDGE = """
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Judge(BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        levels = {name: {"level": 0, "reasoning": "wrong"} for name in ("location", "root_cause", "trigger")}
+        arguments = json.dumps({**levels, "matched_entry": "none", "summary": "wrong"})
+        call = {"id": "1", "type": "function", "function": {"name": "submit_judgment", "arguments": arguments}}
+        answer = {"choices": [{"message": {"tool_calls": [call]}}], "usage": {"cost": 0.02}}
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(answer).encode())
+        print("judged", flush=True)
+
+    def log_message(self, *args): ...
+
+HTTPServer(("", 8000), Judge).serve_forever()
+"""
+
 
 def write_file(text: str) -> str:
     """The agent's command that adds a file with `text` to the project."""
@@ -103,6 +128,27 @@ class LimitedDocker(DockerBackend):
         return [*MEMORY, *super().environment_options(spec)]
 
 
+class HeldDocker(LimitedDocker):
+    """The agent phase of a run's first container does not end: its /var/tmp is `held`, read-only, where the daemon
+    cannot remove a file of the agent's user."""
+
+    def __init__(self, network: str, held: Path) -> None:
+        super().__init__(network)
+        self.held = held
+
+    def _hold(self, spec: RunSpec) -> list[str]:
+        again = spec.run_id.endswith((".saved", ".control"))
+        return [] if again else ["-v", f"{self.held}:/var/tmp:ro"]
+
+    @override
+    def agent_options(self, spec: RunSpec) -> list[str]:
+        return [*(self._hold(spec) if spec.sidecar is None else []), *super().agent_options(spec)]
+
+    @override
+    def environment_options(self, spec: RunSpec) -> list[str]:
+        return [*self._hold(spec), *super().environment_options(spec)]
+
+
 class LimitedPods(KubernetesBackend):
     """The cluster of `tools/verify/verify.sh kind`, which has the image of the reference agent only."""
 
@@ -127,12 +173,13 @@ def run(
     command: str,
     backend: Backend | None = None,
     *,
+    judge: Judge | None = None,
     change: Callable[[RunSpec], RunSpec] = lambda spec: spec,
     meanwhile: Callable[[RunSpec], None] = lambda spec: None,
 ) -> tuple[RunOutcome, int]:
     """A run whose agent does what `command` says, and how many containers the CLI waited for.
 
-    `meanwhile` runs beside the first container, and `change` can alter the spec of the later ones.
+    With `judge`, it is a detect run of the example task. `meanwhile` runs beside the first container, and `change` can alter the spec of the later ones.
     """
     backend = backend or LimitedDocker()
     start, started = backend.start, 0
@@ -147,13 +194,17 @@ def run(
         return handle
 
     backend.start = watched
-    task = LocalTask(TASK, paths.home() / "datasets" / "pilot")
+    datasets = paths.home()
+    task = LocalTask(TASK, datasets / "datasets" / "pilot")
+    if judge is not None:
+        task = LocalTask(EXAMPLE_TASK, datasets / "tests" / "datasets" / "example")
     run_id = f"ungraded-{time.time_ns():x}"
     kind = BenchmarkSandboxRunner if mode == "sandbox" else BenchmarkSidecarRunner
     # The names that `ssebench run` gives to the agent images of each mode.
-    agent = Agent("dummy", task_name=TASK if mode == "sandbox" else "sidecar")
+    agent = Agent("dummy", task_name=task.name if mode == "sandbox" else "sidecar")
     prebuilt = not backend.builds_images
-    runner = kind(answering_model(), agent, task, 120, 2, run_id=run_id, backend=backend, prebuilt=prebuilt)
+    detect: dict[str, Any] = {"task_kind": "detect", "detect_grader": "judge", "judge": judge} if judge else {}
+    runner = kind(answering_model(), agent, task, 120, 2, run_id=run_id, backend=backend, prebuilt=prebuilt, **detect)
     runner.build()
     return runner.run(), started
 
@@ -220,3 +271,52 @@ def test_a_run_whose_image_is_gone_stays_an_error() -> None:
     again = regrade(outcome)
     assert again["step"] == "grading"
     assert "a fresh container ended with status 125" in again["undecided"]
+
+
+def docker(*args: str) -> str:
+    return subprocess.run(["docker", *args], check=True, capture_output=True, text=True).stdout
+
+
+@pytest.fixture
+def stand_in_judge(tmp_path: Path) -> Iterator[str]:
+    """A network with the stand-in judge on it: the name of both."""
+    # By this name, tools/verify/verify.sh removes what a stopped run leaves.
+    name = f"{os.environ.get('COMPOSE_PROJECT_NAME', 'ssebench')}-test-{uuid.uuid4().hex[:8]}"
+    image = "python:3.12-alpine"
+    _ = docker("network", "create", "--internal", name)
+    try:
+        _ = docker("run", "--detach", "--name", name, "--network", name, image, "python", "-c", STAND_IN_JUDGE)
+        yield name
+    finally:
+        _ = subprocess.run(["docker", "rm", "--force", name], capture_output=True)
+        _ = subprocess.run(["docker", "network", "rm", name], capture_output=True)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_a_finding_that_nobody_judged_is_judged_once(mode: str, stand_in_judge: str, tmp_path: Path) -> None:
+    """An agent whose finding is wrong gains nothing by keeping its phase from ending."""
+    judge = Judge.__new__(Judge)
+    judge.key, judge.budget, judge.prices = answering_model(), 0.5, None
+    judge.key.service_url = f"http://{stand_in_judge}:8000"
+    (held := tmp_path / "held").mkdir()
+    (held / "file").touch()
+    _ = docker("run", "--rm", "-v", f"{held}:/held", "python:3.12-alpine", "chown", "1000:1000", "/held/file")
+    finding = {
+        "title": "Wrong",
+        "locations": [{"file": "gjson.go", "line": 1, "role": "root_cause"}],
+        "root_cause": "Nothing is wrong here.",
+        "trigger": "None.",
+    }
+    packed = base64.b64encode(json.dumps(finding).encode()).decode()
+    submit = f'echo {packed} | base64 -d > "$SSE_ARCHIVE/finding.json"'
+
+    outcome, containers = run(mode, submit, HeldDocker(stand_in_judge, held), judge=judge)
+
+    record = outcome.summary.regrade
+    assert record is not None, outcome.summary.grade.error_msg
+    assert (record.step, record.saved, record.control) == ("agent_phase_end", "failed", "passed"), record
+    assert outcome.summary.grade.status == "failed"
+    assert outcome.summary.judge_spend == 0.02
+    assert docker("logs", stand_in_judge).split() == ["judged"]
+    assert containers == 3
+    assert not list(outcome.directory.rglob("judge-settings.json")), "the judge's key is left"

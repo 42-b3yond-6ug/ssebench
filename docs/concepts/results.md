@@ -98,7 +98,7 @@ container exits, so the `artifact` plugin's manifest does not list them.
 | `source.tar.gz` | evaluator | The source tree the agent worked in, as it was after grading, without any `node_modules` directory. Missing when the tree is larger than 4 GiB, holes in sparse files included, packs to more than 1 GiB, or takes longer than five minutes to pack; `evaluator.log` says so. |
 | `finding.json` | evaluator | `detect` runs: the finding that was graded, copied from the archive. |
 | `judge.json` | evaluator | `detect` runs: the judgment: the status, the score, the band, each dimension's level, weight and reason, the location check, the judge's usage and cost. Written when the finding was valid. |
-| `judge.jsonl` | evaluator | `detect` runs: the judge's conversation, one message per line, for audit. |
+| `judge.jsonl` | evaluator | `detect` runs: the judge's conversation, one message per line, for audit. In `regrade/saved/` if the finding was judged [when the run was graded again](/concepts/grading#when-a-run-has-no-grade). |
 | `regrade/saved/`, `regrade/control/` | the CLI's fresh containers | The result and the logs of [grading the run again](/concepts/grading#when-a-run-has-no-grade), and of the untouched project; only when the run ended without a grade. |
 | `exploit/<name>` | evaluator | `exploit` runs: the proof of concept that was graded, copied from the archive. |
 | `reference.patch` | the CLI, after the run | The task's reference patch, copied from the task folder when the task has one, for reports and the web UI. |

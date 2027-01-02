@@ -435,8 +435,8 @@ reach:
   reason. Such a run is an `error` and not a failure. A run that loses its grade
   in another way is
   [looked into](/concepts/grading#when-a-run-has-no-grade), except a `detect` run
-  with a [judge](/concepts/grading#the-judge): it stays an `error` too, since a
-  second judgment would cost money. Look at the
+  whose [judge](/concepts/grading#the-judge) may have been asked: it stays an
+  `error` too, since a second judgment would cost money. Look at the
   **Ended early** column and the error rate in the
   [report](/concepts/results#reports) before you compare two models or agents.
 - **The agent's working files are not protected from the agent.** It owns its

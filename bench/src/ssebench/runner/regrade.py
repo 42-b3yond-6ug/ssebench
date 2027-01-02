@@ -46,6 +46,7 @@ DISK_FULL = "the disk of the results is almost full"
 AGENT_AT_WORK = "its container ended while the agent was still working"
 TOO_LARGE = "is too large to be graded again"
 UNFINISHED = "grading it again was not finished"
+JUDGED_ONCE = "a finding is not judged twice"
 
 Attempt = Literal["saved", "control"]
 
@@ -106,8 +107,9 @@ def _failed(config: RunConfig, error_msg: str) -> Grade:
             return ExploitResult(status="failed", error_msg=error_msg)
         case "detect":
             grader = config.detect_grader or "vulngym"
+            zero = 0 if grader == "vulngym" else None
             return DetectResult(
-                status="failed", grader=grader, score=0, precision=0, recall=0, f1=0, error_msg=error_msg
+                status="failed", grader=grader, score=0, precision=zero, recall=zero, f1=zero, error_msg=error_msg
             )
 
 
@@ -166,12 +168,19 @@ def settle(
             raise Undecided(
                 "nothing shows that the run itself is the reason" if has_result else "its container was killed"
             )
+        has_judge = config.detect_grader == "judge"
+        if has_judge and saved and regrade.step != "agent_phase_end":
+            # The evaluator had started, so it may have asked the judge, and each judgment costs money.
+            raise Undecided(JUDGED_ONCE)
         regrade.finished = False
         record_meanwhile(still_an_error(UNFINISHED))
         regrade.finished, regrade.undecided = True, None
         if saved:
             graded = attempt("saved")
             regrade.saved = _status(graded)
+            if has_judge and regrade.saved == "error":
+                # The judge's provider can be the reason, which the control does not show.
+                raise Undecided("the saved finding was not judged in a fresh container either")
         if graded is None or regrade.saved == "error" or not _checks_work(graded.grade):
             control = attempt("control")
             regrade.control = _status(control)

@@ -753,8 +753,6 @@ class BenchmarkRunner(ABC):
         def attempt(which: Attempt) -> EvaluationResult | None:
             if stopped_at() is not None:
                 raise Undecided(STOPPED)
-            if self.judge is not None:
-                raise Undecided("a finding is not judged twice")
             if not self.backend.supports_command:
                 raise Undecided(f"the {self.backend.name} backend cannot grade a run again")
             what = "what the run saved" if which == "saved" else "the untouched project"
@@ -818,9 +816,13 @@ class BenchmarkRunner(ABC):
             public = e.public if isinstance(e, BackendError) else None
             raise Undecided(f"a fresh container could not grade it{f': {public}' if public else ''}") from e
         finally:
-            for copy in (directory / "source.tar.gz", directory / ARCHIVE_DIR):
+            # A container that did not start leaves the judge's key.
+            for copy in (directory / "source.tar.gz", directory / ARCHIVE_DIR, directory / JUDGE_SETTINGS_FILE):
                 with suppress(OSError):
                     shutil.rmtree(copy) if copy.is_dir() else copy.unlink(missing_ok=True)
+            # The run's only judgment: `judge_spend` counts its cost, and the web UI shows its reasons.
+            with suppress(OSError):
+                _ = shutil.copyfile(directory / JUDGE_RESULT_FILE, directory.parents[1] / JUDGE_RESULT_FILE)
         evaluation = read_evaluation(result_file)
         if isinstance(evaluation, EvaluationResult):
             if evaluation.kind != self.task_kind:
@@ -831,23 +833,28 @@ class BenchmarkRunner(ABC):
         return None
 
     def _regrade_spec(self, directory: Path, which: Attempt, files: list[Mount]) -> RunSpec:
-        """The run's own spec, for a container that only submits `files` and grades them."""
+        """The run's own spec, for a container that only submits `files` and grades them.
+
+        The judge gets the run's saved finding only. The control is graded by location match, which costs nothing.
+        """
         spec = self.run_spec(directory, None)
         pinned = self.pinned_images
-        if spec.sidecar is not None:
-            image = pinned[spec.sidecar.environment_image]
-            spec = replace(spec, sidecar=replace(spec.sidecar, environment_image=image, keep_alive=False))
+        grader = {DETECT_GRADER_ENV: "vulngym"} if which == "control" and self.judge is not None else {}
+        if (pair := spec.sidecar) is not None:
+            image, detect_env = pinned[pair.environment_image], {**pair.detect_env, **grader}
+            pair = replace(pair, environment_image=image, keep_alive=False, detect_env=detect_env)
         return replace(
             spec,
             image=pinned[spec.image],
             run_id=f"{self.run_id[:50]}.{which}",
-            env={**spec.env, "SSE_API_KEY": "", "SSE_KEEP_ALIVE": "0", "SSE_PLUGINS": ""},
+            env={**spec.env, **grader, "SSE_API_KEY": "", "SSE_KEEP_ALIVE": "0", "SSE_PLUGINS": ""},
+            sidecar=pair,
             artifacts=tuple(files),
             command=REPLAY_COMMAND,
             # Not the run's labels, by which the web UI and `ssebench runs` find the run.
             labels={TASK_LABEL: self.task.name, TASK_KIND_LABEL: self.task_kind},
             keep=False,
-            judge_settings=None,
+            judge_settings=spec.judge_settings if which == "saved" else None,
             agent_settings={},
         )
 
