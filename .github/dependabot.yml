@@ -131,3 +131,28 @@ updates:
     groups:
       docker:
         patterns: ["*"]
+
+  # What the agents are installed with; pi also runs on its Node image. A new
+  # major version may change how an agent behaves, so it is a deliberate change.
+  - package-ecosystem: docker
+    directories:
+      - /agents/claude-code
+      - /agents/codex
+      - /agents/pi
+      - /agents/reference
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build
+      include: scope
+    ignore:
+      - dependency-name: "*"
+        update-types: [version-update:semver-major]
+      # To Dependabot, the short-lived 22.10 is a minor update of 22.04.
+      - dependency-name: ubuntu
+    groups:
+      docker:
+        patterns: ["*"]

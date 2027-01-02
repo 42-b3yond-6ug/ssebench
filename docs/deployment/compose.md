@@ -98,7 +98,7 @@ remove the volume with the stack, as [below](#removing-a-stack).
 | `just launch`, `uv run ssebench proxy up` | Builds the proxy image if it is missing or out of date, starts the stack, and waits up to three minutes for the proxy to answer |
 | `uv run ssebench proxy build` | Builds the image, if it is missing or out of date, and does not start anything |
 | `uv run ssebench proxy up --rebuild` | Builds the image even when it is current |
-| `just stop`, `uv run ssebench proxy down` | Removes the containers and networks and keeps the database volume |
+| `just stop`, `uv run ssebench proxy down` | Removes the containers and networks and keeps the database volume. It refuses while runs in progress use the proxy, and names them; `--force` stops it anyway |
 
 The CLI passes its settings to Compose, so `COMPOSE_PROJECT_NAME`, `LITELLM_PORT`
 and `SSEBENCH_REGISTRY` from the environment or from `.env` decide which stack
@@ -131,7 +131,7 @@ docker logs ssebench-litellm-1
 
 `proxy down` cannot remove `<project>_agents` while a container is still attached
 to it, and prints `Resource is still in use` for the network. That happens when
-you stop the stack while `--keep-container` runs are still around. Those
+you stop the stack while graded `--keep-container` runs are still around. Those
 containers have lost their proxy. Once they are gone, the next `down` removes the
 network.
 

@@ -118,10 +118,10 @@ run-all *args:
 launch:
     uv run ssebench proxy up
 
-# Stop the LiteLLM proxy; its database volume is kept
+# Stop the LiteLLM proxy; its database volume is kept (--force: also while runs use it)
 [group('run')]
-stop:
-    uv run ssebench proxy down
+stop *args:
+    uv run ssebench proxy down {{args}}
 
 # Build the PDF report from results/ (presets: default, anonymous; runs: latest, all)
 [group('run')]

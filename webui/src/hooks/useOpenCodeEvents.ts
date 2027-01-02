@@ -64,7 +64,11 @@ interface StreamedPart {
 }
 
 interface MessageUpdatedProperties {
-  info?: { id: string; time?: { created?: number; completed?: number } }
+  info?: {
+    id: string
+    role?: string
+    time?: { created?: number; completed?: number }
+  }
 }
 
 // Older servers send the status as a string, newer ones as an object
@@ -112,6 +116,8 @@ interface UseOpenCodeEventsOptions {
     fullText: string
   ) => void
   onMessageComplete?: (messageId: string) => void
+  /** A message is a question, which another page can have asked */
+  onQuestion?: (messageId: string, created: number) => void
   onSessionStatus?: (
     status: "idle" | "busy" | "retry",
     detail?: SessionRetryDetail
@@ -123,8 +129,11 @@ interface UseOpenCodeEventsOptions {
   onPermissionReplied?: (id: string, allow: boolean) => void
   onReasoningUpdate?: (reasoning: ReasoningContent) => void
   onError?: (error: Error) => void
-  /** The events flow again after a break, in which some may have been missed */
-  onReconnected?: () => void
+  /**
+   * The events flow, for the first time or again after a break. Some may have
+   * been missed before that.
+   */
+  onConnected?: (isFirst: boolean) => void
   /** Called for every raw event received - useful for debugging */
   onRawEvent?: (event: OpenCodeEvent) => void
 }
@@ -139,6 +148,7 @@ export function useOpenCodeEvents({
   enabled = true,
   onMessagePartUpdate,
   onMessageComplete,
+  onQuestion,
   onSessionStatus,
   onSessionError,
   onToolUpdate,
@@ -146,7 +156,7 @@ export function useOpenCodeEvents({
   onPermissionReplied,
   onReasoningUpdate,
   onError,
-  onReconnected,
+  onConnected,
   onRawEvent,
 }: UseOpenCodeEventsOptions) {
   const [isConnected, setIsConnected] = useState(false)
@@ -161,6 +171,7 @@ export function useOpenCodeEvents({
   const callbacksRef = useRef({
     onMessagePartUpdate,
     onMessageComplete,
+    onQuestion,
     onSessionStatus,
     onSessionError,
     onToolUpdate,
@@ -168,7 +179,7 @@ export function useOpenCodeEvents({
     onPermissionReplied,
     onReasoningUpdate,
     onError,
-    onReconnected,
+    onConnected,
     onRawEvent,
   })
 
@@ -177,6 +188,7 @@ export function useOpenCodeEvents({
     callbacksRef.current = {
       onMessagePartUpdate,
       onMessageComplete,
+      onQuestion,
       onSessionStatus,
       onSessionError,
       onToolUpdate,
@@ -184,12 +196,13 @@ export function useOpenCodeEvents({
       onPermissionReplied,
       onReasoningUpdate,
       onError,
-      onReconnected,
+      onConnected,
       onRawEvent,
     }
   }, [
     onMessagePartUpdate,
     onMessageComplete,
+    onQuestion,
     onSessionStatus,
     onSessionError,
     onToolUpdate,
@@ -197,7 +210,7 @@ export function useOpenCodeEvents({
     onPermissionReplied,
     onReasoningUpdate,
     onError,
-    onReconnected,
+    onConnected,
     onRawEvent,
   ])
 
@@ -347,6 +360,12 @@ export function useOpenCodeEvents({
               const props = eventData.properties as
                 MessageUpdatedProperties | undefined
 
+              if (props?.info?.role === "user") {
+                callbacksRef.current.onQuestion?.(
+                  props.info.id,
+                  props.info.time?.created ?? Date.now()
+                )
+              }
               if (
                 callbacksRef.current.onMessageComplete &&
                 props?.info?.time?.completed
@@ -362,7 +381,7 @@ export function useOpenCodeEvents({
               // Not on open: a server that accepts and has no events would be
               // asked every second
               reconnectAttemptsRef.current = 0
-              if (hadEvents) callbacksRef.current.onReconnected?.()
+              callbacksRef.current.onConnected?.(!hadEvents)
               hadEvents = true
               return
             }
