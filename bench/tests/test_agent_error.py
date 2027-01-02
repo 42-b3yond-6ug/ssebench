@@ -13,6 +13,7 @@ import pytest
 from ssebench import stack
 from ssebench.agents import Agent
 from ssebench.backends import Images
+from ssebench.backends.docker import DockerBackend
 from ssebench.models import Model
 from ssebench.models import model as model_module
 from ssebench.runner import runner as runner_module
@@ -476,6 +477,7 @@ def test_a_kept_run_asks_once_whether_its_credit_ran_out(
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(runner_module, "execute", execute)
+    monkeypatch.setattr(DockerBackend, "pin_image", lambda _self, image: image)
     monkeypatch.setattr(runner_module, "GRADE_POLL_SECONDS", 0.01)
     monkeypatch.setattr(runner_module, "SPEND_SETTLE_SECONDS", 0)
     proxy = CreditProxy([openai(QUOTA)], answer)
@@ -542,6 +544,7 @@ def test_a_run_asks_whether_its_proxy_broke(
     monkeypatch.setattr(stack, "proxy_container", lambda: before)
     monkeypatch.setattr(stack, "proxy_broke", proxy_broke)
     monkeypatch.setattr(runner_module, "execute", execute)
+    monkeypatch.setattr(DockerBackend, "pin_image", lambda _self, image: image)
     monkeypatch.setattr(runner_module, "GRADE_POLL_SECONDS", 0.01)
     monkeypatch.setattr(runner_module, "SPEND_SETTLE_SECONDS", 0)
     model = proxy_model(lambda _: httpx.Response(200, json={"user_id": "user", "user_info": {"spend": 0.02}}))
