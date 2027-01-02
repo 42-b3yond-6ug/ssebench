@@ -541,6 +541,7 @@ class PatchResult(
     intent_test_success: bool | None = None,
     error_msg: str | None = None,
     error_log: str | None = None,
+    tests_unchecked: str | None = None,
 )
 ```
 
@@ -558,6 +559,7 @@ build script configured, or an earlier failure ended grading).
 | `intent_test_success` | `bool \| None` | Whether the tests pass with the hidden tests of the fix applied. |
 | `error_msg` | `str \| None` | The first failure, such as `Build failed`. |
 | `error_log` | `str \| None` | Output of the step that failed first. |
+| `tests_unchecked` | `str \| None` | Why the tests recorded for the task were not looked for, where there are some. |
 
 #### `PatchResult.checks_ran()`
 
@@ -1691,7 +1693,13 @@ This decorator converts successful JSON responses to the specified class.
 
 ```python
 @dataclass
-class ScriptResult(code: int, stdout: str, stderr: str)
+class ScriptResult(
+    code: int,
+    stdout: str,
+    stderr: str,
+    reason: str | None = None,
+    unchecked: str | None = None,
+)
 ```
 
 Result of a script execution.
@@ -1704,6 +1712,8 @@ Check is_success() to see if the script returned exit code 0.
 | `code` | `int` | Exit code of the script. |
 | `stdout` | `str` | Standard output of the script. |
 | `stderr` | `str` | Standard error of the script. |
+| `reason` | `str \| None` | Why the grader counts the run as failed although it exited with status 0. |
+| `unchecked` | `str \| None` | Why the grader did not look for the tests recorded for the task in the output. |
 
 #### `ScriptResult.is_success()`
 

@@ -21,6 +21,12 @@ const OUTPUT_GRACE: Duration = Duration::from_secs(10);
 /// and answers with its exit status.
 const OUTPUT_LIMIT: usize = 8 * 1024 * 1024;
 
+/// How much of a line a [`LineReader`] gets. The rest of a longer one is skipped.
+const LINE_LIMIT: usize = 64 * 1024;
+
+/// Gets every line of a stream as it is read, also those that are not kept.
+pub type LineReader = Box<dyn FnMut(&str) + Send>;
+
 /// How often a command with a time limit is checked for having exited.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -123,17 +129,29 @@ pub fn run_captured(cmd: Command, reap: Option<&Account>) -> io::Result<ScriptOu
 /// [`run_captured`], with the command killed once it has run for `limit`.
 /// Also returns whether it was killed for that.
 pub fn run_captured_within(
-    mut cmd: Command,
+    cmd: Command,
     reap: Option<&Account>,
     limit: Option<Duration>,
 ) -> io::Result<(ScriptOutput, bool)> {
+    run_captured_reading(cmd, reap, limit, None)
+}
+
+/// [`run_captured_within`], with a reader for the lines of standard output and
+/// one for those of standard error.
+pub fn run_captured_reading(
+    mut cmd: Command,
+    reap: Option<&Account>,
+    limit: Option<Duration>,
+    readers: Option<[LineReader; 2]>,
+) -> io::Result<(ScriptOutput, bool)> {
+    let [read_stdout, read_stderr] = readers.map_or([None, None], |r| r.map(Some));
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
     let (mut child, _group) = spawn(&mut cmd)?;
-    let stdout = child.stdout.take().map(drain);
-    let stderr = child.stderr.take().map(drain);
+    let stdout = child.stdout.take().map(|pipe| drain(pipe, read_stdout));
+    let stderr = child.stderr.take().map(|pipe| drain(pipe, read_stderr));
 
     let (status, timed_out) = match limit {
         None => (child.wait()?, false),
@@ -202,10 +220,41 @@ struct Stream {
     ended: mpsc::Receiver<()>,
 }
 
-fn drain<R: Read + Send + 'static>(mut pipe: R) -> Stream {
+/// Splits a stream into lines for a [`LineReader`].
+struct Lines {
+    reader: LineReader,
+    line: Vec<u8>,
+}
+
+impl Lines {
+    fn push(&mut self, mut data: &[u8]) {
+        while let Some(end) = data.iter().position(|&byte| byte == b'\n') {
+            self.extend(&data[..end]);
+            self.finish();
+            data = &data[end + 1..];
+        }
+        self.extend(data);
+    }
+
+    fn extend(&mut self, data: &[u8]) {
+        let room = LINE_LIMIT - self.line.len();
+        self.line.extend_from_slice(&data[..room.min(data.len())]);
+    }
+
+    fn finish(&mut self) {
+        (self.reader)(&String::from_utf8_lossy(&self.line));
+        self.line.clear();
+    }
+}
+
+fn drain<R: Read + Send + 'static>(mut pipe: R, reader: Option<LineReader>) -> Stream {
     let kept = Arc::new(Mutex::new(Kept::default()));
     let (tx, ended) = mpsc::channel();
     let shared = Arc::downgrade(&kept);
+    let mut lines = reader.map(|reader| Lines {
+        reader,
+        line: Vec::new(),
+    });
     thread::spawn(move || {
         let mut buf = [0u8; 64 * 1024];
         while let Ok(n @ 1..) = pipe.read(&mut buf) {
@@ -213,6 +262,13 @@ fn drain<R: Read + Send + 'static>(mut pipe: R) -> Stream {
                 return;
             };
             kept.lock().unwrap().push(&buf[..n]);
+            drop(kept);
+            if let Some(lines) = &mut lines {
+                lines.push(&buf[..n]);
+            }
+        }
+        if let Some(lines) = &mut lines {
+            lines.finish();
         }
         let _ = tx.send(());
     });
@@ -477,6 +533,26 @@ mod tests {
     fn a_stream_at_the_limit_is_kept_whole() {
         let out = run_captured(sh(&format!("head -c {OUTPUT_LIMIT} /dev/zero")), None).unwrap();
         assert!(out.stdout.len() == OUTPUT_LIMIT && out.stdout.bytes().all(|b| b == 0));
+    }
+
+    #[test]
+    fn a_reader_gets_every_line_also_those_that_are_not_kept() {
+        let read = [(); 2].map(|_| Arc::new(Mutex::new(Vec::new())));
+        let readers = read.clone().map(|lines| -> LineReader {
+            Box::new(move |line| lines.lock().unwrap().push(line.to_string()))
+        });
+        let long = 2 * OUTPUT_LIMIT;
+        let script = format!(
+            "echo one; echo; head -c {long} /dev/zero; echo; echo two >&2; yes | head -c {long}; printf end"
+        );
+        let (out, _) = run_captured_reading(sh(&script), None, None, Some(readers)).unwrap();
+        assert!(out.stdout.contains("bytes left out"));
+        let [stdout, stderr] = read.map(|lines| std::mem::take(&mut *lines.lock().unwrap()));
+        assert_eq!(stdout[..2], ["one", ""]);
+        assert_eq!(stdout[2].len(), LINE_LIMIT);
+        assert_eq!(stdout.len(), 3 + long / 2 + 1);
+        assert_eq!(stdout.last().unwrap(), "end");
+        assert_eq!(stderr, ["two", ""]);
     }
 
     #[test]

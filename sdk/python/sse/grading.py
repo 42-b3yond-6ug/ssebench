@@ -44,6 +44,8 @@ class PatchResult:
     """The first failure, such as ``Build failed``."""
     error_log: str | None = None
     """Output of the step that failed first."""
+    tests_unchecked: str | None = None
+    """Why the tests recorded for the task were not looked for, where there are some."""
 
     def checks_ran(self) -> bool:
         """Return True when at least one check ran."""
@@ -98,41 +100,43 @@ def _memory_events() -> tuple[int, int]:
 _MACHINE_OUT_OF_MEMORY = "the machine ran out of memory"
 
 
-def _run(check: Callable[[], ScriptResult]) -> tuple[bool, str]:
-    """Run a check; return whether it passed, and its log, which ends by saying so if memory ran out.
+def _run(check: Callable[[], ScriptResult]) -> tuple[ScriptResult, str]:
+    """Run a check; return its result, and its log, which ends by saying so if memory ran out.
 
     A check that failed when the machine ran out of memory runs once more, since the processes of others can
     have used it up. It counts as failed if it fails again: a patch that uses up the memory cannot be told
     from a machine that had too little of it.
     """
-    passed, log, why = _attempt(check)
-    if passed or why != _MACHINE_OUT_OF_MEMORY:
-        return passed, log
+    result, log, why = _attempt(check)
+    if result.is_success() or why != _MACHINE_OUT_OF_MEMORY:
+        return result, log
     logger.warning(
         f"The kernel killed a process of this check because {why}; running the check once more"
     )
-    passed, log, _ = _attempt(check)
+    result, log, _ = _attempt(check)
     return (
-        passed,
+        result,
         f"{log}\n[ssebench] This was the second attempt: in the first one, {why}.",
     )
 
 
-def _attempt(check: Callable[[], ScriptResult]) -> tuple[bool, str, str | None]:
+def _attempt(
+    check: Callable[[], ScriptResult],
+) -> tuple[ScriptResult, str, str | None]:
     """Run a check once; also return why the kernel killed a process of it, if it did."""
     limits, kills = _memory_events()
     result = check()
     limits_after, kills_after = _memory_events()
     log = _log_from(result)
     if kills_after <= kills:
-        return result.is_success(), log, None
+        return result, log, None
     why = (
         "the container reached its memory limit"
         if limits_after > limits
         else _MACHINE_OUT_OF_MEMORY
     )
     log += f"\n[ssebench] The kernel killed a process of this check because {why}."
-    return result.is_success(), log, why
+    return result, log, why
 
 
 def grade(*, time_limit: float | None = None) -> PatchResult:
@@ -186,7 +190,9 @@ def grade(*, time_limit: float | None = None) -> PatchResult:
         # A second at least: earlier checks that used up the time must not keep the run from a grade.
         return max(1.0, seconds / 2 if checks_left else seconds)
 
-    def run(check: Callable[[float | None], ScriptResult]) -> tuple[bool, str]:
+    def run(
+        check: Callable[[float | None], ScriptResult],
+    ) -> tuple[ScriptResult, str]:
         """Run the next check, in its share of the time."""
         nonlocal checks_left
         checks_left -= 1
@@ -212,9 +218,10 @@ def grade(*, time_limit: float | None = None) -> PatchResult:
 
     # -- 1. Build --------------------------------------------------------
     if capabilities.can_build:
-        result.build_success, log = run(
+        built, log = run(
             lambda limit: tools.bencher.build(grading=True, time_limit=limit)
         )
+        result.build_success = built.is_success()
         if not result.build_success:
             result.mark_failure("Build failed", log)
             return result  # nothing else is meaningful without a build
@@ -224,30 +231,42 @@ def grade(*, time_limit: float | None = None) -> PatchResult:
         result.pov_total = len(pocs)
         result.pov_passed = 0
         for poc in pocs:
-            passed, log = run(
+            ran, log = run(
                 lambda limit, poc=poc: tools.bencher.run_poc(
                     poc, grading=True, time_limit=limit
                 )
             )
-            if passed:
+            if ran.is_success():
                 result.pov_passed += 1
             else:
                 result.mark_failure(f"PoC failed: {poc}", log)
 
+    # A test run that failed only because names were missing is no failure of a test, so it gives the
+    # result's message only when nothing else failed.
+    unreported: list[tuple[str, str]] = []
+
+    def judge(name: str, ran: ScriptResult, log: str) -> bool:
+        result.tests_unchecked = result.tests_unchecked or ran.unchecked
+        if ran.reason is not None:
+            unreported.append((f"{name} failed: {ran.reason}", log))
+        elif not ran.is_success():
+            result.mark_failure(f"{name} failed", log)
+        return ran.is_success()
+
     # -- 3. Function test ------------------------------------------------
     if capabilities.has_function_test:
-        result.func_test_success, log = run(
+        ran, log = run(
             lambda limit: tools.bencher.function_test(grading=True, time_limit=limit)
         )
-        if not result.func_test_success:
-            result.mark_failure("Function test failed", log)
+        result.func_test_success = judge("Function test", ran, log)
 
     # -- 4. Intent test --------------------------------------------------
     if capabilities.has_intent_test:
-        result.intent_test_success, log = run(
+        ran, log = run(
             lambda limit: tools.bencher.intent_test(grading=True, time_limit=limit)
         )
-        if not result.intent_test_success:
-            result.mark_failure("Intent test failed", log)
+        result.intent_test_success = judge("Intent test", ran, log)
 
+    for message, log in unreported:
+        result.mark_failure(message, log)
     return result

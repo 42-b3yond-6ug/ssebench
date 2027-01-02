@@ -1484,6 +1484,44 @@ func init() {
 """
 
 
+# Go runs this before any test, and only the test binary's name ends in .test.
+NO_TESTS_RUN = """package gjson
+
+import (
+	"os"
+	"strings"
+)
+
+func init() {
+	if strings.HasSuffix(os.Args[0], ".test") {
+		os.Exit(0)
+	}
+}
+"""
+
+
+def check_a_test_run_without_tests_fails(mode: str) -> None:
+    """Exit status 0 of a test run does not count when the tests that the task is known to have did not run."""
+    dep = start(mode, 2, keep_alive=True)
+    try:
+        wait_for_daemon(dep)
+        wait_for_log(dep, 'msg="Agent started"')
+        write = f"cat > {SOURCE_DIR}/zz_no_tests.go <<'GO'\n{NO_TESTS_RUN}GO"
+        written = exec_in(dep.agent, "sh", "-c", write, user="model")
+        assert written.returncode == 0, f"{mode}: the agent could not write the patch: {written.stderr}"
+        grade = end_agent_phase_and_grade(dep, mode)
+        assert grade["build_success"], f"{mode}: the patch does not build: {grade}"
+        for check in ("function_test", "intent_test"):
+            report = json.loads(exec_in(dep.daemon, "cat", f"{RESULTS}/tests-{check}.json").stdout)
+            assert report["missing"] and not report["reported"], f"{mode}: {check} did not miss the tests: {report}"
+        assert not grade["func_test_success"] and not grade["intent_test_success"], (
+            f"{mode}: a test run without tests passed: {grade}"
+        )
+        print(f"a test run without tests fails ({mode})")
+    finally:
+        dep.cleanup()
+
+
 def check_intent_tests_are_applied_as_they_are(mode: str) -> None:
     """Patched code cannot change the intent tests through git settings that it leaves in the home of the checks."""
     dep = start(mode, 2, keep_alive=True)
@@ -2855,6 +2893,10 @@ def test_the_intent_tests_are_applied_as_they_are(mode: str):
     check_intent_tests_are_applied_as_they_are(mode)
 
 
+def test_a_test_run_without_tests_fails(mode: str):
+    check_a_test_run_without_tests_fails(mode)
+
+
 def test_two_runs_at_the_same_time_are_apart(mode: str):
     check_runs_are_apart(mode)
 
@@ -2997,6 +3039,7 @@ def planned_checks(mode: str, difficulties: list[int], example: bool, hints_only
         ("a patch that never ends", check_endless_patch_has_failed, (mode,)),
         ("cross-run reference patch", check_cross_run_reference, (mode,)),
         ("git settings left in the home of the checks", check_intent_tests_are_applied_as_they_are, (mode,)),
+        ("a test run that runs no tests", check_a_test_run_without_tests_fails, (mode,)),
         ("two runs at the same time", check_runs_are_apart, (mode,)),
         ("reference-patch phase gate", check_reference_patch_phase, (mode,)),
         *((f"task-kind gate ({kind})", check_task_kind_gate, (mode, kind)) for kind in ("exploit", "detect")),

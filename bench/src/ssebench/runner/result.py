@@ -26,6 +26,8 @@ class PatchResult(BaseModel):
     intent_test_success: bool | None = None
     error_msg: str | None = None
     error_log: str | None = None
+    # Why the tests recorded for the task were not looked for, where that was so.
+    tests_unchecked: str | None = Field(default=None, exclude_if=lambda why: why is None)
 
     @model_validator(mode="after")
     def derive_status(self) -> Self:

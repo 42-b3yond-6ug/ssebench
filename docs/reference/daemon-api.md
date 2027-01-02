@@ -560,6 +560,8 @@ The argument of `bash`.
 | `code` | `integer` | yes | Exit code; -1 for `run_poc` before any `build`. |
 | `stdout` | `string` | yes | Standard output. Of more than 8 MiB, the middle is left out. |
 | `stderr` | `string` | yes | Standard error. Of more than 8 MiB, the middle is left out. |
+| `reason` | `string` | no | Only in grading: why a test run that exited with status 0 has `code` 1, which is that tests recorded for the task were not reported. |
+| `unchecked` | `string` | no | Only in grading: why the tests recorded for the task were not looked for, such as another architecture than that of the recorded runs. |
 
 ### Diff
 

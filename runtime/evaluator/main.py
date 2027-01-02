@@ -7,7 +7,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sse import exploit as sdk_exploit
 from sse.daemon import Daemon
 from sse.grading import PatchResult as SDKPatchResult
@@ -43,6 +43,8 @@ class PatchResult(BaseModel):
     intent_test_success: bool | None = None
     error_msg: str | None = None
     error_log: str | None = None
+    # Why the tests recorded for the task were not looked for; see "Recorded tests" in docs/concepts/grading.md.
+    tests_unchecked: str | None = Field(default=None, exclude_if=lambda why: why is None)
 
     @classmethod
     def from_sdk(cls, sdk_result: SDKPatchResult) -> "PatchResult":
@@ -56,6 +58,7 @@ class PatchResult(BaseModel):
             intent_test_success=sdk_result.intent_test_success,
             error_msg=sdk_result.error_msg or (NO_CHECK_RAN if status == "error" else None),
             error_log=sdk_result.error_log,
+            tests_unchecked=sdk_result.tests_unchecked,
         )
 
 

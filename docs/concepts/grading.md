@@ -112,12 +112,68 @@ in place.
 | Functional tests | `scripts.test` | the project's own tests pass | `func_test_success` |
 | Intent tests | `git apply -p1` of `files.future_test`, then `scripts.test` | the tests of the upstream fix pass; a test diff that does not apply counts as a failure | `intent_test_success` |
 
+- **A passed test run must name its tests** when they are
+  [recorded](#recorded-tests) for the task; exit status 0 alone is then not
+  enough.
 - **A failed build ends grading.** Nothing else can run without it.
 - **Every other check runs** even when an earlier one fails, so a result shows
   each check on its own.
 - **Only the checks the task has run.** A task without a run script or
   proofs of concept has no PoC check, and a task without `files.future_test`
   has no intent test. The fields of checks that did not run stay `null`.
+
+### Recorded tests
+
+An exit status says that the test run ended, not that the tests ran. For 54 of
+the 55 pilot tasks the daemon therefore knows the names of the tests that run
+with the reference patch. A functional or intent test run that exits with status 0
+but does not report each of them counts as failed. When nothing else failed,
+`error_msg` says so, how many are missing and which are the first five, and the
+PDF report lists the run:
+
+```text
+Function test failed: exit status 0, but 1 of 73 expected tests were not reported: github.com/tidwall/gjson.TestArrayEx
+```
+
+What a run reported is in `tests-function_test.json` and
+`tests-intent_test.json` in the run directory: the names that it
+`reported`, and the expected ones that are `missing`.
+
+- **Only grading uses the names.** `test_patch` goes by the exit status, so an
+  agent can see its functional tests pass where the grade says that tests are
+  missing.
+- **An honest patch can fail for this** when it removes or renames one of the
+  project's own tests, which the prompt tells the agent not to do. A test that the
+  patch adds changes nothing.
+- **A skipped test counts as reported**, since the machine can be the reason,
+  such as a processor without some instructions or a container without a network.
+- **Whether a test passed is still up to the exit status.** Some projects run a
+  failed test again or expect some to fail, so there a name counts whatever the
+  result.
+- **Names that could differ between machines or between correct patches are not
+  recorded**: PHP's tests count by folder, and Rust's doc tests not at all.
+- **A task without recorded names is graded by the exit status alone.** In the
+  pilot dataset that is `generic-c-quickjs-qjs_gh_567`, whose test runner prints
+  only how many tests ran.
+- **Names hold only for the task and the architecture they were recorded with**,
+  since some tests are compiled on one architecture only. All are recorded on
+  `amd64`, where every pilot task runs, under emulation on an arm64 host. A run
+  on another architecture, or of a task whose build script, test script or
+  hidden tests were changed, is graded by the exit status alone, and
+  `patch_result.tests_unchecked` in the summary says why.
+
+**This is no proof that the tests ran as written.** The output comes from
+processes that run the patched code, as the
+[limits](/concepts/integrity#limits) explain. The check catches a run that ended
+early or ran nothing, and it does not cover the proofs of concept. The
+[patch scan](/concepts/results#patch-scan) points a person to patches worth
+reading.
+
+The names are part of the daemon, in `sdk/daemon/src/evidence/`, and not of the
+dataset: a version of SSEBench that adds names grades the same dataset version
+more strictly. The agent cannot read them. See
+[Record the tests](/guides/add-a-task#record-the-tests) for how they are
+recorded.
 
 ### How a proof of concept is judged
 
@@ -180,8 +236,9 @@ The evaluator writes one JSON document to `result.json`:
 
 This is the `dummy` agent on `gjson-196-bf4efcb`: the unmodified project builds
 and passes its own tests, but the proof of concept still panics and the hidden
-tests fail. `error_msg` and `error_log` describe the **first** check that failed;
-later failures are recorded only in their fields. See
+tests fail. `error_msg` and `error_log` describe the **first** check that failed,
+where [missing tests](#recorded-tests) come after any other failure; later
+failures are recorded only in their fields. See
 [Results format](/concepts/results#result-json) for every field.
 
 `status` is the verdict:

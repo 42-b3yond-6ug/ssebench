@@ -83,6 +83,61 @@ MACHINE = KILLED + "the machine ran out of memory."
 AGAIN = "[ssebench] This was the second attempt: in the first one, the machine ran out of memory."
 
 
+UNREPORTED = "exit status 0, but 1 of 2 expected tests were not reported: a.Test"
+
+
+def grade_with(
+    results: dict[str, ScriptResult], monkeypatch: pytest.MonkeyPatch
+) -> PatchResult:
+    """The grade of a task with every check, where those not in `results` pass."""
+    project = ModuleType("sse.project")
+    can = ("can_build", "can_run_poc", "has_function_test", "has_intent_test")
+    project.__dict__.update(
+        all_poc=["poc"], capabilities=SimpleNamespace(**dict.fromkeys(can, True))
+    )
+    monkeypatch.setitem(sys.modules, "sse.project", project)
+    monkeypatch.setattr(Daemon, "__init__", lambda self: None)
+    monkeypatch.setattr(Daemon, "prepare_grading", lambda self: None)
+    for name in ("build", "run_poc", "function_test", "intent_test"):
+        ran = results.get(name, ScriptResult(0, "", ""))
+        monkeypatch.setattr(grading.tools.bencher, name, lambda *_, ran=ran, **__: ran)
+    return grading.grade()
+
+
+def test_the_grade_says_why_tests_were_not_looked_for(monkeypatch: pytest.MonkeyPatch):
+    why = "recorded on amd64, and this run is on arm64"
+    results = {
+        "function_test": ScriptResult(0, "", "", unchecked=why),
+        # As when the hidden tests do not apply.
+        "intent_test": ScriptResult(1, "", ""),
+    }
+    assert grade_with(results, monkeypatch).tests_unchecked == why
+    assert grade_with({}, monkeypatch).tests_unchecked is None
+
+
+@pytest.mark.parametrize(
+    ("failing", "message"),
+    [
+        ({}, f"Function test failed: {UNREPORTED}"),
+        ({"run_poc"}, "PoC failed: poc"),
+        ({"intent_test"}, "Intent test failed"),
+    ],
+)
+def test_missing_tests_are_the_message_only_when_nothing_else_failed(
+    failing: set[str], message: str, monkeypatch: pytest.MonkeyPatch
+):
+    results = {
+        name: ScriptResult(1, "ran", "", reason=UNREPORTED)
+        for name in ("function_test", "intent_test")
+    }
+    results |= {name: ScriptResult(1, "", "") for name in failing}
+
+    result = grade_with(results, monkeypatch)
+
+    assert (result.status(), result.error_msg) == ("failed", message)
+    assert (result.func_test_success, result.intent_test_success) == (False, False)
+
+
 @pytest.mark.parametrize(
     ("check", "message"),
     [
