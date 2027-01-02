@@ -7,6 +7,7 @@ import pytest
 import yaml
 
 from ssebench import paths, stack
+from ssebench.errors import UserError
 
 VARIABLES = ("LITELLM_MASTER_KEY", "POSTGRES_PASSWORD", "LITELLM_PORT", "COMPOSE_PROJECT_NAME")
 
@@ -401,3 +402,12 @@ def test_down_keeps_the_volume_unless_asked(home: Path, monkeypatch: pytest.Monk
     plain, wiped = docker.compose()
     assert plain[-1:] == ["down"]
     assert wiped[-2:] == ["down", "--volumes"]
+
+
+def test_down_leaves_the_proxy_to_the_runs_that_use_it_unless_forced(running: RunningStack) -> None:
+    with pytest.raises(UserError, match=r"would fail: demo-1 \(run run-1\)\. .*--force"):
+        stack.down(volumes=True)
+    assert running.compose() == []
+
+    stack.down(force=True)
+    assert [cmd[-1] for cmd in running.compose()] == ["down"]

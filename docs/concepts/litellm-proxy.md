@@ -50,9 +50,9 @@ join by default. See [Integrity and egress](/deployment/integrity-and-egress).
 |---|---|
 | `ssebench proxy up`, `just launch` | Build the proxy image if it is missing or out of date, start the stack, and wait up to three minutes for `/health/liveliness` to answer. |
 | `ssebench proxy build` | Only build the image, if it is missing or out of date. |
-| `ssebench proxy down`, `just stop` | Stop the stack and remove its containers and networks. The database volume is kept. |
+| `ssebench proxy down`, `just stop` | Stop the stack and remove its containers and networks. The database volume is kept. Refused while runs in progress use the proxy. |
 | `--rebuild` | With `up` or `build`: rebuild the image even if it is current. |
-| `--force` | With `up`: restart a proxy whose configuration changed without waiting for the runs in progress. |
+| `--force` | With `up`: restart a proxy whose configuration changed without waiting for the runs in progress. With `down`: stop the stack although runs in progress use it. |
 
 You rarely need these: `ssebench run` runs the equivalent of `proxy up` before
 every run. `ssebench doctor` checks whether the proxy answers.
