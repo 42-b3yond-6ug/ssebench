@@ -13,6 +13,9 @@
 #     agent-phase  the admin socket, and the agent-facing listeners until the
 #                  entrypoint calls POST /admin/agent_exited; after that they
 #                  answer 403.
+#     not-while-graded  the admin socket, and the agent-facing listeners except
+#                  from that call until the evaluator has written the grade;
+#                  in between they answer 403.
 #   x-difficulty-gate on an operation: for each action of a tool, the highest
 #     difficulty level (SSE_DIFFICULTY) at which the agent-facing listeners run
 #     it. At a higher level they answer 403; the admin socket runs every action.
@@ -210,7 +213,7 @@ paths:
         share the next one, and a capture that takes longer than a minute
         fails.
       operationId: diff
-      x-access: any
+      x-access: not-while-graded
       responses:
         "200":
           description: The diff; empty when nothing changed.
@@ -218,6 +221,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Diff"
+        "403":
+          description: On an agent-facing listener, while the run is graded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "500":
           description: git failed.
           content:
@@ -229,7 +238,7 @@ paths:
       tags: [monitoring]
       summary: The files the agent changed, with line counts.
       operationId: files
-      x-access: any
+      x-access: not-while-graded
       responses:
         "200":
           description: The files in `GET /diff`, with their status and line counts.
@@ -237,6 +246,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Files"
+        "403":
+          description: On an agent-facing listener, while the run is graded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "500":
           description: git failed.
           content:
@@ -251,7 +266,7 @@ paths:
         The entries the agent wrote in the dialog protocol. Lines that are not
         JSON, or have no `seq`, are skipped.
       operationId: agentDialog
-      x-access: any
+      x-access: not-while-graded
       parameters:
         - name: since
           in: query
@@ -266,6 +281,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Dialog"
+        "403":
+          description: On an agent-facing listener, while the run is graded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "500":
           description: The file exists but cannot be read.
           content:
@@ -325,7 +346,7 @@ paths:
       tags: [grading]
       summary: The agent's diff that `POST /prepare_grading` saved.
       operationId: finalDiff
-      x-access: any
+      x-access: not-while-graded
       responses:
         "200":
           description: The saved diff; empty before grading.
@@ -333,6 +354,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Diff"
+        "403":
+          description: On an agent-facing listener, while the run is graded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "500":
           description: The saved diff cannot be read.
           content:

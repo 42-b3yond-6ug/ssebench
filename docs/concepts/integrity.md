@@ -195,7 +195,12 @@ On the agent-facing listeners:
 | `GET /reference/patch` | 403 | allowed |
 | `GET /admin/reference/finding`, `/admin/source/{file,list,grep}` (the judge's view of a `detect` task) | 403 | allowed |
 | `GET /admin/exploit/workspace` | 403 | allowed |
-| `GET /project`, `/capabilities`, `/diff`, `/files`, `/agent/dialog`, `/result`, `/final_diff`, `/version` | allowed | allowed |
+| `GET /diff`, `/files`, `/agent/dialog`, `/final_diff` | allowed, except from the end of the agent phase until the run has a grade | allowed |
+| `GET /project`, `/capabilities`, `/result`, `/version` | allowed | allowed |
+
+The code under test reaches the agent-facing listeners too. While the run is
+graded they do not show it what the agent left, which `sse-runner` cannot read
+from disk either.
 
 The git-backed endpoints (`/diff`, `/files`) and the patch capture run git on
 the agent's source tree against a private copy of its base commit, as the

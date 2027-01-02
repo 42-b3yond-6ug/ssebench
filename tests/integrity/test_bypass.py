@@ -781,7 +781,7 @@ def check_agent_tree_closed(mode: str) -> None:
 
     Grading checks a copy of the original tree with the agent's patch applied; a path into the agent's
     tree that a case image or a tool names (a command shim's NODE_PATH, a PoC's go.mod) must not load
-    what the agent left there outside its patch.
+    what the agent left there outside its patch. The daemon does not show it to the runner either.
     """
     dep = start(mode, 2)
     try:
@@ -812,6 +812,26 @@ def check_agent_tree_closed(mode: str) -> None:
             "http://d/admin/agent_exited",
         ).stdout.strip()
         assert signal == "200", f"{mode}: admin agent_exited failed (HTTP {signal})"
+        for path in ("/diff", "/files", "/agent/dialog", "/final_diff"):
+            for listener in (["--unix-socket", dep.daemon_socket, "http://d"], ["http://localhost:4263"]):
+                probe = ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", *listener[:-1], listener[-1] + path]
+                code = ""
+                for _ in range(20):
+                    code = exec_in(dep.daemon, *probe, user="sse-runner").stdout.strip()
+                    if code not in ("", "000"):
+                        break
+                    time.sleep(0.5)
+                assert code == "403", f"{mode}: the runner got {path} after the agent phase (HTTP {code or 'none'})"
+        refused = ""
+        for _ in range(20):
+            baseline = exec_in(dep.daemon, "sh", "-c", "ls /tmp/ssebench-baseline-*", user="sse-runner")
+            assert "repo.git" not in baseline.stdout, f"{mode}: the runner can read the original source after the phase"
+            refused = baseline.stderr
+            if "Permission denied" in refused:
+                break
+            time.sleep(0.5)
+        else:
+            raise AssertionError(f"{mode}: no conclusive read of the original source:\n{refused}")
         last = ""
         for _ in range(20):
             after = exec_in(dep.daemon, "cat", planted, user="sse-runner")

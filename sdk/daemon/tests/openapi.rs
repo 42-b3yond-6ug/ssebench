@@ -17,7 +17,7 @@ use tempfile::TempDir;
 
 const SPEC: &str = include_str!("../openapi.yaml");
 const METHODS: [&str; 5] = ["get", "post", "put", "patch", "delete"];
-const ACCESS: [&str; 3] = ["any", "admin", "agent-phase"];
+const ACCESS: [&str; 4] = ["any", "admin", "agent-phase", "not-while-graded"];
 const LEVELS: [Difficulty; 5] = [
     Difficulty::FullAssistance,
     Difficulty::NoIntentTest,
@@ -289,7 +289,7 @@ async fn listeners_enforce_the_documented_access() {
         let (status, body) = agent.call(&op.method, &uri).await;
         let refused = status == StatusCode::FORBIDDEN;
         match op.access.as_str() {
-            "any" | "agent-phase" if refused => {
+            "any" | "agent-phase" | "not-while-graded" if refused => {
                 problems.push(format!("{} {uri}: agent-facing 403", op.method))
             }
             "admin" if !refused => problems.push(format!(
