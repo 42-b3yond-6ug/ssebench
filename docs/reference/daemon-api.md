@@ -620,6 +620,7 @@ The grade; a check the task does not have is `null`.
 | `agent_duration` | `integer` | yes | How long the agent ran, in seconds. |
 | `agent_timeout` | `boolean` | yes | Whether the agent hit its time limit. |
 | `evaluator_timeout` | `boolean` | yes | Whether grading hit its time limit. |
+| `grading_failure` | `object` | no | Only when the run has no grade and the container knows at which step that happened. |
 
 ### ReferenceFinding
 
