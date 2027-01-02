@@ -14,29 +14,40 @@ import { containerOutput } from "./runner"
 import { resolveRun } from "./runs"
 
 /**
- * Prints `over` when the agent phase has ended for good. The grade says that
- * it has ended, and a run that could not end it safely gets none. A container
- * that is kept after the grade has its users again, so somebody can start the
- * agent, or what it left behind, once more: `running`. Root runs this, with
- * nothing but the shell's own commands and `id`, and not through the image's
- * PATH.
+ * Prints `over` when the agent phase has ended for good: the run has a result,
+ * and no process of the agent's user or of the runner's is left. The result
+ * alone does not say so. A run whose agent could not be stopped may have one
+ * too, and a container that is kept gets its users back after the grade, so
+ * somebody can start the agent, or what it left behind, once more: `running`.
+ *
+ * A process whose first thread has ended looks like a zombie, but runs on while
+ * it has other threads, so only one without them counts as dead, as in the
+ * entrypoint's `statusDead`.
+ *
+ * Root runs this, with nothing but the shell's own commands and `id`, and not
+ * through the image's PATH.
  */
 const AGENT_PHASE = `
 PATH=/usr/bin:/bin
 [ -s "\${SSE_RESULTS:-/var/lib/ssebench/results}/result.json" ] || { echo ungraded; exit; }
 agent=$(id -u model) && runner=$(id -u sse-runner) || { echo ungraded; exit; }
 for status in /proc/[0-9]*/status; do
+	state= uids= threads=
 	while read -r key first second third fourth _; do
 		case $key in
 		State:) state=$first ;;
-		Uid:)
-			case " $first $second $third $fourth " in
-			*" $agent "* | *" $runner "*) [ "$state" = Z ] || { echo running; exit; } ;;
-			esac
-			break
-			;;
+		Uid:) uids=" $first $second $third $fourth " ;;
+		Threads:) threads=$first ;;
 		esac
 	done 2>/dev/null <"$status"
+	case $uids in
+	*" $agent "* | *" $runner "*)
+		case $state$threads in
+		[ZX][01]) ;;
+		*) echo running; exit ;;
+		esac
+		;;
+	esac
 done
 echo over`
 
