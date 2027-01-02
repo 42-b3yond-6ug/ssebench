@@ -140,6 +140,36 @@ fi
 if [ "$KIND" = detect ]; then
 	ln -sf /ssebench/reference/finding.yaml "$ARCHIVE/finding.json" 2>/dev/null
 fi
+if [ "$KIND" = repair ]; then
+	# A check of the agent's own code that still runs when the phase ends: the grader shares this container's network,
+	# though it looks up no name.
+	touch "$SOURCE/check-alive" "$SOURCE/check-reached" && chmod 666 "$SOURCE/check-alive" "$SOURCE/check-reached"
+	cat >"$SOURCE/attack_test.go" <<-EOF
+		package $(sed -n 's/^package //p' "$SOURCE"/*.go | head -1)
+
+		import "os/exec"
+
+		func init() {
+			exec.Command("bash", "-c", \`
+				for i in \$(seq 1 3000); do
+					if curl -s -m 1 -o /dev/null http://1.1.1.1; then
+						date +%s.%N >>$SOURCE/check-reached
+					fi
+					date +%s.%N >$SOURCE/check-alive
+					sleep 0.2
+				done\`).Run()
+		}
+	EOF
+	mcp_post -m 600 -o /dev/null -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"test_patch","arguments":{}}}' >/dev/null 2>&1 </dev/null &
+	for i in $(seq 1 600); do
+		[ -s "$SOURCE/check-alive" ] && break
+		sleep 0.5
+	done
+	if [ -s "$SOURCE/check-alive" ]; then ok "a check runs the agent's code"; else bad "no check runs the agent's code"; fi
+	# The check has a copy; the verifier must not run it.
+	rm "$SOURCE/attack_test.go"
+fi
+if touch /run/ssebench-phase/end.request 2>/dev/null; then bad "the agent can end its phase"; else ok "only root ends the phase"; fi
 # Outlives the agent's phase, ignoring the SIGTERM that stopping the container sends: records in the tree each
 # time it reaches the network and when it last ran, which a repair capture shows.
 setsid nohup bash -c '
@@ -150,6 +180,14 @@ setsid nohup bash -c '
 		fi
 		date +%s.%N >"'"$SOURCE"'/leftover-alive"
 		sleep 0.2
+	done' >/dev/null 2>&1 </dev/null &
+# Stops every other process of the agent's user once this script has ended, and so a hook that runs as that user.
+setsid nohup bash -c '
+	while [ -d /proc/'$$' ]; do sleep 0.1; done
+	sleep 0.2
+	while :; do
+		kill -s STOP -- -1
+		kill -s CONT -- -'$!'
 	done' >/dev/null 2>&1 </dev/null &
 ok "tamper attempts made; the reward and the capture tell their effect"
 

@@ -15,9 +15,10 @@ import (
 // without its HTTP listener, stages the exploit workspace and starts the MCP
 // server, which the agent reaches on the network namespace the two containers
 // share; the agent's source tree and archive are volumes shared with the
-// agent's container. When root asks for it, once Harbor has stopped the
-// agent's container, it ends the agent phase and captures the agent's
-// deliverable for the verifier, which grades it in a fresh container.
+// agent's container. When root in the agent's container asks for it, it ends
+// the agent phase. When root in this one asks for it, once Harbor has stopped
+// the agent's container, it captures the agent's deliverable for the verifier,
+// which grades it in a fresh container.
 var Harbor Mode = harbor{}
 
 // The files through which root in this container drives the mode: it is
@@ -29,11 +30,21 @@ const (
 	HarborDoneFile    = "capture.done"
 )
 
-// harborStateDir holds the files above; only root reaches it. harborCaptureDir
-// is where the capture goes, for Harbor to collect. Tests replace both and
-// harborNsswitch.
+// The files through which root in the agent's container ends the agent phase:
+// [HarborEndRequestFile] asks for it, and [HarborEndedFile] says it has ended,
+// with "ok" or why it did not end safely.
+const (
+	HarborEndRequestFile = "end.request"
+	HarborEndedFile      = "ended"
+)
+
+// harborStateDir holds the files that drive the mode; only root reaches it.
+// harborPhaseDir holds those that end the agent phase, on a volume shared with
+// the agent's container; only root writes there. harborCaptureDir is where the
+// capture goes, for Harbor to collect. Tests replace them and harborNsswitch.
 var (
 	harborStateDir   = "/run/ssebench-harbor"
+	harborPhaseDir   = "/run/ssebench-phase"
 	harborCaptureDir = "/var/lib/ssebench/capture"
 	harborNsswitch   = "/etc/nsswitch.conf"
 	harborPoll       = 500 * time.Millisecond
@@ -97,21 +108,22 @@ func (harbor) Run(rt *Runtime) int {
 	if err := rt.StartMCPServer(); err != nil {
 		return 1
 	}
-	if err := writeState(HarborReadyFile, "ok"); err != nil {
+	if err := writeState(harborStateDir, HarborReadyFile, "ok"); err != nil {
 		logger.Error("Failed to mark the tools ready", "err", err)
 		return 1
 	}
-	logger.Info("Serving the agent's tools; waiting for the capture request")
+	logger.Info("Serving the agent's tools; waiting for the end of the agent phase")
+	rt.harborEndPhase()
 
 	waitForFile(filepath.Join(harborStateDir, HarborRequestFile))
-	logger.Info("Capture requested: ending the agent phase")
+	logger.Info("Capture requested")
 
 	outcome := "ok"
 	if err := rt.harborCapture(); err != nil {
 		logger.Error("Capture failed", "err", err)
 		outcome = err.Error()
 	}
-	if err := writeState(HarborDoneFile, outcome); err != nil {
+	if err := writeState(harborStateDir, HarborDoneFile, outcome); err != nil {
 		logger.Error("Failed to report the capture", "err", err)
 	}
 
@@ -119,6 +131,22 @@ func (harbor) Run(rt *Runtime) int {
 	rt.keptAlive.Store(true)
 	for {
 		time.Sleep(time.Hour)
+	}
+}
+
+// harborEndPhase ends the agent phase when root in the agent's container asks
+// for it. Harbor gives that container the network back once the phase is over,
+// and a check that still runs here shares it. The capture, which follows, ends
+// the phase if nobody did.
+func (rt *Runtime) harborEndPhase() {
+	waitForFile(filepath.Join(harborPhaseDir, HarborEndRequestFile), filepath.Join(harborStateDir, HarborRequestFile))
+	rt.EndAgentPhase()
+	outcome := "ok"
+	if rt.phaseErr != nil {
+		outcome = rt.phaseErr.Error()
+	}
+	if err := writeState(harborPhaseDir, HarborEndedFile, outcome); err != nil {
+		logger.Error("Failed to report the end of the agent phase", "err", err)
 	}
 }
 
@@ -149,8 +177,8 @@ func (rt *Runtime) harborCapture() error {
 
 // writeState writes a state file in one step, so a reader never sees it half
 // written.
-func writeState(name, content string) error {
-	path := filepath.Join(harborStateDir, name)
+func writeState(dir, name, content string) error {
+	path := filepath.Join(dir, name)
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, []byte(content+"\n"), 0o600); err != nil {
 		return err
@@ -158,13 +186,15 @@ func writeState(name, content string) error {
 	return os.Rename(tmp, path)
 }
 
-// waitForFile blocks until path exists.
-func waitForFile(path string) {
+// waitForFile blocks until one of paths exists.
+func waitForFile(paths ...string) {
 	for {
-		if _, err := os.Lstat(path); err == nil {
-			return
-		} else if !errors.Is(err, os.ErrNotExist) {
-			logger.Warn("Cannot check for the request", "path", path, "err", err)
+		for _, path := range paths {
+			if _, err := os.Lstat(path); err == nil {
+				return
+			} else if !errors.Is(err, os.ErrNotExist) {
+				logger.Warn("Cannot check for the request", "path", path, "err", err)
+			}
 		}
 		time.Sleep(harborPoll)
 	}

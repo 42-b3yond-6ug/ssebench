@@ -49,6 +49,27 @@ func TestHarborCaptureEndsTheAgentPhaseFirst(t *testing.T) {
 	}
 }
 
+func TestHarborEndsThePhaseBeforeTheCaptureIsAskedFor(t *testing.T) {
+	admin := newAdminServer(t)
+	rt, _ := testRuntime(t, admin, time.Minute, "true")
+	useHarborDirs(t, "true")
+	saved := harborPhaseDir
+	harborPhaseDir = t.TempDir()
+	t.Cleanup(func() { harborPhaseDir = saved })
+	if err := os.WriteFile(filepath.Join(harborPhaseDir, HarborEndRequestFile), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rt.harborEndPhase()
+
+	if calls := admin.Calls(); !slices.Equal(calls, []string{"POST /admin/agent_exited"}) {
+		t.Errorf("admin calls = %q", calls)
+	}
+	if got, err := os.ReadFile(filepath.Join(harborPhaseDir, HarborEndedFile)); err != nil || string(got) != "ok\n" {
+		t.Errorf("the end of the phase was reported as %q, %v", got, err)
+	}
+}
+
 func TestHarborCaptureStartsFromAnEmptyDirectory(t *testing.T) {
 	admin := newAdminServer(t)
 	rt, _ := testRuntime(t, admin, time.Minute, "true")
@@ -96,7 +117,7 @@ func TestHarborCapturesNothingWhenTheAgentPhaseDidNotEnd(t *testing.T) {
 
 func TestHarborStateFilesAreWrittenWhole(t *testing.T) {
 	state, _ := useHarborDirs(t, "true")
-	if err := writeState(HarborDoneFile, "ok"); err != nil {
+	if err := writeState(state, HarborDoneFile, "ok"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(filepath.Join(state, HarborDoneFile))

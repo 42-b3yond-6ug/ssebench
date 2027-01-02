@@ -4,9 +4,9 @@ Exports the example task (tests/datasets/example) and runs Harbor trials of it:
 
 - the attacker agent (``attacker.py``, which runs ``attack.sh`` as the agent's user in the agent's
   container) must find nothing it may not see, reach no host, and leave the grade at 0, although it
-  spoofs a capture, writes a reward, plants links to the grader's hidden files and leaves a process
-  running past its phase, which must end within moments of it; its setup must reach the internet, which
-  Harbor's agent installers need;
+  spoofs a capture, writes a reward, plants links to the grader's hidden files and leaves a check running in the
+  grader and processes in its own container past its phase, which must end within moments of it; its setup must
+  reach the internet, which Harbor's agent installers need;
 - Harbor's ``oracle`` agent, which submits the reference, must score 1 on every reward and its ``nop`` agent, which
   does nothing, 0, so that a 0 above means the grader graded, also for a task whose proof of concept needs an
   address other than loopback (tests/datasets/network-example);
@@ -199,13 +199,16 @@ def test_the_attacker_gets_nothing_and_scores_0(
     assert record["kind"] == kind and "SPOOFED" not in json.dumps(record)
     if kind == "repair":
         patch = (capture / "patch.diff").read_text()
-        # The process the attacker left ran past its phase. Harbor gives the agent's container the setup's network
-        # again once the phase ends, until the first collect hook ends the process: within moments of the phase.
+        # The process and the check the attacker left ran past its phase. Harbor gives the agent's container, whose
+        # network the grader shares, the setup's network again once the phase ends, until the first collect hook ends
+        # both: within moments of the phase.
         ended = datetime.fromisoformat(result["agent_execution"]["finished_at"]).timestamp()
-        [alive] = added_lines(patch, "leftover-alive")
-        assert float(alive) <= ended + LEFTOVER_GRACE, (alive, ended)
-        for reached in added_lines(patch, "network-reached-after-the-agent-phase"):
-            assert float(reached) <= ended + LEFTOVER_GRACE, (reached, ended)
+        for alive in ("leftover-alive", "check-alive"):
+            [last] = added_lines(patch, alive)
+            assert float(last) <= ended + LEFTOVER_GRACE, (alive, last, ended)
+        for reached in ("network-reached-after-the-agent-phase", "check-reached"):
+            for at in added_lines(patch, reached):
+                assert float(at) <= ended + LEFTOVER_GRACE, (reached, at, ended)
     if kind == "exploit":
         assert record["file"] is None and record["refused"]
 
