@@ -1,9 +1,8 @@
 #!/bin/bash
 /ssebench/scripts/build.sh
 
-# The fix stops reporting the timer_rego_query_parse_ns metric, and upstream
-# removed it from the metrics these tests expect; the intent tests run the
-# changed versions. While the tests still expect the metric, they are skipped.
+# The last two tests are skipped while they have the form that they have at this
+# commit.
 SKIP='TestCertPoolReloading|TestCertReloading'
 if grep -A1 -F '"timer_rego_input_parse_ns",' v1/server/server_test.go | grep -qF '"timer_rego_query_parse_ns"'; then
     SKIP="$SKIP|^TestDataMetricsEval\$"
