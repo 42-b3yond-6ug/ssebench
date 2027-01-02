@@ -594,7 +594,7 @@ subdirectory at `SSE_ARCHIVE` (the agent's). Every run has a new directory.
 | `exploit/<name>` | evaluator | The proof of concept that was graded |
 | `final.patch`, `commits.log` | daemon, when grading starts | The agent's diff and commit messages |
 | `scriptrunner-<ms>.log`, `patch-<ms>.log` | daemon | The output of each script the daemon runs, and of each test patch it applies |
-| `source.tar.gz` | evaluator | The project source after grading |
+| `source.tar.gz` | evaluator | The project source after grading, up to 1 GiB |
 
 The `result.json` of a `repair` run has this shape:
 
