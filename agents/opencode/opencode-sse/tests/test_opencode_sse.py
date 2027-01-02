@@ -244,6 +244,22 @@ def test_a_server_that_dies_before_the_session_is_done_is_an_error(
         assert "out of memory" in capfd.readouterr().err
 
 
+def test_the_agent_asks_nobody_and_has_no_web_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nobody answers in a run, so a question would hold it up until its time limit."""
+    config = load_wrapper(monkeypatch).build_opencode_config("http://proxy", "m", "k")
+    rules = config["permission"]
+    assert next(iter(rules.items())) == ("*", "allow"), (
+        "the last rule that matches wins"
+    )
+    assert {tool for tool, action in rules.items() if action == "deny"} == {
+        "question",
+        "webfetch",
+        "websearch",
+    }
+
+
 @pytest.mark.parametrize(
     ("status", "code"),
     [("success", 0), ("timeout", 124), ("error", 1), (None, 1)],

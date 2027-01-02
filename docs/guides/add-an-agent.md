@@ -519,6 +519,9 @@ agent, and a run is only meaningful if the agent works honestly:
 - Do not offer the model web search or another tool that runs at the provider.
   [Agents work without web search](/deployment/integrity-and-egress#agents-work-without-web-search),
   so that a run measures what the agent does with the repository.
+- Do not offer the model a tool that asks the user. Nobody answers during a run, so the
+  agent would wait until the time limit. The `opencode` agent turns off OpenCode's
+  `question` tool for this reason.
 - Do not run as, or expect to become, root.
 - Do not put a provider key in the image. The run's own key arrives in
   `SSE_API_KEY`, and it can use only the selected model.

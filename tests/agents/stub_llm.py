@@ -21,12 +21,12 @@ agent's tools returned.
 
 With `--run COMMAND`, the stub has the agent run that one command in its shell in the same way.
 With `--search`, it calls a web search, by the name that the agent's own search tool has,
-whether the request offers it or not.
+whether the request offers it or not. With `--ask`, it asks the user a question in the same way.
 
 With `--refuse`, the stub rejects every model call with 401, as the proxy does for an
 invalid key, so the model never answers.
 
-    python stub_llm.py [PORT] [--tools SOURCE | --run COMMAND | --search] [--refuse]   # default port 4000
+    python stub_llm.py [PORT] [--tools SOURCE | --run COMMAND | --search | --ask] [--refuse]   # default port 4000
 
 Standard library only: it runs in a plain Python image on a network without
 internet access.
@@ -171,6 +171,12 @@ SEARCHES: dict[str, list[tuple[str, dict[str, Any]]]] = {
     "Bash": [("WebSearch", {"query": "gjson"})],
     "exec_command": [("web_search", {"query": "gjson"})],
     "bash": [("web_search", {"query": "gjson"})],
+}
+
+# OpenCode's question to the user. The other agents have no such call in the script.
+CHOICES = [{"label": "Yes", "description": "Go on"}, {"label": "No", "description": "Stop"}]
+QUESTIONS: dict[str, list[tuple[str, dict[str, Any]]]] = {
+    "glob": [("question", {"questions": [{"question": "Go on?", "header": "Go on", "options": CHOICES}]})],
 }
 
 
@@ -392,7 +398,7 @@ ROUTES = {
     "/responses": responses,
     "/chat/completions": chat_completions,
 }
-# The tool calls of `--tools`, `--run` or `--search`; None answers every call with ANSWER.
+# The tool calls of `--tools`, `--run`, `--search` or `--ask`; None answers every call with ANSWER.
 SCRIPTS: dict[str, list[tuple[str, dict[str, Any]]]] | None = None
 REFUSE = False
 
@@ -484,6 +490,9 @@ def main() -> None:
     if "--search" in args:
         SCRIPTS = SEARCHES
         args.remove("--search")
+    if "--ask" in args:
+        SCRIPTS = QUESTIONS
+        args.remove("--ask")
     for option, make in (("--tools", scripts), ("--run", shell_scripts)):
         if option in args:
             at = args.index(option)
