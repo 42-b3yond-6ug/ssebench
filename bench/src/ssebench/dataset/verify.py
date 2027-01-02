@@ -107,6 +107,8 @@ class TaskVerdict:
     runs: dict[str, RunReport] = field(default_factory=dict)
     kinds: list[str] = field(default_factory=lambda: ["repair"])
     """The task kinds the task declares; the runs verify `repair` and `exploit`."""
+    seconds: float = 0.0
+    """From the task's first step to the end of its last run, which is less than the runs add up to when they overlap."""
 
     @property
     def ok(self) -> bool:
@@ -136,10 +138,6 @@ class TaskVerdict:
     def warnings(self) -> list[str]:
         return [f"{run.agent}: {w}" for run in self.runs.values() for w in run.warnings]
 
-    @property
-    def seconds(self) -> float:
-        return sum(run.seconds for run in self.runs.values())
-
     def to_json(self) -> dict[str, Any]:
         return {
             "task": self.task,
@@ -148,7 +146,7 @@ class TaskVerdict:
             "checks": self.checks,
             "pocs": self.pocs,
             "ok": self.ok,
-            "seconds": round(self.seconds, 1),
+            "seconds": self.seconds,
             "failures": self.failures,
             "warnings": self.warnings,
             "runs": {agent: asdict(run) for agent, run in self.runs.items()},
@@ -162,6 +160,7 @@ class TaskVerdict:
             checks=data["checks"],
             pocs=data["pocs"],
             kinds=data.get("kinds", ["repair"]),
+            seconds=data["seconds"],
         )
         verdict.runs = {agent: RunReport(**run) for agent, run in data["runs"].items()}
         return verdict
@@ -586,6 +585,7 @@ class _TaskWork:
 
     def __init__(self, opts: Options, task: TaskReport) -> None:
         self.task = task
+        self.started = time.monotonic()
         self.order = steps(opts, task)
         self.todo = deque(self.order)
         self.reports: dict[str, RunReport] = {}
@@ -607,6 +607,7 @@ class _TaskWork:
             pocs=len(self.task.metadata.files.poc or []),
             kinds=list(self.task.metadata.kinds),
             runs={name: self.reports[name] for name, _ in self.order},
+            seconds=round(time.monotonic() - self.started, 1),
         )
 
 

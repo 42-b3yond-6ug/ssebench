@@ -370,9 +370,11 @@ reach:
   not what that code does once a check runs it.
 - **The model is outside the container.** The network policy stops the
   container from reaching the internet, not the model: requests to the proxy
-  go to the provider, and a provider-hosted tool that a request turns on, such
-  as web search, runs outside the container. A model may also know the
-  upstream fix from its training data. SSEBench does not detect either.
+  go to the provider, and a provider-hosted tool that a request turns on runs
+  outside the container. The agents that ship with SSEBench turn on none; see
+  [Agents work without web search](/deployment/integrity-and-egress#agents-work-without-web-search).
+  A model may also know the upstream fix from its training data. SSEBench does
+  not detect either.
 - **Runs share a network.** Every run container of a Compose project joins the
   same `<project>_agents` network, so it can reach the other run containers
   there, including their daemon's HTTP port on 4263. That port no longer serves
@@ -519,7 +521,7 @@ uv run ssebench run --local tests/datasets/example --task gjson-196-bf4efcb-exam
 uv run pytest tests/integrity -m integrity
 ```
 
-`uv run python tests/integrity/test_bypass.py [--mode sidecar] [--hints-only] [LEVEL ...]`
+`uv run python tests/integrity/test_bypass.py [--mode sidecar] [--hints-only] [--jobs N] [LEVEL ...]`
 runs the same checks as a script. `SSEBENCH_INTEGRITY_IMAGE` selects another
 sandbox tool image, `SSEBENCH_INTEGRITY_SIDECAR_ENV_IMAGE` and
 `SSEBENCH_INTEGRITY_SIDECAR_AGENT_IMAGE` other sidecar images,

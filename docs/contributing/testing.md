@@ -22,6 +22,8 @@ your change touches, and `ci-ok` aggregates them. It is the one required check.
 | Docs | the generated reference pages are current, and the VitePress build passes |
 | Dataset | task configs, `manifest.json`, `images.lock.json`, the JSON Schemas and `THIRD_PARTY.md` |
 | Helm chart | `helm lint`, `kubeconform` on every values variant, and `helm package` |
+| Reference docs | the tests in `tools/docs`, which scan the sources of every language for environment variables; only when the Python job, which includes them, doesn't run |
+| Nix hashes | the dependency hashes in `nix/` match `go.sum` and `bun.lock` |
 
 ## Verify before review
 
@@ -45,15 +47,17 @@ just verify --list
 | `sdk` | The Python SDK against the daemon, in a container | Verify: SDK integration |
 | `kind` | `helm lint`, then the chart on a kind cluster with Calico and a pilot task with the `reference` agent, from `ssebench run` and from the web UI (`tests/helm/smoke.sh`) | Helm: install on kind |
 | `nix` | `nix flake check` | Verify: Nix flake check |
-| `agents` | Every bundled agent runs offline against a stub model, in both modes; the built-in tools of Claude Code, Codex, OpenCode and pi search, read, write and edit offline; on the Node example task the agent works with the task's Node.js; and on the Gradle example task the agent builds and tests offline, and grading uses a Gradle home of its own (`uv run pytest tests/agents -m agents`) | none |
+| `agents` | Every bundled agent runs offline against a stub model, in both modes; the built-in tools of Claude Code, Codex, OpenCode and pi search, read, write and edit offline; no agent has a web search; on the Node example task the agent works with the task's Node.js; and on the Gradle example task the agent builds and tests offline, and grading uses a Gradle home of its own (`uv run pytest tests/agents -m agents`) | none |
 | `images` | The base, runtime, LiteLLM, catalog and web UI images, for linux/amd64 | Images |
 | `binaries` | The daemon, entrypoint, catalog and pty-proxy for linux/amd64 and linux/arm64, and their versions | Binaries |
 | `dataset` | `ssebench dataset verify --changed-since <rev>`: the tasks your branch changes, and the tasks whose base image it changes; `--since` or `VERIFY_SINCE` sets the revision, `origin/main` by default | Dataset |
 
 The integrity bypass tests start every container with 4 GiB of memory and at
 most 8 CPUs, or the host's CPU count when that is lower, as Docker refuses a
-limit above it. They and the `e2e` and `agents` parts use the fixture datasets
-in [`tests/datasets/`](https://github.com/42-b3yond-6ug/ssebench/tree/main/tests/datasets),
+limit above it. They run up to four checks at once, each in containers of its
+own; `--jobs 1` runs them one after the other. They and the `e2e` and `agents`
+parts use the fixture datasets in
+[`tests/datasets/`](https://github.com/42-b3yond-6ug/ssebench/tree/main/tests/datasets),
 which are not benchmark datasets: `example/` has a task of every task kind,
 `node-example/` a TypeScript task, `java-example/` a Java task built with Maven,
 `gradle-example/` one built with Gradle, `csharp-example/` a C# task and
@@ -88,7 +92,7 @@ Logs are in `.verify/<time>/<part>.log` (`.verify/latest` points at the newest,
 and the directory is ignored by git). The run ends with a summary of each part's
 result, duration and log. `e2e` runs five lanes side by side, `sandbox`,
 `sidecar`, `java`, `csharp` and `python`, each with its own log,
-`e2e.<lane>.log`:
+`e2e.<lane>.log`. `agents` splits its tests the same way, by agent and by file:
 
 ```text
 PART       RESULT     TIME  LOG
@@ -99,9 +103,9 @@ verify: passed
 
 The exit status is 0 only when no part failed. Environment variables:
 `VERIFY_JOBS` (parts at a time, 4), `VERIFY_BUILD_JOBS` (image builds at a time
-in `images`, 4), `VERIFY_E2E_JOBS` (lanes of `e2e` at a time, 3),
-`VERIFY_DATASET_JOBS` (runs at a time, 2), `VERIFY_SINCE`, `VERIFY_ID` and
-`VERIFY_PRUNE=1`.
+in `images`, 4), `VERIFY_E2E_JOBS` and `VERIFY_AGENTS_JOBS` (lanes of `e2e` and
+of `agents` at a time, 3), `VERIFY_DATASET_JOBS` (runs at a time, 2),
+`VERIFY_SINCE`, `VERIFY_ID` and `VERIFY_PRUNE=1`.
 
 State what you ran in the pull request, on the "Verified locally" line of the
 template: the parts and their result, for example `just verify e2e kind: pass`.

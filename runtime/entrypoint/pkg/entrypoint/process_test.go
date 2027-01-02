@@ -1,7 +1,9 @@
 package entrypoint
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
@@ -33,7 +35,10 @@ func TestTerminateProcessReturnsWhenTheProcessExitsOnSIGTERM(t *testing.T) {
 func TestTerminateProcessKillsAProcessThatIgnoresSIGTERM(t *testing.T) {
 	// The shell ignores SIGTERM, and so does the sleep it starts, which holds
 	// the process group.
-	cmd := startShell(t, "trap '' TERM; sleep 60 & wait")
+	ready := filepath.Join(t.TempDir(), "ready")
+	cmd := startShell(t, "trap '' TERM; : > "+ready+"; sleep 60 & wait")
+	// A SIGTERM that arrives before the trap is set ends the shell.
+	waitFor(t, "the trap", func() bool { _, err := os.Stat(ready); return err == nil })
 
 	start := time.Now()
 	terminateProcess(cmd, 500*time.Millisecond)

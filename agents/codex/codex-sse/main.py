@@ -10,7 +10,7 @@ from sse import project
 from sse.prompt import task_prompt
 
 from config import CONFIG_TEMPLATE
-from dialog import DialogWriter
+from dialog import DialogWriter, say
 
 
 def generate_config(api_key: str, base_url: str, model: str, mcp_url: str):
@@ -33,7 +33,7 @@ def record_dialog(dialog: DialogWriter, line: str):
         if isinstance(event, dict):
             dialog.process_codex_event(event)
     except Exception as e:
-        print(f"[codex] dialog: skipped a line: {e}", file=sys.stderr, flush=True)
+        say(f"[codex] dialog: skipped a line: {e}", sys.stderr)
 
 
 async def stream_output(
@@ -48,27 +48,22 @@ async def stream_output(
     buf = b""
 
     while True:
-        try:
-            chunk = await stream.read(4096)
-            buf += chunk
-            line_sep = b"\n"
-            while line_sep in buf:
-                first_line, buf = buf.split(line_sep, maxsplit=1)
-                line = first_line.decode().strip()
-                print(f"{prefix} {line}", flush=True)
-                if dialog and line:
-                    record_dialog(dialog, line)
-            if len(chunk) == 0:
-                # EOF, prints whatever we have in buf
-                line = buf.decode().strip()
-                print(f"{prefix} {line}", flush=True)
-                if dialog and line:
-                    record_dialog(dialog, line)
-                break
-
-        except Exception as e:
-            print(f"Error reading stream {prefix}: {e}", file=sys.stderr)
-            continue
+        chunk = await stream.read(4096)
+        buf += chunk
+        line_sep = b"\n"
+        while line_sep in buf:
+            first_line, buf = buf.split(line_sep, maxsplit=1)
+            line = first_line.decode(errors="replace").strip()
+            say(f"{prefix} {line}")
+            if dialog and line:
+                record_dialog(dialog, line)
+        if len(chunk) == 0:
+            # EOF, prints whatever we have in buf
+            line = buf.decode(errors="replace").strip()
+            say(f"{prefix} {line}")
+            if dialog and line:
+                record_dialog(dialog, line)
+            break
 
 
 async def run_codex(dialog: DialogWriter, model_name: str):
@@ -112,7 +107,7 @@ async def run_codex(dialog: DialogWriter, model_name: str):
     return_code = await process.wait()
     _ = await asyncio.gather(stdout_task, stderr_task)
     dialog.finish(return_code)
-    print(f"[codex] exited with code {return_code}")
+    say(f"[codex] exited with code {return_code}")
     return return_code
 
 
@@ -141,8 +136,19 @@ async def main():
         dialog.close()
 
 
+def leave(status: int):
+    """Exit with `status`, also when the log could not take everything that was printed."""
+    for log in (sys.stdout, sys.stderr):
+        try:
+            log.flush()
+        except OSError:
+            # Python tries again when it exits, and would change the status to 120.
+            _ = os.dup2(os.open(os.devnull, os.O_WRONLY), log.fileno())
+    sys.exit(status)
+
+
 if __name__ == "__main__":
     try:
-        sys.exit(asyncio.run(main()))
+        leave(asyncio.run(main()))
     except KeyboardInterrupt:
         print("killed")

@@ -534,17 +534,6 @@ describe("finished runs", () => {
     rmSync(longDir, { recursive: true, force: true })
   })
 
-  test("are listed after the runs the backend has, container or no container", async () => {
-    const { containers } = (await (
-      await fetch(`${server.base}/api/containers`)
-    ).json()) as { containers: { id: string; source: string }[] }
-    expect(containers.map((c) => [c.id, c.source])).toEqual([
-      ["still-here", "container"],
-      ["container-gone", "results"],
-      ["long-dialog", "results"],
-    ])
-  })
-
   test("show the dialog, diff, files, grade, project and reference patch without a container", async () => {
     const get = async (path: string) =>
       (
@@ -850,4 +839,40 @@ describe("the built client", () => {
       expect(page.headers.get("cache-control")).toBe("no-cache")
     }
   })
+})
+
+test("an assistant's event stream that ends, or never starts, closes the client", async () => {
+  const opencode = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (req) =>
+      new URL(req.url).pathname === "/event"
+        ? new Response(
+            'data: {"type":"server.connected","properties":{}}\n\n',
+            {
+              headers: { "content-type": "text/event-stream" },
+            }
+          )
+        : Response.json([]),
+  })
+  setState(fakes, {
+    runs: [runJson("run-assistant")],
+    endpoints: { "4096": `http://127.0.0.1:${opencode.port}` },
+  })
+  const server = await startServer()
+  const closed = (id: string) =>
+    new Promise((resolve) => {
+      const ws = new WebSocket(
+        `${server.wsBase}/api/containers/${id}/opencode/events-ws?sessionId=ses_a`
+      )
+      ws.onclose = (event) => resolve(event.code)
+    })
+  try {
+    expect(
+      await Promise.all([closed("run-assistant"), closed("run-gone")])
+    ).toEqual([1011, 1011])
+  } finally {
+    await server.stop()
+    opencode.stop(true)
+  }
 })

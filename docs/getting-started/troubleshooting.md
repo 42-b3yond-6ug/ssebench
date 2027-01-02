@@ -47,9 +47,9 @@ you only need the key of the provider you use.
 
 ## Docker, buildx and Compose
 
-SSEBench needs a running Docker daemon that your user can reach, the buildx
-plugin (every image is built with `docker buildx build`) and the Compose plugin
-(the LiteLLM proxy is a Compose stack).
+SSEBench needs a running Docker daemon (Docker Engine 25 or later) that your user
+can reach, the buildx plugin (every image is built with `docker buildx build`)
+and the Compose plugin (the LiteLLM proxy is a Compose stack).
 
 ```text
   fail  Docker         failed to connect to the docker API at unix:///nonexistent; check if the path is correct and if the daemon is running: dial unix /nonexistent: connect: no such file or directory
@@ -64,6 +64,9 @@ plugin (every image is built with `docker buildx build`) and the Compose plugin
   (`sudo usermod -aG docker "$USER"`) and log in again. On NixOS, set
   `virtualisation.docker.enable = true;` and add `"docker"` to your user's
   `extraGroups`.
+- **`daemon 24.0.9, older than 25`, or `can't set healthcheck.start_interval`
+  when the proxy starts.** Update Docker Engine to version 25 or later. Docker's
+  own message names "Docker Engine 1.25", which is not the engine's version.
 - **`fail buildx` or `fail Compose`.** Install the plugins:
   `docker-buildx` and `docker-compose-plugin` in most Linux package managers,
   or a current Docker Desktop. Ubuntu's `docker.io` package has neither; use
@@ -112,7 +115,8 @@ shows what Docker really uses. Its `Build Cache` row is often the largest: about
   remove those.
 - Move Docker's data to a larger disk with `data-root` in
   `/etc/docker/daemon.json`.
-- `results/` also grows: every run keeps a copy of the source tree.
+- `results/` also grows: every run keeps a copy of the source tree. A run does not
+  start when the disk of `results/` has less than 200 MiB free.
 
 ## `.env` and the secrets
 

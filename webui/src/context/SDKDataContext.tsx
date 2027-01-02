@@ -69,6 +69,9 @@ export function SDKDataProvider({
   const contextValue: SDKDataContextValue = {
     // Connection state
     isInitializing: sdk.isInitializing,
+    isReconnecting:
+      !sdk.isInitializing &&
+      (sdk.status === "connecting" || sdk.status === "disconnected"),
     sdkReady: sdk.sdkReady,
     retryAttempt: sdk.retryAttempt,
     error: sdk.error,
@@ -100,7 +103,7 @@ export function SDKDataProvider({
       sdk.reconnect()
     },
     isRefreshing: false,
-    isLoading: sdk.isInitializing,
+    isLoading: sdk.isInitializing || sdk.changesPending,
 
     // Actions
     reconnect: sdk.reconnect,

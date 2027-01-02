@@ -31,7 +31,7 @@ class LocalTask(Task):
     def __init__(self, name: str, localpath: Path):
         self.name = name
         self.task_path = get_task_path(localpath, name)
-        self.task_metadata = self.get_task_metadata()
+        self.task_metadata = self._load_metadata()
         self.dataset = localpath.resolve().name
         self.docker_image_name = f"{TASK_IMAGES}/{case_image_name(self.dataset, name)}"
         assert self._validate()
@@ -95,6 +95,10 @@ class LocalTask(Task):
 
     @override
     def get_task_metadata(self) -> TaskMetadata:
+        """The task config as it was when this task was loaded: the folder can change while a run lasts."""
+        return self.task_metadata
+
+    def _load_metadata(self) -> TaskMetadata:
         metadata_filepath = self.task_path / "sse" / "config.yaml"
         if not metadata_filepath.exists():
             metadata_filepath = self.task_path / "config.yaml"

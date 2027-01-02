@@ -16,6 +16,8 @@ export interface SDKDataContextValue {
   // Connection state
   /** Whether SDK is initializing (waiting for connection) */
   isInitializing: boolean
+  /** The view has loaded and its connection is gone; it is being retried */
+  isReconnecting: boolean
   /** Whether SDK connection is ready */
   sdkReady: boolean
   /** Current retry attempt count during initialization */
@@ -64,7 +66,7 @@ export interface SDKDataContextValue {
   refresh: () => Promise<void>
   /** @deprecated Always false with WebSocket */
   isRefreshing: boolean
-  /** @deprecated Use isInitializing instead */
+  /** Whether the files and the diff are still to come, as they can be after the dialog */
   isLoading: boolean
 
   // Actions

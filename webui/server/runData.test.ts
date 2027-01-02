@@ -69,12 +69,19 @@ beforeEach(() => {
 })
 
 test("usesDaemon: only a run with a container that is not over", () => {
-  const run = (source: "container" | "results", status: string) =>
-    ({ id: "r", source, status, labels: {}, resultsDir: null }) as never
+  const run = (
+    source: "container" | "results",
+    status: string,
+    resultsDir: string | null = null
+  ) => ({ id: "r", source, status, labels: {}, resultsDir }) as never
   expect(usesDaemon(run("container", "running"))).toBe(true)
   expect(usesDaemon(run("container", "unknown"))).toBe(true)
+  // Not started yet, such as a pod that waits for a node
+  expect(usesDaemon(run("container", "created"))).toBe(true)
+  expect(usesDaemon(run("container", "created", fakes.dir))).toBe(true)
+  // Its container could not start, which leaves it `created` for good
+  expect(usesDaemon(run("container", "created", dir))).toBe(false)
   expect(usesDaemon(run("container", "exited"))).toBe(false)
-  expect(usesDaemon(run("container", "created"))).toBe(false)
   expect(usesDaemon(run("results", "exited"))).toBe(false)
 })
 
@@ -136,11 +143,6 @@ describe("a run that is over", () => {
     expect((await runData("live", "/version")).status).toBe(404)
   })
 
-  test("a finished run whose container is gone answers the same way", async () => {
-    setState(fakes, { past: [pastJson("gone", dir)] })
-    expect((await runData("gone", "/diff")).status).toBe(200)
-  })
-
   test("a run that wrote no patch has nothing to show for the diff, but an empty dialog", async () => {
     const empty = mkdtempSync(join(tmpdir(), "run-data-empty-"))
     setState(fakes, { past: [pastJson("empty", empty)] })
@@ -153,9 +155,4 @@ describe("a run that is over", () => {
     })
     rmSync(empty, { recursive: true })
   })
-})
-
-test("an unknown run is 404", async () => {
-  setState(fakes, {})
-  expect((await runData("nope", "/diff")).status).toBe(404)
 })

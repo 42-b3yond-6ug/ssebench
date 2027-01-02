@@ -19,6 +19,8 @@ GIB = 1024**3
 # Case images of C tasks with their toolchains run to several GiB each.
 DISK_FAIL_GIB = 10
 DISK_WARN_GIB = 50
+# The Compose file uses `start_interval`, which older engines refuse.
+DOCKER_MIN = 25
 
 
 KEY_PROBE_SECONDS = 15
@@ -90,6 +92,14 @@ def first_line(text: str) -> str:
 def check_docker() -> Check:
     code, out = run(["docker", "version", "--format", "{{.Server.Version}}"])
     if code == 0:
+        major = out.split(".")[0]
+        if major.isdigit() and int(major) < DOCKER_MIN:
+            return Check(
+                "Docker",
+                Status.FAIL,
+                f"daemon {out}, older than {DOCKER_MIN}",
+                f"Update Docker Engine to version {DOCKER_MIN} or later; older ones cannot start the LiteLLM proxy's stack.",
+            )
         return Check("Docker", Status.OK, f"daemon {out}")
     return Check(
         "Docker",

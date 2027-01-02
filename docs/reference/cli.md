@@ -635,7 +635,9 @@ The command starts the [LiteLLM proxy](/concepts/litellm-proxy) once, like
 built first, with its output in `logs/<task>.build.log`, and a job with no task left
 to start helps with the runs of another task, as long as at most two runs of one
 project go side by side. Tests that depend on timing can fail under that load:
-grade such a task again with `--jobs 1`.
+grade such a task again with `--jobs 1`. Runs side by side also add up their
+memory: two runs of a CPython task, whose tests start a process per core, needed
+13 GiB together on 8 cores, and two runs of a Go or a small C task under 1 GiB.
 
 Each task leaves its case image, its tool image and one image per agent behind;
 the largest case images are about 3.4 GB. With `--prune`, a task's images are
@@ -758,7 +760,7 @@ uv run ssebench proxy up
 <!-- generated: cli proxy -->
 
 ```sh
-ssebench proxy [-h] [--volumes] [--rebuild] ACTION
+ssebench proxy [-h] [--volumes] [--rebuild] [--force] ACTION
 ```
 
 | Option | Default | Description |
@@ -766,6 +768,7 @@ ssebench proxy [-h] [--volumes] [--rebuild] ACTION
 | `ACTION` | *(required)* | up: build the proxy image if it is missing or older than `models/`, start the stack and wait until the proxy is healthy; build: only build the image, if it is missing or older than `models/`; down: stop the stack and keep its database volume |
 | `--volumes` | off | With down, also remove the database volume: the next start creates a new database with the `POSTGRES_PASSWORD` of .env, and the proxy's stored keys and spend records are gone |
 | `--rebuild` | off | With up or build, rebuild the proxy image even if it is current |
+| `--force` | off | With up, restart a proxy whose configuration changed at once; without it, up waits for the runs in progress, whose model calls would fail |
 
 <!-- end generated -->
 

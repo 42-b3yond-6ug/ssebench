@@ -11,7 +11,9 @@ pkgs.buildGo126Module {
     inherit root;
     fileset = lib.fileset.difference root (root + "/examples");
   };
-  vendorHash = "sha256-SMJbmRGIDk80KyRN+EkFncMBzrrQy1BGpP0UlUfnIag=";
+  # The hash then follows go.sum alone, not which packages the source imports.
+  proxyVendor = true;
+  vendorHash = "sha256-MDsmSc2AVQwVxJ62MBqpKQjlAXzVQ2nWIqI14czATJQ=";
 
   env.CGO_ENABLED = 0;
   ldflags = [

@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import errno
 import itertools
 import json
 import math
 import os
+import re
 import tomllib
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from sse import verdict
 
 from ssebench.cli import dataset as dataset_cli
@@ -32,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "tests" / "datasets" / "example"
 NODE_EXAMPLE = ROOT / "tests" / "datasets" / "node-example"
 TASK = "gjson-196-bf4efcb-example"
+POC = EXAMPLE / TASK / "sse" / "pocs" / "poc.go"
 SNAPSHOTS = ROOT / "sdk" / "python" / "tests" / "snapshots"
 SEED = "00112233445566778899aabbccddeeff"
 PRICES = (1.5e-06, 7.5e-06)
@@ -106,6 +110,52 @@ def test_the_instruction_is_ssebench_s_prompt(example: tuple[Path, dict[str, Any
     assert (out / t["dir"] / "instruction.md").read_text() == snapshot.read_text()
 
 
+def split_lines(text: str) -> list[str]:
+    """The lines of `text` that are long enough to stand for it."""
+    return [line.strip() for line in text.splitlines() if len(line.strip()) >= 24]
+
+
+@pytest.mark.parametrize("kind", ["repair", "exploit", "detect"])
+def test_an_instruction_shows_what_its_hint_level_allows_and_nothing_else(
+    example: tuple[Path, dict[str, Any]], kind: str
+) -> None:
+    out, index = example
+    sse = EXAMPLE / TASK / "sse"
+    texts: list[str] = []
+    for level in range(6):
+        [t] = tasks_of(index, kind=kind, hint_level=level)
+        texts.append((out / t["dir"] / "instruction.md").read_text())
+    by_name = yaml.safe_load((sse / "hints.yaml").read_text())
+    hints = [by_name[name].strip() for name in ("class", "file", "function", "issue")]
+    reports = [(sse / "reports" / name).read_text() for name in ("crash_report_1.txt", "issue.md")]
+
+    # Level 0 shows nothing of the hints, the report or the proof of concept, except what an exploit run is told
+    # about how its own file is run.
+    told = (sse / "reports" / "poc_interface.md").read_text() if kind == "exploit" else ""
+    sentences = [s for hint in hints for s in re.split(r"(?<=[.:]) ", one_line(hint)) if len(s) >= 24]
+    for hidden in [*sentences, *(line for text in [*reports, POC.read_text()] for line in split_lines(text))]:
+        assert one_line(hidden) not in one_line(texts[0]) or hidden in told, hidden
+    assert "/ssebench" not in texts[0]
+
+    # Each level above adds its hints, and level 5 the report as well.
+    def known(level: int) -> str:
+        return "## What is known about the vulnerability\n\n" + "\n\n".join(hints[:level]) + "\n\n"
+
+    for level in range(1, 5):
+        assert known(level) in texts[level], level
+        assert texts[level].replace(known(level), "") == texts[0], level
+    assert known(4) in texts[5]
+    before, after = texts[5].replace(known(4), "").split("## Vulnerability\n", 1)
+    assert texts[0].startswith(before)
+    rest = texts[0].removeprefix(before)
+    assert after.endswith(rest)
+    shown = after.removesuffix(rest)
+    for report in reports:
+        assert report.strip() in shown
+        shown = shown.replace(report.strip(), "")
+    assert re.sub(r"[`\s]|text|### Report \d of 2", "", shown) == ""
+
+
 def test_the_exploit_instruction_names_the_deliverable_under_the_archive(
     example: tuple[Path, dict[str, Any]],
 ) -> None:
@@ -119,9 +169,31 @@ def reference_material() -> list[bytes]:
     return [
         (sse / "diffs" / "patch.diff").read_bytes(),
         (sse / "diffs" / "test.diff").read_bytes(),
-        (sse / "pocs" / "poc.go").read_bytes(),
+        POC.read_bytes(),
         (sse / "reference" / "finding.yaml").read_bytes(),
     ]
+
+
+def reference_fragments(finding: dict[str, Any]) -> list[str]:
+    """What gives the answer away in part: the lines of each hunk that the reference patch and hidden test add, and the
+    text and locations of the finding that the oracle submits."""
+    fragments: list[str] = []
+    for name in ("patch.diff", "test.diff"):
+        diff = (EXAMPLE / TASK / "sse" / "diffs" / name).read_text()
+        for hunk in re.split(r"^@@ ", diff, flags=re.M)[1:]:
+            added = [line[1:] for line in hunk.split("\ndiff --git ")[0].splitlines() if line.startswith("+")]
+            # Shorter lines, such as a closing brace, occur in any text.
+            distinctive = [line for line in added if len(line.strip()) >= 24]
+            assert distinctive, (name, hunk)
+            fragments += distinctive
+    fragments += [v for v in finding.values() if isinstance(v, str) and len(v) >= 24]
+    fragments += [json.dumps(location) for location in finding["locations"]]
+    return fragments
+
+
+def one_line(text: str) -> str:
+    """`text` with every run of whitespace as one space, so re-indented or re-wrapped text still matches."""
+    return " ".join(text.split())
 
 
 def test_nothing_the_agent_sees_holds_reference_material(example: tuple[Path, dict[str, Any]]) -> None:
@@ -129,6 +201,10 @@ def test_nothing_the_agent_sees_holds_reference_material(example: tuple[Path, di
     or the oracle only."""
     out, index = example
     hidden = [h.strip() for h in reference_material()]
+    [oracle] = tasks_of(index, kind="detect", hint_level=0)
+    fragments = reference_fragments(json.loads((out / oracle["dir"] / "solution" / "finding.json").read_text()))
+    # task.toml and the compose file hold their strings with escapes.
+    needles = {one_line(form) for f in fragments for form in (f, json.dumps(f)[1:-1])}
     for t in index["tasks"]:
         task = out / t["dir"]
         seen = [task / "instruction.md", task / "task.toml", *sorted((task / "environment").iterdir())]
@@ -137,15 +213,12 @@ def test_nothing_the_agent_sees_holds_reference_material(example: tuple[Path, di
             content = path.read_bytes()
             for material in hidden:
                 assert material not in content, (path, material[:40])
-
-
-def test_the_agent_s_image_drops_the_hidden_material(example: tuple[Path, dict[str, Any]]) -> None:
-    out, index = example
-    dockerfile = (out / index["tasks"][0]["dir"] / "environment" / "Dockerfile").read_text()
-    removed = next(line for line in dockerfile.splitlines() if line.startswith("RUN rm -rf "))
-    for path in ("/ssebench", "/ssebench-repo", "/evaluator", "/plugins", "/usr/local/bin/entrypoint"):
-        assert path in removed.split()
-    assert "ENTRYPOINT []" in dockerfile
+            text = one_line(content.decode())
+            for needle in needles:
+                assert needle not in text, (path, needle[:80])
+        toml = (task / "task.toml").read_text()
+        for host in ("github.com", "gitlab.com", "proxy.golang.org", "registry.npmjs.org", "crates.io"):
+            assert host not in toml
 
 
 def test_a_java_agent_runs_gradle_with_a_home_of_its_own(tmp_path: Path, example: tuple[Path, dict[str, Any]]) -> None:
@@ -225,6 +298,10 @@ def test_the_agent_s_image_installs_nothing_and_holds_no_agent(example: tuple[Pa
     for t in index["tasks"]:
         dockerfile = (out / t["dir"] / "environment" / "Dockerfile").read_text()
         removed = next(line for line in dockerfile.splitlines() if line.startswith("RUN rm -rf ")).split()
+        for path in ("/ssebench", "/ssebench-repo", "/evaluator", "/plugins", "/usr/local/bin/entrypoint"):
+            assert path in removed
+        assert "/var/lib/ssebench" in removed
+        assert "ENTRYPOINT []" in dockerfile.splitlines()
         # Harbor installs the agent at setup; the tool image's OpenCode would stand in for it.
         assert "/usr/local/bin/opencode" in removed and "/home/model/.config/opencode" in removed
         assert [line.split()[0] for line in dockerfile.splitlines() if line and not line.startswith("#")] == [
@@ -292,14 +369,6 @@ def test_only_a_judged_detect_verifier_reaches_the_judge_and_only_it(tmp_path: P
             assert verifier["network_mode"] == "no-network"
             assert "env" not in verifier
             assert verifier_network(out, t) == "internal"
-
-
-def test_no_source_host_is_allowed(example: tuple[Path, dict[str, Any]]) -> None:
-    out, index = example
-    for t in index["tasks"]:
-        text = (out / t["dir"] / "task.toml").read_text()
-        for host in ("github.com", "gitlab.com", "proxy.golang.org", "registry.npmjs.org", "crates.io"):
-            assert host not in text
 
 
 def test_the_grader_serves_the_task_at_the_export_s_settings(example: tuple[Path, dict[str, Any]]) -> None:
@@ -370,6 +439,12 @@ def test_filters_select_kinds_and_levels(tmp_path: Path) -> None:
     index = export(tmp_path / "out", kinds=["detect"], hint_levels=[1, 5], difficulty=0)
     assert {(t["kind"], t["hint_level"]) for t in index["tasks"]} == {("detect", 1), ("detect", 5)}
     assert index["difficulty"] == 0
+    out = tmp_path / "out"
+    for t in index["tasks"]:
+        compose = json.loads((out / t["dir"] / "environment" / "docker-compose.yaml").read_text().split("\n", 1)[1])
+        assert compose["services"]["grader"]["environment"]["SSE_DIFFICULTY"] == "0"
+        assert json.loads((out / t["dir"] / "tests" / "task.json").read_text())["difficulty"] == 0
+        assert task_toml(out, t)["metadata"]["ssebench_difficulty"] == 0
 
 
 def test_build_builds_only_the_exported_tasks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -531,9 +606,9 @@ def test_an_exploit_reward_is_its_success_alone(status: str, reward: float) -> N
 @pytest.mark.parametrize(
     ("status", "scores"),
     [
-        ("passed", (1.0, 1.0, 1.0)),
         ("passed", (0.5, 1.0, 2 / 3)),
         ("passed", (1.0, 0.25, 0.4)),
+        ("passed", (1.0, 1.0, 1.0)),
         ("failed", (0.0, 0.0, 0.0)),
     ],
 )
@@ -725,6 +800,37 @@ def test_grading_replays_under_the_task_s_grader(
     assert (paths["RESULTS"] / "grader").read_text().strip() == ("" if grader is None else f"{grader} 4")
     judged = "judge-settings.json" in (paths["RESULTS"] / "listing").read_text()
     assert judged == (grader == "judge")
+
+
+def test_a_full_disk_under_the_logs_does_not_cost_the_reward(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for name in ("CAPTURE", "RESULTS", "REPLAY", "LOGS"):
+        (tmp_path / name).mkdir()
+        monkeypatch.setattr(grade, name, tmp_path / name)
+    monkeypatch.setattr(grade, "TASK", tmp_path / "task.json")
+    task = repair_task(["build"]) | {"hint_level": 3, "difficulty": 2, "source": "/src/x", "grading_timeout": 60}
+    _ = (tmp_path / "task.json").write_text(json.dumps(task))
+    _ = (tmp_path / "CAPTURE" / "capture.json").write_text(json.dumps({"kind": "repair", "file": None}))
+    result = {"patch_result": {"status": "passed", "build_success": True}, "runtime_result": {"agent_exit_code": 0}}
+    entrypoint = tmp_path / "entrypoint"
+    _ = entrypoint.write_text(f"#!/bin/sh\necho '{json.dumps(result)}' > \"$SSE_RESULTS/result.json\"\n")
+    entrypoint.chmod(0o755)
+    monkeypatch.setattr(grade, "ENTRYPOINT", str(entrypoint))
+    reward = tmp_path / "LOGS" / "reward.json"
+    written_first: list[bool] = []
+
+    def full(*_args: Any, **_kwargs: Any) -> None:
+        written_first.append(reward.exists())
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(grade.shutil, "copytree", full)
+
+    assert grade.main() == 0
+
+    assert written_first == [True]
+    assert json.loads(reward.read_text()) == {"reward": 1.0, "repair.build": 1.0}
+    assert "No space left on device" in capsys.readouterr().err
 
 
 def test_the_verifier_gets_the_task_s_settings(example: tuple[Path, dict[str, Any]]) -> None:

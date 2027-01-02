@@ -34,7 +34,13 @@ def values(env: str) -> dict[str, str]:
 def test_the_secrets_are_generated(home: Path, tmp_path: Path) -> None:
     result = workspace.scaffold(tmp_path / "work")
 
-    env = values((tmp_path / "work" / ".env").read_text())
+    text = (tmp_path / "work" / ".env").read_text()
+    env = values(text)
+    assert [line for line in text.splitlines() if not re.match(r"(LITELLM_MASTER_KEY|POSTGRES_PASSWORD)=", line)] == [
+        "# comment",
+        "ANTHROPIC_API_KEY=",
+        "# LITELLM_PORT=4000",
+    ]
     assert re.fullmatch(r"sk-[0-9a-f]{48}", env["LITELLM_MASTER_KEY"])
     assert re.fullmatch(r"[0-9a-f]{48}", env["POSTGRES_PASSWORD"])
     assert env["ANTHROPIC_API_KEY"] == ""
@@ -46,17 +52,6 @@ def test_the_secrets_differ_between_workspaces(home: Path, tmp_path: Path) -> No
     _ = workspace.scaffold(tmp_path / "two")
 
     assert values((tmp_path / "one" / ".env").read_text()) != values((tmp_path / "two" / ".env").read_text())
-
-
-def test_only_the_secrets_change(home: Path, tmp_path: Path) -> None:
-    _ = workspace.scaffold(tmp_path / "work")
-
-    lines = (tmp_path / "work" / ".env").read_text().splitlines()
-    assert [line for line in lines if not re.match(r"(LITELLM_MASTER_KEY|POSTGRES_PASSWORD)=", line)] == [
-        "# comment",
-        "ANTHROPIC_API_KEY=",
-        "# LITELLM_PORT=4000",
-    ]
 
 
 def test_env_is_readable_by_its_owner_only(home: Path, tmp_path: Path) -> None:

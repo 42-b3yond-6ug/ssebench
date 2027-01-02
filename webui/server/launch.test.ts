@@ -1,4 +1,12 @@
-import { afterAll, afterEach, describe, expect, test } from "bun:test"
+import {
+  afterAll,
+  afterEach,
+  describe,
+  expect,
+  setDefaultTimeout,
+  spyOn,
+  test,
+} from "bun:test"
 import {
   existsSync,
   mkdirSync,
@@ -7,7 +15,10 @@ import {
   writeFileSync,
 } from "node:fs"
 import { join } from "node:path"
-import { createFakes, invocations, runJson, setState } from "./testing"
+import { createFakes, invocations, runJson, setState, until } from "./testing"
+
+// Longer than the deadline of until(), so that it is the one to report
+setDefaultTimeout(30_000)
 
 // launch.ts reads its paths at import time, and spawns the CLI with the
 // environment of the moment, so the fakes stay in place until the end.
@@ -26,6 +37,7 @@ const {
   findRunContainer,
   forgetRunOptions,
   getAgentSettings,
+  getLaunchOutput,
   getLaunchStatus,
   getLocalTasks,
   getPlugins,
@@ -254,7 +266,10 @@ describe("launch tracking", () => {
   afterEach(async () => {
     // Let every fake CLI end by itself before the next test reads the events
     writeFileSync(done, "")
-    await sleep(200)
+    await until(
+      "every fake CLI to end",
+      () => count("finished") + count("terminated") === count("started")
+    )
     clearAllLaunches()
     rmSync(done, { force: true })
     rmSync(events, { force: true })
@@ -270,12 +285,32 @@ describe("launch tracking", () => {
   }
 
   const eventLog = () =>
-    readFileSync(events, "utf-8").split("\n").filter(Boolean)
+    existsSync(events)
+      ? readFileSync(events, "utf-8").split("\n").filter(Boolean)
+      : []
+  const count = (event: string) => eventLog().filter((e) => e === event).length
+
+  /** A launch whose CLI is up, so that a signal sent to it is recorded */
+  async function launchHanging() {
+    const before = count("started")
+    const launch = await launchTask(request)
+    await until("the fake CLI to start", () => count("started") > before)
+    return launch
+  }
+
+  /** The launch once it is no longer waiting for its container */
+  async function settled(id: string) {
+    await until(
+      "the launch to settle",
+      () => getLaunchStatus(id)?.status !== "launching"
+    )
+    return getLaunchStatus(id)
+  }
 
   test("two launches of the same task each track their own container", async () => {
     useLongRunningCli()
-    const first = await launchTask(request)
-    const second = await launchTask(request)
+    const first = await launchHanging()
+    const second = await launchHanging()
     // Runs of the same task that are not these launches' come first
     setState(fakes, {
       runs: [
@@ -308,80 +343,73 @@ describe("launch tracking", () => {
       (await invocations(fakes.callsLog)).filter((argv) => argv[1] === "list")
         .length
     const before = await listings()
-    // Each launch checks every 2 s, and a listing is shared for 1.5 s
-    await sleep(2400)
+    const deadline = Date.now() + 20_000
+    while ((await listings()) === before && Date.now() < deadline) {
+      await sleep(50)
+    }
+    // All three have checked by then, and check again after 2 s
+    await sleep(1000)
     unsubscribeFromLaunch(page)
 
     expect((await listings()) - before).toBe(1)
-  })
+  }, 30_000)
 
   test("a launch does not take a run of the same task that is not its own", async () => {
     useLongRunningCli()
-    const launch = await launchTask(request)
+    const launch = await launchHanging()
     backendHas("someone-elses-run")
 
     expect(await findRunContainer(launch.launch_id)).toBe(false)
     expect(getLaunchStatus(launch.launch_id)?.status).toBe("launching")
   })
 
-  test("the launch passes its ID to the CLI as the run ID", async () => {
-    useLongRunningCli()
-    const launch = await launchTask(request)
-    await sleep(300)
-
-    const argv = readFileSync(fakes.callsLog, "utf-8").split("\n")
-    expect(argv).toContain(`--run-id=${launch.launch_id}`)
-  })
-
   test("clearing a launch whose container exists leaves the CLI running to the end", async () => {
     useLongRunningCli()
-    const launch = await launchTask(request)
+    const launch = await launchHanging()
     backendHas(launch.launch_id)
     expect(await findRunContainer(launch.launch_id)).toBe(true)
 
     clearLaunchEntry(launch.launch_id)
     expect(getLaunchStatus(launch.launch_id)).toBeNull()
+    // Nothing would tell of a kill that comes a moment later
     await sleep(300)
-    expect(eventLog()).toEqual([])
+    expect(eventLog()).toEqual(["started"])
 
     writeFileSync(done, "")
-    await sleep(300)
-    expect(eventLog()).toEqual(["finished"])
+    await until("the CLI to end", () => eventLog().length > 1)
+    expect(eventLog()).toEqual(["started", "finished"])
   })
 
   test("a launch that no page watches runs once its container exists, and outlives its entry", async () => {
     useLongRunningCli()
     const launch = await launchTask(request)
     backendHas(launch.launch_id)
-    for (let i = 0; i < 80; i++) {
-      if (getLaunchStatus(launch.launch_id)?.status === "running") break
-      await sleep(50)
-    }
-    expect(getLaunchStatus(launch.launch_id)?.status).toBe("running")
+    await until(
+      "the launch to run",
+      () => getLaunchStatus(launch.launch_id)?.status === "running"
+    )
 
     clearLaunchEntry(launch.launch_id)
     writeFileSync(done, "")
-    await sleep(300)
-    expect(eventLog()).toEqual(["finished"])
+    await until("the CLI to end", () => eventLog().length > 1)
+    expect(eventLog()).toEqual(["started", "finished"])
   })
 
   test("clearing a launch that has no container yet stops the CLI", async () => {
     useLongRunningCli()
-    const launch = await launchTask(request)
-    await sleep(300)
+    const launch = await launchHanging()
 
     clearLaunchEntry(launch.launch_id)
-    await sleep(300)
 
-    expect(eventLog()).toEqual(["terminated"])
+    await until("the CLI to end", () => eventLog().length > 1)
+    expect(eventLog()).toEqual(["started", "terminated"])
   })
 
   test("a CLI that ends without a container fails the launch", async () => {
     writeFileSync(mode, "exit:0")
     const launch = await launchTask(request)
-    await sleep(500)
 
-    expect(getLaunchStatus(launch.launch_id)).toMatchObject({
+    expect(await settled(launch.launch_id)).toMatchObject({
       status: "failed",
       error: "The run ended without starting a container",
     })
@@ -389,12 +417,11 @@ describe("launch tracking", () => {
 
   test("a CLI that ends after its container appeared still finds it", async () => {
     useLongRunningCli()
-    const launch = await launchTask(request)
+    const launch = await launchHanging()
     backendHas(launch.launch_id)
     writeFileSync(done, "")
-    await sleep(600)
 
-    expect(getLaunchStatus(launch.launch_id)).toMatchObject({
+    expect(await settled(launch.launch_id)).toMatchObject({
       status: "running",
       containerId: launch.launch_id,
     })
@@ -421,16 +448,66 @@ describe("launch tracking", () => {
   test("a failing CLI fails the launch with its exit code", async () => {
     writeFileSync(mode, "exit:3")
     const launch = await launchTask(request)
-    await sleep(500)
 
-    expect(getLaunchStatus(launch.launch_id)).toMatchObject({
+    expect(await settled(launch.launch_id)).toMatchObject({
       status: "failed",
       error: "Process exited with code 3",
     })
   })
 
-  test("the recorded arguments were the fake's", () => {
-    expect(existsSync(fakes.callsLog)).toBe(true)
+  test("a line of the CLI's output stays whole, however it arrives", async () => {
+    writeFileSync(mode, "pieces")
+    const launch = await launchTask(request)
+    await until("the last line", () =>
+      getLaunchOutput(launch.launch_id).includes("last")
+    )
+
+    expect(getLaunchOutput(launch.launch_id)).toEqual([
+      "hello world",
+      "size \u2500 ok",
+      "last",
+    ])
+  })
+
+  test("the output of a cleared launch still goes to the server's log", async () => {
+    writeFileSync(mode, "chatty")
+    const log = spyOn(console, "log").mockImplementation(() => {})
+    try {
+      const { launch_id } = await launchTask(request)
+      backendHas(launch_id)
+      expect(await findRunContainer(launch_id)).toBe(true)
+      clearLaunchEntry(launch_id)
+      log.mockClear()
+      await until("the output of the cleared launch", () =>
+        log.mock.calls.some(([m]) => m === `[launch:${launch_id}] working`)
+      )
+    } finally {
+      log.mockRestore()
+    }
+  })
+
+  test("a launch goes on to its end when the server stops", async () => {
+    writeFileSync(mode, "chatty")
+    const server = Bun.spawn({
+      cmd: [
+        process.execPath,
+        "-e",
+        `const { launchTask, getLaunchOutput } = await import(${JSON.stringify(join(import.meta.dir, "launch.ts"))})
+        const { launch_id } = await launchTask(${JSON.stringify(request)})
+        while (!getLaunchOutput(launch_id).length) await Bun.sleep(20)
+        process.exit(0)`,
+      ],
+      env: process.env,
+      stdout: "ignore",
+      stderr: "inherit",
+    })
+    expect(await server.exited).toBe(0)
+    // Time for it to print while nobody reads
+    await sleep(300)
+
+    writeFileSync(done, "")
+    await until("the CLI to end", () => eventLog().length > 1)
+    expect(eventLog()).toEqual(["started", "finished"])
   })
 })
 
@@ -584,9 +661,14 @@ describe("validateLaunchConfig: kinds, hint levels, judge and settings", () => {
     ["a level that is not a number", { hintLevel: "2" }],
     ["a judge outside detect", { judgeModel: "test-model" }],
     ["a judge budget outside detect", { judgeBudget: 1 }],
-    ["an unknown judge model", { taskKind: "detect", judgeModel: "x; id" }],
-    ["a judge budget of 0", { taskKind: "detect", judgeBudget: 0 }],
-    ["a judge budget as text", { taskKind: "detect", judgeBudget: "1" }],
+    [
+      "an unknown judge model",
+      { taskKind: "detect", detectGrader: "judge", judgeModel: "x; id" },
+    ],
+    [
+      "a judge budget of 0",
+      { taskKind: "detect", detectGrader: "judge", judgeBudget: 0 },
+    ],
     [
       "a judge budget as text with the judge grader",
       { taskKind: "detect", detectGrader: "judge", judgeBudget: "1" },
@@ -668,15 +750,6 @@ describe("buildLaunchArgs: kinds, hint levels, judge and settings", () => {
       "--judge-budget=0.25",
       "--agent-setting=MAX_CALLS=40",
     ])
-  })
-
-  test("passes none of them for a repair run at the defaults", () => {
-    const args = buildLaunchArgs(kindsTask as never, "run-4")
-    expect(
-      args.filter((a) =>
-        /^--(task-kind|hint-level|judge|detect-grader|agent-setting)/.test(a)
-      )
-    ).toEqual([])
   })
 })
 

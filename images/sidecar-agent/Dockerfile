@@ -1,4 +1,4 @@
-FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 # The runtime of the agent container in sidecar mode: the entrypoint, the MCP
 # server and the evaluator. It holds no task files; the project's source tree
@@ -25,6 +25,19 @@ COPY runtime/evaluator/pyproject.toml runtime/evaluator/*.py /evaluator/
 # so the calibration set, which holds reference findings, stays out.
 COPY runtime/evaluator/judge/*.py runtime/evaluator/judge/*.md runtime/evaluator/judge/*.yaml /evaluator/judge/
 COPY runtime/mcp/pyproject.toml runtime/mcp/*.py /mcp/
+
+# The venvs need neither the shared libpython, since the python binary is static,
+# nor Tk, the C headers and pip, and many tool images store their own copy of this
+# directory. The last command fails the build if the binary stops being static.
+RUN cd /root/.local/share/uv/python && \
+    for python in cpython-*/; do \
+        rm -rf "${python}"include "${python}"share \
+            "${python}"lib/libpython* "${python}"lib/libtcl* "${python}"lib/tcl* \
+            "${python}"lib/libtk* "${python}"lib/tk* "${python}"lib/itcl* "${python}"lib/thread* \
+            "${python}"lib/python3.*/ensurepip "${python}"lib/python3.*/idlelib \
+            "${python}"lib/python3.*/tkinter "${python}"lib/python3.*/site-packages/pip* ; \
+    done && \
+    /evaluator/.venv/bin/python -c "import ssl"
 
 
 # Cross-compiled on the build platform, as in images/runtime, so building for

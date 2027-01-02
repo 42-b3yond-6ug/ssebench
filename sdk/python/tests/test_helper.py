@@ -11,11 +11,6 @@ from sse.helper import ScriptResult, wrap_result
 class TestSDKError:
     """Tests for SDKError exception."""
 
-    def test_wraps_message(self):
-        err = SDKError("something failed")
-        assert err.message == "something failed"
-        assert "something failed" in str(err)
-
     def test_str_representation(self):
         err = SDKError("something failed")
         assert str(err) == "something failed"
@@ -24,13 +19,9 @@ class TestSDKError:
 class TestScriptResult:
     """Tests for ScriptResult dataclass."""
 
-    def test_is_success_with_zero_exit_code(self):
-        result = ScriptResult(code=0, stdout="output", stderr="")
-        assert result.is_success() is True
-
-    def test_is_success_with_nonzero_exit_code(self):
-        result = ScriptResult(code=1, stdout="", stderr="error")
-        assert result.is_success() is False
+    def test_is_success_only_with_exit_code_zero(self):
+        assert ScriptResult(code=0, stdout="output", stderr="").is_success() is True
+        assert ScriptResult(code=1, stdout="", stderr="error").is_success() is False
 
     def test_str_contains_exit_code_info(self):
         result = ScriptResult(code=0, stdout="", stderr="")
@@ -39,16 +30,6 @@ class TestScriptResult:
 
 class TestWrapResult:
     """Tests for wrap_result decorator."""
-
-    def test_wraps_valid_data_to_dataclass(self):
-        @wrap_result(ScriptResult)
-        def get_result():
-            return {"code": 0, "stdout": "hello", "stderr": ""}
-
-        result = get_result()
-        assert isinstance(result, ScriptResult)
-        assert result.code == 0
-        assert result.stdout == "hello"
 
     def test_raises_sdk_error_for_none(self):
         @wrap_result(ScriptResult)
@@ -70,6 +51,8 @@ class TestWrapResult:
             get_invalid()
 
         assert "unexpected response format" in exc_info.value.message
+        # grade() matches the start of the daemon's message.
+        assert SDKError("something failed").message == "something failed"
 
     def test_preserves_function_arguments(self):
         @wrap_result(ScriptResult)

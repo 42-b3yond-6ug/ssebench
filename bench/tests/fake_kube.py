@@ -53,6 +53,8 @@ class FakeKube:
         self.released = False
         self.ignore_term = False
         self.fail: dict[str, KubeError] = {}
+        self.down = False
+        """Whether the cluster answers no call at all."""
         self.job_conditions: list[dict[str, Any]] = []
         self.used: set[tuple[str, str]] = set()
         """Every (action, kind) that the backend called."""
@@ -62,6 +64,8 @@ class FakeKube:
 
     def _check(self, action: str, kind: str) -> None:
         self.used.add((action, kind))
+        if self.down:
+            raise KubeError("connection refused")
         error = self.fail.get(f"{action} {kind}")
         if error is not None:
             raise error
@@ -119,10 +123,13 @@ class FakeKube:
             return {**obj, "status": {"conditions": self.job_conditions}}
         return obj
 
-    def patch(self, kind: Kind, name: str, body: Mapping[str, Any]) -> None:
+    def patch(self, kind: Kind, name: str, body: Mapping[str, Any]) -> dict[str, Any]:
         self._check("patch", kind)
         self.calls.append(("patch", kind, name))
+        if (kind, name) not in self.objects:
+            raise KubeError(f'{kind} "{name}" not found', 404)
         self.objects[(kind, name)]["metadata"].update(body.get("metadata", {}))
+        return self.objects[(kind, name)]
 
     def delete(self, kind: Kind, name: str, *, grace_seconds: int | None = None) -> None:
         self._check("delete", kind)
@@ -140,6 +147,7 @@ class FakeKube:
         follow: bool = False,
         timestamps: bool = False,
         since_seconds: int | None = None,
+        patient: bool = False,
     ) -> Iterator[str]:
         self._check("log", "pod")
         for index, line in enumerate(self.log_lines):

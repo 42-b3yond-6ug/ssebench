@@ -31,7 +31,7 @@ interface HealthProbe {
 /** Locked when the server wants a (different) token */
 async function probeHealth(): Promise<HealthProbe> {
   try {
-    const response = await apiFetch("/api/health")
+    const response = await apiFetch("/api/health?cached")
     if (response.status === 401) return { state: "locked" }
     if (response.ok) {
       const data = await response.json()
