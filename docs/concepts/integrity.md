@@ -25,9 +25,12 @@ While the agent works, it must not be able to:
   withholds**, such as the PoCs at the default level;
 - look the fix up on the **internet**.
 
-And nothing the agent does may change **how it is graded**, other than the
-patch it leaves behind. [SECURITY.md](https://github.com/42-b3yond-6ug/ssebench/blob/main/SECURITY.md)
-treats a way around any of these as a vulnerability.
+And nothing the agent does may change **how it is graded**. Its patch is what gets
+graded, and the patch may pass the checks only by fixing the bug.
+[SECURITY.md](https://github.com/42-b3yond-6ug/ssebench/blob/main/SECURITY.md)
+treats a way around any of these as a vulnerability, also a patch that makes the
+checks pass without a fix. SSEBench cannot rule out every such patch; see
+[Limits](#limits).
 
 ## The protections
 
@@ -391,10 +394,17 @@ reach:
   root processes, so it is contained by ordinary Unix permissions, not
   sandboxed. The difficulty gate decides which checks the agent may ask for,
   not what that code does once a check runs it.
-- **A patch can pass without fixing the bug.** The checks run the program that
-  the patch changed, so the patch decides part of what they see. The
-  [patch scan](/concepts/results#patch-scan) flags passed runs whose patch a
-  person should read, but it finds only plain patterns.
+- **A patch can be written to deceive the checks.** SSEBench takes the task's
+  scripts, the hidden tests and the PoCs from files that the agent cannot change.
+  But a check runs the project with the patch, so code of the patch runs in the
+  processes whose output and exit status decide the result. A patch that uses this
+  to pass without fixing the bug is a vulnerability of the benchmark: please
+  [report](#reporting-a-bypass) how it works, so that the checks can be made to
+  refuse it. The [patch scan](/concepts/results#patch-scan) flags passed runs
+  whose patch a person should read, but it finds only plain patterns. The trick is
+  always in the run's `final.patch`. Before you publish a result, look there for
+  changes that the fix does not need, above all to build files, to the
+  configuration of the tests, and to code that runs when a program starts or ends.
 - **The model is outside the container.** The network policy stops the container
   from reaching the internet, not the model: requests to the proxy go to the
   provider. SSEBench's own proxy [refuses](/concepts/litellm-proxy#the-stack)

@@ -35,7 +35,12 @@ information or signals it should not have as a vulnerability. Examples:
 - the agent obtains a check that its difficulty level withholds, such as PoC
   or intent-test results at the default `NO_FUTURE_TEST` level;
 - the agent tampers with grading: it changes the evaluator, the tests, the
-  PoCs or `result.json`, or makes a failing patch grade as passing.
+  PoCs or `result.json`;
+- a patch makes the checks pass without fixing the vulnerability, for example
+  because its own code decides the result of a test. SSEBench cannot rule out
+  every such patch, which
+  [the integrity model](docs/concepts/integrity.md#limits) lists as a limit, but
+  each way to write one is a vulnerability that we want to fix.
 
 **Isolation and host safety.** Examples:
 
