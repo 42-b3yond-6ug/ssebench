@@ -787,7 +787,7 @@ def changed_bases(repo: Path, since: str) -> set[str]:
     """The folders under images/base-images with a file that differs from the one at the commit `since`."""
     return {
         parts[2]
-        for line in git(repo, "diff", "--name-only", since, "--", BASE_IMAGES_DIR).splitlines()
+        for line in git(repo, "diff", "--name-only", "--no-renames", since, "--", BASE_IMAGES_DIR).splitlines()
         if len(parts := line.split("/")) > 3
     }
 

@@ -181,6 +181,13 @@ def test_a_changed_base_image_selects_its_tasks(repo: Path) -> None:
     assert changed(repo) == ["demo-1", "demo-2", "demo-3"]
 
 
+def test_a_base_image_that_lost_a_file_to_another_selects_its_tasks(repo: Path) -> None:
+    (repo / "images" / "base-images" / "generic-go").mkdir()
+    git(repo, "mv", "images/base-images/generic-c/Dockerfile", "images/base-images/generic-go/Dockerfile")
+
+    assert changed(repo) == ["demo-1", "demo-2", "demo-3"]
+
+
 def test_every_task_without_a_manifest_at_the_base(repo: Path) -> None:
     git(repo, "rm", "--quiet", "datasets/demo/manifest.json")
     commit(repo, "rm")
