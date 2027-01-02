@@ -1,6 +1,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test"
 import { rmSync } from "node:fs"
-import { replyToPermission, sendMessage, streamSessionEvents } from "./opencode"
+import {
+  createSession,
+  listSessions,
+  replyToPermission,
+  sendMessage,
+  streamSessionEvents,
+} from "./opencode"
 import { refreshRuns } from "./runner"
 import {
   createFakes,
@@ -28,10 +34,19 @@ const request = (id: string, sessionID: string) => ({
   patterns: ["ls"],
 })
 
+/** The requests that named a directory for OpenCode to work in */
+const withDirectory: string[] = []
+
 beforeAll(() => {
   fakes = createFakes()
   assistant = fakeAssistant(fakes, async (req) => {
     const url = new URL(req.url)
+    if (
+      url.searchParams.has("directory") ||
+      req.headers.has("x-opencode-directory")
+    ) {
+      withDirectory.push(`${req.method} ${url.pathname}`)
+    }
     if (isBusy) return new Response(null, { status: 500 })
     if (url.pathname === "/session/ses_a") {
       if (req.method === "PATCH") {
@@ -40,21 +55,18 @@ beforeAll(() => {
       }
       return Response.json({ id: "ses_a", permission: rules })
     }
-    if (url.pathname === "/session") return Response.json([])
+    if (url.pathname === "/session") {
+      return Response.json(req.method === "POST" ? { id: "ses_a" } : [])
+    }
     if (url.pathname === "/session/status") {
       return Response.json({ ses_busy: { type: "busy" } })
     }
     if (url.pathname === "/permission") {
-      // OpenCode keeps the requests of each directory apart
-      return Response.json(
-        url.searchParams.get("directory") === "/src"
-          ? [
-              request("per_other", "ses_b"),
-              request("per_1", "ses_a"),
-              request("per_sub", "ses_sub_sub"),
-            ]
-          : []
-      )
+      return Response.json([
+        request("per_other", "ses_b"),
+        request("per_1", "ses_a"),
+        request("per_sub", "ses_sub_sub"),
+      ])
     }
     if (url.pathname === "/event") {
       const events = [
@@ -118,7 +130,7 @@ afterAll(async () => {
 
 async function eventsOf(sessionId: string) {
   const events: unknown[] = []
-  const stream = await streamSessionEvents("run-requests", "/src", sessionId)
+  const stream = await streamSessionEvents("run-requests", sessionId)
   for await (const event of stream!) {
     events.push(event)
     if ((event as { type: string }).type === "session.idle") break
@@ -126,8 +138,17 @@ async function eventsOf(sessionId: string) {
   return events
 }
 
+test("no conversation is opened in the project, whose plugins OpenCode would load", async () => {
+  expect((await createSession("run-requests", "t")).status).toBe(200)
+  expect((await listSessions("run-requests")).status).toBe(200)
+  expect((await sendMessage("run-requests", "ses_a", "Hello")).status).toBe(200)
+  await replyToPermission("run-requests", "ses_a", "per_1", true)
+  await eventsOf("ses_a")
+  expect(withDirectory).toEqual([])
+})
+
 test("a client that connects in the middle of a turn hears of it", async () => {
-  const stream = await streamSessionEvents("run-requests", "/src", "ses_busy")
+  const stream = await streamSessionEvents("run-requests", "ses_busy")
   await stream!.next()
   expect((await stream!.next()).value).toEqual({
     type: "session.status",
@@ -164,8 +185,8 @@ test("an answer to a request that is gone says so", async () => {
 test("a prompt offers no tool that waits for an answer in a terminal", async () => {
   const own = { permission: "bash", pattern: "*", action: "deny" }
   rules = [own]
-  await sendMessage("run-requests", "ses_a", "Hello", "/src")
-  await sendMessage("run-requests", "ses_a", "Hello again", "/src")
+  await sendMessage("run-requests", "ses_a", "Hello")
+  await sendMessage("run-requests", "ses_a", "Hello again")
   // A `tools` map would replace the session's own rules for good
   expect(prompt.tools).toBeUndefined()
   expect(rules).toEqual([
@@ -181,7 +202,7 @@ test("a prompt asks no question whatever the session's rules say", async () => {
     [{ ...deny, pattern: "x" }],
   ]) {
     rules = own
-    await sendMessage("run-requests", "ses_a", "Hello", "/src")
+    await sendMessage("run-requests", "ses_a", "Hello")
     expect(rules).toEqual([...own, deny])
   }
 })

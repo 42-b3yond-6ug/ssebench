@@ -141,6 +141,9 @@ describe("buildAssistantConfig", () => {
         },
       },
       model: "ssebench/claude-x",
+      lsp: false,
+      formatter: false,
+      share: "disabled",
     })
   })
 })

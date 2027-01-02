@@ -121,7 +121,6 @@ interface WSData {
   containerId?: string
   type?: "bash" | "launch" | "container-logs" | "opencode-events" | "sdk" // Type of connection
   sessionId?: string // Session ID for opencode-events
-  directory?: string // Working directory for opencode-events
   events?: AbortController // Ends the stream from OpenCode for opencode-events
 }
 
@@ -402,20 +401,16 @@ app.get("/api/containers/:id/opencode/health", async (c) => {
 app.post("/api/containers/:id/opencode/sessions", async (c) => {
   const id = c.req.param("id")
   const body = await c.req.json()
-  const { title, workingDir } = body as {
-    title?: string
-    workingDir?: string
-  }
+  const { title } = body as { title?: string }
 
-  const { data, status } = await createOpenCodeSession(id, title, workingDir)
+  const { data, status } = await createOpenCodeSession(id, title)
   return c.json(data, status as 200 | 400 | 500 | 503)
 })
 
 // List all sessions for a container
 app.get("/api/containers/:id/opencode/sessions", async (c) => {
   const id = c.req.param("id")
-  const directory = c.req.query("directory") // Optional working directory
-  const { data, status } = await listOpenCodeSessions(id, directory)
+  const { data, status } = await listOpenCodeSessions(id)
   return c.json(data, status as 200 | 400 | 500 | 503)
 })
 
@@ -453,21 +448,9 @@ app.post(
     const id = c.req.param("id")
     const sessionId = c.req.param("sessionId")
     const body = await c.req.json()
-    const { message, directory } = body as {
-      message: string
-      directory?: string
-    }
+    const { message } = body as { message: string }
 
-    console.log(
-      `[Route] POST message to session ${sessionId}, directory: ${directory || "not provided"}`
-    )
-
-    const { data, status } = await sendOpenCodeMessage(
-      id,
-      sessionId,
-      message,
-      directory
-    )
+    const { data, status } = await sendOpenCodeMessage(id, sessionId, message)
     return c.json(data, status as 200 | 400 | 404 | 500 | 503)
   }
 )
@@ -763,17 +746,16 @@ export default {
     }
 
     // Handle WebSocket upgrade for OpenCode Events
-    // Route: /api/containers/:containerId/opencode/events-ws?sessionId=...&directory=...
+    // Route: /api/containers/:containerId/opencode/events-ws?sessionId=...
     const opencodeEventsMatch = url.pathname.match(
       new RegExp(`^/api/containers/${WS_CONTAINER_ID}/opencode/events-ws$`)
     )
     if (opencodeEventsMatch && request.headers.get("upgrade") === "websocket") {
       const containerId = opencodeEventsMatch[1]
       const sessionId = url.searchParams.get("sessionId") || undefined
-      const directory = url.searchParams.get("directory") || undefined
 
       console.log(
-        `[WS] OpenCode events upgrade request - container: ${containerId}, session: ${sessionId}, directory: ${directory}`
+        `[WS] OpenCode events upgrade request - container: ${containerId}, session: ${sessionId}`
       )
 
       const success = server.upgrade(request, {
@@ -781,7 +763,6 @@ export default {
           containerId,
           type: "opencode-events",
           sessionId,
-          directory,
         } satisfies WSData,
         headers: upgradeHeaders,
       })
@@ -833,7 +814,7 @@ export default {
 
     // Called when a WebSocket connection is opened
     async open(ws: ServerWebSocket<WSData>) {
-      const { containerId, type, sessionId, directory } = ws.data
+      const { containerId, type, sessionId } = ws.data
       openSockets.add(ws)
       console.log(
         `[WS] Connection opened for container: ${containerId}, type: ${type || "bash"}`
@@ -877,7 +858,7 @@ export default {
       // Handle OpenCode events WebSocket
       if (type === "opencode-events") {
         console.log(
-          `[WS] OpenCode events subscriber connected - container: ${containerId}, session: ${sessionId}, directory: ${directory}`
+          `[WS] OpenCode events subscriber connected - container: ${containerId}, session: ${sessionId}`
         )
 
         // Send connection confirmation immediately
@@ -903,7 +884,6 @@ export default {
 
             const eventStream = await streamSessionEvents(
               containerId!,
-              directory,
               sessionId,
               events.signal
             )

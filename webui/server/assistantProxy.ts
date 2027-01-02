@@ -148,5 +148,9 @@ export function buildAssistantConfig(provider: AssistantProvider) {
       },
     },
     model: `ssebench/${provider.model}`,
+    // OpenCode would start these programs by itself, from the project's folders
+    lsp: false,
+    formatter: false,
+    share: "disabled",
   }
 }

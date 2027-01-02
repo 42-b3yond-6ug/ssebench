@@ -34,7 +34,6 @@ function sessionsChanged(
 
 interface UseSessionListOptions {
   containerId: string
-  directory?: string // Working directory (source code folder)
   enabled?: boolean
   refreshInterval?: number
 }
@@ -52,7 +51,6 @@ interface UseSessionListResult {
  */
 export function useSessionList({
   containerId,
-  directory,
   enabled = true,
   refreshInterval = 5000,
 }: UseSessionListOptions): UseSessionListResult {
@@ -66,7 +64,7 @@ export function useSessionList({
   const refresh = useCallback((): Promise<void> => {
     if (!enabled) return Promise.resolve()
     return client
-      .listSessions(directory)
+      .listSessions()
       .then(
         (sessionList) => {
           setError(null)
@@ -85,7 +83,7 @@ export function useSessionList({
         }
       )
       .finally(() => setIsLoading(false))
-  }, [client, directory, enabled])
+  }, [client, enabled])
 
   // Initial load
   useEffect(() => {

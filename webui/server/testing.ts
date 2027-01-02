@@ -99,6 +99,8 @@ export interface FakeState {
   /** What `run --help` prints; one that lists every option when absent */
   runHelp?: string
   supports_agent_settings?: boolean
+  /** Why no container has the assistant's user; every one has it when absent */
+  assistantUser?: "hidden" | "missing"
 }
 
 export function emptyState(): FakeState {

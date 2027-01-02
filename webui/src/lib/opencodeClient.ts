@@ -47,19 +47,15 @@ export class OpenCodeClient {
    * Create a new OpenCode session
    *
    * @param title Optional session title
-   * @param workingDir Working directory for the session
    * @returns Session ID
    */
-  async createSession(
-    title?: string,
-    workingDir?: string
-  ): Promise<CreateSessionResponse> {
+  async createSession(title?: string): Promise<CreateSessionResponse> {
     const response = await apiFetch(
       `/api/containers/${this.containerId}/opencode/sessions`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, workingDir }),
+        body: JSON.stringify({ title }),
       }
     )
 
@@ -80,15 +76,14 @@ export class OpenCodeClient {
    */
   async sendMessage(
     sessionId: string,
-    message: string,
-    directory?: string
+    message: string
   ): Promise<SendMessageResponse> {
     const response = await apiFetch(
       `/api/containers/${this.containerId}/opencode/sessions/${sessionId}/messages`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message, directory }),
+        body: JSON.stringify({ message }),
       }
     )
 
@@ -175,15 +170,12 @@ export class OpenCodeClient {
   /**
    * List all sessions for this container
    *
-   * @param directory Optional working directory to filter sessions
    * @returns Array of session list items
    */
-  async listSessions(directory?: string): Promise<OpenCodeSessionListItem[]> {
-    const url = directory
-      ? `/api/containers/${this.containerId}/opencode/sessions?directory=${encodeURIComponent(directory)}`
-      : `/api/containers/${this.containerId}/opencode/sessions`
-
-    const response = await apiFetch(url)
+  async listSessions(): Promise<OpenCodeSessionListItem[]> {
+    const response = await apiFetch(
+      `/api/containers/${this.containerId}/opencode/sessions`
+    )
 
     if (!response.ok) {
       const error: OpenCodeError = await response.json()
