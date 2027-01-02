@@ -76,9 +76,9 @@ In the run's `archive/`:
 
 ## Node.js
 
-pi runs on a Node.js of its own, in `/opt/pi`, built on
-`node:24.22.3-bookworm-slim` pinned by digest. It is not on `PATH`, so the
-commands the agent runs see the task's toolchain only, Node.js included.
+pi runs on a Node.js of its own, in `/opt/pi`, from the Node image that the
+`Dockerfile` pins by digest. It is not on `PATH`, so the commands the agent runs
+see the task's toolchain only, Node.js included.
 
 ## Bump pi
 
