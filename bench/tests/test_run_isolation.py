@@ -14,8 +14,9 @@ from ssebench import run_networks
 from ssebench.agents import Agent
 from ssebench.backends import Images
 from ssebench.models import Model
+from ssebench.models.model import RUN_ROUTES
 from ssebench.runner import BenchmarkSandboxRunner, BenchmarkSidecarRunner
-from ssebench.runner.judge import Judge
+from ssebench.runner.judge import JUDGE_ROUTES, Judge
 from ssebench.tasks import LocalTask
 
 from .conftest import FakeDocker, FakePopen
@@ -41,7 +42,9 @@ def proxied(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[httpx.Reque
     def proxy(request: httpx.Request) -> httpx.Response:
         sent.append(request)
         if request.method == "POST":
-            return httpx.Response(200, json={"user_id": "u", "key": next(keys)}, request=request)
+            routes = json.loads(request.content).get("allowed_routes")
+            key = {"key": next(keys), "allowed_routes": routes} if request.url.path == "/key/generate" else {}
+            return httpx.Response(200, json={"user_id": "u", **key}, request=request)
         body = {"data": [{"id": model} for model in KEYS], "user_id": "u", "user_info": {"spend": 0.1}}
         return httpx.Response(200, json=body, request=request)
 
@@ -206,9 +209,9 @@ def test_each_key_of_a_run_is_limited_to_its_own_model_and_budget(
 ) -> None:
     _ = judged_run(mode).run()
 
-    created = [json.loads(request.content) for request in proxied if request.url.path == "/user/new"]
+    created = [json.loads(request.content) for request in proxied if request.url.path == "/key/generate"]
     # To the proxy, a key with no models or an empty list may use every model.
     assert created == [
-        {"models": ["agent-model"], "max_budget": 10},
-        {"models": ["judge-model"], "max_budget": 0.5},
+        {"models": ["agent-model"], "max_budget": 10, "user_id": "u", "allowed_routes": list(RUN_ROUTES)},
+        {"models": ["judge-model"], "max_budget": 0.5, "user_id": "u", "allowed_routes": list(JUDGE_ROUTES)},
     ]

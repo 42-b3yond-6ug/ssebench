@@ -17,6 +17,12 @@ import { containerEnv } from "./runner"
 /** What one assistant key may spend, in dollars */
 export const ASSISTANT_BUDGET = 5
 
+/**
+ * The only proxy route the assistant calls. The proxy's other routes can fetch
+ * a URL for the caller, which a container without internet must not get.
+ */
+export const ASSISTANT_ROUTES = ["/v1/chat/completions"]
+
 export interface AssistantProvider {
   /** The proxy's URL from inside the run container */
   baseUrl: string
@@ -80,6 +86,7 @@ export async function proxyProviderFor(
         body: JSON.stringify({
           models: [model],
           max_budget: ASSISTANT_BUDGET,
+          allowed_routes: ASSISTANT_ROUTES,
           // Aliases are unique across the proxy's keys, and a restarted
           // server asks again for the same container.
           key_alias: `webui-assistant-${containerId.slice(0, 12)}-${crypto.randomUUID().slice(0, 8)}`,

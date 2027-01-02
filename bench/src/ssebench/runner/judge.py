@@ -1,8 +1,8 @@
 """The judge of `detect` runs graded by the judge (`--detect-grader judge`), as the CLI sets it up: its model, its
 own proxy key and its budget.
 
-The judge's key is created apart from the run's key, limited to the judge model and to the judge's
-budget. It reaches only the container that runs the evaluator, as a 0600 file in the run directory
+The judge's key is created apart from the run's key, limited to the judge model, to the judge's
+budget and to the one route the judge calls. It reaches only the container that runs the evaluator, as a 0600 file in the run directory
 (`JUDGE_SETTINGS_FILE`) that its entrypoint reads and deletes before anything else starts; never as an
 environment variable, which `docker exec` sessions inherit. Its spend is recorded as `judge_spend`,
 apart from the agent's `spend`.
@@ -29,6 +29,8 @@ JUDGE_MODEL_ENV = "SSEBENCH_JUDGE_MODEL"
 DEFAULT_JUDGE_BUDGET = 0.5
 """US dollars that one judgment may cost."""
 RECOMMENDED_JUDGE = "google/gemini-3.8-flash"
+JUDGE_ROUTES = ("/chat/completions",)
+"""The only proxy route that the evaluator's judge calls."""
 JUDGE_SPEND_SETTLE_SECONDS = 30
 """How long to wait for the proxy to book the judge's calls."""
 
@@ -72,7 +74,7 @@ class Judge:
     """The judge's own proxy key, limited to its model and its budget."""
 
     def __init__(self, model: str, budget: float, proxy: ProxyEndpoint | None = None):
-        self.key = Model(model, proxy, budget=budget)
+        self.key = Model(model, proxy, budget=budget, routes=JUDGE_ROUTES)
         self.budget = budget
         self.prices = model_prices(model)
 

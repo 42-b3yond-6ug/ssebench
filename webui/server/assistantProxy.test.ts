@@ -71,6 +71,7 @@ describe("proxyProviderFor", () => {
         body: {
           models: ["claude-x"],
           max_budget: 5,
+          allowed_routes: ["/v1/chat/completions"],
           key_alias: expect.stringMatching(
             new RegExp(`^webui-assistant-${SHORT_ID}-[0-9a-f]{8}$`)
           ),
