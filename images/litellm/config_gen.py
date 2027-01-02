@@ -16,6 +16,13 @@ general_settings:
   # of its own, so the last calls could be missing.
   proxy_batch_write_at: 1
 
+router_settings:
+  # Codex ends the run at the first 429 it gets. Without a `retry-after` from the
+  # provider, the default of 2 retries is over within seconds; 12 take more than
+  # a minute, the window in which providers count requests and tokens.
+  retry_policy:
+    RateLimitErrorRetries: 12
+
 litellm_settings:
   request_timeout: 600
   set_verbose: False

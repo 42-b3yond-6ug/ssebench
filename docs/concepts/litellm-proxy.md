@@ -77,8 +77,9 @@ The list is **baked into the proxy image**. When the image is built,
 `images/litellm/config_gen.py` merges every `.yaml` and `.yml` file in `models/`
 into LiteLLM's configuration, `/litellm-config.yaml`, together with the master
 key and a few global settings (a 600-second request timeout, dropping or
-adapting request parameters a provider does not support, and [prompt caching for
-Claude models](#prompt-caching)). So a change to
+adapting request parameters a provider does not support, [retries of
+rate-limited calls](#rate-limits), and [prompt caching for Claude
+models](#prompt-caching)). So a change to
 `models/` takes effect only once the image is rebuilt.
 
 The CLI does that for you. It hashes `models/*.yaml`, `models/*.yml` and the
@@ -128,6 +129,34 @@ budget (`--judge-budget`, 0.50 US dollars by default). The agent never gets
 this key: the CLI hands it to the evaluator alone, through a root-only file
 (see [The judge's key](/concepts/integrity#the-judge-s-key)). Its cost is
 recorded apart from the run's, as `judge_spend`.
+
+## Rate limits
+
+A provider refuses calls with status 429 when your key sends too many requests
+or tokens in a minute. Runs that work at the same time share the key's limit, so
+this is likeliest when you start many at once.
+
+The proxy sends a refused call again, up to 12 times in about 80 seconds, and the
+agent only sees a slow answer. If the provider asks for a pause of at most a
+minute, the proxy waits that long before each of these tries, so one call can
+take several minutes: 12 pauses of 20 seconds are 4 minutes.
+
+If the limit lasts longer, the agent gets the 429. Claude Code, OpenCode and pi
+then try again themselves, and each of their tries goes through the proxy's
+retries again; pi gives up after about 12 minutes. Codex gives up at once and its
+run ends. The time spent waiting counts towards the agent's time limit.
+
+The proxy does not always notice that an agent is gone. After you stop a run, it
+can go on for up to about 75 seconds with a call that was waiting, and the
+provider can still answer and bill it. The run's recorded spend leaves that out.
+
+### An account without credit
+
+OpenAI answers 429 when the account has no credit left too, and the proxy cannot
+tell that from a rate limit. A run on such an account therefore takes long to
+end: about a minute and a half with Codex and pi, 10 minutes with OpenCode and 18
+with Claude Code. If you suspect it, check the provider's billing page instead of
+waiting. Anthropic answers 400, which the proxy does not retry.
 
 ## Prompt caching
 
