@@ -6,7 +6,7 @@ import {
   expect,
   test,
 } from "bun:test"
-import { mkdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { forgetPastRuns } from "./pastRuns"
 import { listRuns, refreshRuns } from "./runner"
@@ -99,22 +99,38 @@ describe("listContainers", () => {
       mkdirSync(path, { recursive: true })
       return path
     }
-    writeFileSync(
-      `${dir("graded")}/result.json`,
-      JSON.stringify({ patch_result: { status: "failed" }, runtime_result: {} })
-    )
+    for (const id of ["graded", "silent"]) {
+      writeFileSync(
+        `${dir(id)}/result.json`,
+        JSON.stringify({
+          patch_result: { status: "failed" },
+          runtime_result: {},
+        })
+      )
+    }
+    // The backend names a link, and the past runs name what it leads to
+    symlinkSync(dir("silent"), `${fakes.dir}/results/link`)
     setState(fakes, {
-      runs: ["graded", "working"].map((id) =>
-        runJson(id, { state: "running", results_dir: dir(id) })
+      runs: [
+        ["graded", dir("graded")],
+        ["silent", `${fakes.dir}/results/link`],
+        ["working", dir("working")],
+      ].map(([id, path]) =>
+        runJson(id, { state: "running", results_dir: path })
       ),
-      // An earlier run with the same ID
-      past: [pastJson("working", "/r/earlier", { status: "passed" })],
+      past: [
+        // Only the summary says that the model never answered
+        pastJson("silent", dir("silent"), { status: "error" }),
+        // An earlier run with the same ID
+        pastJson("working", dir("earlier"), { status: "passed" }),
+      ],
     })
 
     const { containers } = await listContainers()
 
     expect(containers.map((c) => [c.id, c.status, c.grade])).toEqual([
       ["graded", "running", "failed"],
+      ["silent", "running", "error"],
       ["working", "running", undefined],
     ])
   })

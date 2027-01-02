@@ -35,6 +35,8 @@ const MISSING_MS = 60_000
 const REFRESH_MS = 15_000
 /** How often it is read once all runs are over: a grade can come after the end */
 const LAST_REFRESHES = 4
+/** Every how many of those times it is read while only graded runs are kept */
+const KEPT_REFRESH = 4
 
 /** `next`, or `prev` when it says the same, so that nothing renders again */
 function unlessSame<T>(prev: T, next: T): T {
@@ -166,9 +168,10 @@ export function ContainerProvider({ children }: { children: ReactNode }) {
   const hasLiveRun = [...containers, ...attachedContainers].some(
     (c) => c.status !== "exited" && !c.grade
   )
+  const hasKeptRun = containers.some((c) => c.status !== "exited")
   useEffect(() => {
     if (STATIC_SITE) return
-    let left = hasLiveRun ? Infinity : LAST_REFRESHES
+    let times = 0
     // A busy host can take longer for the list than the time between two looks
     let isLooking = false
     const look = async () => {
@@ -178,15 +181,17 @@ export function ContainerProvider({ children }: { children: ReactNode }) {
       isLooking = false
     }
     const timer = setInterval(() => {
-      if (left-- > 0) look()
-      else clearInterval(timer)
+      times++
+      if (hasLiveRun || times <= LAST_REFRESHES) look()
+      else if (!hasKeptRun) clearInterval(timer)
+      else if (times % KEPT_REFRESH === 0) look()
     }, REFRESH_MS)
     document.addEventListener("visibilitychange", look)
     return () => {
       clearInterval(timer)
       document.removeEventListener("visibilitychange", look)
     }
-  }, [hasLiveRun, fetchContainers])
+  }, [hasLiveRun, hasKeptRun, fetchContainers])
 
   const attachContainer = useCallback(
     (id: string) => {

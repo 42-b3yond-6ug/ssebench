@@ -233,7 +233,7 @@ describe("the list of runs", () => {
     expect(listings()).toBe(before + 2)
   })
 
-  test("says how a run ended whose container is kept, and asks no more", async () => {
+  test("says how a run ended whose container is kept, and asks less often", async () => {
     await render(createElement(App))
     // The container goes on running after the grading
     listing = {
@@ -247,8 +247,20 @@ describe("the list of runs", () => {
     expect(text()).toContain("model of run-bFailed")
     await pass(600)
     const before = listings()
-    await pass(3600)
-    expect(listings()).toBe(before)
+    // One step at a time: no look starts while another one is under way
+    for (let minute = 0; minute < 10; minute++) await pass(60)
+    expect(listings()).toBe(before + 10)
+  })
+
+  test("is read again when a run was stopped here", async () => {
+    await render(createElement(App))
+    await openRun("run-a")
+    const before = listings()
+    await act(async () =>
+      document.querySelector<HTMLElement>("[title='Detach']")!.click()
+    )
+    await click("Detach + Stop")
+    expect(listings()).toBe(before + 1)
   })
 
   test("keeps the newest answer when an older one comes after it", async () => {
