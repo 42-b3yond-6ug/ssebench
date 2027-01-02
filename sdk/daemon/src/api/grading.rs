@@ -112,7 +112,7 @@ mod tests {
         sh("mkdir -p src/vendor/lib src/docs; cd src; git init -q .
             echo vendor > .gitignore; echo old | tee vendor/lib/a vendor/lib/b docs/a > /dev/null
             ln -s docs link; git add .
-            git -c user.name=t -c user.email=t@t commit -qm base; cp -a . ../repo");
+            git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm base; cp -a . ../repo");
         let baseline = Baseline::record(&src).unwrap();
         sh("cd src; rm .gitignore link; echo new > vendor/lib/a; mkdir link; echo new > link/a");
 

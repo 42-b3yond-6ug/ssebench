@@ -732,7 +732,7 @@ def test_the_replay_replaces_files_that_git_ignored(tmp_path: Path) -> None:
         _ = subprocess.run(["sh", "-ec", script], cwd=tmp_path, check=True)
 
     sh("""mkdir -p src/vendor; cd src; git init -q .; echo old > vendor/a; cp vendor/a 'vendor/odd [a]'; echo vendor > .gitignore
-        echo base > f; git add .; git -c user.name=t -c user.email=t@t commit -qm base; cp -a . ../replay
+        echo base > f; git add .; git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm base; cp -a . ../replay
         rm .gitignore; echo new > f; echo new > vendor/a; git add -A; git diff --cached --binary > ../patch.diff""")
     sh(grade.replay_script("repair", tmp_path / "patch.diff", str(tmp_path / "replay"), None))
     sh("diff -r --exclude=.git src replay")
