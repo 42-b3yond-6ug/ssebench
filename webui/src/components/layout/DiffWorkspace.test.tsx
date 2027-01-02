@@ -8,7 +8,8 @@ import {
   SDKDataContext,
   type SDKDataContextValue,
 } from "../../context/useSDKDataContext"
-import { installDom, render } from "../../testing/dom"
+import { SDKDataProvider } from "../../context/SDKDataContext"
+import { FakeWebSocket, installDom, render } from "../../testing/dom"
 import { DiffWorkspace } from "./DiffWorkspace"
 
 installDom()
@@ -22,7 +23,11 @@ const adds = (...paths: string[]) =>
     )
     .join("")
 
-const workspace = (diff: string, groundTruthPatch: string | null = null) => (
+const workspace = (
+  diff: string,
+  groundTruthPatch: string | null = null,
+  isLoading = false
+) => (
   <ContainerContext.Provider
     value={
       {
@@ -31,7 +36,7 @@ const workspace = (diff: string, groundTruthPatch: string | null = null) => (
     }
   >
     <SDKDataContext.Provider
-      value={{ diff, groundTruthPatch } as SDKDataContextValue}
+      value={{ diff, groundTruthPatch, isLoading } as SDKDataContextValue}
     >
       <DiffWorkspace />
     </SDKDataContext.Provider>
@@ -114,5 +119,36 @@ describe("the Changes tab", () => {
     await rerender(workspace(adds("a.c", "a2.c", "b.c"), truth))
     expect(container.textContent).toContain("line in a2.c")
     expect(container.textContent).not.toContain("line in b.c")
+  })
+
+  test("says that the patch of a live run is loading until it comes", async () => {
+    const { container } = await render(
+      <ContainerContext.Provider
+        value={{ activeContainer: null } as ContainerContextValue}
+      >
+        <SDKDataProvider containerId="run-a">
+          <DiffWorkspace />
+        </SDKDataProvider>
+      </ContainerContext.Provider>
+    )
+    const [ws] = FakeWebSocket.all
+    await act(async () => {
+      ws.accept()
+      ws.receive({ type: "status", status: "ready", changesPending: true })
+    })
+    expect(container.textContent).toContain("Loading diff...")
+
+    await act(async () => ws.receive({ type: "diff", diff: adds("a.c") }))
+    expect(container.textContent).not.toContain("Loading diff...")
+    expect(container.textContent).toContain("line in a.c")
+  })
+
+  test("shows the known fix while the agent's patch is loading", async () => {
+    const { container } = await render(workspace("", adds("truth.c"), true))
+    expect(container.textContent).toContain("Loading diff...")
+
+    await press(container, "Truth")
+    expect(container.textContent).toContain("line in truth.c")
+    expect(container.textContent).not.toContain("The agent changed no file")
   })
 })

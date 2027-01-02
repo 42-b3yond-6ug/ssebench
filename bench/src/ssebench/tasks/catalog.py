@@ -285,5 +285,9 @@ class CatalogTask(Task):
         return self.catalog.task_folder(self.entry)
 
     @override
+    def files_sha256(self) -> str | None:
+        return files_digest(self.entry.files) if self.entry.files is not None else None
+
+    @override
     def get_task_metadata(self) -> TaskMetadata:
         return self.entry.metadata

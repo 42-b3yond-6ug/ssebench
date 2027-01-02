@@ -25,6 +25,7 @@ import type {
   Judgment,
   ProjectInfo,
   ReviewResponse,
+  RuntimeResult,
 } from "../src/types/container"
 import { runCli, runSettings } from "./runner"
 
@@ -225,8 +226,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 
 /**
  * The grade in result.json, as the daemon's /result reports it, whatever the
- * task kind. A detect run also gets what the judge said and, once the CLI has
- * written the summary, what the judge cost.
+ * task kind, with what only the run's directory adds to it.
  */
 export function readGrade(dir: string): EvaluationResultResponse | null {
   const grade = readJson(dir, "result.json")
@@ -237,7 +237,7 @@ export function readGrade(dir: string): EvaluationResultResponse | null {
     [key]: grade[key],
     runtime_result: grade.runtime_result as never,
   }
-  return withJudgment(result, dir)
+  return withSummary(result, dir)
 }
 
 /** The status of the grade in result.json, for a list */
@@ -249,31 +249,57 @@ export function readGradeStatus(dir: string): GradeStatus | undefined {
 }
 
 /**
- * A detect grade with what the judge said, from judge.json, and what it
- * cost, from the summary, which the CLI writes after grading.
- * The daemon's /result has neither, so its grade needs them as much as the
- * run directory's. Other grades are returned as they are.
+ * A grade with what only the run's directory says. The CLI writes the summary
+ * after grading. When the agent failed because the model never answered, the
+ * summary has an error in place of the grade, while the result.json of a kept
+ * container stays as it was. A detect grade gets what the judge said, from
+ * judge.json, and what it cost, from the summary. The daemon's /result has
+ * none of this, nor how the agent ended. Other grades are returned as they are.
  */
-export function withJudgment(
+export function withSummary(
   grade: EvaluationResultResponse,
   dir: string
 ): EvaluationResultResponse {
-  if (!grade.detect_result) return grade
+  const exitCode = grade.runtime_result?.agent_exit_code ?? agentExitCode(dir)
+  if (!grade.detect_result && !exitCode) return grade
   const result = { ...grade }
+  const summary = readJson(dir, "summary.json")
+  if (exitCode) {
+    result.runtime_result = {
+      ...(grade.runtime_result as RuntimeResult),
+      agent_exit_code: exitCode,
+    }
+    const key = GRADE_KEYS.find((name) => isObject(grade[name]))
+    const recorded = key && summary?.[key]
+    if (isObject(recorded) && recorded.status === "error") {
+      Object.assign(result, { [key!]: recorded })
+    }
+    if (summary) result.recorded = true
+  }
+  if (!grade.detect_result) return result
   const judgment = readJudgment(dir)
   if (judgment) result.judgment = judgment
-  const spend = readJson(dir, "summary.json")?.judge_spend
+  const spend = summary?.judge_spend
   if (typeof spend === "number" && Number.isFinite(spend)) {
     result.judge_spend = spend
   }
   return result
 }
 
-/** A detect grade whose judge spend the summary has yet to record, so it is worth asking for again */
-export function awaitsJudgeSpend(
-  grade: EvaluationResultResponse | null
-): boolean {
-  return !!grade?.detect_result && grade.judge_spend === undefined
+/** How the agent ended, from result.json */
+function agentExitCode(dir: string): number | null {
+  const runtime = readJson(dir, "result.json")?.runtime_result
+  const code = isObject(runtime) ? runtime.agent_exit_code : null
+  return typeof code === "number" ? code : null
+}
+
+/** A grade that the summary has yet to complete, so it is worth asking for again */
+export function awaitsSummary(grade: EvaluationResultResponse | null): boolean {
+  if (!grade) return false
+  return (
+    (!!grade.detect_result && grade.judge_spend === undefined) ||
+    (!!grade.runtime_result?.agent_exit_code && !grade.recorded)
+  )
 }
 
 const DIMENSIONS: JudgeDimension[] = ["location", "root_cause", "trigger"]

@@ -11,7 +11,7 @@
  * Replaces: useSDKData, useAgentDialog, useEvaluationResult
  */
 
-import { useState, useEffect, useRef, useCallback } from "react"
+import { useCallback, useLayoutEffect, useRef, useState } from "react"
 import { openWebSocket } from "../lib/api"
 import type {
   ProjectInfo,
@@ -112,14 +112,18 @@ export function useSDKWebSocket(
     setGeneration((n) => n + 1)
   }, [])
 
+  // Both are layout effects, which run before the effects of the logs and the
+  // terminals: a browser opens the sockets to one host one after the other, and
+  // over a slow connection the dialog should not wait for theirs.
+
   // Retries count per run
-  useEffect(() => {
+  useLayoutEffect(() => {
     reconnectAttemptRef.current = 0
     hasLoadedRef.current = false
     hasDiffRef.current = false
   }, [containerId])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!containerId) return
     let retryTimer: ReturnType<typeof setTimeout> | undefined
     // The server sends every new client the whole dialog before its updates,

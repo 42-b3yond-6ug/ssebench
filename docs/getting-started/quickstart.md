@@ -213,6 +213,13 @@ valid result, whose run did not start or ended in an error; its exit status is
 then 1. To leave it running after you close the terminal, start it in `tmux`, or
 on Linux with `setsid -f just run-all … > run-all.log 2>&1`; `nohup` does not
 protect a recipe. [CLI](/reference/cli) lists every option.
+
+Three runs in a row without a valid result, as when the provider's credit is
+used up, stop the command; `--keep-going` turns that off. To continue a batch,
+run the same command with `--skip-graded`: it leaves out every task whose run in
+the report is graded passed or failed, with the same settings and the same task
+files. Runs from before SSEBench recorded the task files run again.
+
 Three optional settings change what a run asks of the agent:
 
 - `--task-kind` (`repair`, `exploit` or `detect`): what the agent produces; see

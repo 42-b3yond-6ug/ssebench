@@ -9,6 +9,7 @@ import os
 import socket
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import IO
@@ -259,14 +260,19 @@ def test_the_exit_status_follows_how_the_dialog_ended(
 
 @pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
 def test_a_dialog_on_a_full_disk_does_not_end_the_session(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     (tmp_path / "dialog.jsonl").symlink_to("/dev/full")
     monkeypatch.setenv("SSE_ARCHIVE", str(tmp_path))
     dialog = load_wrapper(monkeypatch).DialogWriter()
 
     dialog.prompt("Fix the bug.")
-    dialog.complete("success")
+    assert "dialog: cannot write" in capfd.readouterr().err
+    with open("/dev/full", "w", buffering=1) as full, monkeypatch.context() as patch:
+        patch.setattr(sys, "stderr", full)
+        dialog.complete("success")
+        with suppress(OSError):
+            full.close()
     dialog.close()
 
     assert dialog.exit_status() == 0
