@@ -5,13 +5,15 @@
  * Templates are functions that generate prompts based on context.
  */
 
+import { ASSISTANT_PATCH_FILE } from "./referencePatch"
+
 export interface PresetContext {
   /** Source code directory */
   sourceDir: string
   /** Whether ground truth patch is available */
   groundTruthAvailable: boolean
-  /** Ground truth patch content (if available) */
-  groundTruthContent?: string
+  /** Whether the run has its grade. Before that, the server refuses prompts that need the ground truth. */
+  isGraded: boolean
   /** Project/task ID */
   projectId: string
   /** Programming language */
@@ -40,23 +42,17 @@ export const debugPresets: DebugPreset[] = [
     icon: "📊",
     description: "Analyze differences between AI agent's fix and ground truth",
     requiresGroundTruth: true,
-    template: (ctx) => {
-      const gtSection = ctx.groundTruthContent
-        ? `\n\n<ground-truth-patch>\n${ctx.groundTruthContent}\n</ground-truth-patch>`
-        : ""
-
-      return (
-        `An AI agent has attempted to fix a bug in this directory (${ctx.sourceDir}). ` +
-        `The ground truth reference fix is provided below.${gtSection}\n\n` +
-        `Please analyze both approaches:\n` +
-        `1. Compare the agent's changes against the ground truth above\n` +
-        `2. Identify any differences in methodology or implementation\n` +
-        `3. Highlight what the agent did well and what could be improved\n` +
-        `4. Assess whether the agent's fix addresses the root cause\n` +
-        `5. Provide insights on the quality and correctness of the agent's fix\n\n` +
-        `Be specific and cite code examples where relevant.`
-      )
-    },
+    template: (ctx) =>
+      `An AI agent has attempted to fix a bug in this directory (${ctx.sourceDir}). ` +
+      `The ground truth reference fix is the patch in ${ASSISTANT_PATCH_FILE}. ` +
+      `Read that file, and never write its content into a command.\n\n` +
+      `Please analyze both approaches:\n` +
+      `1. Compare the agent's changes against the ground truth\n` +
+      `2. Identify any differences in methodology or implementation\n` +
+      `3. Highlight what the agent did well and what could be improved\n` +
+      `4. Assess whether the agent's fix addresses the root cause\n` +
+      `5. Provide insights on the quality and correctness of the agent's fix\n\n` +
+      `Be specific and cite code examples where relevant.`,
   },
   {
     id: "analyze-quality",
@@ -147,4 +143,14 @@ export function getAvailablePresets(
   return debugPresets.filter(
     (preset) => !preset.requiresGroundTruth || groundTruthAvailable
   )
+}
+
+/** Why a preset cannot be used yet, or null when it can */
+export function whyHeldBack(
+  preset: DebugPreset,
+  context: PresetContext
+): string | null {
+  return preset.requiresGroundTruth && !context.isGraded
+    ? "Available once the run is graded. Until then the agent could read the ground truth from the commands that the assistant runs."
+    : null
 }
