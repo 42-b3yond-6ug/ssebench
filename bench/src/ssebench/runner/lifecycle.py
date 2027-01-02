@@ -10,13 +10,14 @@ import os
 import re
 import signal
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType, TracebackType
 
 from ssebench.backends import RUN_ID_LABEL, STOP_GRACE_SECONDS, Backend, RunHandle, RunSpec
 from ssebench.runner.layout import LATEST
 
-__all__ = ["RUN_ID_LABEL", "RUN_ID_PATTERN", "RunGuard", "check_run_id", "execute"]
+__all__ = ["RUN_ID_LABEL", "RUN_ID_PATTERN", "RunEnd", "RunGuard", "check_run_id", "execute"]
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +55,8 @@ class RunGuard:
         self.signalled = False
         self._signalled_at = 0.0
         self.stopped_at: float | None = None
-        self._run: tuple[Backend, RunHandle] | None = None
+        # A kept run is graded again, if it has to be, beside its container.
+        self._runs: dict[int, tuple[Backend, RunHandle]] = {}
         self._previous: dict[signal.Signals, object] = {}
 
     def __enter__(self) -> "RunGuard":
@@ -96,21 +98,22 @@ class RunGuard:
         self.signalled = True
         self.stopped_at = time.time()
         logger.warning(f"Received {signal.Signals(signum).name}; stopping the container, then recording the run")
-        if self._run is not None:
-            backend, handle = self._run
+        runs = list(self._runs.values())
+        for backend, handle in runs:
             backend.stop(handle, STOP_GRACE_SECONDS)
+        if runs:
             # The handler of a copy of this signal can have been interrupted by this one before it read the flag.
             # It goes on only now, after a stop that can take longer than REPEAT_SECONDS, and is still a copy.
             self._signalled_at = time.monotonic()
 
     def attach(self, backend: Backend, handle: RunHandle) -> None:
-        """Make `handle` the run that a signal stops; stop it now if the signal has already come."""
-        self._run = (backend, handle)
+        """Have a signal stop `handle`; stop it now if the signal has already come."""
+        self._runs[id(handle)] = (backend, handle)
         if self.signalled:
             backend.stop(handle, STOP_GRACE_SECONDS)
 
-    def detach(self) -> None:
-        self._run = None
+    def detach(self, handle: RunHandle) -> None:
+        _ = self._runs.pop(id(handle), None)
 
 
 _active: RunGuard | None = None
@@ -121,26 +124,37 @@ def stopped_at() -> float | None:
     return _active.stopped_at if _active is not None else None
 
 
-def execute(backend: Backend, spec: RunSpec, results: Path) -> int:
-    """Start the run, wait for it, collect its results into `results` and clean up; return the exit status.
+@dataclass(frozen=True)
+class RunEnd:
+    """How the container that a run waits for ended."""
+
+    status: int
+    out_of_memory: bool = False
+    """Whether the kernel ended it for want of memory."""
+    stopped: bool = False
+    """Whether somebody had it stopped or killed, here or elsewhere."""
+
+
+def execute(backend: Backend, spec: RunSpec, results: Path) -> RunEnd:
+    """Start the run, wait for it, collect its results into `results` and clean up; return how it ended.
 
     Under a `RunGuard`, a signal stops the run and this returns once it exits. A signal that comes before
-    there is a run to stop starts nothing and returns 128 plus SIGTERM.
+    there is a run to stop starts nothing and the status is 128 plus SIGTERM.
 
     Raises:
         BackendError: If the run cannot be started or its results cannot be collected.
     """
     guard = _active
     if guard is not None and guard.signalled:
-        return 128 + signal.SIGTERM
+        return RunEnd(128 + signal.SIGTERM, stopped=True)
     handle = backend.start(spec)
     try:
         if guard is not None:
             guard.attach(backend, handle)
         status = backend.wait(handle)
         backend.collect_results(handle, results)
-        return status
+        return RunEnd(status, handle.out_of_memory, handle.stopped or (guard is not None and guard.signalled))
     finally:
         if guard is not None:
-            guard.detach()
+            guard.detach(handle)
         backend.cleanup(handle)

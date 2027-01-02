@@ -14,7 +14,7 @@ import os
 import shutil
 import tempfile
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path, PurePosixPath
 
 from sse.verdict import DEFAULT_TASK_KIND, TaskKind
@@ -122,6 +122,20 @@ def reference_patch(
                 backend.copy_from_image(image or task.docker_image_name, poc, host_poc, task.platform)
             host_poc.chmod(0o644)
         yield host_patch
+
+
+@contextmanager
+def reference_deliverable(backend: Backend, task: Task, image: str | None, kind: TaskKind) -> Iterator[Path | None]:
+    """What the reference agent submits in an `exploit` or `detect` run, as a host file; None in a `repair` run.
+
+    Raises:
+        RuntimeError: If it cannot be copied out of the task's image.
+    """
+    with (
+        reference_patch(backend, REFERENCE_AGENT, task, image, kind) if kind == "exploit" else nullcontext() as patch,
+        reference_finding(backend, REFERENCE_AGENT, task, image, kind) as finding,
+    ):
+        yield finding if patch is None else patch.parent / _HOST_POC_DIR / reference_poc_path(task).name
 
 
 @contextmanager

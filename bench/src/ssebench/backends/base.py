@@ -282,6 +282,8 @@ class RunSpec:
     `JUDGE_SETTINGS_FILE` of the run directory, for the container the run waits for."""
     agent_settings: Mapping[str, str] = field(default_factory=dict)
     """The agent's settings, canonical; the backend puts them in `AGENT_SETTINGS_FILE` of the run directory."""
+    command: tuple[str, ...] = ()
+    """What the entrypoint runs in place of the image's agent, for a backend with `supports_command`."""
 
     def __post_init__(self) -> None:
         if (self.mode == "sidecar") != (self.sidecar is not None):
@@ -299,6 +301,10 @@ class RunHandle:
     name: str = ""
     """What identifies the run to the backend, such as a container name or a Job name."""
     keep: bool = False
+    out_of_memory: bool = False
+    """Set by `wait` if the kernel ended the container for want of memory, where the backend can tell."""
+    stopped: bool = False
+    """Set by `stop`, or by `wait` if somebody else had the container stopped or killed, where the backend can tell."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -338,6 +344,12 @@ class Backend(ABC):
 
     supports_agent_settings: bool = False
     """Whether the backend hands a run's agent settings (`RunSpec.agent_settings`) to the entrypoint."""
+
+    supports_command: bool = False
+    """Whether the backend runs `RunSpec.command`. Without it, a run that ended without a grade is not graded again."""
+
+    artifact_limit: int | None = None
+    """The most bytes that a file of `RunSpec.artifacts` can have, or None without a limit."""
 
     def image_takes_agent_settings(self, image: str) -> bool:
         """Whether the entrypoint of `image` gives the agent its settings: the image has `AGENT_SETTINGS_LABEL`."""

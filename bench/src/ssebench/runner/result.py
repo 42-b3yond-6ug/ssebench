@@ -203,12 +203,39 @@ class _OneGrade(BaseModel):
         return grade
 
 
+class GradingFailure(BaseModel):
+    """Where a run that was not graded failed, as its entrypoint saw it."""
+
+    step: Literal["agent_phase_end", "grading"]
+    # Something shows that the run itself is the reason, and not a failure of SSEBench.
+    by_run: bool
+
+
 class RuntimeResult(BaseModel):
     agent_duration: int
     agent_timeout: bool
     evaluator_timeout: bool
     # The agent's exit status, 124 after a timeout. None when the evaluator did not record one.
     agent_exit_code: int | None = None
+    # Set when the entrypoint wrote the result because the evaluator left none.
+    grading_failure: GradingFailure | None = Field(default=None, exclude_if=lambda failure: failure is None)
+
+
+class Regrade(BaseModel):
+    """A run that ended without a grade although its model had answered, and how it was graded again."""
+
+    # What the run was at: the agent's work, the end of the agent phase, saving the patch, or the checks.
+    step: Literal["agent", "agent_phase_end", "saving", "grading"]
+    error: str
+    """What the run said when it ended."""
+    saved: GradeStatus | None = None
+    """What grading the saved patch, proof of concept or finding again gave; None when it was not graded again."""
+    control: GradeStatus | None = None
+    """What grading the untouched project gave, or the task's own proof of concept or finding in the other kinds."""
+    undecided: str | None = None
+    """Why the run stays an error."""
+    finished: bool = True
+    """False while the run is graded again, and for good if `ssebench run` ended before that was over."""
 
 
 class RunConfig(BaseModel):
@@ -242,19 +269,21 @@ class EvaluationResult(_OneGrade):
     detect_result: DetectResult | None = None
     runtime_result: RuntimeResult
     config: RunConfig | None = None
+    regrade: Regrade | None = Field(default=None, exclude_if=lambda regrade: regrade is None)
 
 
-def model_never_answered(result: EvaluationResult, spend: float | None) -> str | None:
+def model_never_answered(result: EvaluationResult, spend: float | None, answered: bool = False) -> str | None:
     """Why the run says nothing about the model, or None when it does.
 
     An agent that exits non-zero while the proxy booked no spend for the run was not answered by the
     model: the provider key may be invalid, or the provider down. Its grade is that of the unmodified
     project, which a model that tried and failed also gets, so the run is an error, not a failure.
     With an unknown spend, None, the proxy may have been down for the agent too, so the run is an error as well.
+    `answered` is whether the proxy's log shows an answered call all the same, as for a model without a price.
     Neither case looks at the grade: a run that passed every check becomes an error too, and keeps its checks.
     """
     code = result.runtime_result.agent_exit_code
-    if code is None or code == 0 or (spend is not None and spend > 0):
+    if code is None or code == 0 or answered or (spend is not None and spend > 0):
         return None
     if spend is None:
         return (
@@ -320,6 +349,8 @@ class PerTaskEvaluationResult(_OneGrade):
     # What a person should look at in the patch of a repair run; it has no part in the grade. None when it was not
     # scanned, as in the other kinds.
     patch_scan: PatchScan | None = None
+    # Only a run that ended without a grade has it.
+    regrade: Regrade | None = Field(default=None, exclude_if=lambda regrade: regrade is None)
 
     @property
     def needs_review(self) -> bool:
@@ -353,4 +384,5 @@ class PerTaskEvaluationResult(_OneGrade):
             task_files_sha256=task_files_sha256,
             dataset_version=dataset_version,
             ssebench_version=VERSION,
+            regrade=crs.regrade,
         )
