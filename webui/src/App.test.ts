@@ -42,8 +42,9 @@ beforeEach(() => {
       return Response.json({ status: "ok", terminal: false, assistant: true })
     }
     if (path === "/api/containers") {
+      const now = listing
       await held
-      return Response.json(listing)
+      return Response.json(now)
     }
     const [, id, rest] =
       /^\/api\/containers\/([^/]+)\/opencode\/([^?]+)/.exec(path) ?? []
@@ -230,6 +231,50 @@ describe("the list of runs", () => {
     await act(async () => answer())
     await pass(20)
     expect(listings()).toBe(before + 2)
+  })
+
+  test("says how a run ended whose container is kept, and asks less often", async () => {
+    await render(createElement(App))
+    // The container goes on running after the grading
+    listing = {
+      containers: [
+        { ...run("run-a"), grade: "passed" },
+        { ...run("run-b"), grade: "failed" },
+      ],
+    }
+    await pass(20)
+    expect(text()).toContain("model of run-aPassed")
+    expect(text()).toContain("model of run-bFailed")
+    await pass(600)
+    const before = listings()
+    // One step at a time: no look starts while another one is under way
+    for (let minute = 0; minute < 10; minute++) await pass(60)
+    expect(listings()).toBe(before + 10)
+  })
+
+  test("is read again when a run was stopped here", async () => {
+    await render(createElement(App))
+    await openRun("run-a")
+    const before = listings()
+    await act(async () =>
+      document.querySelector<HTMLElement>("[title='Detach']")!.click()
+    )
+    await click("Detach + Stop")
+    expect(listings()).toBe(before + 1)
+  })
+
+  test("keeps the newest answer when an older one comes after it", async () => {
+    await render(createElement(App))
+    let answer = () => {}
+    held = new Promise((resolve) => (answer = resolve))
+    await pass(20)
+    held = undefined
+    listing = { containers: [over("run-a", "passed"), run("run-b")] }
+    await click("Attach to Container")
+    await click("Refresh")
+    expect(text()).toContain("model of run-aPassed")
+    await act(async () => answer())
+    expect(text()).toContain("model of run-aPassed")
   })
 
   test("leaves the assistant open when the run ends under it", async () => {
