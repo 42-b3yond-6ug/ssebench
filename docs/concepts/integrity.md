@@ -157,8 +157,11 @@ subdirectory at the archive path; the result the CLI trusts is
 directory is `0700` root, so neither `model` nor `sse-runner` can reach it,
 whoever owns the run directory on the host. The evaluator writes the grade
 with an atomic replace into that directory, and the daemon writes `final.patch`
-and its logs there too, so a symlink the agent plants in its own archive
-cannot redirect a root write. The agent gets its own archive directory back
+and its logs there too, as the entrypoint does with the logs and the report of
+[plugins](/concepts/plugins-and-hooks#which-user-a-plugin-runs-as). The only root
+writes into the archive after the agent had it are a grading plugin's output and a
+copy of those logs, and both go to folders that the entrypoint makes anew, so a
+symlink the agent plants in its own archive cannot redirect a root write. The agent gets its own archive directory back
 when the agent phase ends, so a run can be cleared for the next one.
 
 ### The project's history is replaced

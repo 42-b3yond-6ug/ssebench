@@ -154,7 +154,7 @@ Each entry has:
 
 | Key | Type | Required | Description |
 |---|---|---|---|
-| `name` | string | yes | Name of the plugin; it must equal the name of its folder. |
+| `name` | string | yes | Name of the plugin; it must equal the name of its folder. `exploit` and `plugins` are taken: the archive has folders of these names. |
 | `enabled` | boolean | yes | Whether the plugin runs in every run; the `--plugin` option of ssebench run selects plugins for one run instead. |
 | `hook` | `before-agent` \| `on-agent` \| `after-agent` \| `before-grading` \| `on-grading` \| `after-grading` | yes | When the plugin runs: before (blocking), on (in parallel with) or after (blocking) the agent or the grading. |
 | `llm` | boolean | yes | Whether the plugin gets the run's model: `SSE_BASE_URL`, `SSE_API_KEY` and `SSE_MODEL_NAME`. |

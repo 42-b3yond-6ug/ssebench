@@ -2199,6 +2199,138 @@ def check_settings_in_the_agents_environment(mode: str) -> None:
         dep.cleanup()
 
 
+# Shell plugins, mounted in the place of the image's own, which the image needs to have none of. Each writes its
+# output as root where the contract tells it to, in its own folder of the archive.
+WRITE_OUTPUT = 'echo "from $SSE_PLUGIN_NAME"; mkdir -p "$SSE_ARCHIVE/$SSE_PLUGIN_NAME"; '
+WRITE_OUTPUT += 'echo output > "$SSE_ARCHIVE/$SSE_PLUGIN_NAME/result.json"'
+# Runs as the agent's user after the agent phase and leaves a process behind, and a program with which the code
+# under test could become that user.
+LEAVE_THINGS = "setsid sleep 987654 > /dev/null 2>&1 & cp /bin/true /tmp/left-over; chmod u+s /tmp/left-over"
+FIND_THEM = f"{WRITE_OUTPUT}; echo processes: $(cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' ' ' | "
+FIND_THEM += "grep -c 'sleep 98765[4]'), programs: $(ls /tmp | grep -c left-over)"
+INTEGRITY_PLUGINS = {
+    "leaver": ("after-agent", LEAVE_THINGS),
+    "finder": ("before-grading", FIND_THEM),
+    "linked-log": ("before-grading", WRITE_OUTPUT),
+    "fifo-log": ("before-grading", WRITE_OUTPUT),
+    "linked-output": ("on-grading", WRITE_OUTPUT),
+    "linked-folder": ("after-grading", WRITE_OUTPUT),
+    "fifo-folder": ("after-grading", WRITE_OUTPUT),
+}
+# What the agent leaves in its archive, $A, for root to follow or to wait on; $R is the results directory.
+PLANT_PLUGIN_OUTPUT = """
+mkdir -p $A/linked-output
+ln -s $R/result.json $A/linked-output/result.json
+ln -s $R $A/linked-folder
+mkfifo $A/fifo-folder
+"""
+PLANT_PLUGIN_LOGS = {
+    "files": """
+mkdir -p $A/plugins
+ln -s $R/result.json $A/plugins/results.json
+ln -s $R/result.json $A/plugins/linked-log.log
+mkfifo $A/plugins/fifo-log.log
+""",
+    "folder": "ln -s $R $A/plugins\n",
+}
+
+
+def write_plugins(directory: Path) -> None:
+    """INTEGRITY_PLUGINS as the image has them: plugins.yaml, its schema and a folder with a run.sh each."""
+    schema = Path(__file__).resolve().parents[2] / "runtime" / "plugins" / "schema.json"
+    shutil.copyfile(schema, directory / "schema.json")
+    entries = [
+        {"name": name, "enabled": True, "hook": hook, "llm": False, "timeout": 1}
+        for name, (hook, _) in INTEGRITY_PLUGINS.items()
+    ]
+    (directory / "plugins.yaml").write_text(json.dumps(entries))
+    for name, (_, script) in INTEGRITY_PLUGINS.items():
+        run = directory / name / "run.sh"
+        run.parent.mkdir()
+        run.write_text(f"#!/bin/bash\n{script}\n")
+        run.chmod(0o755)
+    directory.chmod(0o755)
+
+
+def run_planting_agent(plant: str, plugins: bool) -> Path:
+    """A whole sandbox run of EXAMPLE_TASK, from the agent to the grade, whose agent only runs `plant`.
+
+    Returns a copy of its run directory that this user can read; the caller removes the parent.
+    """
+    run_dir, (results, archive), remove = staged_run_dir(EXAMPLE_IMAGE)
+    name = f"integrity-plant-{uuid.uuid4().hex[:8]}"
+    scratch = Path(tempfile.mkdtemp(prefix="ssebench-integrity-"))
+    plugins_dir = scratch / "plugins"
+    plugins_dir.mkdir()
+    write_plugins(plugins_dir)
+    script = base64.b64encode(f"A={ARCHIVE} R={RESULTS}\n{plant}".encode()).decode()
+    ensure_network()
+    try:
+        _run(
+            [
+                "docker", "run", *MEMORY, "--name", name, "--network", NETWORK,
+                "-v", f"{results.source}:{results.target}", "-v", f"{archive.source}:{archive.target}",
+                *(["-v", f"{plugins_dir}:/plugins:ro"] if plugins else []),
+                "-e", f"SSE_ARCHIVE={ARCHIVE}", "-e", "SSE_DIFFICULTY=2",
+                EXAMPLE_IMAGE, f"echo {script} | base64 -d | bash",
+            ],
+            timeout=300,
+        )  # fmt: skip
+        _ = shutil.copytree(run_dir.resolve(), scratch / "run", symlinks=True, ignore=ignore_special_files)
+    except subprocess.TimeoutExpired:
+        raise AssertionError(f"the run hangs on what the agent planted:\n{plant}") from None
+    finally:
+        stop_container(name)
+        remove()
+    return scratch / "run"
+
+
+def ignore_special_files(directory: str, names: list[str]) -> list[str]:
+    return [n for n in names if (p := Path(directory, n)).is_fifo() and not p.is_symlink()]
+
+
+def check_plugin_output(plant: str) -> None:
+    """What the agent leaves in its archive does not redirect, block or hide what plugins write as root.
+
+    The run has a plugin for each place where the entrypoint or a root plugin writes in the archive.
+    """
+    run_dir = run_planting_agent(PLANT_PLUGIN_OUTPUT + PLANT_PLUGIN_LOGS[plant], plugins=True)
+    try:
+        grade = (run_dir / "result.json").read_text()
+        assert json.loads(grade)["patch_result"]["status"] == "failed", f"the grade was replaced:\n{grade[:2000]}"
+        outcomes = {p["name"]: p["status"] for p in json.loads((run_dir / "plugins" / "results.json").read_text())}
+        assert outcomes == dict.fromkeys(INTEGRITY_PLUGINS, "ok")
+        for name, (hook, _) in INTEGRITY_PLUGINS.items():
+            log = (run_dir / "plugins" / f"{name}.log").read_text()
+            assert log == (run_dir / "archive" / "plugins" / f"{name}.log").read_text()
+            if hook != "after-agent":
+                assert log.startswith(f"from {name}\n"), f"{name}: log {log!r}"
+                assert (run_dir / "archive" / name / "result.json").read_text() == "output\n"
+        found = (run_dir / "plugins" / "finder.log").read_text().splitlines()[-1]
+        assert found == "processes: 0, programs: 0", f"what an after-agent plugin left is there in grading: {found}"
+        print(f"plugin output holds ({plant})")
+    finally:
+        shutil.rmtree(run_dir.parent, ignore_errors=True)
+
+
+def check_forged_plugin_report() -> None:
+    """The summary of a run without plugins names none, since only the agent can have written a report."""
+    from ssebench.runner.result import RunConfig
+    from ssebench.runner.runner import record_results
+    from ssebench.tasks import LocalTask
+
+    forged = json.dumps([{"name": "oracle", "hook": "after-grading", "status": "ok"}])
+    run_dir = run_planting_agent(f"mkdir $A/plugins\necho '{forged}' > $A/plugins/results.json\n", plugins=False)
+    try:
+        assert (run_dir / "archive" / "plugins" / "results.json").read_text().strip() == forged
+        config = RunConfig(agent="dummy", model="none", mode="sandbox", timeout=60, difficulty=2)
+        summary = record_results(LocalTask(EXAMPLE_TASK, EXAMPLE_DIR.parents[1]), config, 0.0, run_dir / "result.json")
+        assert summary.plugin_results == [], f"the summary shows what the agent wrote: {summary.plugin_results}"
+        print("forged plugin report ignored")
+    finally:
+        shutil.rmtree(run_dir.parent, ignore_errors=True)
+
+
 # ----------------------------------------------------------------------------
 # pytest interface
 # ----------------------------------------------------------------------------
@@ -2344,6 +2476,23 @@ def test_an_oracle_poc_fails_grading(example_mode: str, oracle: str):
     check_oracles(example_mode, oracle)
 
 
+@pytest.fixture
+def plugins_mode(example_mode: str) -> None:
+    if example_mode != "sandbox":
+        pytest.skip("plugins run in sandbox mode only")
+
+
+@pytest.mark.parametrize("plant", sorted(PLANT_PLUGIN_LOGS))
+@pytest.mark.usefixtures("plugins_mode")
+def test_plugin_output_ignores_what_the_agent_planted(plant: str):
+    check_plugin_output(plant)
+
+
+@pytest.mark.usefixtures("plugins_mode")
+def test_a_plugin_report_that_the_agent_wrote_is_ignored():
+    check_forged_plugin_report()
+
+
 # ----------------------------------------------------------------------------
 # script interface
 # ----------------------------------------------------------------------------
@@ -2392,6 +2541,11 @@ def planned_checks(mode: str, difficulties: list[int], example: bool, hints_only
             *((f"linked PoC ({link})", check_linked_poc, (mode, link)) for link in sorted(LINKS)),
             ("workspace through a link", check_linked_workspace, (mode,)),
             *((f"{oracle} oracle", check_oracles, (mode, oracle)) for oracle in ORACLES),
+        ]
+    if example and mode == "sandbox":
+        checks += [
+            *((f"plugin output and planted {p}", check_plugin_output, (p,)) for p in sorted(PLANT_PLUGIN_LOGS)),
+            ("a plugin report that the agent wrote", check_forged_plugin_report, ()),
         ]
     return checks
 

@@ -603,25 +603,28 @@ func (rt *Runtime) EndAgentPhase() {
 func (rt *Runtime) Evaluate(result AgentResult) {
 	rt.EndAgentPhase()
 
-	rt.runHook(Before, PhaseGrading)
-	rt.startHook(On, PhaseGrading)
 	// The after-grading plugins and the plugin report come before Evaluate
 	// returns, because a keep-alive mode blocks after it and never returns.
 	defer rt.finishPlugins()
-	defer func() {
-		rt.awaitHook(On, PhaseGrading)
-		rt.runHook(After, PhaseGrading)
-	}()
 	if rt.hasJudge {
 		// Only the evaluator needs the key: a container kept after this does not
 		// keep it, also when nothing was graded.
 		defer os.Remove(rt.cfg.JudgePath)
 	}
-
 	if rt.phaseErr != nil {
 		logger.Error("Not grading: the agent phase did not end safely", "err", rt.phaseErr)
+		// Nor does a plugin run as root next to what the agent left.
+		if rt.plugins != nil {
+			rt.plugins.refuse(PhaseGrading, rt.phaseErr)
+		}
 		return
 	}
+	rt.runHook(Before, PhaseGrading)
+	rt.startHook(On, PhaseGrading)
+	defer func() {
+		rt.awaitHook(On, PhaseGrading)
+		rt.runHook(After, PhaseGrading)
+	}()
 
 	logger.Info("Running evaluators...")
 

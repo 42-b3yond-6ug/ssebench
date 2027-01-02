@@ -10,7 +10,8 @@
       "name": {
         "type": "string",
         "pattern": "^[a-z0-9][a-z0-9_-]*$",
-        "description": "Name of the plugin; it must equal the name of its folder."
+        "not": {"enum": ["exploit", "plugins"]},
+        "description": "Name of the plugin; it must equal the name of its folder. `exploit` and `plugins` are taken: the archive has folders of these names."
       },
       "enabled": {
         "type": "boolean",

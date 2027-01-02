@@ -32,8 +32,8 @@ def populate(results: Path, archive: Path) -> None:
     for name in ("result.json", "final.patch", "commits.log", "source.tar.gz", "daemon.log", "scriptrunner-1.log"):
         write(results / name)
     write(archive / "dialog.jsonl")
-    write(archive / "plugins" / "artifact.log")
-    write(archive / "plugins" / "results.json")
+    write(results / "plugins" / "artifact.log")
+    write(results / "plugins" / "results.json")
     write(archive / "artifact" / "stale.json")
 
 

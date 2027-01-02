@@ -26,7 +26,7 @@ from pathlib import Path
 # Files this plugin writes; excluded from the manifest so the manifest is a
 # stable index of the run's own artifacts, not of the plugin's bookkeeping.
 OUTPUT_DIR = "artifact"
-# The Go plugin runner's own log directory, written concurrently.
+# The plugin runner's log directory, written concurrently; its copy in the archive comes later.
 RUNNER_DIR = "plugins"
 # The archive's place in the run directory, which the CLI assembles on the host.
 ARCHIVE_DIR = "archive"
@@ -100,7 +100,7 @@ def main() -> int:
 
     out_dir = archive / OUTPUT_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
-    skip = {i for i in (dir_id(out_dir), dir_id(archive / RUNNER_DIR)) if i is not None}
+    skip = {i for i in (dir_id(out_dir), dir_id(results / RUNNER_DIR)) if i is not None}
 
     seen: set[tuple[int, int]] = set()
     files = [(path, path.relative_to(results).as_posix()) for path in iter_files(results, skip, seen)]

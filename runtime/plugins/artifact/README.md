@@ -10,7 +10,8 @@ including the MCP server's, and the agent's archive (`archive/`, with
 `artifact/manifest.json` in the archive directory (`SSE_ARCHIVE`), listing every
 results file with its path in the run directory, its size, SHA-256 and the
 component that wrote it. The manifest leaves out its own folder, the plugin
-runner's `archive/plugins/`, and `summary.json` and `reference.patch`, which the
+runner's `plugins/` and its copy `archive/plugins/`, which the entrypoint writes
+when the plugins are done, and `summary.json` and `reference.patch`, which the
 CLI writes after the container exits. That gives one integrity-checkable record of the
 run, so a stored or transferred result can be verified as complete and
 untampered without re-reading each file.
