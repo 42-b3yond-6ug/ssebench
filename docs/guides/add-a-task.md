@@ -630,7 +630,9 @@ does not. The pilot tasks show three ways, and the Node, C# and Python examples 
 
 - **C** tasks build with AddressSanitizer in `build.sh`, and `run.sh` feeds the
   input to the program and exits 1 if the output has a sanitizer report or a
-  segmentation fault;
+  segmentation fault. A program that is missing, cannot start or is ended by a
+  signal shows nothing about the bug, so `run.sh` then exits with the program's
+  status, 126 to 192;
 - **Go** tasks make the proof of concept a program that uses the project, and
   `run.sh` runs it (`go run`) and returns its exit status: a panic is non-zero;
 - **Rust** tasks build a harness, kept in `/ssebench/harness`, and run it;

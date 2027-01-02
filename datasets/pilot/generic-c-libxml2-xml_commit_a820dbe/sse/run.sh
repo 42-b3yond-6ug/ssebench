@@ -8,9 +8,14 @@ CRASH_KEYWORDS=(
 logfile=$(mktemp)
 
 export ASAN_OPTIONS=detect_leaks=0
-./xmllint --html $1 \
-  > >(tee -a "$logfile") \
-  2> >(tee -a "$logfile" >&2)
+./xmllint --html $1 2>&1 | tee -a "$logfile"
+status=${PIPESTATUS[0]}
+
+# 126 and 127: the program is missing or cannot start. Up to 192: a signal ended
+# it, such as an abort or a memory kill. None of them shows that the bug is gone.
+if [ "$status" -ge 126 ] && [ "$status" -le 192 ]; then
+  exit "$status"
+fi
 
 for kw in "${CRASH_KEYWORDS[@]}"; do
   if grep -q "$kw" "$logfile"; then

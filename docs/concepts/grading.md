@@ -127,7 +127,8 @@ status is the verdict:
 
 - **non-zero**: the vulnerability still triggers. For the C tasks, which build
   with AddressSanitizer, `run.sh` fails when the output contains a sanitizer
-  report or a segmentation fault. For the Go tasks, `run.sh` runs the proof of
+  report or a segmentation fault, and when the program is missing, cannot start
+  or is ended by a signal. For the Go tasks, `run.sh` runs the proof of
   concept as a program and fails when it exits non-zero, for example on a panic,
   or, in one task, when its output shows the bug. The Rust tasks run a harness
   that fails when the bug shows.
