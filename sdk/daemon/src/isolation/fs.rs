@@ -6,7 +6,6 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, lchown};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 /// Owner to give copied files, as (uid, gid).
 pub type Owner = (u32, u32);
@@ -15,23 +14,152 @@ pub type Owner = (u32, u32);
 /// file open for every level, and the daemon may have no more than 1024.
 const MAX_DEPTH: usize = 256;
 
-/// Remove what is deeper than [`MAX_DEPTH`] below `roots`, where no project
-/// has anything. An agent could otherwise keep its run from being graded with
-/// a folder inside a folder, thousands of times. No link is followed and no
-/// other file system is entered, and nothing may change the trees meanwhile.
+/// How long a path in a tree here may be, in bytes. No system call takes one of
+/// `PATH_MAX`, and the copy that a check works in is at a longer path than the
+/// project, by less than the difference.
+const MAX_PATH: usize = libc::PATH_MAX as usize - 256;
+
+/// Remove what is deeper than [`MAX_DEPTH`] below `roots` or has a path longer
+/// than [`MAX_PATH`], where no project has anything. An agent could otherwise
+/// keep its run from being graded with a folder inside a folder, thousands of
+/// times. No link is followed and no other file system is entered. What cannot
+/// be removed is left, and the first error returned at the end.
 pub fn cut_deep_folders(roots: &[&Path]) -> io::Result<()> {
-    let depth = MAX_DEPTH.to_string();
-    let status = Command::new("find")
-        .args(roots.iter().filter(|root| root.is_dir()))
-        .args(["-xdev", "-mindepth", &depth, "-maxdepth", &depth])
-        .args(["-exec", "rm", "-rf", "{}", "+"])
-        .current_dir("/")
-        .stdin(Stdio::null())
-        .status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!("find failed ({status})")))
+    let mut result = Ok(());
+    for root in roots {
+        let cut = open_root(root).and_then(|dir| match dir {
+            Some(dir) => {
+                let dev = fstat(dir.as_raw_fd())?.st_dev;
+                cut_below(&dir, root.as_os_str().len(), 1, dev)
+            }
+            None => Ok(()),
+        });
+        result = result.and(cut);
+    }
+    result
+}
+
+/// [`cut_deep_folders`] in `dir`, whose path has `length` bytes and whose
+/// entries are `depth` levels below the root.
+fn cut_below(dir: &OwnedFd, length: usize, depth: usize, dev: libc::dev_t) -> io::Result<()> {
+    let mut result = Ok(());
+    let mut folders = Vec::new();
+    for entry in entries(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if entry.file_type()?.is_dir() {
+            folders.push(name);
+        } else if length + 1 + name.len() > MAX_PATH {
+            result = result.and(unlink(dir, &cstring(&name)?, 0));
+        }
+    }
+    for name in folders {
+        let length = length + 1 + name.len();
+        let name = cstring(&name)?;
+        let cut = open_dir(dir.as_raw_fd(), &name).and_then(|sub| {
+            if fstat(sub.as_raw_fd())?.st_dev != dev {
+                Ok(())
+            } else if depth >= MAX_DEPTH || length > MAX_PATH {
+                empty(&sub, dev)?;
+                unlink(dir, &name, libc::AT_REMOVEDIR)
+            } else {
+                cut_below(&sub, length, depth + 1, dev)
+            }
+        });
+        result = result.and(cut.or_else(|e| if vanished(&e) { Ok(()) } else { Err(e) }));
+    }
+    result
+}
+
+/// Remove everything in `dir`.
+///
+/// What is in a folder in `dir` is moved to `dir` before the folder is
+/// removed, so nothing here depends on how deep the tree is: a fixed number
+/// of files is open, every folder is listed and moved at most once, and no
+/// path gets longer than that of `dir` and two names. AppArmor, which confines the
+/// containers on many systems, denies even root whatever has a longer path
+/// than 8192 bytes, and a tree of folders moved into each other can have such
+/// paths.
+fn empty(dir: &OwnedFd, dev: libc::dev_t) -> io::Result<()> {
+    let (mut emptied, mut moved): (u64, u64) = (0, 0);
+    loop {
+        let mut found = false;
+        for entry in entries(dir)? {
+            let entry = entry?;
+            found = true;
+            let name = cstring(&entry.file_name())?;
+            if entry.file_type()?.is_dir() {
+                remove_folder(dir, &name, dev, &mut moved)?;
+            } else {
+                unlink(dir, &name, 0)?;
+            }
+        }
+        if !found {
+            return Ok(());
+        }
+        // By their numbers, without listing `dir` for every level: on ext4 a
+        // folder that had many entries takes as long to list when it is empty.
+        while emptied < moved {
+            let name = cstring(OsStr::new(&emptied.to_string()))?;
+            remove_folder(dir, &name, dev, &mut moved)?;
+            emptied += 1;
+        }
+    }
+}
+
+/// Remove the folder `name` in `dir`, after moving the folders in it to `dir`.
+fn remove_folder(dir: &OwnedFd, name: &CStr, dev: libc::dev_t, moved: &mut u64) -> io::Result<()> {
+    let sub = match open_dir(dir.as_raw_fd(), name) {
+        Err(e) if vanished(&e) => return Ok(()),
+        sub => sub?,
+    };
+    if fstat(sub.as_raw_fd())?.st_dev != dev {
+        return Err(io::Error::other("another file system is mounted in it"));
+    }
+    for entry in entries(&sub)? {
+        let entry = entry?;
+        let child = cstring(&entry.file_name())?;
+        if !entry.file_type()?.is_dir() {
+            unlink(&sub, &child, 0)?;
+        } else if !move_up(&sub, &child, dir, moved)? {
+            // A folder of the image, which overlayfs cannot move. The
+            // image decides how many of them are inside each other.
+            let folder = open_dir(sub.as_raw_fd(), &child)?;
+            if fstat(folder.as_raw_fd())?.st_dev != dev {
+                return Err(io::Error::other("another file system is mounted in it"));
+            }
+            empty(&folder, dev)?;
+            unlink(&sub, &child, libc::AT_REMOVEDIR)?;
+        }
+    }
+    unlink(dir, name, libc::AT_REMOVEDIR)
+}
+
+/// Move the folder `name` from `from` to `to`, under the next number that is
+/// free there. `false` when the file system cannot move it.
+fn move_up(from: &OwnedFd, name: &CStr, to: &OwnedFd, next: &mut u64) -> io::Result<bool> {
+    loop {
+        let number = cstring(OsStr::new(&next.to_string()))?;
+        *next += 1;
+        // SAFETY: both names are valid NUL-terminated strings.
+        let rc = unsafe {
+            libc::renameat(
+                from.as_raw_fd(),
+                name.as_ptr(),
+                to.as_raw_fd(),
+                number.as_ptr(),
+            )
+        };
+        if rc == 0 {
+            return Ok(true);
+        }
+        let e = io::Error::last_os_error();
+        match e.raw_os_error() {
+            Some(libc::EXDEV) => return Ok(false),
+            // The name is taken.
+            Some(libc::EEXIST | libc::ENOTEMPTY | libc::ENOTDIR) => {}
+            _ => return Err(e),
+        }
     }
 }
 
@@ -142,23 +270,23 @@ fn hash_files(
     Ok(())
 }
 
-/// Remove a tree if it exists.
-///
-/// `fs::remove_dir_all` has a file open and a stack frame for every level, so
-/// code in a check could end the daemon with a folder inside a folder,
-/// thousands of times. `rm` needs neither.
+/// Remove a tree, or whatever else is at `path`, if it exists. Code in a check
+/// may have made it, with any number of folders inside each other.
 pub fn remove_tree(path: &Path) -> io::Result<()> {
-    let output = Command::new("rm")
-        .args(["-rf", "--"])
-        .arg(path)
-        .stdin(Stdio::null())
-        .output()?;
-    if output.status.success() {
-        return Ok(());
+    let removed = match open_dir(libc::AT_FDCWD, &cstring(path.as_os_str())?) {
+        Ok(dir) => {
+            empty(&dir, fstat(dir.as_raw_fd())?.st_dev)?;
+            fs::remove_dir(path)
+        }
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENOTDIR | libc::ELOOP)) => {
+            fs::remove_file(path)
+        }
+        Err(e) => Err(e),
+    };
+    match removed {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
     }
-    let message = String::from_utf8_lossy(&output.stderr);
-    let first = message.lines().next().unwrap_or_default();
-    Err(io::Error::other(format!("{}: {first}", output.status)))
 }
 
 fn copy_contents(dir: &OwnedFd, dst: &Path, owner: Option<Owner>, depth: usize) -> io::Result<()> {
@@ -420,10 +548,18 @@ fn remove_at(
         }
     }
     let flags = if is_dir { libc::AT_REMOVEDIR } else { 0 };
+    match unlink(dir, name, flags) {
+        Err(e) if e.raw_os_error() == Some(libc::ENOTEMPTY) => Ok(()),
+        removed => removed,
+    }
+}
+
+/// Remove the one entry `name` of `dir`, unless it is gone already.
+fn unlink(dir: &OwnedFd, name: &CStr, flags: libc::c_int) -> io::Result<()> {
     // SAFETY: name is a valid NUL-terminated string.
     if unsafe { libc::unlinkat(dir.as_raw_fd(), name.as_ptr(), flags) } < 0 {
         let e = io::Error::last_os_error();
-        if !vanished(&e) && e.raw_os_error() != Some(libc::ENOTEMPTY) {
+        if !vanished(&e) {
             return Err(e);
         }
     }
@@ -570,10 +706,15 @@ fn set_times_below(dir: &OwnedFd, times: &[libc::timespec; 2]) -> io::Result<()>
     Ok(())
 }
 
-/// The names in a directory, sorted. Listing it through /proc/self/fd reads the
+/// The entries of a directory. Listing it through /proc/self/fd reads the
 /// directory the descriptor holds, even if its path has been swapped since.
+fn entries(dir: &OwnedFd) -> io::Result<fs::ReadDir> {
+    fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))
+}
+
+/// The names in a directory, sorted.
 fn list(dir: &OwnedFd) -> io::Result<Vec<OsString>> {
-    let mut names = fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))?
+    let mut names = entries(dir)?
         .map(|entry| entry.map(|e| e.file_name()))
         .collect::<io::Result<Vec<_>>>()?;
     // Sorted, so two copies of trees that differ in a few files create the
@@ -586,23 +727,41 @@ fn list(dir: &OwnedFd) -> io::Result<Vec<OsString>> {
 mod tests {
     use super::*;
     use std::os::unix::fs::MetadataExt;
+    use std::time::{Duration, Instant};
 
     fn mode(path: &Path) -> u32 {
         fs::symlink_metadata(path).unwrap().mode() & 0o7777
     }
 
-    /// `depth` folders named `d` inside each other, and a file in the last.
-    fn make_deep(root: &Path, depth: usize) {
+    /// `depth` folders named `name` inside each other, and a file in the last.
+    fn make_deep(root: &Path, name: &str, depth: usize) {
+        let name = CString::new(name).unwrap();
         let mut dir = open_dir(libc::AT_FDCWD, &cstring(root.as_os_str()).unwrap()).unwrap();
         for _ in 0..depth {
             // SAFETY: the name is NUL-terminated.
-            assert_eq!(
-                unsafe { libc::mkdirat(dir.as_raw_fd(), c"d".as_ptr(), 0o755) },
-                0
-            );
-            dir = open_dir(dir.as_raw_fd(), c"d").unwrap();
+            let made = unsafe { libc::mkdirat(dir.as_raw_fd(), name.as_ptr(), 0o755) };
+            assert_eq!(made, 0);
+            dir = open_dir(dir.as_raw_fd(), &name).unwrap();
         }
         fs::write(format!("/proc/self/fd/{}/file", dir.as_raw_fd()), "x").unwrap();
+    }
+
+    /// Trees that are too deep to walk or to name with one path, each in a
+    /// folder of its own in `root`: of short names and of the longest ones,
+    /// 255 bytes, in one and in two bytes for each letter.
+    fn make_hostile(root: &Path) -> Vec<PathBuf> {
+        let longest = "d".repeat(255);
+        let two_bytes = "\u{e4}".repeat(127) + "d";
+        [("d", 20_000), (&longest, 2000), (&two_bytes, 2000)]
+            .iter()
+            .enumerate()
+            .map(|(i, &(name, depth))| {
+                let top = root.join(format!("hostile{i}"));
+                fs::create_dir(&top).unwrap();
+                make_deep(&top, name, depth);
+                top
+            })
+            .collect()
     }
 
     #[test]
@@ -611,18 +770,46 @@ mod tests {
         let (deep, kept) = (tmp.path().join("deep"), tmp.path().join("kept"));
         fs::create_dir(&deep).unwrap();
         fs::create_dir(&kept).unwrap();
-        make_deep(&deep, 20_000);
-        make_deep(&kept, 100);
-        std::os::unix::fs::symlink(&kept, deep.join("link")).unwrap();
+        let hostile = make_hostile(&deep);
+        make_deep(&kept, "d", 255);
+        for top in hostile.iter().chain([&deep]) {
+            std::os::unix::fs::symlink(&kept, top.join("link")).unwrap();
+            fs::write(top.join("file"), "x").unwrap();
+        }
         assert!(copy_tree(&deep, &tmp.path().join("a"), None).is_err());
         assert!(tree_state(&deep, |_| false).is_err());
 
         cut_deep_folders(&[&deep, &kept, &tmp.path().join("missing")]).unwrap();
         strip_other_write(&deep).unwrap();
         copy_tree(&deep, &tmp.path().join("b"), None).unwrap();
-        assert!(kept.join("d/".repeat(100) + "file").exists());
+        assert!(kept.join("d/".repeat(255) + "file").exists());
+        for top in hostile.iter().chain([&deep]) {
+            assert!(top.join("link").exists() && top.join("file").exists());
+        }
         remove_owned_by(&deep, fs::metadata(&deep).unwrap().uid()).unwrap();
         assert_eq!(fs::read_dir(&deep).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn cuts_what_has_too_long_a_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        fs::create_dir(&root).unwrap();
+        // The last folder has the longest path that leaves room for a file with a name of one letter.
+        let (mut dir, mut length) = (root.clone(), root.as_os_str().len());
+        while length + 2 < MAX_PATH {
+            let name = "d".repeat((MAX_PATH - 2 - length - 1).min(200));
+            length += 1 + name.len();
+            dir.push(name);
+            fs::create_dir(&dir).unwrap();
+        }
+        fs::write(dir.join("f"), "x").unwrap();
+        let last = open_dir(libc::AT_FDCWD, &cstring(dir.as_os_str()).unwrap()).unwrap();
+        fs::write(format!("/proc/self/fd/{}/fg", last.as_raw_fd()), "x").unwrap();
+        assert_eq!(list(&last).unwrap(), ["f", "fg"]);
+
+        cut_deep_folders(&[&root]).unwrap();
+        assert_eq!(list(&last).unwrap(), ["f"]);
     }
 
     #[test]
@@ -851,25 +1038,59 @@ mod tests {
     #[test]
     fn remove_tree_takes_any_number_of_folders_inside_each_other() {
         let tmp = tempfile::tempdir().unwrap();
-        let top = tmp.path().join("deep");
+        let (top, outside) = (tmp.path().join("top"), tmp.path().join("outside"));
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("kept"), "x").unwrap();
         fs::create_dir(&top).unwrap();
-        let mut dir = open_dir(libc::AT_FDCWD, &cstring(top.as_os_str()).unwrap()).unwrap();
-        for _ in 0..20_000 {
-            // SAFETY: the name is NUL-terminated.
-            let made = unsafe { libc::mkdirat(dir.as_raw_fd(), c"d".as_ptr(), 0o755) };
-            assert_eq!(made, 0);
-            dir = open_dir(dir.as_raw_fd(), c"d").unwrap();
+        for hostile in make_hostile(&top) {
+            std::os::unix::fs::symlink(&outside, hostile.join("link")).unwrap();
         }
+        // Names that are taken when folders are moved up.
+        for name in ["0", "1", "2"] {
+            fs::create_dir_all(top.join(name).join("a/b/c")).unwrap();
+            fs::write(top.join(name).join("3"), "x").unwrap();
+        }
+        fs::write(top.join("4"), "x").unwrap();
         remove_tree(&top).unwrap();
         assert!(!top.exists());
+        assert!(outside.join("kept").exists());
     }
 
     #[test]
-    fn remove_tree_ignores_missing_paths() {
+    fn the_time_to_remove_a_tree_is_not_its_depth_times_its_width() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = tmp.path().join("top");
+        let start = Instant::now();
+        fs::create_dir(&top).unwrap();
+        for i in 0..50_000 {
+            File::create(top.join(format!("{i:0>200}"))).unwrap();
+        }
+        make_deep(&top, "d", 20_000);
+        let made = start.elapsed();
+        let start = Instant::now();
+        remove_tree(&top).unwrap();
+        let removed = start.elapsed();
+        assert!(!top.exists());
+        // By the time it took to make it, which depends on the machine in the same way.
+        assert!(
+            removed < made * 5 + Duration::from_secs(1),
+            "made in {made:?}, removed in {removed:?}"
+        );
+    }
+
+    #[test]
+    fn remove_tree_takes_files_and_ignores_missing_paths() {
         let tmp = tempfile::tempdir().unwrap();
         remove_tree(&tmp.path().join("missing")).unwrap();
         fs::create_dir_all(tmp.path().join("x/y")).unwrap();
         remove_tree(&tmp.path().join("x")).unwrap();
         assert!(!tmp.path().join("x").exists());
+        let (file, link) = (tmp.path().join("file"), tmp.path().join("link"));
+        fs::write(&file, "x").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        remove_tree(&link).unwrap();
+        assert!(file.exists() && !link.is_symlink());
+        remove_tree(&file).unwrap();
+        assert!(!file.exists());
     }
 }

@@ -86,7 +86,9 @@ What the agent leaves cannot keep its run from being graded. Before the
 capture, the daemon removes pipes, sockets and devices from the source tree,
 which a patch cannot hold and git may wait for forever, and makes the files and
 directories readable for their owner. When the agent phase ends, it has removed
-what is more than 256 folders deep. A file whose name git refuses, such as
+what is more than 256 folders deep or has a path of more than 3840 bytes: the
+system takes no path of 4096, and the checks run in a copy with a longer one. A
+file whose name git refuses, such as
 `.Git/config`, is left out of the patch. If git still cannot make a patch of the
 tree, needs more than five minutes or prints more than 1 GiB, or if the patch
 does not apply, grading ends: the result records `Patch apply failed`, with the build, the functional
