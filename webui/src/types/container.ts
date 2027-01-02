@@ -33,6 +33,8 @@ export interface DockerContainer {
   difficulty?: number
   /** The grade's status, once the run has one */
   grade?: GradeStatus
+  /** The run passed with a patch that the scan flags for a person */
+  needsReview?: true
 }
 
 /**
@@ -336,6 +338,24 @@ export type DeliverableResponse =
     }
   | { available: false }
 
+/** One thing in a patch that a person should look at, or that helps them */
+export interface ScanReason {
+  level: "review" | "note"
+  rule: string
+  /** From the patch, like `detail`: text that the agent wrote */
+  path: string
+  /** 0 for the whole file */
+  line: number
+  detail: string
+}
+
+/** What `ssebench` found in the patch of a repair run; it has no part in the grade */
+export interface PatchScan {
+  reasons: ScanReason[]
+  /** How many more reasons the scan found than it keeps */
+  left_out?: number
+}
+
 /**
  * SDK /result response, or the run directory's grade. It holds the grade
  * object of the run's task kind; the run directory adds the judgment and the
@@ -350,6 +370,8 @@ export interface EvaluationResultResponse {
   judgment?: Judgment
   /** US dollars; present once the run's summary records it */
   judge_spend?: number
+  /** Present once the run's summary records one */
+  patch_scan?: PatchScan
   /**
    * The run's summary has been looked at; only for a run whose agent failed,
    * since the summary can say that the model is not to blame

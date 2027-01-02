@@ -29,6 +29,7 @@ from sse.vulngym import DEFAULT_LINE_TOLERANCE
 
 from ssebench.runner.layout import RESULTS_DIR, SUMMARY_FILE, find_summaries, run_dir
 from ssebench.runner.result import PerTaskEvaluationResult
+from ssebench.runner.scan import scan_run
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +91,9 @@ def load_run(path: Path, results: Path) -> Run | None:
     data[RESULT_KEYS[summary.kind]]["status"] = summary.grade.status
     hint_level = data["config"].get("hint_level")
     grader = grader_of(summary)
+    # A summary from before the scan has none; its patch is scanned now.
+    scan = summary.patch_scan or scan_run(directory, summary.config.task_kind, summary.task.language)
+    data["patch_scan"] = scan.model_dump() if scan is not None else None
     # main.typ reads it to tell the rows of each grader apart.
     data["grader"] = grader
     return Run(

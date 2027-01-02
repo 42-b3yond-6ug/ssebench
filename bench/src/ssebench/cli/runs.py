@@ -382,6 +382,18 @@ def _integer(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _needs_review(summary: dict[str, Any], grade: dict[str, Any] | None) -> bool:
+    """Whether the run passed with a patch that the scan flags for a person."""
+    scan = summary.get("patch_scan")
+    reasons = scan.get("reasons") if isinstance(scan, dict) else None
+    return (
+        grade is not None
+        and grade.get("status") == "passed"
+        and isinstance(reasons, list)
+        and any(isinstance(reason, dict) and reason.get("level") == "review" for reason in reasons)
+    )
+
+
 def past_run(summary_path: Path) -> dict[str, Any] | None:
     """A finished run from its summary, or None if the file does not parse as one."""
     try:
@@ -417,6 +429,7 @@ def past_run(summary_path: Path) -> dict[str, Any] | None:
         "task_kind": _string(config.get("task_kind")) or DEFAULT_TASK_KIND,
         "hint_level": _integer(config.get("hint_level", DEFAULT_HINT_LEVEL)),
         "difficulty": _integer(config.get("difficulty")),
+        "needs_review": _needs_review(summary, grade),
         "started_at": _string(summary.get("started_at")),
         "dir": str(directory.resolve()),
     }

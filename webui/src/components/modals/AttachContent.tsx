@@ -536,6 +536,7 @@ function ContainerRow({
       {/* Grade, or state while it has none */}
       <span
         className={`col-start-2 row-start-1 w-[68px] flex-shrink-0 rounded-full py-0.5 text-center text-xs font-medium ${OUTCOME_STYLE[outcome.tone].badge}`}
+        title={outcome.hint}
       >
         {outcome.label}
       </span>

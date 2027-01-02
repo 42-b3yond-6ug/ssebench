@@ -183,6 +183,13 @@ describe("readReview", () => {
 
 describe("readProject and readGrade", () => {
   test("build the daemon's answers from the summary and the grade", () => {
+    const reason = {
+      level: "review",
+      rule: "exit",
+      path: "a.go",
+      line: 3,
+      detail: "ends or signals the process: os.Exit(0)",
+    }
     const dir = runDir("summary")
     writeFileSync(
       join(dir, "summary.json"),
@@ -195,6 +202,11 @@ describe("readProject and readGrade", () => {
           task_description: { crash_report: ["reports/crash.txt"] },
           files: { poc: ["pocs/poc.go"] },
           reference: ["https://example.org"],
+        },
+        patch_scan: {
+          version: 1,
+          reasons: [reason, { level: "review", rule: 1 }, "odd"],
+          left_out: 0,
         },
       })
     )
@@ -219,6 +231,7 @@ describe("readProject and readGrade", () => {
       available: true,
       patch_result: { status: "passed" },
       runtime_result: { agent_duration: 3 },
+      patch_scan: { reasons: [reason] },
     } as never)
   })
 
@@ -289,6 +302,9 @@ describe("listing", () => {
     expect("taskKind" in container).toBe(false)
     expect("hintLevel" in container).toBe(false)
     expect("difficulty" in container).toBe(false)
+    expect("needsReview" in container).toBe(false)
+    const flagged = { ...(run as object), needs_review: true } as never
+    expect(pastToContainer(flagged).needsReview).toBe(true)
     expect(pastLabels(run)).toMatchObject({
       "ssebench.run-id": "r1",
       "ssebench.results": "/r/r1",

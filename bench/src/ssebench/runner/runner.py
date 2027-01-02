@@ -86,6 +86,7 @@ from ssebench.runner.result import (
     model_never_answered,
     not_graded,
 )
+from ssebench.runner.scan import scan_run
 from ssebench.tasks import Task
 from ssebench.tasks.hints import check_hint_level
 from ssebench.tasks.kinds import check_task_kind
@@ -419,6 +420,9 @@ def record_results(
     if per_task_result.over_budget:
         logger.warning(f"The run spent ${spend:.2f}, clearly more than its budget of ${MAX_BUDGET}: look at its calls")
     per_task_result.plugin_results = read_plugin_report(evaluator_file.parent)
+    per_task_result.patch_scan = scan_run(evaluator_file.parent, run_config.task_kind, per_task_result.task.language)
+    if per_task_result.needs_review:
+        logger.warning("The run passed, but its patch has something that a person should look at: see its summary")
     summary_file, summary = evaluator_file.with_name(SUMMARY_FILE), per_task_result.model_dump_json()
     try:
         replace_file(summary_file, summary)

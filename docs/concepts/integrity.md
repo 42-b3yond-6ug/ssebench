@@ -389,6 +389,10 @@ reach:
   root processes, so it is contained by ordinary Unix permissions, not
   sandboxed. The difficulty gate decides which checks the agent may ask for,
   not what that code does once a check runs it.
+- **A patch can pass without fixing the bug.** The checks run the program that
+  the patch changed, so the patch decides part of what they see. The
+  [patch scan](/concepts/results#patch-scan) flags passed runs whose patch a
+  person should read, but it finds only plain patterns.
 - **The model is outside the container.** The network policy stops the container
   from reaching the internet, not the model: requests to the proxy go to the
   provider. SSEBench's own proxy [refuses](/concepts/litellm-proxy#the-stack)

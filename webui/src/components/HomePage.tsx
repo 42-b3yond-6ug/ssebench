@@ -178,6 +178,7 @@ export function HomePage() {
                       className={`col-start-2 row-start-1 w-[68px] rounded-full py-0.5 text-center text-xs font-medium md:col-start-4 ${
                         OUTCOME_STYLE[runOutcome(container).tone].badge
                       }`}
+                      title={runOutcome(container).hint}
                     >
                       {runOutcome(container).label}
                     </span>

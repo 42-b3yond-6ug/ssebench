@@ -43,8 +43,18 @@ export type OutcomeTone = "passed" | "failed" | "error" | "live" | "neutral"
 export function runOutcome(container: DockerContainer): {
   label: string
   tone: OutcomeTone
+  /** What the label leaves open, for a tooltip */
+  hint?: string
 } {
-  if (container.grade === "passed") return { label: "Passed", tone: "passed" }
+  if (container.grade === "passed") {
+    return container.needsReview
+      ? {
+          label: "Passed ⚑",
+          tone: "passed",
+          hint: "Passed, but the patch has something that a person should look at",
+        }
+      : { label: "Passed", tone: "passed" }
+  }
   if (container.grade === "failed") return { label: "Failed", tone: "failed" }
   if (container.grade === "error") return { label: "Error", tone: "error" }
   if (container.status === "running") return { label: "Running", tone: "live" }
