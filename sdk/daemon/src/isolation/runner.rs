@@ -13,7 +13,7 @@ use super::account::Account;
 use super::exec::{kill_all_processes_of, run_captured_within};
 use super::fs::{
     Owner, chmod_dir, copy_file, copy_tree, remove_owned_by, remove_tree, strip_other_write,
-    write_new_file,
+    tree_state, write_new_file,
 };
 use super::state::remove_state_of;
 use super::task_files::TaskFiles;
@@ -91,8 +91,9 @@ pub struct TaskRunner {
     root: PathBuf,
     task_files: Option<TaskFiles>,
     home: PathBuf,
-    /// Where [`TaskRunner::session_copy`] makes its workspaces.
-    shared: PathBuf,
+    /// Where [`TaskRunner::session_copy`] makes its workspaces, and the
+    /// [`tree_state`] of the project that the path stands for.
+    shared: Option<(u64, PathBuf)>,
     tmp_root: PathBuf,
     tmp: PathBuf,
     gradle_template: PathBuf,
@@ -123,6 +124,10 @@ impl Workspace {
     pub fn src(&self) -> PathBuf {
         self.path.join("src")
     }
+}
+
+fn is_go_source(name: &OsStr) -> bool {
+    Path::new(name).extension() == Some(OsStr::new("go"))
 }
 
 /// Create the directory `path`, which must not exist, for the daemon alone.
@@ -171,7 +176,7 @@ impl TaskRunner {
             root: root.to_path_buf(),
             task_files: Some(task_files),
             home: PathBuf::new(),
-            shared: PathBuf::new(),
+            shared: None,
             tmp_root: PathBuf::from(TMP_ROOT),
             tmp: PathBuf::new(),
             gradle_template: PathBuf::from(GRADLE_HOME_TEMPLATE),
@@ -191,7 +196,7 @@ impl TaskRunner {
             root: root.to_path_buf(),
             task_files: None,
             home: PathBuf::new(),
-            shared: PathBuf::new(),
+            shared: None,
             tmp_root: root.to_path_buf(),
             tmp: PathBuf::new(),
             gradle_template: PathBuf::from(GRADLE_HOME_TEMPLATE),
@@ -247,7 +252,7 @@ impl TaskRunner {
                 .context("failed to make the runner's Gradle home")?;
         }
         self.home = home;
-        self.shared = self.root.join(random_name("work"));
+        self.shared = None;
         self.tmp = self.make_tmp(std::iter::repeat_with(|| {
             random_name_of("sse", TMP_NAME_BYTES)
         }))?;
@@ -339,13 +344,26 @@ impl TaskRunner {
         Ok(Workspace::at(path))
     }
 
-    /// A new workspace with a copy of the project at `source`, at the same
-    /// path every time in a session. The path is part of the key under which Go
-    /// caches what it compiles, so at a new path it compiles the project and
-    /// its vendored dependencies again. An earlier workspace there that was not
-    /// [set aside](TaskRunner::set_aside) is removed.
+    /// A new workspace with a copy of the project at `source`, at the same path
+    /// in a session until a file that is not Go source changes. The path is part
+    /// of the key under which Go caches what it compiles, so at a new path it
+    /// compiles the project and its vendored dependencies again. At the same
+    /// path it does not notice a change in a file that C or assembly code
+    /// includes from outside its own package's directory; such a file that the
+    /// build script makes from Go source goes unnoticed here, too. An earlier
+    /// workspace there that was not [set aside](TaskRunner::set_aside) is
+    /// removed.
     pub fn session_copy(&mut self, source: &Path) -> Result<Workspace> {
-        if let Err(e) = self.clear_session_path() {
+        // Read before the copy is made, so that the next check sees a change
+        // that comes in between.
+        let state = tree_state(source, is_go_source)
+            .with_context(|| format!("failed to read {}", source.display()))?;
+        let path = match &self.shared {
+            Some((same, path)) if *same == state => path.clone(),
+            _ => self.root.join(random_name("work")),
+        };
+        self.shared = Some((state, path.clone()));
+        if let Err(e) = self.clear_session_path(&path) {
             log::warn!("This check compiles everything again: {e:#}");
             let workspace = self.workspace()?;
             self.copy_source(source, &workspace)?;
@@ -353,15 +371,15 @@ impl TaskRunner {
         }
         // Code of an earlier check may know the path, so the runner gets the
         // directory only once the copy in it is complete.
-        create_private_dir(&self.shared)?;
-        let workspace = Workspace::at(self.shared.clone());
+        create_private_dir(&path)?;
+        let workspace = Workspace::at(path);
         self.copy_source(source, &workspace)?;
-        self.give(&self.shared)?;
+        self.give(workspace.path())?;
         Ok(workspace)
     }
 
-    fn clear_session_path(&mut self) -> Result<()> {
-        remove_tree(&self.shared)?;
+    fn clear_session_path(&self, path: &Path) -> Result<()> {
+        remove_tree(path)?;
         // At a known path Go would also report the last result of a test
         // whose code did not change instead of running it.
         let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
@@ -590,6 +608,10 @@ mod tests {
         let path = first.path().to_path_buf();
         fs::write(path.join("built"), "").unwrap();
         runner.set_aside(&mut first).unwrap();
+        // One that could not be removed gives way to the next.
+        let left = runner.session_copy(&project).unwrap();
+        fs::write(path.join("built"), "").unwrap();
+        std::mem::forget(left);
         let second = runner.session_copy(&project).unwrap();
         assert_eq!(second.path(), path);
         assert!(second.src().join("main.go").is_file());
@@ -605,6 +627,56 @@ mod tests {
 
         runner.new_session().unwrap();
         assert_ne!(runner.session_copy(&project).unwrap().path(), path);
+    }
+
+    #[test]
+    fn a_change_outside_go_source_moves_the_session_copies() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut runner, project) = runner_and_project(tmp.path());
+        // The name of a directory says nothing about what is in it.
+        let include = project.join("nats.go/include");
+        fs::create_dir_all(&include).unwrap();
+        let header = include.join("h.h");
+        fs::write(&header, "#define VALUE 1\n").unwrap();
+        fs::create_dir(project.join(".git")).unwrap();
+        let mut next = || {
+            let copy = runner.session_copy(&project).unwrap();
+            copy.path().to_path_buf()
+        };
+
+        let mut path = next();
+        fs::write(project.join("main.go"), "package main // changed\n").unwrap();
+        fs::create_dir(project.join("new")).unwrap();
+        fs::write(project.join("new/new.go"), "package new\n").unwrap();
+        fs::write(project.join(".git/index"), "").unwrap();
+        assert_eq!(next(), path, "Go notices these itself");
+
+        let link = project.join("link.h");
+        let changes: [(&str, &dyn Fn()); 4] = [
+            ("the same size and time", &|| {
+                let time = fs::metadata(&header).unwrap().modified().unwrap();
+                fs::write(&header, "#define VALUE 2\n").unwrap();
+                let file = fs::File::options().write(true).open(&header).unwrap();
+                file.set_modified(time).unwrap();
+            }),
+            ("a new link", &|| {
+                std::os::unix::fs::symlink(&header, &link).unwrap();
+            }),
+            ("another target", &|| {
+                fs::remove_file(&link).unwrap();
+                std::os::unix::fs::symlink("main.go", &link).unwrap();
+            }),
+            ("a removed file", &|| fs::remove_file(&link).unwrap()),
+        ];
+        for (what, change) in changes {
+            // Longer than the clock of a file system takes for a step.
+            std::thread::sleep(Duration::from_millis(20));
+            change();
+            let moved = next();
+            assert_ne!(moved, path, "{what}");
+            assert_eq!(next(), moved, "{what}, then nothing");
+            path = moved;
+        }
     }
 
     #[test]
@@ -633,8 +705,8 @@ mod tests {
         fs::create_dir_all(&cache).unwrap();
         fs::set_permissions(&cache, fs::Permissions::from_mode(0o500)).unwrap();
 
-        let shared = runner.shared.clone();
         let copy = runner.session_copy(&project).unwrap();
+        let (_, shared) = runner.shared.clone().unwrap();
         // Root writes there all the same.
         if !cache.join("testexpire.txt").exists() {
             assert_ne!(copy.path(), shared);
