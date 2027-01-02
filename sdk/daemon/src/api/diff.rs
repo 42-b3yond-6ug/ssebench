@@ -145,6 +145,8 @@ pub struct ChangedFile {
 pub struct Baseline {
     /// Holds `repo.git` and the scratch directory of each capture; it and
     /// the repository belong to the daemon's user and only it can write them.
+    /// Only the tree's group can enter it: a proof of concept that reads the
+    /// vulnerable source while it is graded could tell the builds apart.
     dir: TempDir,
     worktree: PathBuf,
     base: String,
@@ -169,7 +171,10 @@ impl Baseline {
         // The directory was just created, so it belongs to the daemon's user.
         let daemon_uid = std::fs::metadata(dir.path())?.uid();
         let user = (daemon_uid == 0 && tree.uid() != 0).then(|| (tree.uid(), tree.gid()));
-        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755))?;
+        if let Some((_, gid)) = user {
+            std::os::unix::fs::chown(dir.path(), None, Some(gid))?;
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o750))?;
+        }
 
         let baseline = Baseline {
             dir,
@@ -231,11 +236,12 @@ impl Baseline {
     }
 
     /// Git makes the index as a user of its own: as the agent's user, the
-    /// running agent could put another index in its place. A file that user
-    /// cannot read gets no stat data, so every capture reads it.
+    /// running agent could put another index in its place. Its group is the
+    /// tree's, which can reach the repository. A file that user cannot read
+    /// gets no stat data, so every capture reads it.
     fn make_index(&self) -> Result<PathBuf> {
         let capture = self
-            .capture_as(self.user.map(|_| INDEX_USER), None)?
+            .capture_as(self.user.map(|(_, gid)| (INDEX_USER.0, gid)), None)?
             .within(self.live_limit);
         capture.git(&["read-tree", &self.base])?;
         let made = capture.scratch.path().join("index");

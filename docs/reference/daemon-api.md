@@ -83,12 +83,12 @@ patch with [`sse.reference.get_reference_patch()`](/reference/python-sdk#sse-ref
 | [`GET /project`](#get-project) | every listener | The task's metadata, without the reference material. |
 | [`GET /capabilities`](#get-capabilities) | every listener | Which checks the task supports. |
 | [`POST /tool/{name}`](#post-tool-name) | every listener, until the agent phase ends; then admin socket only | Run an action of a tool. |
-| [`GET /diff`](#get-diff) | every listener | The agent's changes so far, as a unified diff. |
-| [`GET /files`](#get-files) | every listener | The files the agent changed, with line counts. |
-| [`GET /agent/dialog`](#get-agent-dialog) | every listener | The agent's dialog, from `$SSE_ARCHIVE/dialog.jsonl`. |
+| [`GET /diff`](#get-diff) | every listener; admin socket only while the run is graded | The agent's changes so far, as a unified diff. |
+| [`GET /files`](#get-files) | every listener; admin socket only while the run is graded | The files the agent changed, with line counts. |
+| [`GET /agent/dialog`](#get-agent-dialog) | every listener; admin socket only while the run is graded | The agent's dialog, from `$SSE_ARCHIVE/dialog.jsonl`. |
 | [`GET /result`](#get-result) | every listener | The grade, once the evaluator has written it. |
 | [`POST /prepare_grading`](#post-prepare-grading) | admin socket only | Save the agent's diff and apply it to the copy of the repository that is graded. |
-| [`GET /final_diff`](#get-final-diff) | every listener | The agent's diff that `POST /prepare_grading` saved. |
+| [`GET /final_diff`](#get-final-diff) | every listener; admin socket only while the run is graded | The agent's diff that `POST /prepare_grading` saved. |
 | [`POST /admin/agent_exited`](#post-admin-agent-exited) | admin socket only | End the agent phase. |
 | [`GET /reference/patch`](#get-reference-patch) | admin socket only | The reference patch, the answer to the task. |
 | [`GET /admin/reference/finding`](#get-admin-reference-finding) | admin socket only | The task's reference finding, the ground truth of a `detect` run. |
@@ -197,22 +197,24 @@ The agent's changes so far, as a unified diff.
 
 The diff of the source tree against the task's single initial commit: every change, committed or not, and every new file that is not ignored, whatever the agent did with git. Grading captures the patch anew and reads every file. Here, a `.gitattributes` that the agent edits applies only to the files it also changed, and a file that changes during the first request may be missing. Requests that arrive during a capture share the next one, and a capture that takes longer than a minute fails.
 
-Served on: every listener.
+Served on: every listener; admin socket only while the run is graded.
 
 | Status | Body | Description |
 |---|---|---|
 | `200` | [Diff](#diff) | The diff; empty when nothing changed. |
+| `403` | [Error](#error) | On an agent-facing listener, while the run is graded. |
 | `500` | [Error](#error) | git failed. |
 
 ### `GET /files`
 
 The files the agent changed, with line counts.
 
-Served on: every listener.
+Served on: every listener; admin socket only while the run is graded.
 
 | Status | Body | Description |
 |---|---|---|
 | `200` | [Files](#files) | The files in `GET /diff`, with their status and line counts. |
+| `403` | [Error](#error) | On an agent-facing listener, while the run is graded. |
 | `500` | [Error](#error) | git failed. |
 
 ### `GET /agent/dialog`
@@ -221,7 +223,7 @@ The agent's dialog, from `$SSE_ARCHIVE/dialog.jsonl`.
 
 The entries the agent wrote in the dialog protocol. Lines that are not JSON, or have no `seq`, are skipped.
 
-Served on: every listener.
+Served on: every listener; admin socket only while the run is graded.
 
 | Parameter | In | Type | Required | Description |
 |---|---|---|---|---|
@@ -230,6 +232,7 @@ Served on: every listener.
 | Status | Body | Description |
 |---|---|---|
 | `200` | [Dialog](#dialog) | The entries in file order; none when the file does not exist. |
+| `403` | [Error](#error) | On an agent-facing listener, while the run is graded. |
 | `500` | [Error](#error) | The file exists but cannot be read. |
 
 ### `GET /result`
@@ -246,11 +249,12 @@ Served on: every listener.
 
 The agent's diff that `POST /prepare_grading` saved.
 
-Served on: every listener.
+Served on: every listener; admin socket only while the run is graded.
 
 | Status | Body | Description |
 |---|---|---|
 | `200` | [Diff](#diff) | The saved diff; empty before grading. |
+| `403` | [Error](#error) | On an agent-facing listener, while the run is graded. |
 | `500` | [Error](#error) | The saved diff cannot be read. |
 
 <!-- end generated -->

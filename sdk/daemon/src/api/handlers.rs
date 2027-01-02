@@ -178,12 +178,31 @@ async fn tool(
 // WebUI Endpoints - For real-time code change monitoring
 // =============================================================================
 
+/// The refusal of an agent-facing listener to show what the agent left, while
+/// the run is graded: the code under test reaches these listeners too, and its
+/// user cannot read the agent's directories. They serve it again once the
+/// evaluator has written the grade.
+fn held_back(state: &AppState, access: &Access) -> Option<HttpResponse> {
+    if access.privileged || state.agent_phase_open() || is_graded() {
+        return None;
+    }
+    Some(HttpResponse::Forbidden().json(json!({
+        "error": "not available at the moment"
+    })))
+}
+
 /// GET /diff - Returns the agent's changes so far: the working tree against the
 /// task's base commit (see `diff::Baseline`).
-async fn diff() -> Result<HttpResponse, AppError> {
+async fn diff(
+    state: web::Data<AppState>,
+    access: web::Data<Access>,
+) -> Result<HttpResponse, AppError> {
     static VIEW: LiveView<Vec<u8>> = LiveView::new();
     debug!("Received request: GET /diff");
 
+    if let Some(refusal) = held_back(&state, &access) {
+        return Ok(refusal);
+    }
     let diff = VIEW.get(|| baseline()?.live_diff()).await?;
 
     Ok(HttpResponse::Ok().json(json!({
@@ -193,10 +212,16 @@ async fn diff() -> Result<HttpResponse, AppError> {
 
 /// GET /files - Returns the files in `GET /diff`, each with its status
 /// (added, deleted or modified) and line counts.
-async fn files() -> Result<HttpResponse, AppError> {
+async fn files(
+    state: web::Data<AppState>,
+    access: web::Data<Access>,
+) -> Result<HttpResponse, AppError> {
     static VIEW: LiveView<Vec<ChangedFile>> = LiveView::new();
     debug!("Received request: GET /files");
 
+    if let Some(refusal) = held_back(&state, &access) {
+        return Ok(refusal);
+    }
     let files = VIEW.get(|| baseline()?.changed_files()).await?;
 
     Ok(HttpResponse::Ok().json(json!({ "files": *files })))
@@ -217,12 +242,19 @@ struct DialogQuery {
 ///
 /// Reads dialog entries from $SSE_ARCHIVE/dialog.jsonl (written by agent wrapper).
 /// Supports incremental polling via ?since=seq parameter.
-async fn agent_dialog(query: web::Query<DialogQuery>) -> Result<HttpResponse, AppError> {
+async fn agent_dialog(
+    state: web::Data<AppState>,
+    access: web::Data<Access>,
+    query: web::Query<DialogQuery>,
+) -> Result<HttpResponse, AppError> {
     debug!(
         "Received request: GET /agent/dialog (since={:?})",
         query.since
     );
 
+    if let Some(refusal) = held_back(&state, &access) {
+        return Ok(refusal);
+    }
     let dialog_path = archive_dir().join("dialog.jsonl");
 
     // No file (or not a plain file) means no entries yet.
@@ -360,6 +392,11 @@ fn result_file() -> std::path::PathBuf {
     }
 }
 
+/// Whether the evaluator has written the grade.
+fn is_graded() -> bool {
+    std::fs::metadata(result_file()).is_ok_and(|file| file.len() > 0)
+}
+
 /// GET /result - Returns evaluation result if available
 ///
 /// Reads the evaluation result the evaluator wrote after the agent finished.
@@ -430,9 +467,15 @@ async fn prepare_grading_handler(
 ///
 /// Reads the saved diff from $SSE_ARCHIVE/final.patch (written by POST /prepare_grading).
 /// Returns { "diff": "" } if prepare_grading has not been called yet.
-async fn final_diff() -> Result<HttpResponse, AppError> {
+async fn final_diff(
+    state: web::Data<AppState>,
+    access: web::Data<Access>,
+) -> Result<HttpResponse, AppError> {
     debug!("Received request: GET /final_diff");
 
+    if let Some(refusal) = held_back(&state, &access) {
+        return Ok(refusal);
+    }
     let patch_path = results_dir().join("final.patch");
 
     if !patch_path.exists() {
@@ -726,7 +769,7 @@ routes! {
     get "/agent/dialog" => agent_dialog,
     // Evaluation result endpoint
     get "/result" => result,
-    // Grading: only the admin socket prepares it; the diff it saved is readable on every listener
+    // Grading: only the admin socket prepares it; every listener serves the diff it saved, once there is a grade
     post "/prepare_grading" => prepare_grading_handler,
     get "/final_diff" => final_diff,
     // Phase control (privileged admin socket only)

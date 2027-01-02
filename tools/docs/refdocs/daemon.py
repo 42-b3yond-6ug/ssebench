@@ -20,9 +20,10 @@ ACCESS = {
     "any": "every listener",
     "admin": "admin socket only",
     "agent-phase": "every listener, until the agent phase ends; then admin socket only",
+    "not-while-graded": "every listener; admin socket only while the run is graded",
 }
 # Page sections: the operations each one lists, by x-access.
-GROUPS = {"daemon agent-facing": ["any", "agent-phase"], "daemon admin": ["admin"]}
+GROUPS = {"daemon agent-facing": ["any", "agent-phase", "not-while-graded"], "daemon admin": ["admin"]}
 LEVEL_NAMES = ["FULL_ASSISTANCE", "NO_INTENT_TEST", "NO_FUTURE_TEST", "BUILD_ONLY", "NO_BUILD"]
 
 
