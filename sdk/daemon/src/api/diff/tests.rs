@@ -1,14 +1,14 @@
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::Path;
 use std::process::Command;
 use std::sync::OnceLock;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tempfile::TempDir;
 
-use super::{Baseline, ChangedFile};
+use super::{Baseline, ChangedFile, changed_since};
 
 /// Run git in `dir` as a user would, with a throwaway identity.
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -503,12 +503,15 @@ fn old_task(before_record: impl FnOnce(&Path)) -> (TempDir, Baseline) {
     git(src, &["commit", "-qm", "buggy commit"]);
     before_record(src);
     let baseline = Baseline::record(src).unwrap();
+    // The index has no stat data of files that changed in its own second.
+    wait_for_the_next_second();
     baseline.kept_index().unwrap();
-    // Git may compare ctimes to the second only; a run's agent starts later
-    // than that after the tree was last touched.
+    (dir, baseline)
+}
+
+fn wait_for_the_next_second() {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     thread::sleep(Duration::from_millis(1020 - u64::from(now.subsec_millis())));
-    (dir, baseline)
 }
 
 const OLD: &str = "2020-01-01T00:00:00Z";
@@ -626,4 +629,97 @@ fn a_wrong_index_hides_nothing_from_grading() {
         files_in(&String::from_utf8(baseline.diff().unwrap()).unwrap()),
         ["lib.c"]
     );
+}
+
+/// The files of the kept index that have stat data.
+fn files_with_stat_data(baseline: &Baseline) -> Vec<String> {
+    let index = baseline.kept_index().unwrap();
+    let capture = baseline.capture(Some(index)).unwrap();
+    let entries = capture.git(&["ls-files", "-s", "-z", "--debug"]).unwrap();
+    let recent = changed_since(&entries, 1).unwrap();
+    super::split_nul(&recent)
+        .map(|e| {
+            String::from_utf8_lossy(e)
+                .split_once('\t')
+                .unwrap()
+                .1
+                .into()
+        })
+        .collect()
+}
+
+#[test]
+fn a_file_changed_in_the_second_of_the_index_is_read_again() {
+    let (dir, baseline) = task();
+    let src = dir.path();
+    wait_for_the_next_second();
+    set_mtime(&src.join("lib.c"), OLD);
+    assert_eq!(live_diff(&baseline), "");
+    write(src, "lib.c", "int v;\nint w;\n");
+    set_mtime(&src.join("lib.c"), OLD);
+
+    assert_eq!(files_in(&live_diff(&baseline)), ["lib.c"]);
+    // The others changed earlier, so the live view need not read them.
+    assert_eq!(
+        files_with_stat_data(&baseline),
+        [".gitignore", "data.bin", "sub/util.c"]
+    );
+}
+
+/// The agent's user could put another index in the place of one that git makes
+/// as that user.
+#[test]
+fn the_index_is_made_as_another_user_than_the_agents() {
+    let (dir, mut baseline) = task();
+    let private = dir.path().join("lib.c");
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o600)).unwrap();
+    let owner = fs::metadata(&private).unwrap();
+    baseline.user = Some((owner.uid(), owner.gid()));
+    wait_for_the_next_second();
+
+    // Only root may hand the index to another user; there, the other user
+    // cannot read the file.
+    if baseline.kept_index().is_some() {
+        assert!(!files_with_stat_data(&baseline).contains(&"lib.c".to_string()));
+    }
+}
+
+#[test]
+fn a_live_capture_that_hangs_is_killed() {
+    let (dir, mut baseline) = task();
+    baseline.live_limit = Duration::from_millis(300);
+    // Git waits for a writer when it opens this.
+    let fifo = dir.path().join(".gitattributes");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+
+    let start = Instant::now();
+    let error = baseline.live_diff().unwrap_err().to_string();
+    assert!(error.contains("took too long"), "{error}");
+    assert!(start.elapsed() < Duration::from_secs(20));
+
+    fs::remove_file(&fifo).unwrap();
+    baseline.live_limit = Duration::from_secs(60);
+    write(dir.path(), "lib.c", "int fixed;\n");
+    assert_eq!(files_in(&diff(&baseline)), ["lib.c"]);
+}
+
+#[test]
+fn entries_without_stat_data_as_git_prints_it_are_an_error() {
+    let entry = b"100644 78981922613b2afb6025042ff6bd878ac1994e85 0\ta b\0".to_vec();
+    let stat = |second| {
+        format!(
+            "  ctime: {second}:5\n  mtime: 1:2\n  dev: 1\tino: 2\n  uid: 1\tgid: 1\n  size: 2\tflags: 0\n"
+        )
+    };
+    let listing = [&entry[..], stat(7).as_bytes(), &entry, stat(8).as_bytes()].concat();
+    assert_eq!(changed_since(&listing, 8).unwrap(), entry);
+    assert_eq!(changed_since(&listing, 9).unwrap(), b"");
+    assert!(changed_since(&entry, 9).is_err());
+    assert!(changed_since(&listing[..listing.len() - 1], 9).is_err());
 }

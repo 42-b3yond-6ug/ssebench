@@ -6,7 +6,7 @@ use log::debug;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::diff::baseline;
+use super::diff::{ChangedFile, LiveView, baseline, index_account};
 use super::error::AppError;
 use super::grading::prepare_grading;
 use super::source::{self, GrepQuery, SourceError};
@@ -167,30 +167,27 @@ async fn tool(
 // =============================================================================
 
 /// GET /diff - Returns the agent's changes so far: the working tree against the
-/// task's base commit (see `diff::Baseline`). Unlike grading, it reads only the
-/// files whose stat data changed since the first request.
+/// task's base commit (see `diff::Baseline`).
 async fn diff() -> Result<HttpResponse, AppError> {
+    static VIEW: LiveView<Vec<u8>> = LiveView::new();
     debug!("Received request: GET /diff");
 
-    let diff_text = web::block(|| baseline()?.live_diff())
-        .await
-        .map_err(|e| anyhow!("the diff did not finish: {e}"))??;
+    let diff = VIEW.get(|| baseline()?.live_diff()).await?;
 
     Ok(HttpResponse::Ok().json(json!({
-        "diff": String::from_utf8_lossy(&diff_text)
+        "diff": String::from_utf8_lossy(&diff)
     })))
 }
 
 /// GET /files - Returns the files in `GET /diff`, each with its status
 /// (added, deleted or modified) and line counts.
 async fn files() -> Result<HttpResponse, AppError> {
+    static VIEW: LiveView<Vec<ChangedFile>> = LiveView::new();
     debug!("Received request: GET /files");
 
-    let files = web::block(|| baseline()?.changed_files())
-        .await
-        .map_err(|e| anyhow!("the file list did not finish: {e}"))??;
+    let files = VIEW.get(|| baseline()?.changed_files()).await?;
 
-    Ok(HttpResponse::Ok().json(json!({ "files": files })))
+    Ok(HttpResponse::Ok().json(json!({ "files": *files })))
 }
 
 // =============================================================================
@@ -504,6 +501,9 @@ async fn agent_exited(
     state.close_agent_phase();
     if is_root() {
         kill_all_processes_of(agent_account()).context("failed to stop the agent's processes")?;
+        if let Err(e) = kill_all_processes_of(&index_account()) {
+            log::warn!("The live diff may still make its index: {e}");
+        }
         let router = Arc::clone(&state.tool_router);
         let source = state.project.source_folder().to_path_buf();
         web::block(move || {

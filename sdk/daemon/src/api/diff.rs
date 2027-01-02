@@ -12,7 +12,8 @@
 //! which a viewer polls, starts from a copy of one kept index, whose stat data
 //! lets git skip the files that did not change. It can therefore differ from
 //! the graded patch in one way: a `.gitattributes` the agent edits applies only
-//! to the files it also changed.
+//! to the files it also changed. A live capture has a time limit, and those who
+//! ask for one while another runs share the next (see [`LiveView`]).
 //!
 //! When the daemon runs as root, git runs as the owner of the source tree, the
 //! agent's user: whatever the agent put in the tree is read with the agent's
@@ -24,18 +25,25 @@
 
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::{Arc, OnceLock, mpsc};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Serialize;
 use tempfile::TempDir;
 
+use crate::isolation::{Account, TrackedGroup};
+
 /// `nobody`, which runs nothing else in the container.
 const INDEX_USER: (u32, u32) = (65534, 65534);
+
+/// How long a live capture, or making its index, may take.
+const LIVE_LIMIT: Duration = Duration::from_secs(60);
 
 static BASELINE: OnceLock<std::result::Result<Baseline, String>> = OnceLock::new();
 
@@ -65,6 +73,60 @@ pub fn baseline() -> Result<&'static Baseline> {
     }
 }
 
+/// The captures of one live route, one at a time.
+///
+/// Whoever asks while one runs waits without a thread, and then gets a capture
+/// that started after they asked; everyone who waited shares it. So however
+/// many ask, and however long git takes, tool calls and grading keep theirs.
+pub struct LiveView<T> {
+    last: tokio::sync::Mutex<Option<(Instant, Shared<T>)>>,
+}
+
+type Shared<T> = std::result::Result<Arc<T>, String>;
+
+impl<T: Send + Sync + 'static> LiveView<T> {
+    pub const fn new() -> Self {
+        Self {
+            last: tokio::sync::Mutex::const_new(None),
+        }
+    }
+
+    /// The result of `take`, which runs on a blocking thread.
+    pub async fn get(&'static self, take: fn() -> Result<T>) -> Result<Arc<T>> {
+        let asked = Instant::now();
+        // In a task of its own: a client that leaves must not free the turn of
+        // a capture that still runs.
+        let task = actix_web::rt::spawn(async move {
+            let mut last = self.last.lock().await;
+            match &*last {
+                Some((started, result)) if *started >= asked => return result.clone(),
+                _ => {}
+            }
+            let started = Instant::now();
+            let result = match actix_web::web::block(take).await {
+                Ok(Ok(value)) => Ok(Arc::new(value)),
+                Ok(Err(e)) => Err(format!("{e:#}")),
+                Err(e) => Err(format!("the capture did not finish: {e}")),
+            };
+            *last = Some((started, result.clone()));
+            result
+        });
+        task.await
+            .map_err(|e| anyhow!("the capture did not finish: {e}"))?
+            .map_err(|e| anyhow!(e))
+    }
+}
+
+/// The account that makes the kept index, to end what still runs as it.
+pub fn index_account() -> Account {
+    Account {
+        name: "nobody".into(),
+        uid: INDEX_USER.0,
+        gid: INDEX_USER.1,
+        home: "/".into(),
+    }
+}
+
 /// One file the agent changed, for `GET /files`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ChangedFile {
@@ -86,6 +148,7 @@ pub struct Baseline {
     base: String,
     /// See [`Baseline::kept_index`].
     index: OnceLock<Option<PathBuf>>,
+    live_limit: Duration,
     /// User and group to run git as, when the daemon runs as root and the
     /// tree belongs to another user.
     user: Option<(u32, u32)>,
@@ -111,6 +174,7 @@ impl Baseline {
             worktree: worktree.to_path_buf(),
             base: String::new(),
             index: OnceLock::new(),
+            live_limit: LIVE_LIMIT,
             user,
         };
         let repo = baseline.repo();
@@ -168,13 +232,23 @@ impl Baseline {
     /// running agent could put another index in its place. A file that user
     /// cannot read gets no stat data, so every capture reads it.
     fn make_index(&self) -> Result<PathBuf> {
-        let capture = self.capture_as(self.user.map(|_| INDEX_USER), None)?;
+        let capture = self
+            .capture_as(self.user.map(|_| INDEX_USER), None)?
+            .within(self.live_limit);
         capture.git(&["read-tree", &self.base])?;
+        let made = capture.scratch.path().join("index");
+        let second = std::fs::metadata(&made)?.ctime();
         // With -q, a file that differs from the commit is not an error.
         capture.git(&["update-index", "-q", "--refresh"])?;
+        // Git compares times to the second, so a file that changed in this one
+        // can change again and look the same: every capture reads it.
+        let entries = capture.git(&["ls-files", "-s", "-z", "--debug"])?;
+        let recent = changed_since(&entries, second)?;
+        if !recent.is_empty() {
+            capture.git_with(&["update-index", "-z", "--index-info"], Some(&recent))?;
+        }
         let index = self.dir.path().join("index");
-        copy_with_mtime(&capture.scratch.path().join("index"), &index)
-            .context("failed to keep the index")?;
+        copy_with_mtime(&made, &index).context("failed to keep the index")?;
         Ok(index)
     }
 
@@ -189,17 +263,16 @@ impl Baseline {
     /// This is what is graded, so git reads every file again, whatever its
     /// stat data says.
     pub fn diff(&self) -> Result<Vec<u8>> {
-        self.diff_from(None)
+        self.diff_in(&self.capture(None)?)
     }
 
     /// [`Baseline::diff`] for display: git reads only the files whose stat
     /// data differs from the kept index.
     pub fn live_diff(&self) -> Result<Vec<u8>> {
-        self.diff_from(self.kept_index())
+        self.diff_in(&self.live_capture()?)
     }
 
-    fn diff_from(&self, index: Option<&Path>) -> Result<Vec<u8>> {
-        let capture = self.capture(index)?;
+    fn diff_in(&self, capture: &Capture<'_>) -> Result<Vec<u8>> {
         capture.stage_working_tree()?;
         capture.git(&[
             "diff",
@@ -215,7 +288,7 @@ impl Baseline {
     /// The files [`Baseline::live_diff`] changes, with their line counts, for
     /// display.
     pub fn changed_files(&self) -> Result<Vec<ChangedFile>> {
-        let capture = self.capture(self.kept_index())?;
+        let capture = self.live_capture()?;
         capture.stage_working_tree()?;
         let status = capture.git(&["diff", "--name-status", "-z", "--no-renames", &self.base])?;
         let numstat = capture.git(&["diff", "--numstat", "-z", "--no-renames", &self.base])?;
@@ -317,7 +390,6 @@ impl Baseline {
             ])
             .arg(path);
         if let Some((uid, gid)) = self.user {
-            use std::os::unix::process::CommandExt;
             read.uid(uid).gid(gid);
         }
         run(read, None).ok()
@@ -353,12 +425,18 @@ impl Baseline {
         self.capture_as(self.user, index)
     }
 
+    fn live_capture(&self) -> Result<Capture<'_>> {
+        let index = self.kept_index();
+        Ok(self.capture(index)?.within(self.live_limit))
+    }
+
     fn capture_as(&self, user: Option<(u32, u32)>, index: Option<&Path>) -> Result<Capture<'_>> {
         Ok(Capture {
             baseline: self,
             scratch: self.scratch(user, index)?,
             has_index: index.is_some(),
             user,
+            deadline: None,
         })
     }
 
@@ -397,7 +475,6 @@ impl Baseline {
             .env("LC_ALL", "C")
             .current_dir(&self.worktree);
         if let Some((uid, gid)) = user {
-            use std::os::unix::process::CommandExt;
             cmd.uid(uid).gid(gid);
         }
         cmd
@@ -412,6 +489,8 @@ struct Capture<'a> {
     /// Whether the scratch directory started with an index of the base commit.
     has_index: bool,
     user: Option<(u32, u32)>,
+    /// When its git commands are killed; never for grading.
+    deadline: Option<Instant>,
 }
 
 impl Capture<'_> {
@@ -420,10 +499,24 @@ impl Capture<'_> {
             .command(self.user, self.scratch.path(), alternates)
     }
 
+    fn within(self, limit: Duration) -> Self {
+        Self {
+            deadline: Some(Instant::now() + limit),
+            ..self
+        }
+    }
+
     fn git(&self, args: &[&str]) -> Result<Vec<u8>> {
+        self.git_with(args, None)
+    }
+
+    fn git_with(&self, args: &[&str], stdin: Option<&[u8]>) -> Result<Vec<u8>> {
         let mut cmd = self.command(&[]);
         cmd.args(args);
-        run(cmd, None)
+        match self.deadline {
+            Some(deadline) => run_until(cmd, stdin, deadline),
+            None => run(cmd, stdin),
+        }
     }
 
     /// Set the index to the base commit, unless it started so, and add the
@@ -441,14 +534,16 @@ impl Capture<'_> {
             .filter(|p| !p.ends_with(b"/"))
             .collect();
         if !paths.is_empty() {
-            let mut add = self.command(&[]);
-            add.args([
-                "add",
-                "--intent-to-add",
-                "--pathspec-from-file=-",
-                "--pathspec-file-nul",
-            ]);
-            run(add, Some(&paths.join(&0u8))).context("failed to list the new files")?;
+            self.git_with(
+                &[
+                    "add",
+                    "--intent-to-add",
+                    "--pathspec-from-file=-",
+                    "--pathspec-file-nul",
+                ],
+                Some(&paths.join(&0u8)),
+            )
+            .context("failed to list the new files")?;
         }
         Ok(())
     }
@@ -519,13 +614,109 @@ fn packed_ref(packed: &[u8], name: &str) -> Option<String> {
     })
 }
 
+/// The entries of `git ls-files -s -z --debug` whose file changed in or after
+/// the second `since`, as `git update-index --index-info` takes them: without
+/// stat data.
+fn changed_since(entries: &[u8], since: i64) -> Result<Vec<u8>> {
+    let mut recent = Vec::new();
+    let mut rest = entries;
+    while !rest.is_empty() {
+        // "<mode> <object> <stage>\t<path>\0", then five lines of stat data.
+        let end = rest.iter().position(|&b| b == 0);
+        let (entry, stat) = rest.split_at(end.context("an entry of the index has no end")? + 1);
+        let ctime = stat
+            .strip_prefix(b"  ctime: ")
+            .and_then(|s| s.split(|&b| b == b':').next())
+            .and_then(|s| std::str::from_utf8(s).ok()?.parse::<i64>().ok())
+            .context("an entry of the index has no ctime")?;
+        if ctime >= since {
+            recent.extend_from_slice(entry);
+        }
+        let lines = stat.iter().enumerate().filter(|(_, b)| **b == b'\n');
+        let last = lines.map(|(i, _)| i).nth(4);
+        rest = &stat[last.context("an entry of the index has no stat data")? + 1..];
+    }
+    Ok(recent)
+}
+
+/// [`run`], with the command and what it started killed at `deadline`.
+fn run_until(mut cmd: Command, stdin: Option<&[u8]>, deadline: Instant) -> Result<Vec<u8>> {
+    let what = describe(&cmd);
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .with_context(|| format!("failed to run {what}"))?;
+    let pid = child.id();
+    let _group = TrackedGroup::new(pid);
+    let input = child.stdin.take().expect("stdin is piped");
+    let mut stdout = child.stdout.take().expect("stdout is piped");
+    let mut stderr = child.stderr.take().expect("stderr is piped");
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let (exited, exit) = mpsc::channel::<()>();
+    let in_time = std::thread::scope(|s| {
+        let watch = s.spawn(move || {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let in_time = exit.recv_timeout(left) != Err(mpsc::RecvTimeoutError::Timeout);
+            if !in_time {
+                // SAFETY: kill has no memory-safety preconditions, and the
+                // child is not waited for before this thread has ended, so the
+                // group is still its own.
+                unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+            }
+            in_time
+        });
+        // Each pipe has a reader or writer of its own, so none fills up. A
+        // command that ends early shows in its status, not here.
+        s.spawn(move || {
+            let mut input = input;
+            let _ = input.write_all(stdin.unwrap_or_default());
+        });
+        s.spawn(|| stderr.read_to_end(&mut err));
+        let _ = stdout.read_to_end(&mut out);
+        wait_without_reaping(pid);
+        drop(exited);
+        watch.join().unwrap_or(false)
+    });
+    let status = child.wait()?;
+    if !in_time {
+        bail!("{what} took too long");
+    }
+    check(&what, status, &err)?;
+    Ok(out)
+}
+
+/// Wait until the child `pid` has exited, and leave it to be waited for.
+fn wait_without_reaping(pid: u32) {
+    // SAFETY: info is a plain C struct that waitid fills in.
+    unsafe {
+        let mut info: libc::siginfo_t = std::mem::zeroed();
+        while libc::waitid(libc::P_PID, pid, &mut info, libc::WEXITED | libc::WNOWAIT) == -1
+            && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+        {}
+    }
+}
+
+fn describe(cmd: &Command) -> String {
+    let args: Vec<_> = cmd.get_args().map(OsStr::to_string_lossy).collect();
+    format!("git {}", args.join(" "))
+}
+
+fn check(what: &str, status: ExitStatus, stderr: &[u8]) -> Result<()> {
+    if !status.success() {
+        bail!(
+            "{what} failed ({status}): {}",
+            String::from_utf8_lossy(stderr).trim()
+        );
+    }
+    Ok(())
+}
+
 /// Run a command, feeding it `stdin`, and return its standard output.
 fn run(mut cmd: Command, stdin: Option<&[u8]>) -> Result<Vec<u8>> {
-    let args: Vec<String> = cmd
-        .get_args()
-        .map(OsStr::to_string_lossy)
-        .map(|a| a.into_owned())
-        .collect();
+    let what = describe(&cmd);
     let mut child = cmd
         .stdin(if stdin.is_some() {
             Stdio::piped()
@@ -535,24 +726,17 @@ fn run(mut cmd: Command, stdin: Option<&[u8]>) -> Result<Vec<u8>> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .with_context(|| format!("failed to run git {}", args.join(" ")))?;
+        .with_context(|| format!("failed to run {what}"))?;
     if let Some(input) = stdin {
         child
             .stdin
             .take()
             .expect("stdin is piped")
             .write_all(input)
-            .with_context(|| format!("failed to write to git {}", args.join(" ")))?;
+            .with_context(|| format!("failed to write to {what}"))?;
     }
     let output = child.wait_with_output()?;
-    if !output.status.success() {
-        bail!(
-            "git {} failed ({}): {}",
-            args.join(" "),
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
+    check(&what, output.status, &output.stderr)?;
     Ok(output.stdout)
 }
 
