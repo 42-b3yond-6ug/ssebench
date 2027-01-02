@@ -16,6 +16,7 @@ from ssebench.backends import Images
 from ssebench.models import Model
 from ssebench.models import model as model_module
 from ssebench.runner import runner as runner_module
+from ssebench.runner.lifecycle import RunEnd
 from ssebench.runner.result import EvaluationResult, RunConfig, model_never_answered
 from ssebench.runner.runner import BenchmarkSandboxRunner, record_results
 from ssebench.tasks import LocalTask
@@ -56,6 +57,40 @@ def test_only_a_failed_agent_without_known_spend_is_an_error(
     exit_code: int | None, spend: float | None, is_error: bool
 ) -> None:
     assert (model_never_answered(grade(exit_code), spend) is not None) is is_error
+
+
+def test_a_model_without_a_price_is_judged_by_its_answers(task: LocalTask, tmp_path: Path) -> None:
+    evaluator_file = tmp_path / "result.json"
+    config = RunConfig(agent="claude-code", model="m", mode="sandbox", timeout=60, difficulty=2)
+    for answered, status in ((True, "failed"), (False, "error")):
+        _ = evaluator_file.write_text(grade(1).model_dump_json())
+        summary = record_results(
+            task, config, 0.0, evaluator_file, settled_spend=lambda: 0.0, answered=lambda answered=answered: answered
+        )
+        assert summary.grade.status == status
+
+
+@pytest.mark.parametrize(
+    ("answer", "answered"),
+    [
+        (lambda _: httpx.Response(200, json={"data": [{}], "total": 2, "total_pages": 2}), True),
+        (lambda _: httpx.Response(200, json={"data": [], "total": 0, "total_pages": 0}), False),
+        (lambda _: httpx.Response(500), False),
+        (lambda _: httpx.Response(200, text="<html>"), False),
+    ],
+)
+def test_the_proxys_log_says_whether_the_model_answered(
+    answer: Callable[[httpx.Request], httpx.Response], answered: bool
+) -> None:
+    asked: list[httpx.Request] = []
+
+    def proxy(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        return answer(request)
+
+    assert proxy_model(proxy).answered(seconds=0) is answered
+    params = asked[0].url.params
+    assert (params["user_id"], params["status_filter"]) == ("user", "success")
 
 
 def record(
@@ -431,13 +466,13 @@ def test_a_kept_run_asks_once_whether_its_credit_ran_out(
     monkeypatch: pytest.MonkeyPatch,
     credit_model: Callable[..., Model],
 ) -> None:
-    def execute(backend: object, spec: object, results: Path) -> int:
+    def execute(backend: object, spec: object, results: Path) -> RunEnd:
         _ = (results / "result.json").write_text(grade(1).model_dump_json())
         for _ in range(500):
             if (results / "summary.json").exists():
                 break
             time.sleep(0.01)
-        return 0
+        return RunEnd(0)
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(runner_module, "execute", execute)
@@ -496,12 +531,12 @@ def test_a_run_asks_whether_its_proxy_broke(
         asked.append(container)
         return answers[len(asked) - 1]
 
-    def execute(backend: object, spec: object, results: Path) -> int:
+    def execute(backend: object, spec: object, results: Path) -> RunEnd:
         _ = (results / "result.json").write_text(grade(1).model_dump_json())
         deadline = time.monotonic() + 10
         while keep and not (results / "summary.json").exists() and time.monotonic() < deadline:
             time.sleep(0.01)
-        return 1
+        return RunEnd(1)
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(stack, "proxy_container", lambda: before)

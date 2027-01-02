@@ -293,6 +293,8 @@ class LosesItsClient:
         return FakePopen(125)
 
     def run(self, cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if cmd[1] == "events":
+            return subprocess.CompletedProcess(cmd, 0, "", "")
         assert cmd[-1] == "container-1"
         self.asked.append(cmd[1])
         return subprocess.CompletedProcess(cmd, *self.answers.pop(0))

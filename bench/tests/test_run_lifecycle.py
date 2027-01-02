@@ -472,7 +472,7 @@ def test_a_container_that_finishes_on_its_own_is_left_alone(
     monkeypatch.setattr(DockerBackend, "stop", lambda *args: stopped.append(args))
 
     with RunGuard():
-        assert execute(DockerBackend(), sandbox_spec(task, tmp_path), tmp_path) == 0
+        assert execute(DockerBackend(), sandbox_spec(task, tmp_path), tmp_path).status == 0
 
     [cmd] = docker.runs()
     assert cmd[:2] == ["docker", "run"] and cmd[2] == "--cidfile" and cmd[4] == "--rm"
@@ -484,7 +484,7 @@ def test_a_signal_before_the_container_exists_starts_nothing(
 ) -> None:
     with RunGuard() as guard:
         os.kill(os.getpid(), signal.SIGTERM)
-        assert execute(DockerBackend(), sandbox_spec(task, tmp_path), tmp_path) == 128 + signal.SIGTERM
+        assert execute(DockerBackend(), sandbox_spec(task, tmp_path), tmp_path).status == 128 + signal.SIGTERM
 
     assert guard.signalled
     assert docker.commands == []

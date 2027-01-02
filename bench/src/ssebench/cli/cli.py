@@ -141,7 +141,8 @@ def report_outcome(outcome: RunOutcome) -> None:
     if judged is not None and judged.judge is not None:
         judge = judged.judge
         print(f"Judge: {judge.model}, {judge.calls} calls, spend {outcome.summary.judge_spend:g} USD")
-    print(f"Grade: {grade.status}" + (f" ({grade.error_msg})" if grade.status == "error" and grade.error_msg else ""))
+    explained = grade.status == "error" or (outcome.summary.regrade is not None and grade.status == "failed")
+    print(f"Grade: {grade.status}" + (f" ({grade.error_msg})" if explained and grade.error_msg else ""))
     print(f"Run directory: {outcome.directory}")
 
 

@@ -74,6 +74,7 @@ class DockerRun(RunHandle):
     networks: Sequence[str] = ()
     removes_itself: bool = False
     """Whether Docker removes the container when it exits (`--rm`)."""
+    started_at: float = 0.0
 
 
 class DockerBackend(Backend):
@@ -88,6 +89,7 @@ class DockerBackend(Backend):
     supports_exec = True
     supports_judge = True
     supports_agent_settings = True
+    supports_command = True
     network: str | None = None
 
     def __init__(self, network: str | None = None) -> None:
@@ -225,7 +227,8 @@ class DockerBackend(Backend):
 
     def run_command(self, spec: RunSpec) -> list[str]:
         """The `docker run` command of the container the run waits for."""
-        return ["docker", "run", *([] if spec.keep else ["--rm"]), *self.agent_options(spec), spec.image]
+        remove = [] if spec.keep else ["--rm"]
+        return ["docker", "run", *remove, *self.agent_options(spec), spec.image, *spec.command]
 
     def environment_command(self, spec: RunSpec) -> list[str]:
         """The `docker run` command of the environment container of a sidecar run."""
@@ -283,6 +286,7 @@ class DockerBackend(Backend):
         scratch = tempfile.TemporaryDirectory(prefix="ssebench-run-")
         cidfile = Path(scratch.name) / "cid"
         command = self.run_command(spec)
+        started_at = time.time()
         try:
             process = subprocess.Popen(
                 [*command[:2], "--cidfile", str(cidfile), *command[2:]],
@@ -305,6 +309,7 @@ class DockerBackend(Backend):
             pair=pair,
             networks=[self._network(spec)],
             removes_itself=not spec.keep,
+            started_at=started_at,
         )
 
     @staticmethod
@@ -346,12 +351,34 @@ class DockerBackend(Backend):
             return int(waited.stdout.strip())
         deadline = None if timeout is None else time.monotonic() + timeout
         try:
-            return self._container_status(handle, handle.process.wait(timeout), deadline)
+            status = self._container_status(handle, handle.process.wait(timeout), deadline)
+            if status != 0:
+                events = self._events(handle)
+                handle.out_of_memory = status == 128 + signal.SIGKILL and "oom" in events
+                handle.stopped = "kill" in events
+            return status
         except subprocess.TimeoutExpired:
             raise TimeoutError(f"The run {handle.run_id} is still running after {timeout} seconds") from None
         except BaseException:
             handle.process.kill()
             raise
+
+    @staticmethod
+    def _events(handle: DockerRun) -> set[str]:
+        """What happened to the run's container from outside: `oom` for a process that the kernel killed for want of
+        memory, `kill` for a signal that somebody had Docker send.
+
+        The container is gone by now, and Docker remembers its last 256 events only, so this is asked at once.
+        """
+        container = handle.cidfile.read_text().strip() if handle.cidfile and handle.cidfile.is_file() else ""
+        if not container:
+            return set()
+        window = ["--since", f"{handle.started_at:.3f}", "--until", f"{time.time():.3f}"]
+        filters = ["--filter", f"container={container}", "--filter", "event=oom", "--filter", "event=kill"]
+        events = subprocess.run(
+            ["docker", "events", *window, *filters, "--format", "{{.Action}}"], capture_output=True, text=True
+        )
+        return set(events.stdout.split())
 
     @staticmethod
     def _container_status(handle: DockerRun, status: int, deadline: float | None) -> int:

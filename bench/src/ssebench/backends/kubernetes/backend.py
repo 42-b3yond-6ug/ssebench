@@ -84,8 +84,6 @@ class KubernetesRun(RunHandle):
     """A run on the cluster: `name` is the Job, and the Secret and NetworkPolicy of the run share it."""
 
     pod: str = ""
-    stopped: bool = False
-    """Whether `stop` was called. A stopped run whose pod is gone ended by our own doing."""
     stop_again: int | None = None
     """The grace period of a `stop` that did not reach the cluster; `wait` makes it again."""
     unread: bool = False
@@ -256,6 +254,8 @@ class KubernetesBackend(Backend):
     name = "kubernetes"
     builds_images = False
     supports_exec = True
+    supports_command = True
+    artifact_limit = manifests.MAX_ARTIFACT_BYTES
 
     def __init__(self, config: KubernetesConfig | None = None, api: KubeApi | None = None) -> None:
         if api is None and find_spec("kubernetes") is None:
@@ -582,6 +582,7 @@ class KubernetesBackend(Backend):
         phase = pod.get("status", {}).get("phase", "")
         handle.begun = handle.begun or state != "waiting"
         if state == "terminated":
+            handle.out_of_memory = detail.get("reason") == "OOMKilled"
             return int(detail.get("exitCode", 1))
         if phase in ("Succeeded", "Failed"):
             if handle.stopped:

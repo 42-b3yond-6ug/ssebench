@@ -2,11 +2,12 @@ import json
 import logging
 import os
 import shutil
+import tempfile
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from contextlib import contextmanager, nullcontext, suppress
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar, final, override
@@ -67,14 +68,26 @@ from ssebench.runner.layout import (
     run_dir,
     staging_dir,
 )
-from ssebench.runner.lifecycle import execute, stopped_at
+from ssebench.runner.lifecycle import RunEnd, execute, stopped_at
 from ssebench.runner.plugin_report import read_plugin_report
 from ssebench.runner.reference import (
     is_reference_run,
     reference_artifacts,
+    reference_deliverable,
     reference_finding,
     reference_patch,
     reference_run_labels,
+)
+from ssebench.runner.regrade import (
+    DISK_FULL,
+    REGRADE_DIR,
+    REPLAY_COMMAND,
+    STOPPED,
+    Attempt,
+    Undecided,
+    saved_deliverable,
+    settle,
+    write_replay,
 )
 from ssebench.runner.result import (
     EvaluationResult,
@@ -304,6 +317,11 @@ def read_evaluation(path: Path, container_over: bool = True) -> EvaluationResult
     return "evaluator did not produce output"
 
 
+GradeAgain = Callable[[EvaluationResult, bool, Callable[[EvaluationResult], None]], EvaluationResult]
+"""Grades a run again that ended in an error: from its result, whether its container wrote that, and what records a
+result before gradings that can take hours, to the result to record."""
+
+
 def blame_nobody(grade: Grade, reason: str) -> None:
     """Turn `grade` into an error for which the model is not to blame, and keep what grading said."""
     logger.error(reason)
@@ -327,6 +345,8 @@ def record_results(
     task_files_sha256: str | None = None,
     dataset_version: str | None = None,
     stopped_at: float | None = None,
+    answered: Callable[[], bool] | None = None,
+    grade_again: GradeAgain | None = None,
 ) -> PerTaskEvaluationResult:
     """Complete the run's result.json with the run settings, write the summary beside it, and return it.
 
@@ -343,6 +363,9 @@ def record_results(
     may be published; it is recorded when the run has no result.
     `stopped_at` is when somebody stopped the run. A grade `failed` from after that says nothing: the build or a
     test was stopped too.
+    `answered` is whether the proxy's log shows that the model answered, for a run with no spend. If the model
+    answered and the run has an error for a grade, `grade_again` finds out whether the run is the reason. What it
+    returns is recorded, and the rules for a failed agent apply to it as to any grade.
 
     Raises:
         UserError: If the summary cannot be written, for example because the disk is full. It holds the summary.
@@ -373,7 +396,38 @@ def record_results(
                 "runtime_result": RuntimeResult(agent_duration=0, agent_timeout=False, evaluator_timeout=False),
             }
         )
+
+    def build() -> PerTaskEvaluationResult:
+        judge_spend = 0.0
+        if judge is not None:
+            judge_spend = judge.spend(judged_cost(evaluator_file.with_name(JUDGE_RESULT_FILE)))
+        result = PerTaskEvaluationResult.build(
+            tm=task.get_task_metadata(),
+            rc=run_config,
+            frs=FrameworkResult(spend=spend, judge_spend=judge_spend),
+            crs=container_result,
+            run_id=run_id,
+            started_at=started_at,
+            task_files_sha256=task_files_sha256,
+            dataset_version=dataset_version,
+        )
+        result.plugin_results = read_plugin_report(evaluator_file.parent)
+        return result
+
+    summary_file = evaluator_file.with_name(SUMMARY_FILE)
+
+    def record_meanwhile(result: EvaluationResult) -> None:
+        nonlocal container_result
+        container_result = result
+        try:
+            replace_file(summary_file, build().model_dump_json())
+        except OSError as e:
+            logger.warning(f"Could not write the summary yet; it follows when the run is graded again: {e}")
+
     grade = container_result.grade
+    if grade.status == "error" and grade_again is not None and (spend or (answered is not None and answered())):
+        container_result = grade_again(container_result, isinstance(evaluation, EvaluationResult), record_meanwhile)
+        grade = container_result.grade
     if stopped_at is not None and grade.status == "failed" and evaluator_file.stat().st_mtime > stopped_at:
         reason = "The run was stopped before its grading was over; run it again"
         logger.error(reason)
@@ -382,7 +436,8 @@ def record_results(
     if settled_spend is not None and container_result.runtime_result.agent_exit_code not in (None, 0):
         if spend == 0:
             spend = settled_spend()
-        if (reason := model_never_answered(container_result, spend)) is not None:
+        has_answer = spend == 0 and answered is not None and answered()
+        if (reason := model_never_answered(container_result, spend, has_answer)) is not None:
             blame_nobody(container_result.grade, reason)
         elif container_result.grade.status == "failed":
             graded_at, code = evaluator_file.stat().st_mtime, container_result.runtime_result.agent_exit_code
@@ -406,26 +461,13 @@ def record_results(
         except OSError as e:
             logger.error(f"Could not add the run settings to {evaluator_file}: {e}")
 
-    judge_spend = 0.0
-    if judge is not None:
-        judge_spend = judge.spend(judged_cost(evaluator_file.with_name(JUDGE_RESULT_FILE)))
-    per_task_result = PerTaskEvaluationResult.build(
-        tm=task.get_task_metadata(),
-        rc=run_config,
-        frs=FrameworkResult(spend=spend, judge_spend=judge_spend),
-        crs=container_result,
-        run_id=run_id,
-        started_at=started_at,
-        task_files_sha256=task_files_sha256,
-        dataset_version=dataset_version,
-    )
+    per_task_result = build()
     if per_task_result.over_budget:
         logger.warning(f"The run spent ${spend:.2f}, clearly more than its budget of ${MAX_BUDGET}: look at its calls")
-    per_task_result.plugin_results = read_plugin_report(evaluator_file.parent)
     per_task_result.patch_scan = scan_run(evaluator_file.parent, run_config.task_kind, per_task_result.task.language)
     if per_task_result.needs_review:
         logger.warning("The run passed, but its patch has something that a person should look at: see its summary")
-    summary_file, summary = evaluator_file.with_name(SUMMARY_FILE), per_task_result.model_dump_json()
+    summary = per_task_result.model_dump_json()
     try:
         replace_file(summary_file, summary)
     except OSError as e:
@@ -603,6 +645,27 @@ class BenchmarkRunner(ABC):
             broke = broke or (proxy is not None and stack.proxy_broke(proxy, graded_at))
             return broke
 
+        model_answered: bool | None = None
+
+        def answered() -> bool:
+            nonlocal model_answered
+            if model_answered is None:
+                model_answered = isinstance(self.model, Model) and self.model.answered()
+            return model_answered
+
+        # How the run's container ended, once it has.
+        end: RunEnd | None = None
+        settled: EvaluationResult | None = None
+
+        def grade_again(
+            first: EvaluationResult, has_result: bool, record_meanwhile: Callable[[EvaluationResult], None]
+        ) -> EvaluationResult:
+            nonlocal settled
+            # Once: a kept run is recorded twice.
+            if settled is None:
+                settled = self._grade_again(first, results_path, has_result, end, record_meanwhile)
+            return settled.model_copy(deep=True)
+
         no_credit: bool | None = None
 
         def out_of_credit(graded_at: float) -> bool:
@@ -634,6 +697,8 @@ class BenchmarkRunner(ABC):
                 task_files_sha256=self.task_files,
                 dataset_version=self.dataset_version,
                 stopped_at=stopped_at(),
+                answered=answered,
+                grade_again=None if isinstance(self.model, NoModel) else grade_again,
             )
 
         # A prebuilt run has no case image; the image it runs holds the same task files.
@@ -649,12 +714,12 @@ class BenchmarkRunner(ABC):
                 logger.info(f"{self.running_message}: {self.task.name}")
                 try:
                     with self._recorded_once_graded(evaluator_file, record):
-                        status = execute(self.backend, spec, results_path)
+                        end = execute(self.backend, spec, results_path)
                 except BackendError as e:
                     logger.error(f"{self.mode.capitalize()} run failed: {e}")
                     failure = e.public or "the backend could not finish the run, and the log of ssebench says why"
                 else:
-                    self._report_exit(status, evaluator_file)
+                    self._report_exit(end.status, evaluator_file)
                 finally:
                     # The entrypoint deletes it when it starts; a run that failed before then leaves the judge's key.
                     (results_path / JUDGE_SETTINGS_FILE).unlink(missing_ok=True)
@@ -663,6 +728,117 @@ class BenchmarkRunner(ABC):
         save_reference_patch(patch_file, results_path)
 
         return RunOutcome(results_path, record(evaluator_file))
+
+    def _grade_again(
+        self,
+        first: EvaluationResult,
+        results_path: Path,
+        has_result: bool,
+        end: RunEnd | None,
+        record_meanwhile: Callable[[EvaluationResult], None],
+    ) -> EvaluationResult:
+        """Grade a run again whose `first` grading ended in an error; see `regrade.settle`.
+
+        `end` is how its container ended, or None while a kept one runs.
+        """
+        deliverable = saved_deliverable(results_path, self.task_kind, self.task)
+
+        def attempt(which: Attempt) -> EvaluationResult | None:
+            if stopped_at() is not None:
+                raise Undecided(STOPPED)
+            if self.judge is not None:
+                raise Undecided("a finding is not judged twice")
+            if not self.backend.supports_command:
+                raise Undecided(f"the {self.backend.name} backend cannot grade a run again")
+            what = "what the run saved" if which == "saved" else "the untouched project"
+            logger.warning(f"The run ended without a grade; grading {what} in a fresh container")
+            return self._grade_in_fresh_container(results_path / REGRADE_DIR / which, which, deliverable)
+
+        outside = None
+        if stopped_at() is not None or (end is not None and end.stopped and not has_result):
+            outside = STOPPED
+        else:
+            try:
+                check_free_space(results_path)
+            except UserError as e:
+                logger.error(f"Could not grade the run again: {e}")
+                outside = DISK_FULL
+        return settle(
+            first,
+            self._run_config(),
+            has_result=has_result,
+            out_of_memory=end is not None and end.out_of_memory,
+            outside=outside,
+            saved=deliverable is not None,
+            attempt=attempt,
+            record_meanwhile=record_meanwhile,
+        )
+
+    def _grade_in_fresh_container(
+        self, directory: Path, which: Attempt, deliverable: Path | None
+    ) -> EvaluationResult | None:
+        """What a fresh container of the run says to `deliverable` or, for the control, to the untouched project.
+
+        No agent, model or plugin takes part. None when the kernel ended the container for want of memory.
+
+        Raises:
+            Undecided: If the container got to no result for a reason that need not be the deliverable.
+        """
+        assert self.images is not None
+        # A prebuilt run has no case image; the image it runs holds the same task files.
+        source_image = self.images.task_image() if self.prebuilt else None
+        try:
+            (directory / ARCHIVE_DIR).mkdir(parents=True)
+            result_file = directory / "result.json"
+            result_file.touch()
+            with (
+                tempfile.TemporaryDirectory(prefix="ssebench-regrade-") as tmp,
+                nullcontext(deliverable)
+                if which == "saved"
+                else reference_deliverable(self.backend, self.task, source_image, self.task_kind) as submitted,
+            ):
+                files = write_replay(Path(tmp), self.task_kind, self.task, submitted, self.backend.artifact_limit)
+                end = execute(self.backend, self._regrade_spec(directory.resolve(), which, files), directory)
+            if end.stopped:
+                raise Undecided(STOPPED)
+            # A disk that is full by now can be the reason for what the container says.
+            check_free_space(directory)
+        except UserError as e:
+            logger.error(f"Could not grade the run again: {e}")
+            raise Undecided(DISK_FULL) from e
+        except (RuntimeError, OSError) as e:
+            logger.error(f"Could not grade the run again: {e}")
+            public = e.public if isinstance(e, BackendError) else None
+            raise Undecided(f"a fresh container could not grade it{f': {public}' if public else ''}") from e
+        finally:
+            for copy in (directory / "source.tar.gz", directory / ARCHIVE_DIR):
+                with suppress(OSError):
+                    shutil.rmtree(copy) if copy.is_dir() else copy.unlink(missing_ok=True)
+        evaluation = read_evaluation(result_file)
+        if isinstance(evaluation, EvaluationResult):
+            if evaluation.kind != self.task_kind:
+                raise Undecided(f"a fresh container graded task kind {evaluation.kind}")
+            return evaluation
+        if not end.out_of_memory:
+            raise Undecided(f"a fresh container ended with status {end.status} and without a result")
+        return None
+
+    def _regrade_spec(self, directory: Path, which: Attempt, files: list[Mount]) -> RunSpec:
+        """The run's own spec, for a container that only submits `files` and grades them."""
+        spec = self.run_spec(directory, None)
+        return replace(
+            spec,
+            run_id=f"{self.run_id[:50]}.{which}",
+            env={**spec.env, "SSE_API_KEY": "", "SSE_KEEP_ALIVE": "0", "SSE_PLUGINS": ""},
+            artifacts=tuple(files),
+            command=REPLAY_COMMAND,
+            # Not the run's labels, by which the web UI and `ssebench runs` find the run.
+            labels={TASK_LABEL: self.task.name, TASK_KIND_LABEL: self.task_kind},
+            keep=False,
+            judge_settings=None,
+            agent_settings={},
+            sidecar=replace(spec.sidecar, keep_alive=False) if spec.sidecar is not None else None,
+        )
 
     @contextmanager
     def _recorded_once_graded(

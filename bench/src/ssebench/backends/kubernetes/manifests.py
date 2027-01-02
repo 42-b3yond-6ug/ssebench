@@ -187,6 +187,8 @@ def job(spec: RunSpec, config: KubernetesConfig, name: str, artifacts: Mapping[s
         "securityContext": _security_context(config.capabilities),
         "volumeMounts": task_mounts,
     }
+    if spec.command:
+        task["args"] = list(spec.command)
     collector: dict[str, Any] = {
         "name": COLLECTOR_CONTAINER,
         "image": spec.image,
