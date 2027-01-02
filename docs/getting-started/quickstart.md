@@ -220,6 +220,22 @@ run the same command with `--skip-graded`: it leaves out every task whose run in
 the report is graded passed or failed, with the same settings and the same task
 files. Runs from before SSEBench recorded the task files run again.
 
+`--jobs <n>` runs `n` tasks at a time, for example
+`just run-all --jobs 4 --agent <agent> --model <model>`. Each line of output then
+starts with its task, and <kbd>Ctrl</kbd>+<kbd>C</kbd> stops all runs in progress
+and waits until their results are recorded. Runs count as in a row in the order in
+which they end, and those in progress still finish when the command stops. Choose
+the number by what the host has to spare:
+
+- **Memory:** plan for at least 4 GB for each job. SSEBench sets no limit. Of the
+  pilot tasks we measured, compiling Wireshark took the most, 3.2 GB; PHP took
+  1.4 GB, the Go tasks 1 GB or less. The agent's own memory comes on top.
+- **Cores:** the runs share them, and the agent's time limit goes on while it
+  waits for a build. On an overloaded host, an agent can run out of time and a
+  functional test that depends on timing can fail. For comparison, the
+  [Kubernetes backend](/deployment/kubernetes) gives each task up to 4 cores.
+- **The provider's rate limits:** all runs use the same provider key.
+
 Three optional settings change what a run asks of the agent:
 
 - `--task-kind` (`repair`, `exploit` or `detect`): what the agent produces; see

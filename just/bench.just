@@ -25,21 +25,31 @@ run *args:
     esac
     exec uv run ssebench run "$@"
 
-# Run one agent x model on every pilot task: `just run-all --agent <agent> --model <model> [--skip-graded] [--keep-going]`
+# Run one agent x model on every pilot task: `just run-all --agent <agent> --model <model> [--jobs <n>] [--skip-graded] [--keep-going]`
 [group('run')]
 run-all *args:
     #!/usr/bin/env bash
     set -uo pipefail
     if [ $# -eq 0 ]; then
-        echo "usage: just run-all --agent <agent> --model <model> [--keep-going] [ssebench run options]" >&2
+        echo "usage: just run-all --agent <agent> --model <model> [--jobs <n>] [--keep-going] [ssebench run options]" >&2
         exit 2
     fi
     # Runs in a row without a valid result after which the rest would most likely end the same way.
     limit=3
+    jobs=1
     options=()
+    previous=
     for arg in "$@"; do
-        if [ "$arg" = --keep-going ]; then limit=0; else options+=("$arg"); fi
+        case "$previous $arg" in
+            "--jobs "*) jobs=$arg ;;
+            *" --jobs") jobs= ;;
+            *" --jobs="*) jobs=${arg#*=} ;;
+            *" --keep-going") limit=0 ;;
+            *) options+=("$arg") ;;
+        esac
+        if [ "$previous" = --jobs ]; then previous=; else previous=$arg; fi
     done
+    case "$jobs" in '' | 0* | *[!0-9]*) echo "--jobs takes a number of at least 1" >&2; exit 2 ;; esac
     set -- "${options[@]}"
     # Only the tasks that declare the run's task kind and support its hint level; the others are skipped.
     kind=repair
@@ -69,31 +79,71 @@ run-all *args:
     graded=0
     in_a_row=0
     unmet=0
-    output=$(mktemp)
-    trap 'rm -f "$output"' EXIT
-    # Ctrl+C ends the run in progress, which still records its results and can exit with 0.
-    trap 'echo "Interrupted; the remaining tasks are not run" >&2; exit 130' INT TERM
-    for task in "${tasks[@]}"; do
-        if [ "$limit" -gt 0 ] && [ "$in_a_row" -eq "$limit" ]; then break; fi
-        echo ">>> $task"
-        uv run ssebench run --local datasets/pilot --task "$task" "$@" | tee -i "$output"
-        status=${PIPESTATUS[0]}
+    output=$(mktemp -d)
+    trap 'rm -rf "$output"' EXIT
+    # Ctrl+C ends the runs in progress, which still record their results and can exit with 0.
+    interrupted=0
+    trap 'echo "Interrupted; the remaining tasks are not run" >&2; interrupted=1' INT TERM
+    run_task() {
+        # The signal that ends a run must not end the reader of what it still prints.
+        uv run ssebench run --local datasets/pilot --task "$1" "${options[@]}" |
+            (trap '' INT TERM HUP; exec tee "$output/$1")
+        return "${PIPESTATUS[0]}"
+    }
+    # Count the run of task $1, which ended with status $2.
+    count_run() {
         # A run prints more than this one line, whatever its agent prints.
-        if [ "$(wc -l <"$output")" -eq 1 ] && grep -q '^Skipped: already graded ' "$output"; then
+        if [ "$(wc -l <"$output/$1")" -eq 1 ] && grep -q '^Skipped: already graded ' "$output/$1"; then
             graded=$((graded + 1))
             # With --require-pass, a task whose earlier run failed.
-            if [ "$status" -ne 0 ]; then unmet=1; fi
-            continue
+            if [ "$2" -ne 0 ]; then unmet=1; fi
+            return
         fi
         ran=$((ran + 1))
         # A run that was graded `error` says nothing about the model, yet the command exits with 0.
-        grade=$(sed -n 's/^Grade: \([a-z]*\).*/\1/p' "$output" | tail -n 1)
+        grade=$(sed -n 's/^Grade: \([a-z]*\).*/\1/p' "$output/$1" | tail -n 1)
         grade=${grade:-not recorded}
         grades+="$grade"$'\n'
-        if [ "$status" -ne 0 ] || [ "$grade" = error ]; then failed+=("$task"); fi
+        if [ "$2" -ne 0 ] || [ "$grade" = error ]; then failed+=("$1"); fi
         # With --require-pass, a run that was graded failed ends with status 1 too.
         case "$grade" in passed | failed) in_a_row=0 ;; *) in_a_row=$((in_a_row + 1)) ;; esac
+        if [ "$jobs" -gt 1 ]; then echo "<<< $1: $grade"; fi
+    }
+    # With several jobs, each run is a background job that writes its task and its status to this pipe at its end.
+    if [ "$jobs" -gt 1 ]; then
+        mkfifo "$output/.ended"
+        exec 4<>"$output/.ended"
+    fi
+    running=0
+    start_run() {
+        (
+            # Bash makes a background job ignore Ctrl+C. Its run must get it, and this shell must outlive the run.
+            trap : INT TERM
+            run_task "$1" 2>&1 | (trap '' INT TERM HUP; exec sed -u "s/^/[$1] /")
+            echo "$1 ${PIPESTATUS[0]}" >&4
+        ) &
+        running=$((running + 1))
+    }
+    await_run() {
+        if read -r task status <&4; then
+            running=$((running - 1))
+            count_run "$task" "$status"
+        fi
+    }
+    for next in "${tasks[@]}"; do
+        while [ "$running" -eq "$jobs" ]; do await_run; done
+        if [ "$interrupted" -eq 1 ]; then break; fi
+        if [ "$limit" -gt 0 ] && [ "$in_a_row" -ge "$limit" ]; then break; fi
+        echo ">>> $next"
+        if [ "$jobs" -eq 1 ]; then
+            run_task "$next"
+            count_run "$next" $?
+        else
+            start_run "$next"
+        fi
     done
+    while [ "$running" -gt 0 ]; do await_run; done
+    if [ "$interrupted" -eq 1 ]; then exit 130; fi
     counts=
     for grade in passed failed error "not recorded"; do
         count=$(grep -cx "$grade" <<<"$grades")
