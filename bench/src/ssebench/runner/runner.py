@@ -78,6 +78,7 @@ from ssebench.runner.reference import (
 from ssebench.runner.result import (
     EvaluationResult,
     FrameworkResult,
+    Grade,
     PerTaskEvaluationResult,
     RunConfig,
     RuntimeResult,
@@ -301,6 +302,13 @@ def read_evaluation(path: Path, container_over: bool = True) -> EvaluationResult
     return "evaluator did not produce output"
 
 
+def blame_nobody(grade: Grade, reason: str) -> None:
+    """Turn `grade` into an error for which the model is not to blame, and keep what grading said."""
+    logger.error(reason)
+    grade.error_msg = f"{reason}; grading said: {grade.error_msg}" if grade.error_msg else reason
+    grade.status = "error"
+
+
 def record_results(
     task: Task,
     run_config: RunConfig,
@@ -312,6 +320,7 @@ def record_results(
     judge: Judge | None = None,
     container_over: bool = True,
     proxy_broke: Callable[[float], bool] | None = None,
+    out_of_credit: Callable[[float], bool] | None = None,
     failure: str | None = None,
     task_files_sha256: str | None = None,
     stopped_at: float | None = None,
@@ -323,8 +332,9 @@ def record_results(
     When the agent failed and the proxy has booked no spend, `settled_spend` is asked once more, after the
     proxy's delay in booking it, before the run is recorded as an error for which the model is not to blame.
     A failed agent whose spend the proxy does not report, None, is recorded as such an error too.
-    A failed agent is not blamed either when `proxy_broke` says that the proxy stopped before the time of the grade;
-    a run that passed all the same stays passed.
+    A failed agent is not blamed either when `proxy_broke` says that the proxy stopped before the time of the grade,
+    or `out_of_credit` that the provider's account had no credit left by then; a run that passed all the same stays
+    passed.
     A run with no `settled_spend` uses no model. `judge` is the judge of a detect run, whose spend is recorded
     apart from the agent's. `failure` is why the backend could not finish the run, in words that
     may be published; it is recorded when the run has no result.
@@ -370,23 +380,22 @@ def record_results(
         if spend == 0:
             spend = settled_spend()
         if (reason := model_never_answered(container_result, spend)) is not None:
-            logger.error(reason)
-            grade = container_result.grade
-            grade.error_msg = f"{reason}; grading said: {grade.error_msg}" if grade.error_msg else reason
-            grade.status = "error"
-        elif (
-            proxy_broke is not None
-            and container_result.grade.status == "failed"
-            and proxy_broke(evaluator_file.stat().st_mtime)
-        ):
-            code, grade = container_result.runtime_result.agent_exit_code, container_result.grade
-            reason = (
-                f"The agent exited with status {code} and the LiteLLM proxy restarted or stopped during the run, so "
-                "this run does not show what the model can do; run it again"
-            )
-            logger.error(reason)
-            grade.error_msg = f"{reason}; grading said: {grade.error_msg}" if grade.error_msg else reason
-            grade.status = "error"
+            blame_nobody(container_result.grade, reason)
+        elif container_result.grade.status == "failed":
+            graded_at, code = evaluator_file.stat().st_mtime, container_result.runtime_result.agent_exit_code
+            if proxy_broke is not None and proxy_broke(graded_at):
+                reason = (
+                    f"The agent exited with status {code} and the LiteLLM proxy restarted or stopped during the run, so "
+                    "this run does not show what the model can do; run it again"
+                )
+                blame_nobody(container_result.grade, reason)
+            elif out_of_credit is not None and out_of_credit(graded_at):
+                reason = (
+                    f"The agent exited with status {code} and the provider refused its model calls because the "
+                    "account has no credit left, so this run does not show what the model can do; add credit and run "
+                    "it again"
+                )
+                blame_nobody(container_result.grade, reason)
     container_result.config = run_config
     if container_over:
         try:
@@ -581,6 +590,15 @@ class BenchmarkRunner(ABC):
             broke = broke or (proxy is not None and stack.proxy_broke(proxy, graded_at))
             return broke
 
+        no_credit: bool | None = None
+
+        def out_of_credit(graded_at: float) -> bool:
+            nonlocal no_credit
+            # Asked once: a kept run is recorded twice, and the answer costs a model call.
+            if no_credit is None:
+                no_credit = isinstance(self.model, Model) and self.model.out_of_credit(graded_at)
+            return no_credit
+
         def record(result_file: Path, container_over: bool = True) -> PerTaskEvaluationResult:
             nonlocal known_spend
             # While a kept container runs, the watcher has waited for the proxy already.
@@ -598,6 +616,7 @@ class BenchmarkRunner(ABC):
                 judge=self.judge,
                 container_over=container_over,
                 proxy_broke=proxy_broke,
+                out_of_credit=out_of_credit,
                 failure=failure,
                 task_files_sha256=self.task_files,
                 stopped_at=stopped_at(),

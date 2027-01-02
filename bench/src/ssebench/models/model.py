@@ -3,9 +3,13 @@
 # then use the /key/generate API to generate a new key with strict limit.
 
 import difflib
+import json
 import logging
 import time
-from typing import final
+from collections.abc import Iterator
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta
+from typing import Any, final
 
 import httpx
 import yaml
@@ -28,6 +32,24 @@ SPEND_SETTLE_SECONDS = 15
 SPEND_ATTEMPTS = 45
 SPEND_RETRY_SECONDS = 2
 
+# The one small call that asks a provider whether the account has credit left.
+CREDIT_CHECK = {"messages": [{"role": "user", "content": "Hello"}], "max_completion_tokens": 16, "num_retries": 0}
+CREDIT_CHECK_BUDGET = 0.01
+CREDIT_CHECK_SECONDS = 60
+
+# How the providers say that an account has no credit left. OpenAI can add a link to its docs; Gemini says the same of
+# a rate limit, with a link of its own.
+OPENAI_NO_CREDIT = "You exceeded your current quota, please check your plan and billing details."
+OPENAI_DOCS = (
+    " For more information on this error, read the docs: "
+    "https://platform.openai.com/docs/guides/error-codes/api-errors."
+)
+ANTHROPIC_NO_CREDIT = (
+    "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase "
+    "credits."
+)
+ANTHROPIC_BILLING_ERROR = "billing_error"
+
 # The model name of a run that makes no model calls.
 NO_MODEL = "none"
 
@@ -49,8 +71,8 @@ def model_names() -> set[str]:
     return names
 
 
-def model_prices(model: str) -> tuple[float, float] | None:
-    """The input and output price per token that `models/*.yaml` give `model`, or None without both."""
+def model_entries(model: str) -> Iterator[dict[str, Any]]:
+    """What `models/*.yaml` say of `model`, which has several entries when LiteLLM spreads its calls."""
     for path in sorted(paths.models_dir().glob("*.y*ml")):
         try:
             entries = yaml.safe_load(path.read_text())
@@ -58,10 +80,21 @@ def model_prices(model: str) -> tuple[float, float] | None:
             continue
         for entry in entries if isinstance(entries, list) else []:
             if isinstance(entry, dict) and entry.get("model_name") == model:
-                info = entry.get("model_info") or {}
-                prices = info.get("input_cost_per_token"), info.get("output_cost_per_token")
-                if all(isinstance(p, int | float) and not isinstance(p, bool) for p in prices):
-                    return float(prices[0]), float(prices[1])  # pyright: ignore[reportArgumentType]
+                yield entry
+
+
+def model_providers(model: str) -> set[str]:
+    """LiteLLM's names of the providers that serve `model`, such as `openai`."""
+    return {str((entry.get("litellm_params") or {}).get("model")).partition("/")[0] for entry in model_entries(model)}
+
+
+def model_prices(model: str) -> tuple[float, float] | None:
+    """The input and output price per token that `models/*.yaml` give `model`, or None without both."""
+    for entry in model_entries(model):
+        info = entry.get("model_info") or {}
+        prices = info.get("input_cost_per_token"), info.get("output_cost_per_token")
+        if all(isinstance(p, int | float) and not isinstance(p, bool) for p in prices):
+            return float(prices[0]), float(prices[1])  # pyright: ignore[reportArgumentType]
     return None
 
 
@@ -97,6 +130,28 @@ class UserInfo(BaseModel):
 class UserInfoResult(BaseModel):
     user_id: str
     user_info: UserInfo
+
+
+def says_no_credit(provider: str, answer: httpx.Response) -> bool:
+    """Whether the proxy's `answer` to the `CREDIT_CHECK` is the refusal of a `provider` whose account is empty."""
+    try:
+        # LiteLLM puts the exception's name before the provider's answer and a remark of its own after it.
+        said = answer.json()["error"]["message"].partition("\n\nLiteLLM: ")[0]
+        match provider:
+            case "openai":
+                refusal = f"litellm.RateLimitError: RateLimitError: OpenAIException - {OPENAI_NO_CREDIT}"
+                return said in (refusal, refusal + OPENAI_DOCS)
+            case "anthropic":
+                error = json.loads(said.partition("AnthropicException - ")[2])["error"]
+                return error["type"] == ANTHROPIC_BILLING_ERROR or error["message"] == ANTHROPIC_NO_CREDIT
+            case _:
+                return False
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+class LogPage(BaseModel):
+    total_pages: int
 
 
 @final
@@ -185,6 +240,57 @@ class Model:
             time.sleep(1)
             spend = self.get_spend()
         return spend
+
+    def out_of_credit(self, graded_at: float) -> bool:
+        """Whether the provider's account has no credit left, after a run that was graded at `graded_at` and failed.
+
+        The proxy's log of the run is only a hint: when it mentions missing credit, one small call with a key of its
+        own asks the provider. Any doubt is a no. Only Anthropic and OpenAI have an answer that means nothing else.
+        """
+        providers = model_providers(self.model_name)
+        if len(providers) != 1 or not providers <= {"anthropic", "openai"}:
+            return False
+        try:
+            if not self._log_mentions_credit(graded_at):
+                return False
+            logger.info(f"The provider may have run out of credit; asking {self.model_name} with one small call")
+            return says_no_credit(next(iter(providers)), self._check_credit())
+        except (httpx.HTTPError, ValidationError, ValueError) as e:
+            logger.warning(f"Could not find out whether the provider's account has credit left: {e}")
+            return False
+
+    def _log_mentions_credit(self, graded_at: float) -> bool:
+        # The proxy logs a call some seconds after it ended.
+        time.sleep(max(0, graded_at + SPEND_SETTLE_SECONDS - time.time()))
+        now, page, pages = datetime.now(UTC), 1, 1
+        while page <= pages:
+            params: dict[str, str | int] = {
+                "user_id": self.user_id,
+                "start_date": f"{now - timedelta(days=30):%Y-%m-%d %H:%M:%S}",
+                "end_date": f"{now + timedelta(days=1):%Y-%m-%d %H:%M:%S}",
+                "page": page,
+                "page_size": 100,
+            }
+            log = self.client.get(f"{self.host_url}/spend/logs/v2", params=params).raise_for_status()
+            if any(words in log.text for words in (OPENAI_NO_CREDIT, ANTHROPIC_NO_CREDIT, ANTHROPIC_BILLING_ERROR)):
+                return True
+            page, pages = page + 1, LogPage.model_validate_json(log.text).total_pages
+        return False
+
+    def _check_credit(self) -> httpx.Response:
+        data = {"models": [self.model_name], "max_budget": CREDIT_CHECK_BUDGET}
+        response = self.client.post(f"{self.host_url}/user/new", json=data).raise_for_status()
+        user = UserCreateResult.model_validate_json(response.text)
+        try:
+            return self.client.post(
+                f"{self.host_url}/v1/chat/completions",
+                headers={"Authorization": f"Bearer {user.key}"},
+                json={"model": self.model_name, **CREDIT_CHECK},
+                timeout=CREDIT_CHECK_SECONDS,
+            )
+        finally:
+            with suppress(httpx.HTTPError):
+                _ = self.client.post(f"{self.host_url}/user/delete", json={"user_ids": [user.user_id]})
 
 
 @final

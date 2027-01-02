@@ -151,13 +151,13 @@ above produces:
 
 | Field | Type | Meaning |
 |---|---|---|
-| `patch_result.status` | string | The verdict: `passed` when every check that ran passed, `failed` when a check failed or the patch did not apply, `error` when the patch was not graded because no check ran, or the agent failed because the model answered no call or while the proxy restarted. See [Grading pipeline](/concepts/grading#the-result). |
+| `patch_result.status` | string | The verdict: `passed` when every check that ran passed, `failed` when a check failed or the patch did not apply, `error` when the patch was not graded because no check ran, or the agent failed because the model answered no call, the provider's credit ran out or the proxy restarted. See [Grading pipeline](/concepts/grading#the-result). |
 | `patch_result.build_success` | bool or null | The patched project built. |
 | `patch_result.pov_passed` | int or null | Proofs of concept that no longer trigger the vulnerability. |
 | `patch_result.pov_total` | int or null | Proofs of concept the task has. |
 | `patch_result.func_test_success` | bool or null | The project's own tests passed. |
 | `patch_result.intent_test_success` | bool or null | The tests of the upstream fix passed. |
-| `patch_result.error_msg` | string or null | The first failure: `Build failed`, `PoC failed: <poc>`, `Function test failed`, `Intent test failed` or `Patch apply failed`; or, with `status` `error`, why the run was not graded or says nothing about the model: `Timeout (<n>s)`, `Exception: <message>`, `No check ran`, `The agent exited with status <n> and the model answered no call ...` or `The agent exited with status <n> and the LiteLLM proxy restarted or stopped during the run ...`. |
+| `patch_result.error_msg` | string or null | The first failure: `Build failed`, `PoC failed: <poc>`, `Function test failed`, `Intent test failed` or `Patch apply failed`; or, with `status` `error`, why the run was not graded or says nothing about the model: `Timeout (<n>s)`, `Exception: <message>`, `No check ran`, or `The agent exited with status <n> and ...` with what went wrong: `the model answered no call`, `the LiteLLM proxy restarted or stopped during the run` or `the provider refused its model calls because the account has no credit left`. |
 | `patch_result.error_log` | string or null | The output of the check that failed first. |
 | `runtime_result.agent_duration` | int | Seconds the agent ran. |
 | `runtime_result.agent_timeout` | bool | The agent reached `--timeout` and was stopped, or exited with 124 to say it stopped itself at the limit. |
