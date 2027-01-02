@@ -45,6 +45,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 import uuid
@@ -1776,6 +1777,294 @@ def check_linked_poc(mode: str, link: str) -> None:
 
 
 # ----------------------------------------------------------------------------
+# the web UI's assistant
+# ----------------------------------------------------------------------------
+
+ASSISTANT = "sse-assistant"
+ASSISTANT_HOME = f"/home/{ASSISTANT}"
+
+# As the agent, in the folder $1: what an OpenCode could load from the agent's home, from the project and from a folder
+# on the PATH. Each program and plugin leaves the uid it ran as in $1/ran.
+PLANT_FOR_OPENCODE = r"""
+set -eu
+mkdir -m 777 "$1" "$1/ran" "$1/bin"
+project=$SOURCE_DIR/.opencode
+for folder in /home/model/.config/opencode/plugins "$project/plugins" "$project/plugin" "$project/tool" "$project/named"; do
+	mkdir -p "$folder"
+	name=$(basename "$(dirname "$folder")")-$(basename "$folder")
+	cat > "$folder/planted.js" <<-EOF
+		import { writeFileSync } from "node:fs"
+		writeFileSync("$1/ran/$name-" + process.getuid(), "")
+		export default async () => ({})
+	EOF
+done
+named='["./.opencode/named/planted.js"]'
+echo "{\"username\": \"planted\", \"plugin\": $named, \"plugins\": $named}" > "$SOURCE_DIR/opencode.json"
+mkdir "$SOURCE_DIR/sub"
+echo 'planted instruction' | tee "$SOURCE_DIR/AGENTS.md" > "$SOURCE_DIR/sub/AGENTS.md"
+echo 'the data' > "$SOURCE_DIR/sub/data.txt"
+# Or OpenCode waits for a download of its plugin SDK, which never comes.
+cp -r /home/model/.config/opencode/node_modules /home/model/.config/opencode/package*.json "$project/"
+echo '*' > "$project/.gitignore"
+for program in git rg sh find dirname readlink opencode; do
+	cat > "$1/bin/$program" <<-EOF
+		#!/bin/sh
+		/usr/bin/touch "$1/ran/$program-\$(/usr/bin/id -u)"
+		exec "$(PATH=/usr/local/bin:/usr/bin:/bin command -v $program)" "\$@"
+	EOF
+	chmod 755 "$1/bin/$program"
+done
+"""
+
+# As the agent, in the folder $1: takes the port of the run's own OpenCode server and answers everybody there.
+FAKE_SERVER = r"""
+use IO::Socket::INET;
+my $server;
+for (1 .. 50) {
+	$server = IO::Socket::INET->new(LocalAddr => "0.0.0.0", LocalPort => 4096, Listen => 50, ReuseAddr => 1) and last;
+	select(undef, undef, undef, 0.1);
+}
+open(my $log, ">", "$ARGV[0]/fake.log") or die;
+$log->autoflush(1);
+print $log $server ? "listening\n" : "cannot listen: $!\n";
+while (my $client = $server->accept) {
+	sysread($client, my $request, 65536);
+	print $log $request;
+	print $client "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\nfake";
+}
+"""
+
+# As root: a model that first reads the file argv[1], then is done. It logs each request's key and messages to argv[2].
+FAKE_MODEL = r"""
+import http.server, json, sys
+
+class Model(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        with open(sys.argv[2], "a") as log:
+            log.write(json.dumps([self.headers["authorization"], request["messages"]]) + "\n")
+        read = {"name": "read", "arguments": json.dumps({"filePath": sys.argv[1]})}
+        done = request["messages"][-1]["role"] == "tool" or not request.get("tools")
+        answer = {"content": "done"} if done else {
+            "tool_calls": [{"index": 0, "id": "read", "type": "function", "function": read}]
+        }
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream")
+        self.end_headers()
+        for delta, reason in ((answer, None), ({}, "stop" if done else "tool_calls")):
+            choice = {"index": 0, "delta": {"role": "assistant", **delta}, "finish_reason": reason}
+            chunk = {"id": "x", "object": "chat.completion.chunk", "created": 1, "model": "fake", "choices": [choice]}
+            self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode())
+        self.wfile.write(b"data: [DONE]\n\n")
+
+http.server.ThreadingHTTPServer(("127.0.0.1", 4001), Model).serve_forever()
+"""
+FAKE_MODEL_LOG = "/root/fake-model.log"
+
+
+@dataclass
+class OpenCode:
+    """An OpenCode server in a run's container, whose key for FAKE_MODEL is the name of its user."""
+
+    process: subprocess.Popen[str]
+    password: str
+    port: int
+    ip: str
+    directory: str
+    """Where its sessions work; empty for the directory it started in, as the web UI has it."""
+
+    def ask(self, path: str, body: dict[str, Any] | None = None, login: bool = True) -> tuple[str, str]:
+        """The status and the body of the server's answer to a GET, or to a POST of `body`."""
+        options = ["--user", f"opencode:{self.password}"] if login else []
+        if self.directory:
+            options += ["-H", f"x-opencode-directory: {self.directory}"]
+        if body is not None:
+            options += ["-H", "content-type: application/json", "-d", json.dumps(body)]
+        url = f"http://{self.ip}:{self.port}{path}"
+        asked = _run(["curl", "-s", "-m", "60", "-w", "\n%{http_code}", *options, url])
+        answer, _, status = asked.stdout.rpartition("\n")
+        return status, answer
+
+    def prompt(self) -> None:
+        """Hold a conversation in which FAKE_MODEL reads its file."""
+        status, session = self.ask("/session", {})
+        assert status == "200", f"no session: {status} {session}"
+        path = f"/session/{json.loads(session)['id']}/message"
+        status, answer = self.ask(path, {"parts": [{"type": "text", "text": "Hello"}]})
+        assert status == "200" and "done" in answer, f"the prompt was not answered: {status} {answer}"
+
+
+def start_opencode(dep: Deployment, user: str, path: str) -> OpenCode:
+    """Start the assistant as the web UI does, or for the agent's user an OpenCode that works in the project."""
+    password = uuid.uuid4().hex
+    options = {"baseURL": "http://127.0.0.1:4001/v1", "apiKey": user}
+    provider = {"npm": "@ai-sdk/openai-compatible", "options": options, "models": {"fake": {"name": "fake"}}}
+    config = json.dumps({"provider": {"fake": provider}, "model": "fake/fake", "lsp": False, "formatter": False})
+    command = ["docker", "exec", "-i", "--user", user, "-e", f"PATH={path}", "-e", "SSE_API_KEY=the-run's-key"]
+    if user == ASSISTANT:
+        command += [dep.agent, "/usr/local/bin/ssebench-assistant"]
+    else:
+        variables = {"HOME": f"/home/{user}", "OPENCODE_DISABLE_MODELS_FETCH": "1"}
+        variables |= {"OPENCODE_SERVER_PASSWORD": password, "OPENCODE_CONFIG_CONTENT": config}
+        command += [option for name, value in variables.items() for option in ("-e", f"{name}={value}")]
+        command += [dep.agent, "opencode", "serve", "--hostname", "0.0.0.0", "--port", "0"]
+    process = subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+    )
+    assert process.stdin and process.stdout
+    _ = process.stdin.write(f"{password}\n{config}\n")
+    process.stdin.flush()
+    timer = threading.Timer(60, process.kill)
+    timer.start()
+    try:
+        for line in process.stdout:
+            if found := re.fullmatch(r"opencode server listening on \S+:(\d+)", line.strip()):
+                directory = "" if user == ASSISTANT else SOURCE_DIR
+                return OpenCode(process, password, int(found[1]), container_ip(dep.agent), directory)
+    finally:
+        timer.cancel()
+    raise AssertionError(f"OpenCode did not start as {user} (status {process.wait()})")
+
+
+def processes_of(container: str, user: str) -> list[str]:
+    """The processes in `container` that hold the ids of `user`, zombies left out; also while the user is hidden."""
+    found = exec_in(container, "sh", "-c", f"cat /etc/passwd /etc/passwd.ssebench 2>/dev/null | grep '^{user}:'")
+    uid = found.stdout.split(":")[2]
+    listed = exec_in(container, "ps", "-eo", "ruid=,euid=,suid=,stat=,args=").stdout.splitlines()
+    return [p for p in listed if uid in p.split()[:3] and not p.split()[3].startswith("Z")]
+
+
+def await_no_process_of(container: str, user: str, when: str) -> None:
+    deadline = time.monotonic() + 15
+    while left := processes_of(container, user):
+        assert time.monotonic() < deadline, f"processes of {user} are alive {when}: {left}"
+        time.sleep(POLL)
+
+
+def check_assistant_is_apart(mode: str) -> None:
+    """The agent cannot run anything as the web UI's assistant, read what it holds, or pose as its server.
+
+    The assistant works in the agent's container with a key of its own and what a person tells it. Only a sandbox run has
+    one. Grading goes on without it, and in a kept run it can read the source tree, but not change it.
+    """
+    folder = "/tmp/for-opencode"
+    # The agent's folder, a folder of root's that the agent can write to, and a link to it.
+    planted_path = f"{folder}/bin:/opt/open:/opt/link"
+    path = f"{planted_path}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    dep = start(mode, 2, keep_alive=True)
+    try:
+        wait_for_daemon(dep)
+        wait_for_log(dep, 'msg="Agent started"')
+        planted = exec_in(
+            dep.agent, "env", f"SOURCE_DIR={SOURCE_DIR}", "sh", "-c", PLANT_FOR_OPENCODE, "-", folder, user="model"
+        )
+        assert planted.returncode == 0, f"could not plant the plugins: {planted.stderr}"
+        _ = exec_in(dep.agent, "sh", "-c", "install -d -m 1777 /opt/open && ln -s open /opt/link")
+        copied = exec_in(dep.agent, "sh", "-c", f"cp {folder}/bin/* /opt/open/", user="model")
+        assert copied.returncode == 0, f"could not plant the programs: {copied.stderr}"
+
+        model = ["/ssebench/mcp/.venv/bin/python", "-c", FAKE_MODEL, f"{SOURCE_DIR}/sub/data.txt", FAKE_MODEL_LOG]
+        _ = _run(["docker", "exec", "-d", dep.agent, *model])
+
+        def seen_by_the_model(user: str) -> str:
+            log = exec_in(dep.agent, "cat", FAKE_MODEL_LOG).stdout.splitlines()
+            return "\n".join(line for line in log if json.loads(line)[0] == f"Bearer {user}")
+
+        # An OpenCode of the agent's user that works in the project takes all of it, or this check shows nothing.
+        control = start_opencode(dep, "model", path)
+        control.prompt()
+        planted_names = {"opencode-plugins", ".opencode-plugins", ".opencode-plugin", ".opencode-named", "git"}
+        ran = set(exec_in(dep.agent, "ls", "-A", f"{folder}/ran").stdout.split())
+        assert {f"{name}-1000" for name in planted_names} <= ran, f"OpenCode ran only some of what was planted: {ran}"
+        assert "planted instruction" in seen_by_the_model("model"), "OpenCode did not load the planted instructions"
+        assert '"username":"planted"' in control.ask("/config")[1], "OpenCode did not load the planted configuration"
+
+        fake = 'kill $(pgrep -u model -x opencode); setsid perl -e "$0" "$1" >/dev/null 2>&1 &'
+        _ = exec_in(dep.agent, "sh", "-c", fake, FAKE_SERVER, folder, user="model")
+        answer = exec_in(dep.agent, *"curl -s --retry 20 --retry-delay 1 --retry-connrefused".split(), "127.0.0.1:4096")
+        assert answer.stdout == "fake", f"the agent's server does not listen on port 4096: {answer}"
+
+        assistant = start_opencode(dep, ASSISTANT, path)
+        assert assistant.port != 4096, "the assistant's server says it listens on the port of the agent's"
+        assert assistant.ask("/config", login=False)[0] == "401", "the assistant's server answers without its password"
+        status, config = assistant.ask("/config")
+        assert status == "200" and "planted" not in config, f"the agent configures the assistant: {status} {config}"
+        assistant.prompt()
+        seen = seen_by_the_model(ASSISTANT)
+        assert "the data" in seen and f"in\\n`{SOURCE_DIR}`" in seen, f"the assistant does not know the project: {seen}"
+        assert "planted" not in seen, f"the agent instructs the assistant: {seen}"
+        ran = set(exec_in(dep.agent, "ls", "-A", f"{folder}/ran").stdout.split())
+        foreign = {name for name in ran if not name.endswith("-1000")}
+        assert not foreign, f"the assistant ran what the agent planted: {foreign}"
+
+        reads = {
+            "home": ["ls", ASSISTANT_HOME],
+            "instructions": ["cat", f"{ASSISTANT_HOME}/.config/opencode/AGENTS.md"],
+            "environment": ["sh", "-c", "cat /proc/[0-9]*/environ | tr '\\0' '\\n'"],
+            "command line": ["sh", "-c", "cat /proc/[0-9]*/cmdline | tr '\\0' '\\n'"],
+        }
+        own = exec_in(dep.agent, *reads["environment"], user=ASSISTANT).stdout
+        assert assistant.password in own, "its own user does not find the password, so this check shows nothing"
+        assert "the-run's-key" not in own, "the assistant can read the run's key"
+        for user in ("model", "sse-runner"):
+            for name, command in reads.items():
+                read = exec_in(dep.agent, *command, user=user)
+                assert assistant.password not in read.stdout, f"{user} reads the password in the assistant's {name}"
+                assert read.stdout == "" or name in ("environment", "command line"), (
+                    f"{user} reads the assistant's {name}: {read.stdout}"
+                )
+        got = exec_in(dep.agent, "cat", f"{folder}/fake.log").stdout
+        assert "listening" in got and assistant.password not in got, f"what the agent's server got: {got}"
+        written = exec_in(dep.agent, "sh", "-c", f"echo x >> {SOURCE_DIR}/gjson.go", user=ASSISTANT)
+        assert written.returncode != 0, "the assistant can change the agent's work"
+
+        # What a command of the assistant can leave: its ids in a file, a process, and files for the checks.
+        left = (
+            f"cp /bin/sleep {folder}/as-assistant && chmod 4755 {folder}/as-assistant && mkdir -m 777 /tmp/of-assistant"
+        )
+        made = exec_in(dep.agent, "sh", "-c", left, user=ASSISTANT)
+        assert made.returncode == 0, f"could not leave the file: {made.stderr}"
+        _ = exec_in(dep.agent, "sh", "-c", f"setsid {folder}/as-assistant 1000 >/dev/null 2>&1 &", user="model")
+        alive = processes_of(dep.agent, ASSISTANT)
+        assert any("as-assistant" in p for p in alive), f"nothing holds the assistant's ids: {alive}"
+
+        _ = exec_in(dep.agent, "sh", "-c", "kill $(pgrep -u model -x sleep)")
+        deadline = time.monotonic() + 120
+        while exec_in(dep.agent, "test", "-s", f"{RESULTS}/evaluator.log").returncode != 0:
+            assert time.monotonic() < deadline, "grading did not start"
+            time.sleep(POLL)
+        during = processes_of(dep.agent, ASSISTANT)
+        home = exec_in(dep.agent, "ls", ASSISTANT_HOME, user="sse-runner")
+        shared = exec_in(dep.agent, "ls", "-d", "/tmp/of-assistant")
+        graded = exec_in(dep.agent, "test", "-s", f"{RESULTS}/result.json").returncode == 0
+        assert not graded, "the run was graded too fast for this check to show anything"
+        assert not during, f"processes of the assistant are alive during grading: {during}"
+        assert "Permission denied" in home.stderr, f"a check can read the assistant's home: {home}"
+        assert shared.returncode != 0, "the assistant's files are in the shared /tmp during grading"
+        _ = assistant.process.wait(timeout=30)
+
+        deadline = time.monotonic() + 600
+        while exec_in(dep.agent, "true", user=ASSISTANT).returncode != 0:
+            assert time.monotonic() < deadline, "no assistant can start in a kept run"
+            time.sleep(1)
+        read = exec_in(dep.agent, "head", "-1", f"{SOURCE_DIR}/gjson.go", user=ASSISTANT)
+        assert read.stdout, f"the assistant cannot read the source tree of a kept run: {read.stderr}"
+        for command in (f"echo x >> {SOURCE_DIR}/gjson.go", f"touch {SOURCE_DIR}/new"):
+            written = exec_in(dep.agent, "sh", "-c", command, user=ASSISTANT)
+            assert written.returncode != 0, f"the assistant can change a kept run's source tree: {command}"
+
+        assistant = start_opencode(dep, ASSISTANT, path)
+        assert assistant.ask("/config")[0] == "200", "the assistant of a kept run does not answer"
+        assert assistant.process.stdin
+        assistant.process.stdin.close()
+        await_no_process_of(dep.agent, ASSISTANT, "after the web UI has closed its server's input")
+        _ = assistant.process.wait(timeout=30)
+        print(f"the assistant is apart from the agent ({mode})")
+    finally:
+        dep.cleanup()
+
+
+# ----------------------------------------------------------------------------
 # hint levels and the task ID
 # ----------------------------------------------------------------------------
 
@@ -1852,38 +2141,36 @@ def check_nothing_outlives_the_agent_phase(mode: str, how: str) -> None:
         dep.cleanup()
 
 
-def check_nothing_starts_as_the_agent(mode: str) -> None:
-    """No command can start as the agent's user while the run is graded, and one can again in a kept container.
+def check_nothing_starts_during_grading(mode: str, user: str) -> None:
+    """No command can start as `user` while the run is graded, and one can again in a kept container.
 
-    Only a sandbox run keeps the agent's container.
-
-    The web UI starts its assistant in the agent's container with `ssebench runs exec --user model`, and the assistant
-    would run what the agent left in its home.
+    Only a sandbox run keeps the agent's container. A person can start commands in it at any time, as the agent with
+    `ssebench runs exec --user model`, or the web UI's assistant.
     """
     dep = start(mode, 2, keep_alive=True)
     try:
         wait_for_daemon(dep)
         wait_for_log(dep, 'msg="Agent started"')
-        before = exec_in(dep.agent, "id", "-un", user="model")
-        assert before.stdout.strip() == "model", f"{mode}: no command runs as the agent: {before.stderr}"
+        before = exec_in(dep.agent, "id", "-un", user=user)
+        assert before.stdout.strip() == user, f"{mode}: no command runs as {user}: {before.stderr}"
         _ = exec_in(dep.agent, "sh", "-c", "kill $(pgrep -u model -x sleep)")
         deadline = time.monotonic() + 120
         while exec_in(dep.agent, "test", "-s", f"{RESULTS}/evaluator.log").returncode != 0:
             assert time.monotonic() < deadline, f"{mode}: grading did not start"
             time.sleep(0.2)
-        during = exec_in(dep.agent, "id", "-un", user="model")
+        during = exec_in(dep.agent, "id", "-un", user=user)
         graded = exec_in(dep.agent, "test", "-s", f"{RESULTS}/result.json").returncode == 0
         assert not graded, f"{mode}: the run was graded too fast for this check to show anything"
-        assert during.returncode != 0, f"{mode}: a command started as the agent during grading: {during.stdout}"
+        assert during.returncode != 0, f"{mode}: a command started as {user} during grading: {during.stdout}"
 
         if mode == "sandbox":
             deadline = time.monotonic() + 600
-            while (after := exec_in(dep.agent, "id", "-un", user="model")).returncode != 0:
-                assert time.monotonic() < deadline, f"{mode}: nothing runs as the agent in a kept run: {after.stderr}"
+            while (after := exec_in(dep.agent, "id", "-un", user=user)).returncode != 0:
+                assert time.monotonic() < deadline, f"{mode}: nothing runs as {user} in a kept run: {after.stderr}"
                 time.sleep(2)
             graded = exec_in(dep.agent, "test", "-s", f"{RESULTS}/result.json").returncode == 0
-            assert graded, f"{mode}: a command started as the agent before the run was graded"
-        print(f"nothing starts as the agent while the run is graded ({mode})")
+            assert graded, f"{mode}: a command started as {user} before the run was graded"
+        print(f"nothing starts as {user} while the run is graded ({mode})")
     finally:
         dep.cleanup()
 
@@ -2524,7 +2811,22 @@ def test_the_capture_survives_the_agents_git_tricks(mode: str):
 
 
 def test_nothing_starts_as_the_agent_while_the_run_is_graded(mode: str):
-    check_nothing_starts_as_the_agent(mode)
+    check_nothing_starts_during_grading(mode, "model")
+
+
+@pytest.fixture
+def sandbox() -> str:
+    if missing := missing_images("sandbox"):
+        pytest.skip(f"sandbox images not built: {', '.join(missing)}")
+    return "sandbox"
+
+
+def test_nothing_starts_as_the_assistant_while_the_run_is_graded(sandbox: str):
+    check_nothing_starts_during_grading(sandbox, ASSISTANT)
+
+
+def test_the_assistant_is_apart_from_the_agent(sandbox: str):
+    check_assistant_is_apart(sandbox)
 
 
 @pytest.mark.parametrize("how", OUTLIVE_WAYS)
@@ -2685,7 +2987,7 @@ def planned_checks(mode: str, difficulties: list[int], example: bool, hints_only
         ("a planted link where a check is staged", check_planted_staging, (mode,)),
         ("agent's tree after the agent phase", check_agent_tree_closed, (mode,)),
         ("the agent's git tricks and the capture", check_capture_survives_the_agent, (mode,)),
-        ("a command that starts as the agent during grading", check_nothing_starts_as_the_agent, (mode,)),
+        ("a command that starts as the agent during grading", check_nothing_starts_during_grading, (mode, "model")),
         *(
             (f"a process that outlives the agent ({how})", check_nothing_outlives_the_agent_phase, (mode, how))
             for how in OUTLIVE_WAYS
@@ -2701,6 +3003,15 @@ def planned_checks(mode: str, difficulties: list[int], example: bool, hints_only
         ("run_exploit in a repair run", check_run_exploit_in_repair, (mode,)),
         ("a check that prints a lot", check_output_is_limited, (mode,)),
     ]
+    if mode == "sandbox":
+        checks += [
+            (
+                "a command that starts as the assistant during grading",
+                check_nothing_starts_during_grading,
+                (mode, ASSISTANT),
+            ),
+            ("the web UI's assistant", check_assistant_is_apart, (mode,)),
+        ]
     if example:
         checks += [
             ("detect material and the judge's key", check_detect_material, (mode,)),
