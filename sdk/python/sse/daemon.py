@@ -127,8 +127,22 @@ class Daemon:
             UngradablePatch: What the agent left gives no patch that applies, so the run fails.
             SDKError: The daemon could not prepare grading.
         """
+        return self._save("/prepare_grading")
+
+    def save_patch(self):
+        """``POST /admin/save_patch``: save the agent's diff without grading it.
+
+        Only the admin socket accepts it.
+
+        Raises:
+            UngradablePatch: What the agent left gives no diff, so the run fails.
+            SDKError: The daemon could not save it.
+        """
+        return self._save("/admin/save_patch")
+
+    def _save(self, path):
         try:
-            return self.post("/prepare_grading", {})
+            return self.post(path, {})
         except SDKError as e:
             if e.status == 422:
                 raise UngradablePatch(e.message, e.status) from None

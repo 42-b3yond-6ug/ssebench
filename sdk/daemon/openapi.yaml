@@ -377,6 +377,45 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /admin/save_patch:
+    post:
+      tags: [grading]
+      summary: Save the agent's diff without grading it.
+      description: >-
+        Writes the agent's diff to `final.patch` in the results directory, as
+        `POST /prepare_grading` does, and changes nothing else. The evaluator
+        calls it in place of that one when the agent phase could not be ended,
+        so that `ssebench run` can grade the diff in a fresh container. It may
+        take ten minutes.
+      operationId: savePatch
+      x-access: admin
+      responses:
+        "200":
+          description: The diff is saved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Success"
+        "403":
+          description: The request came from an agent-facing listener.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: >-
+            What the agent left gives no diff that can be graded: git cannot
+            read it, takes too long or prints more than 1 GiB.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: The daemon could not save the diff.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /admin/agent_exited:
     post:
       tags: [reference]

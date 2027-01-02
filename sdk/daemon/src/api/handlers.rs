@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::diff::{ChangedFile, LiveView, Ungradable, baseline, index_account};
 use super::error::AppError;
-use super::grading::prepare_grading;
+use super::grading::{prepare_grading, save_changes};
 use super::source::{self, GrepQuery, SourceError};
 use super::state::{Access, AppState};
 use crate::isolation::{agent_account, assistant_account, is_root, kill_all_processes_of};
@@ -467,16 +467,39 @@ async fn prepare_grading_handler(
     let prepared = web::block(|| prepare_grading(baseline()?, &results_dir()))
         .await
         .map_err(|e| anyhow!("preparing the grading copy did not finish: {e}"))?;
-    match prepared {
+    gradable(prepared)
+}
+
+/// The answer to a request that saves the agent's diff: 422 when what the
+/// agent left is the reason that there is none.
+fn gradable(saved: anyhow::Result<()>) -> Result<HttpResponse, AppError> {
+    match saved {
         Err(e) if e.is::<Ungradable>() => {
             log::warn!("The run cannot pass: {e:#}");
             Ok(HttpResponse::UnprocessableEntity().json(json!({ "error": format!("{e:#}") })))
         }
-        prepared => {
-            prepared?;
+        saved => {
+            saved?;
             Ok(HttpResponse::Ok().json(json!({ "success": true })))
         }
     }
+}
+
+/// POST /admin/save_patch - Save the agent's diff without grading it
+///
+/// For a run whose agent phase could not be ended, so that nothing may be
+/// graded in this container: `ssebench run` grades the saved diff in a fresh
+/// one. It waits for no tool call and no process. Privileged-only.
+async fn save_patch(access: web::Data<Access>) -> Result<HttpResponse, AppError> {
+    debug!("Received request: POST /admin/save_patch");
+
+    if !access.privileged {
+        return Ok(forbidden_privileged());
+    }
+    let saved = web::block(|| save_changes(baseline()?, &results_dir()))
+        .await
+        .map_err(|e| anyhow!("saving the patch did not finish: {e}"))?;
+    gradable(saved.map(drop))
 }
 
 /// GET /final_diff - Returns the agent's final diff captured during prepare_grading
@@ -792,6 +815,7 @@ routes! {
     get "/final_diff" => final_diff,
     // Phase control (privileged admin socket only)
     post "/admin/agent_exited" => agent_exited,
+    post "/admin/save_patch" => save_patch,
     // Reference patch (privileged admin socket only)
     get "/reference/patch" => reference_patch,
     // The detect judge's view of the task (privileged admin socket only)

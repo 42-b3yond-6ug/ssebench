@@ -65,13 +65,14 @@ def test_warns_on_mismatch(monkeypatch, caplog):
     assert "does not match daemon version" in caplog.text
 
 
+@pytest.mark.parametrize("call", ["prepare_grading", "save_patch"])
 @pytest.mark.parametrize(("status", "ungradable"), [(422, True), (500, False)])
-def test_only_what_the_agent_left_is_ungradable(monkeypatch, status, ungradable):
+def test_only_what_the_agent_left_is_ungradable(monkeypatch, status, ungradable, call):
     client = connect(monkeypatch, "1.0.0-rc.1")
     answer = SimpleNamespace(
         ok=False, status_code=status, json=lambda: {"error": "git took too long"}
     )
     monkeypatch.setattr(client.conn, "post", lambda *_, **__: answer, raising=False)
     with pytest.raises(SDKError, match="git took too long") as raised:
-        client.prepare_grading()
+        getattr(client, call)()
     assert isinstance(raised.value, UngradablePatch) is ungradable
