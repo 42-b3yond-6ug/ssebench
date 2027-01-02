@@ -104,6 +104,25 @@ describe("the live view of a run", () => {
     expect(hook.current().diff).toBe("PATCH")
   })
 
+  test("the changes of each run are waited for", async () => {
+    const hook = await renderHook(useSDKWebSocket, "run-a")
+    const join = () =>
+      act(async () => {
+        const [ws] = FakeWebSocket.live
+        ws.accept()
+        ws.receive({ type: "status", status: "ready", changesPending: true })
+      })
+    await join()
+    await act(async () =>
+      FakeWebSocket.live[0].receive({ type: "diff", diff: "PATCH" })
+    )
+    expect(hook.current().changesPending).toBe(false)
+
+    await hook.rerender("run-b")
+    await join()
+    expect(hook.current().changesPending).toBe(true)
+  })
+
   const panel = () =>
     render(
       createElement(

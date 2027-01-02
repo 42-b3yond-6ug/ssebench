@@ -1,4 +1,12 @@
-import { afterAll, beforeAll, expect, spyOn, test } from "bun:test"
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test"
 import { mkdirSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { ServerWebSocket } from "bun"
@@ -30,6 +38,10 @@ afterAll(() => {
     else process.env[key] = value
   }
   rmSync(fakes.dir, { recursive: true, force: true })
+})
+
+afterEach(() => {
+  setSystemTime()
 })
 
 interface Sent {
@@ -257,28 +269,79 @@ test("the dialog does not wait for the daemon's first look at the changes", asyn
   expect(third.sent[0].changesPending).toBe(false)
 }, 20_000)
 
-test("a daemon that cannot tell the changes does not leave the view waiting", async () => {
+/** A run whose daemon tells the changes only as `look` does */
+async function watchBlind(id: string, look: () => Response) {
+  const dir = join(fakes.dir, "results", id)
+  mkdirSync(dir, { recursive: true })
   const daemon = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch: (request) =>
-      /files|diff/.test(request.url)
-        ? new Response("no baseline", { status: 500 })
-        : Response.json({}),
+      /files|diff/.test(request.url) ? look() : Response.json({}),
   })
   setState(fakes, {
     endpoints: { "4263": `http://127.0.0.1:${daemon.port}` },
-    runs: [runJson("run-blind", { results_dir: fakes.dir })],
+    runs: [runJson(id, { results_dir: dir })],
   })
   refreshRuns()
   const { sent, ws } = client()
-  await startSDKConnection("run-blind", ws)
+  await startSDKConnection(id, ws)
+  expect(sent.at(-1)?.type).not.toBe("diff")
+  expect(sent.findLast((m) => m.status)?.changesPending).toBe(true)
+  return { dir, daemon, sent, ws }
+}
+const failed = () => new Response("not yet", { status: 500 })
+
+test("changes that the daemon cannot tell at first are waited for", async () => {
+  // The first data and the first poll ask for the files and for the diff
+  let looks = 0
+  const { daemon, sent, ws } = await watchBlind("run-blind", () =>
+    ++looks <= 4 ? failed() : Response.json({ files: [], diff: "" })
+  )
+  while (!sent.some((m) => m.type === "diff")) await Bun.sleep(20)
   stopSDKConnection("run-blind", ws)
   await daemon.stop(true)
-  expect(sent.at(-1)).toEqual({
-    type: "status",
-    status: "ready",
-    changesPending: false,
+  expect(sent.at(-1)).toEqual({ type: "diff", diff: "" })
+}, 20_000)
+
+test("changes that the daemon never tells are not waited for without end", async () => {
+  const { daemon, sent, ws } = await watchBlind("run-mute", failed)
+  setSystemTime(Date.now() + 31_000)
+  while (sent.at(-1)?.changesPending !== false) await Bun.sleep(20)
+  stopSDKConnection("run-mute", ws)
+  await daemon.stop(true)
+}, 20_000)
+
+test("a first look that breaks off does not leave the view waiting", async () => {
+  using daemon = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: () => Response.json({ entries: [null] }),
   })
-  expect(sent.map((m) => m.type)).not.toContain("diff")
+  setState(fakes, {
+    endpoints: { "4263": `http://127.0.0.1:${daemon.port}` },
+    runs: [runJson("run-broken")],
+  })
+  refreshRuns()
+  const { sent, ws } = client()
+  await startSDKConnection("run-broken", ws)
+  stopSDKConnection("run-broken", ws)
+  const pending = sent.filter((m) => m.status === "ready")
+  expect(pending.map((m) => m.changesPending)).toEqual([true, false])
+}, 20_000)
+
+test("a run that ends before its changes are known is not waited for", async () => {
+  const { dir, daemon, sent, ws } = await watchBlind("run-short", failed)
+  await daemon.stop(true)
+  writeFileSync(join(dir, "final.patch"), "")
+  setState(fakes, {
+    runs: [runJson("run-short", { state: "exited", results_dir: dir })],
+  })
+  const pending = () => sent.findLast((m) => m.status)?.changesPending
+  while (pending()) await Bun.sleep(20)
+  const late = client()
+  await startSDKConnection("run-short", late.ws)
+  stopSDKConnection("run-short", ws)
+  stopSDKConnection("run-short", late.ws)
+  expect(late.sent.some((m) => m.changesPending)).toBe(false)
 }, 20_000)

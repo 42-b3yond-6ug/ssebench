@@ -152,7 +152,7 @@ export function FileListView() {
       <div className="flex-1 overflow-y-auto p-4">
         {isInitializing ? (
           <InitializingState retryAttempt={retryAttempt} />
-        ) : isLoading ? (
+        ) : isLoading && files.length === 0 ? (
           <LoadingState />
         ) : error ? (
           <ErrorState message={error} />

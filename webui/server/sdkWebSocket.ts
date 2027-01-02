@@ -52,6 +52,13 @@ const SILENT_POLLS_BEFORE_CHECK = 3
 const FILES_RECHECK_MS = 2000
 const FILES_RECHECKS = 30
 
+/**
+ * How long the clients wait for the first look at the changes. The daemon reads
+ * the whole project for it, and one that is large or on a busy machine can take
+ * several polls.
+ */
+const CHANGES_MAX_WAIT_MS = 30_000
+
 /** SDK readiness check configuration */
 const SDK_READY_MAX_WAIT_MS = 25 * 60 * 1000 // 25 minutes max wait time
 const SDK_READY_POLL_INTERVAL_MS = 10000 // 10 seconds between checks after initial backoff
@@ -79,6 +86,8 @@ interface SDKConnection {
   diff: string
   /** Whether the first look at the files and the diff is still to come */
   changesPending: boolean
+  /** When the clients stop waiting for it */
+  changesDeadline: number
   dialogLastSeq: number
   dialogEntries: DialogEntry[]
   result: EvaluationResultResponse | null
@@ -147,6 +156,17 @@ function broadcastToClients(
       conn.clients.delete(client)
     }
   }
+}
+
+/** Tell the clients that no changes are on their way, if they still wait */
+function endChangesWait(conn: SDKConnection): void {
+  if (!conn.changesPending) return
+  conn.changesPending = false
+  broadcastToClients(conn, {
+    type: "status",
+    status: "ready",
+    changesPending: false,
+  })
 }
 
 function getAdaptivePollInterval(conn: SDKConnection): number {
@@ -323,11 +343,14 @@ async function pollSDK(conn: SDKConnection): Promise<void> {
     }
 
     if (diffData?.diff !== undefined) {
-      if (diffData.diff !== conn.diff) {
+      if (conn.changesPending || diffData.diff !== conn.diff) {
         hasChanges = true
+        conn.changesPending = false
         conn.diff = diffData.diff
         broadcastToClients(conn, { type: "diff", diff: diffData.diff })
       }
+    } else if (Date.now() > conn.changesDeadline) {
+      endChangesWait(conn)
     }
 
     // 3. Check evaluation result, until it is there; a detect grade also
@@ -378,6 +401,7 @@ async function pollSDK(conn: SDKConnection): Promise<void> {
 async function fetchInitialData(conn: SDKConnection): Promise<void> {
   const { sdkUrl } = conn
   if (!sdkUrl) return
+  conn.changesDeadline = Date.now() + CHANGES_MAX_WAIT_MS
 
   try {
     // For its first look at the changes the daemon reads the whole project,
@@ -438,7 +462,6 @@ async function fetchInitialData(conn: SDKConnection): Promise<void> {
     }
 
     const [filesData, diffData] = await changes
-    conn.changesPending = false
 
     // Broadcast files
     if (filesData?.files) {
@@ -446,18 +469,11 @@ async function fetchInitialData(conn: SDKConnection): Promise<void> {
       broadcastToClients(conn, { type: "files", files: filesData.files })
     }
 
-    // Broadcast diff
+    // Broadcast diff. Without one the clients go on waiting, for a poll's.
     if (diffData?.diff !== undefined) {
+      conn.changesPending = false
       conn.diff = diffData.diff
       broadcastToClients(conn, { type: "diff", diff: diffData.diff })
-    } else {
-      // Nothing came, which ends the wait too. A client that comes back may
-      // still show what it got earlier.
-      broadcastToClients(conn, {
-        type: "status",
-        status: "ready",
-        changesPending: false,
-      })
     }
 
     conn.lastActivity = Date.now()
@@ -470,8 +486,7 @@ async function fetchInitialData(conn: SDKConnection): Promise<void> {
       type: "error",
       error: "Failed to fetch initial SDK data",
     })
-  } finally {
-    conn.changesPending = false
+    endChangesWait(conn)
   }
 }
 
@@ -491,8 +506,8 @@ function syncFromFiles(
 ): void {
   const dir = run.resultsDir
   conn.status = "ready"
-  conn.changesPending = false
-  if (initial) {
+  if (initial || conn.changesPending) {
+    conn.changesPending = false
     broadcastToClients(conn, { type: "status", status: "ready" })
   }
   if (!dir) return
@@ -626,6 +641,7 @@ export async function startSDKConnection(
     files: [],
     diff: "",
     changesPending: true,
+    changesDeadline: 0,
     dialogLastSeq: -1,
     dialogEntries: [],
     result: null,
