@@ -1445,7 +1445,7 @@ export function DiffWorkspace() {
           <div className="flex h-full items-center justify-center">
             <InitializingState retryAttempt={retryAttempt} />
           </div>
-        ) : isLoading ? (
+        ) : isLoading && patchView !== "truth" ? (
           <div className="flex h-full items-center justify-center">
             <LoadingState />
           </div>
@@ -1501,6 +1501,7 @@ export function DiffWorkspace() {
                 An exploit or detect run delivers something else, so for it
                 no patch is the expected state. */}
             {patchView === "truth" &&
+              !isLoading &&
               !diff.trim() &&
               (activeContainer?.taskKind ?? "repair") === "repair" && (
                 <div className="bg-bg-1 border-border-subtle text-fg-3 mb-4 flex items-center gap-2 rounded-lg border px-4 py-2 text-sm">

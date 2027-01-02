@@ -129,8 +129,11 @@ interface UseOpenCodeEventsOptions {
   onPermissionReplied?: (id: string, allow: boolean) => void
   onReasoningUpdate?: (reasoning: ReasoningContent) => void
   onError?: (error: Error) => void
-  /** The events flow again after a break, in which some may have been missed */
-  onReconnected?: () => void
+  /**
+   * The events flow, for the first time or again after a break. Some may have
+   * been missed before that.
+   */
+  onConnected?: (isFirst: boolean) => void
   /** Called for every raw event received - useful for debugging */
   onRawEvent?: (event: OpenCodeEvent) => void
 }
@@ -153,7 +156,7 @@ export function useOpenCodeEvents({
   onPermissionReplied,
   onReasoningUpdate,
   onError,
-  onReconnected,
+  onConnected,
   onRawEvent,
 }: UseOpenCodeEventsOptions) {
   const [isConnected, setIsConnected] = useState(false)
@@ -176,7 +179,7 @@ export function useOpenCodeEvents({
     onPermissionReplied,
     onReasoningUpdate,
     onError,
-    onReconnected,
+    onConnected,
     onRawEvent,
   })
 
@@ -193,7 +196,7 @@ export function useOpenCodeEvents({
       onPermissionReplied,
       onReasoningUpdate,
       onError,
-      onReconnected,
+      onConnected,
       onRawEvent,
     }
   }, [
@@ -207,7 +210,7 @@ export function useOpenCodeEvents({
     onPermissionReplied,
     onReasoningUpdate,
     onError,
-    onReconnected,
+    onConnected,
     onRawEvent,
   ])
 
@@ -378,7 +381,7 @@ export function useOpenCodeEvents({
               // Not on open: a server that accepts and has no events would be
               // asked every second
               reconnectAttemptsRef.current = 0
-              if (hadEvents) callbacksRef.current.onReconnected?.()
+              callbacksRef.current.onConnected?.(!hadEvents)
               hadEvents = true
               return
             }

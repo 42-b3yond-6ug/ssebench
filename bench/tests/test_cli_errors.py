@@ -519,12 +519,14 @@ def test_proxy_up_reports_a_proxy_that_exited(
     assert errors(caplog) == ["The LiteLLM proxy container exited before it became healthy"]
 
 
-@pytest.mark.parametrize(("argv", "volumes"), [(["proxy", "down"], False), (["proxy", "down", "--volumes"], True)])
-def test_proxy_down_removes_the_volume_only_when_asked(
-    monkeypatch: pytest.MonkeyPatch, argv: list[str], volumes: bool
+@pytest.mark.parametrize(
+    ("options", "volumes", "force"), [([], False, False), (["--volumes"], True, False), (["--force"], False, True)]
+)
+def test_proxy_down_removes_the_volume_and_breaks_runs_only_when_asked(
+    monkeypatch: pytest.MonkeyPatch, options: list[str], volumes: bool, force: bool
 ) -> None:
-    calls: list[bool] = []
-    monkeypatch.setattr(stack, "down", lambda volumes=False: calls.append(volumes))
+    calls: list[tuple[bool, bool]] = []
+    monkeypatch.setattr(stack, "down", lambda volumes, force: calls.append((volumes, force)))
 
-    assert run_cli(argv) == 0
-    assert calls == [volumes]
+    assert run_cli(["proxy", "down", *options]) == 0
+    assert calls == [(volumes, force)]
