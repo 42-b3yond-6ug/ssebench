@@ -302,6 +302,8 @@ with `docker run`:
 - the container joins the agents network of the LiteLLM stack for `restricted`
   egress and the default network for `open`. `DockerBackend(network=NAME)` joins
   another network;
+- the containers run with `no-new-privileges`, so a set-user-ID file gives the
+  agent and the task scripts nothing;
 - in sidecar mode the environment container starts detached first, with its
   volumes, and is removed together with them when the run ends.
 

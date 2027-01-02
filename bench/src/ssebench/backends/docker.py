@@ -50,6 +50,10 @@ DAEMON_RETURN_SECONDS = 120
 """How long `wait` waits for a daemon that went away during a run, such as one that is being upgraded."""
 DAEMON_POLL_SECONDS = 2
 
+# No process gains another user's ids from a set-user-ID file, one that the agent or a check left included. The
+# entrypoint needs none: it starts as root. The Kubernetes backend sets the same.
+NO_PRIVILEGE_GAIN = ["--security-opt", "no-new-privileges"]
+
 
 @dataclass(kw_only=True)
 class DockerRun(RunHandle):
@@ -178,6 +182,7 @@ class DockerBackend(Backend):
         """The options both containers of a pair share."""
         return [
             *platform_args(spec.platform),
+            *NO_PRIVILEGE_GAIN,
             "--network",
             self._network(spec),
             *self._label_options({PAIR_LABEL: pair.run_id}),
@@ -207,6 +212,7 @@ class DockerBackend(Backend):
             ]
         return [
             *platform_args(spec.platform),
+            *NO_PRIVILEGE_GAIN,
             "--network",
             self._network(spec),
             *self._env_options(spec.env),
