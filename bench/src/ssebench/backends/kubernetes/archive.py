@@ -6,6 +6,7 @@ below `dest`, and never through a link that is already there.
 """
 
 import contextlib
+import errno
 import logging
 import os
 import stat
@@ -19,6 +20,8 @@ logger = logging.getLogger(__name__)
 MAX_BYTES: Final = 2 * 1024**3
 """The most file content one unpack writes; the volumes the run wrote it to hold no more."""
 MAX_MEMBERS: Final = 200_000
+# A name that the agent's file system took and this host's does not: too long below `dest`, or no text.
+UNSTORABLE: Final = {errno.ENAMETOOLONG, errno.EILSEQ}
 
 
 class UnsafeArchiveError(RuntimeError):
@@ -34,10 +37,15 @@ def _parts(name: str) -> tuple[str, ...] | None:
     return parts or None
 
 
-def _make_dirs(root: Path, parts: tuple[str, ...]) -> Path:
-    """Create `root/parts` one component at a time, refusing a link."""
-    current = root
-    for part in parts:
+def _make_dirs(root: Path, parts: tuple[str, ...], made: tuple[str, ...]) -> Path:
+    """Create `root/parts` one component at a time, refusing a link.
+
+    `made` is the directory that this returned last. What it shares with `parts` is skipped: an agent can nest
+    thousands of directories, and would otherwise make every entry take time for each of them.
+    """
+    shared = next((i for i, (a, b) in enumerate(zip(parts, made, strict=False)) if a != b), min(len(parts), len(made)))
+    current = root.joinpath(*parts[:shared])
+    for part in parts[shared:]:
         current = current / part
         try:
             os.mkdir(current, 0o755)
@@ -56,13 +64,26 @@ def unpack(source: IO[bytes], dest: Path) -> int:
     run was graded.
 
     Raises:
-        UnsafeArchiveError: If a path leaves `dest`, a name clashes with a directory or a limit is exceeded.
+        UnsafeArchiveError: If a path leaves `dest` or cannot exist there, a name clashes with a directory or a limit
+            is exceeded.
         tarfile.TarError: If the stream is not a tar archive.
     """
+    try:
+        return _unpack(source, dest)
+    except OSError as e:
+        if e.errno in UNSTORABLE:
+            raise UnsafeArchiveError(f"the archive holds a path that this host cannot store: {e.strerror}") from e
+        raise
+
+
+def _unpack(source: IO[bytes], dest: Path) -> int:
     dest.mkdir(exist_ok=True)
     written = size = members = 0
+    made: tuple[str, ...] = ()
     with tarfile.open(fileobj=source, mode="r|") as tar:
         for member in tar:
+            # tarfile keeps every entry it has read, and the agent chooses how many there are and how long their names.
+            tar.members.clear()  # pyright: ignore[reportAttributeAccessIssue]
             members += 1
             if members > MAX_MEMBERS:
                 raise UnsafeArchiveError(f"the archive holds more than {MAX_MEMBERS} entries")
@@ -70,23 +91,24 @@ def unpack(source: IO[bytes], dest: Path) -> int:
             if parts is None:
                 continue
             if member.isdir():
-                _ = _make_dirs(dest, parts)
+                _ = _make_dirs(dest, parts, made)
+                made = parts
             elif member.isreg():
                 size += member.size
                 if size > MAX_BYTES:
                     raise UnsafeArchiveError(f"the archive holds more than {MAX_BYTES} bytes")
                 content = tar.extractfile(member)
                 assert content is not None
-                _write(dest, parts, content, member.mtime)
+                _write(_make_dirs(dest, parts[:-1], made), parts[-1], content, member.mtime)
+                made = parts[:-1]
                 written += 1
             else:
                 logger.debug(f"Skipping {member.name}: not a file or a directory")
     return written
 
 
-def _write(root: Path, parts: tuple[str, ...], content: IO[bytes], mtime: float) -> None:
-    parent = _make_dirs(root, parts[:-1])
-    target = parent / parts[-1]
+def _write(parent: Path, name: str, content: IO[bytes], mtime: float) -> None:
+    target = parent / name
     if target.is_dir() and not target.is_symlink():
         raise UnsafeArchiveError(f"{target} is a directory")
     fd, temporary = tempfile.mkstemp(dir=parent, prefix=".unpack-")

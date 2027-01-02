@@ -1,7 +1,9 @@
 """Unpacking results that an untrusted container produced."""
 
 import io
+import os
 import tarfile
+import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -115,9 +117,53 @@ def test_a_file_over_the_size_limit_is_refused(tmp_path: Path, monkeypatch: pyte
         _ = archive.unpack(make_tar(regular("big"), contents={"big": b"x" * 11}), tmp_path)
 
 
+@pytest.mark.parametrize("name", ["/".join(["d" * 200] * 30), "n" * 300], ids=["path", "name"])
+def test_a_path_that_this_host_cannot_store_is_refused(tmp_path: Path, name: str) -> None:
+    """An agent can nest deeper than a path can name, and its Job must not stay for a second try."""
+    with pytest.raises(archive.UnsafeArchiveError, match="cannot store: File name too long"):
+        _ = archive.unpack(make_tar(regular("result.json"), regular(name)), tmp_path)
+
+    assert (tmp_path / "result.json").is_file()
+
+
 def test_too_many_entries_are_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(archive, "MAX_MEMBERS", 2)
     names = ["a", "b", "c"]
 
     with pytest.raises(archive.UnsafeArchiveError, match="more than 2 entries"):
         _ = archive.unpack(make_tar(*[regular(n) for n in names], contents=dict.fromkeys(names, b"")), tmp_path)
+
+
+def test_entries_in_a_deep_directory_do_not_make_all_of_its_parents_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made: list[str] = []
+    real = os.mkdir
+
+    def mkdir(path: Path, mode: int) -> None:
+        made.append(str(path))
+        real(path, mode)
+
+    deep = "/".join("d" * 50)
+    files = [f"{deep}/{n}" for n in range(100)] + [f"{deep[:-2]}/e/last", "d/x"]
+    monkeypatch.setattr(archive.os, "mkdir", mkdir)
+
+    assert archive.unpack(make_tar(*map(regular, files), contents=dict.fromkeys(files, b"x")), tmp_path / "out") == 102
+
+    assert all((tmp_path / "out" / name).read_bytes() == b"x" for name in files)
+    assert len(made) < 60
+
+
+def test_many_entries_with_long_names_are_not_held_in_memory(tmp_path: Path) -> None:
+    entry = tarfile.TarInfo("link")
+    entry.type, entry.linkname = tarfile.SYMTYPE, "x" * 4000
+    count = 5000
+    stream = io.BytesIO(entry.tobuf(tarfile.GNU_FORMAT) * count + bytes(tarfile.RECORDSIZE))
+    tracemalloc.start()
+    try:
+        assert archive.unpack(stream, tmp_path) == 0
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak < count * 400

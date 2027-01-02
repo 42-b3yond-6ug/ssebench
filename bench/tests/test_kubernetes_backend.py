@@ -3,6 +3,7 @@
 import base64
 import errno
 import os
+import subprocess
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path, PurePosixPath
@@ -964,6 +965,31 @@ def test_results_come_from_the_results_volume_and_the_archive_from_the_archive_v
     assert (run_dir / "logs" / "daemon.log").read_bytes() == b"log\n"
     assert (run_dir / "archive" / "dialog.jsonl").read_bytes() == b"{}\n"
     assert kube.released, "the collector should be told to exit"
+
+
+@pytest.mark.parametrize("plugins", [True, False])
+def test_the_grade_and_the_plugins_outcomes_are_sent_first(
+    plugins: bool, tmp_path: Path, backend: KubernetesBackend, kube: FakeKube, run_dir: Path
+) -> None:
+    kube.task = terminated(0)
+    kube.volumes["/results"] = {"result.json": GRADE}
+    kube.volumes["/archive"] = {}
+    backend.collect_results(backend.start(make_spec(tmp_path)), run_dir)
+    script = next(command[-1] for command in kube.execs if "-C /results " in command[-1])
+    results = tmp_path / "pod-results"
+    (results / "plugins").mkdir(parents=True)
+    for name in ("agent.log", "result.json", *(["plugins/results.json"] if plugins else [])):
+        _ = (results / name).write_text(name)
+
+    sent = subprocess.run(
+        ["sh", "-c", script.replace("/results ", f"{results} ") + " | base64 -d | tar -tf -"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+
+    first = ["./result.json", "./plugins/results.json"] if plugins else ["./result.json"]
+    assert sent[: len(first)] == first and "./agent.log" in sent
 
 
 def test_a_result_json_in_the_archive_cannot_stand_in_for_the_grade(
