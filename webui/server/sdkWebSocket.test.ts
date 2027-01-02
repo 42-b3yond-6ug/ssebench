@@ -401,3 +401,43 @@ test("a run that ends before its changes are known is not waited for", async () 
   stopSDKConnection("run-short", late.ws)
   expect(late.sent.some((m) => m.changesPending)).toBe(false)
 }, 20_000)
+
+test("a dialog of very many entries is asked for and kept once", async () => {
+  // More than a JavaScript call may have arguments.
+  const count = 1_100_000
+  const line = (seq: number | string) => `{"seq":${seq}}`
+  const all = Array.from({ length: count }, (_, seq) => line(seq)).join(",")
+  // JavaScript rounds this number down.
+  const rounded = line("9007199254740993")
+  const asked: (string | null)[] = []
+  using daemon = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch: (req) => {
+      const { pathname, searchParams } = new URL(req.url)
+      if (pathname !== "/agent/dialog")
+        return Response.json({ diff: "", files: [] })
+      asked.push(searchParams.get("since"))
+      const entries = asked.length === 1 ? all : rounded
+      return new Response(`{"entries":[${entries}]}`)
+    },
+  })
+  setState(fakes, {
+    runs: [runJson("run-long")],
+    endpoints: { "4263": `http://127.0.0.1:${daemon.port}` },
+  })
+  refreshRuns()
+  const sizes: number[] = []
+  const ws = {
+    send: (json: string) => {
+      const message = JSON.parse(json) as Sent & { entries?: unknown[] }
+      if (message.type === "dialog") sizes.push(message.entries?.length ?? 0)
+    },
+  } as unknown as ServerWebSocket<unknown>
+  await startSDKConnection("run-long", ws)
+  while (asked.length < 4) await Bun.sleep(50)
+  stopSDKConnection("run-long", ws)
+
+  expect(asked.slice(0, 2)).toEqual([null, `${count - 1}`])
+  expect(sizes).toEqual([count, 1])
+}, 30_000)
