@@ -452,6 +452,7 @@ A tool image, and so each agent image built from it, must:
 | `/var/lib/ssebench/results` | The run directory (`SSE_RESULTS`), bind-mounted root-only from the host; the grade and the logs go here |
 | `/tmp/sse-archive` | The agent's archive (`SSE_ARCHIVE`), the run directory's `archive/` bind-mounted from the host, owned by `model` |
 | `/var/lib/ssebench-runner` | The task runner's scratch copies; `sse-runner` and root only |
+| `/usr/local/bin/ssebench-assistant` | In the sandbox tool layer, starts the OpenCode server of the web UI's [assistant](/webui/security#the-assistant) as the user `sse-assistant`, whose home is `/home/sse-assistant`. It reads a password and OpenCode's configuration, a line each, from standard input, prints `opencode server listening on http://<host>:<port>`, and ends with standard input. A tool layer without it has no assistant |
 | `/reference/patch.diff` | The task's reference patch, bind-mounted read-only for the `reference` agent and no other; see [Reference runs](/reference/cli#reference-runs) |
 | `/reference/finding.json` | In a `detect` run, the finding made from the task's reference finding, bind-mounted read-only for the `reference` agent and no other |
 | `/var/lib/ssebench/results/judge-settings.json` | In a `detect` run graded by the judge (`--detect-grader judge`), the judge's model, key, budget and prices, written 0600 by the CLI; the entrypoint reads and deletes it before it starts anything |

@@ -255,16 +255,18 @@ kept after the run.
 The agent phase still ends: when the agent process exits or is killed at the
 timeout, the entrypoint takes the agent's user out of the user database of
 the agent's container, so that no command can start as it while the run is
-graded, such as the web UI's assistant, which would run what the agent left in
-its home. It then sends `POST /admin/agent_exited` over the admin socket.
+graded and run what the agent left in its home. The user of the web UI's
+[assistant](/webui/security#apart-from-the-agent), `sse-assistant`, goes with it.
+It then sends `POST /admin/agent_exited` over the admin socket.
 From then on the daemon refuses every tool on the agent-facing listeners,
-kills the processes of the agent's user and of `sse-runner` in one step, and
-again before each check, so nothing the agent left running takes part in
-grading, and closes the agent's directories to `sse-runner`. It does not open
+kills the processes of the agent's user, of the assistant's and of `sse-runner`
+in one step, and again before each check, so nothing the agent left running
+takes part in grading, and closes the directories of the first two to
+`sse-runner`. It does not open
 the reference patch to those listeners. If the agent's processes cannot be
 killed or the daemon cannot end the phase, nothing is graded and the run has no
 result, since what the agent left could still run next to grading. A kept
-container gets the agent's user back once the run is graded.
+container gets both users back once the run is graded.
 
 Post-run consumers get the patch elsewhere:
 

@@ -509,9 +509,7 @@ the Job's creation time as `created_at`.
 - **`exec`** is `kubectl exec` in the task container, with `--user` done by `su` and
   `--workdir` by `cd`. It cannot pass `--env` variables, since `kubectl exec` has no way
   to take a value from the environment without showing it in the process list; a
-  command that asks for them fails. The web UI's terminal works; its assistant, which
-  passes the configuration for the run's model that way, cannot use that model; see
-  [Limits](#limits).
+  command that asks for them fails.
 
 ## Stopping and cleaning up
 
@@ -549,10 +547,7 @@ the Job's creation time as `created_at`.
 - The backend does not choose a node by architecture. Every `pilot` task is `amd64` only,
   so run them on amd64 nodes.
 - `emptyDir` volumes are node-local, so a run that outlives its node loses its results.
-- `runs endpoint` and `runs exec` need `kubectl`. The web UI's assistant cannot use
-  the run's model, since that needs `runs exec --env`: a server that can make a key at the
-  LiteLLM proxy cannot start the assistant at all, and one that cannot make it uses the
-  user's own key.
+- `runs endpoint` and `runs exec` need `kubectl`.
 
 ## Next steps
 

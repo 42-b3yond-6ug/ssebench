@@ -288,30 +288,31 @@ the shell.
 
 The **AI** tab runs [OpenCode](https://opencode.ai/) in the container as a
 debugging assistant. It comes with prompts for comparing the agent's fix with the
-reference patch, for reviewing the changes, and for looking for problems. 
-The assistant can run commands in the container. Read
-[the key and the assistant](/webui/security#provider-api-key-and-the-assistant)
-before you use it. The tab is missing on a run without a container, on a backend
-that cannot run commands in a run, and in [hosted mode](/webui/security#hosted-mode). Which model it uses depends on the run:
+reference patch, for reviewing the changes, and for looking for problems.
 
-- **A run with a model** (any agent but `reference`, in sandbox mode): the
-  assistant uses that model through the run's LiteLLM proxy, which a container on
-  the default `restricted` network can reach. You need no key. It runs as a second
-  OpenCode server in the container, on port 4098, and has a proxy key of its own
-  with a budget of 5 dollars, made with the master key from `.env`, so what it
-  spends does not count as the run's spend in the summary. The header of the tab
-  names the model.
-- **A run without a model** (the `reference` agent, or a sidecar run's task
-  container), or a web UI that cannot make that key: the assistant works with
-  your own Anthropic API key, which you enter under **Settings**, and calls
-  Anthropic from inside the container. A container on the `restricted` network
-  cannot reach the internet, so it cannot answer there; use a run started with
-  `--egress open`.
+It uses the run's model through the run's LiteLLM proxy, which a container on the
+default `restricted` network can reach, and its key has a budget of 5 dollars that is
+not part of the run's spend. The header of the tab names the model. This needs
+`LITELLM_MASTER_KEY` in `.env` and a running proxy, which
+[`just setup` and `just launch`](/getting-started/quickstart) give you.
 
-When the model cannot answer, the tab shows why instead of staying silent: the
-provider's error, for example a missing key at the proxy, or, while OpenCode
-retries, a banner that says it is waiting for the provider. An error that looks
-like an unreachable provider says so and suggests the two fixes above.
+The assistant can run commands in the container, and read the project but not change
+it. Read [what to watch for](/webui/security#what-to-watch-for) before you use it,
+above all while the agent still works.
+
+The tab is missing on a run without a container, on a backend that cannot run commands
+in a run, and in [hosted mode](/webui/security#hosted-mode). It says so, and why, when
+a run has no assistant:
+
+- The run has no model in its container: one of the `reference` agent, or a sidecar
+  run.
+- The run is being graded. Try again when the grade is there.
+- An older version of SSEBench built the run's image.
+- The web UI cannot make a key at the proxy.
+
+When the model cannot answer, the tab shows the provider's error, for example a
+missing key at the proxy, or, while OpenCode retries, a banner that says it is waiting
+for the provider.
 
 ## Finished runs
 

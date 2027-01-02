@@ -108,7 +108,7 @@ serves any backend:
 | The web UI needs | Which the CLI gets from |
 |---|---|
 | The runs, their state and logs, stopping and removing | `list_runs`, `logs`, `stop` and `cleanup` of the backend |
-| The address of a run's daemon (port 4263) and OpenCode server (port 4096) | `endpoint` of the backend |
+| The address of a run's daemon (port 4263) and of its assistant's server | `endpoint` of the backend |
 | A terminal, and the assistant's server, in a run | `exec_argv` of the backend, if it has one |
 | Finished runs | The `summary.json` files in `results/`; no backend |
 

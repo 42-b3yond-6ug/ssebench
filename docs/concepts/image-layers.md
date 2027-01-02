@@ -134,6 +134,8 @@ on top of the case image:
 | `/usr/local/bin/opencode` | The OpenCode server, which the entrypoint starts when present |
 | `/usr/local/bin/rg` | ripgrep, which OpenCode's `grep` and `glob` tools run |
 | `/home/model/.config/opencode` | OpenCode's plugin SDK, owned by `model` |
+| `/usr/local/bin/ssebench-assistant` | Starts OpenCode for the web UI's [assistant](/webui/security#the-assistant), as the user `sse-assistant` |
+| `/home/sse-assistant` | The home of that user, which nobody else can enter |
 
 Steps 1 to 3 are what keep the answer away from the agent; see the
 [integrity model](/concepts/integrity).

@@ -20,7 +20,7 @@ assistant and a terminal inside the run container.
 | Finished runs | `ssebench runs results --json` | Nothing: it reads `results/` |
 | Logs | `ssebench runs logs --follow ID` | `logs` |
 | Stop, remove | `ssebench runs stop ID`, `ssebench runs remove ID` | `stop`, `cleanup` |
-| The address of a run's daemon (4263) or OpenCode (4096) | `ssebench runs endpoint --json ID PORT` | `endpoint` |
+| The address of a run's daemon (4263) or its assistant's server | `ssebench runs endpoint --json ID PORT` | `endpoint` |
 | A terminal, the assistant's server, a container's variables | `ssebench runs exec [--tty] ID -- COMMAND...` | `exec_argv` |
 | A launch | `ssebench run --run-id=ID ...` | the runner |
 
@@ -168,18 +168,11 @@ the assistant's OpenCode server. Runs, finished runs, dialogs, diffs, logs and
 grades stay readable. `/api/health` reports `hosted: true`. It limits what the
 server does, not who may ask: set a token too.
 
-**Assistant through the proxy.** For a run that has a model, the assistant uses
-that model through the run's LiteLLM proxy instead: the server makes a key for
-it with `LITELLM_MASTER_KEY` (environment, or `.env` in `SSEBENCH_PATH`) and a
-budget of 5 dollars, and starts a second OpenCode server in the container, on
-port 4098, with that key in its environment. It works on the restricted network.
-The provider key described next is used only when there is no such model.
-
-**Provider API key.** The API key entered under Settings for the AI
-assistant is stored unencrypted in the browser's `localStorage`, where any
-script running on the web UI's origin can read it. When an assistant session
-starts, the browser sends the key to the web UI server, which pushes it into
-the OpenCode server inside the run container; OpenCode keeps it there after
-the session ends. Anyone who can open a shell in that container can read it.
-Use a key you can revoke, clear it in Settings when you are done, and remove
-containers you used the assistant in.
+**Assistant.** The server starts OpenCode in the run container as the user
+`sse-assistant`, with `ssebench-assistant` from the sandbox tool image
+(`images/sandbox/assistant/`), and talks to no other OpenCode there. The new
+random password and the configuration go over standard input, and the port comes
+back on standard output. The model is the run's, through its LiteLLM proxy: the
+server makes a key for it with `LITELLM_MASTER_KEY` (environment, or `.env` in
+`SSEBENCH_PATH`) and a budget of 5 dollars. Without that there is no assistant.
+See [the security model](../docs/webui/security.md#the-assistant).

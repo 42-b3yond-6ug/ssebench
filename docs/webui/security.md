@@ -152,58 +152,73 @@ files under `/ssebench`. Open terminals only in runs whose agent phase is over.
 the words `true`, `false`, `yes`, `no`, `on` and `off`, and any other value stops
 the server.
 
-The switch controls only the terminal. The [assistant](#provider-api-key-and-the-assistant)
+The switch controls only the terminal. The [assistant](#the-assistant)
 below is a second way to run commands, which [hosted mode](#hosted-mode) turns off
 too.
 
-## Provider API key and the assistant
+## The assistant
 
 The **AI** tab runs OpenCode in the container, and OpenCode can run shell commands
 there. The web UI passes OpenCode's permission requests on as a prompt with
-**Allow**, **Deny** and **Always allow**. It sets no permission rules of its own,
-except that it turns off OpenCode's questions, which it cannot show.
+**Allow**, **Deny** and **Always allow**. It sets two permission rules of its own:
+OpenCode's questions, which it cannot show, are off, and the assistant reads the
+project without asking.
 **Always allow** covers one type of request from the agent that asked: the
 conversation's own, or one of its subagents, which the prompt then says. It lasts
 until you open another conversation or run, or reload the page. OpenCode decides
-what it asks about, so treat the assistant as able to run commands without asking. This does not depend on
-`SSEBENCH_WEBUI_TERMINAL`; only [hosted mode](#hosted-mode) turns the assistant
-off.
-Anyone who can use the API can start a session, with the key from Settings or
-with one of their own, and can approve what it asks.
+what it asks about, so treat the assistant as able to run commands without asking.
 
-For a run that has a model, the assistant does not use your key. It uses the run's
-model through the [LiteLLM proxy](/concepts/litellm-proxy), with a key that the
-web UI server makes for it with the proxy's master key from `.env` (or the
-environment) and a budget of 5 dollars. The server starts a second OpenCode server
-in the container, on port 4098, and hands it that key in its environment. Anyone
-with a shell in the container can read the key; it is limited to the run's model,
-that budget and the proxy's `/v1/chat/completions`, and it is separate from the run's own key, so its spending is not
-part of the run's recorded spend. Without a model in the container, without the
-master key, or when the proxy cannot be reached or refuses to make the key, the
-assistant falls back to your key. On
-[Kubernetes](/deployment/kubernetes#limits), a server that can make the proxy key
-cannot start the assistant at all; one that cannot make it uses your key.
+Anyone who can use the API can start a conversation and approve what it asks. This
+does not depend on `SSEBENCH_WEBUI_TERMINAL`; only [hosted mode](#hosted-mode) turns
+the assistant off.
 
-![The Settings dialog, with the field for the API key](/images/webui/settings.png)
+### Apart from the agent
 
-The key is an Anthropic API key, entered under **Settings**:
+The agent can still be at work in the same container, so the assistant has a user
+of its own there, `sse-assistant`:
 
-- The browser stores it **unencrypted in `localStorage`**, under
-  `ssebench-settings`. Any script that runs on the web UI's origin can read it.
-- When an assistant session starts, the browser sends it to the web UI server,
-  which sets it in the OpenCode server inside the container. OpenCode writes it to
-  `~/.local/share/opencode/auth.json` of the container's user, readable only by
-  that user, and keeps it after the session ends. Anyone with a shell in that
-  container can read it.
-- It is your key, not a key of the [LiteLLM proxy](/concepts/litellm-proxy).
-  OpenCode calls Anthropic directly from the container, so this assistant works
-  only where the container can reach the internet, that is, on a run started with
-  `--egress open`. The prompts for comparing an agent's fix with the reference
-  patch put that patch in the request, whichever model answers.
+- It works in its own home, not in the project. So OpenCode loads no configuration,
+  plugin, skill or instructions from the project, nor from the agent's home, and it
+  looks for programs only in directories on the `PATH` that nobody but root can
+  change.
+- Its key and its conversations are in its own home and processes, which neither
+  the agent nor the task's scripts can read.
+- It can read the project, but not change it.
+- The web UI starts its server with a new random password each time and learns the
+  port from that server's own output. It sends nothing to any other server in the
+  container, whichever port that listens on.
+- It stops before the run is graded, and none can start until the grade is there.
+  A container kept after the run can then have one again.
 
-Use a key you can revoke and that has a spending limit. Clear the field in
-Settings when you are done, and remove the containers you used the assistant in.
-The runs themselves never see this key.
+The server ends when the web UI does.
+
+### What to watch for
+
+- **The assistant reads what the agent wrote**, in files and diffs. Such text can
+  talk it into running commands as `sse-assistant`, which can use its key.
+- **Do not have it build or test the project.** That runs the agent's code as
+  `sse-assistant`, where it can read the key and the conversations. The assistant is
+  told not to, but nothing stops it. The grade shows whether the build and the tests
+  pass.
+- **The prompt that compares the fix with the ground truth** puts the reference
+  patch into the conversation. The agent cannot read the conversation, but it can see
+  the arguments of every command the assistant runs. Use this prompt only once the
+  agent has finished.
+- **Root in the container**, such as the [terminal](#terminal), can read the key
+  and the conversations, which stay there until the container is removed.
+
+### The model and its key
+
+The assistant uses the run's model through the
+[LiteLLM proxy](/concepts/litellm-proxy), with a key that the web UI makes for it
+with the proxy's master key, `LITELLM_MASTER_KEY` from `.env` or the environment.
+That key is good for the run's model and the proxy's `/v1/chat/completions` only, and
+for 5 dollars. What it spends is not part of the run's recorded spend.
+
+There is no assistant without that key, in a run without a model, such as one of the
+`reference` agent, and in the task container of a sidecar run. The **AI** tab then
+says what is missing. The web UI takes no key of a model provider, and the page
+removes one that an earlier version stored in your browser.
 
 ## Hosted mode
 
