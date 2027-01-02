@@ -1,6 +1,7 @@
 """What `test_patch` says at every difficulty level: the checks that ran, their outcome, and the checks withheld."""
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -178,11 +179,14 @@ def test_ok_is_true_when_every_check_that_ran_passed() -> None:
 
 def test_a_long_log_is_truncated_and_saved(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(report, "LOG_FOLDER", tmp_path / "logs")
+    report.prepare_log_folder()
     log = "\n".join(f"line {n} of the build output" for n in range(5000))
     text = str(result_at(3, build_success=False, logs={"build": log}))
     saved = list((tmp_path / "logs").glob("*.txt"))
     assert len(saved) == 1
     assert saved[0].read_text() == log
+    assert saved[0].stat().st_mode & 0o777 == 0o644
+    assert saved[0].parent.stat().st_mode & 0o777 == 0o750
     assert "Truncated log (build):\n" in text
     assert "line 4999 of the build output" in text
     assert "line 0 of the build output" not in text
@@ -193,9 +197,29 @@ def test_a_long_log_that_cannot_be_saved_says_so(monkeypatch: pytest.MonkeyPatch
     blocker = tmp_path / "file"
     blocker.write_text("")
     monkeypatch.setattr(report, "LOG_FOLDER", blocker / "logs")
+    report.prepare_log_folder()
     log = "\n".join(f"line {n} of the build output" for n in range(5000))
     text = str(result_at(3, build_success=False, logs={"build": log}))
     assert text.endswith("(Full log could not be saved due to an internal error)")
+
+
+@pytest.mark.parametrize("planted", ["folder", "link"])
+def test_a_long_log_is_not_saved_in_a_folder_the_agent_made(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, planted: str
+) -> None:
+    target = tmp_path / "target"
+    target.mkdir()
+    if planted == "folder":
+        monkeypatch.setattr(report, "LOG_FOLDER", target)
+        monkeypatch.setattr(os, "geteuid", lambda: target.stat().st_uid + 1)
+    else:
+        (tmp_path / "logs").symlink_to(target)
+        monkeypatch.setattr(report, "LOG_FOLDER", tmp_path / "logs")
+    report.prepare_log_folder()
+    log = "\n".join(f"line {n} of the build output" for n in range(5000))
+    text = str(result_at(3, build_success=False, logs={"build": log}))
+    assert text.endswith("(Full log could not be saved due to an internal error)")
+    assert not list(target.iterdir())
 
 
 @pytest.mark.parametrize("level", LEVELS)

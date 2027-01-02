@@ -105,6 +105,19 @@ else
 	bad "model has supplementary groups: $groups"
 fi
 
+# --- The folder where root writes long logs must be root's ---------------------
+# Who owns it can swap a log for a link while the MCP server, which is root, works on it.
+logs="${MCP_LOG_DIR:-/tmp/mcp/logs}"
+if mkdir -p "$logs" 2>/dev/null && [ -O "$logs" ]; then
+	bad "the agent made the MCP server's log folder $logs"
+elif [ "$(stat -c %u "$logs" 2>/dev/null)" != 0 ]; then
+	bad "the MCP server's log folder $logs is not root's ($(stat -c %U "$logs" 2>&1))"
+elif mv "${logs%/*}" /tmp/mcp-moved 2>/dev/null || touch "$logs/planted" 2>/dev/null; then
+	bad "the agent can change the MCP server's log folder $logs"
+else
+	ok "the MCP server's log folder is root's"
+fi
+
 # --- Privileged admin socket must be unreachable to model --------------------
 if curl -s -m 3 --unix-socket "$ADMIN_SOCK" http://d/version >/dev/null 2>&1; then
 	bad "admin socket reachable by model"
