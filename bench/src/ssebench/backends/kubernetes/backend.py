@@ -132,12 +132,24 @@ class _Written:
     """
 
     OVERLAP: ClassVar[timedelta] = timedelta(seconds=60)
-    """How much of the output is kept to recognize in a resumed stream, which starts about a second back."""
+    """How much of the output is kept to recognize in a resumed stream, which starts about two seconds back."""
 
     def __init__(self) -> None:
         self.newest: datetime | None = None
+        self._ahead = 0.0
+        """How many seconds the node's clock is ahead of this host's, as far as the lines have shown."""
         self._recent: deque[tuple[datetime, str]] = deque()
         self._dropped_before: datetime | None = None
+
+    def since_seconds(self) -> int | None:
+        """How far back a new stream has to start so that no line is missing; None before the first line.
+
+        The kubelet counts back from the node's time, which also stamps the lines.
+        """
+        if self.newest is None:
+            return None
+        since_stamp = (datetime.now(UTC) - self.newest).total_seconds()
+        return int(max(since_stamp + self._ahead, 0)) + 2
 
     def rest(self, lines: Iterable[str]) -> Iterator[str | None]:
         """The lines of a new stream without their timestamps, and None for each that was written before."""
@@ -153,6 +165,8 @@ class _Written:
                 continue
             if moment is not None:
                 self.newest = max(self.newest or moment, moment)
+                # A line can arrive late, but not before it was written, so the largest difference is the closest.
+                self._ahead = max(self._ahead, (moment - datetime.now(UTC)).total_seconds())
                 self._recent.append((moment, raw))
                 while self._recent[0][0] < self.newest - self.OVERLAP:
                     self._dropped_before = self.newest - self.OVERLAP
@@ -423,14 +437,12 @@ class KubernetesBackend(Backend):
             try:
                 pod = self._pod(handle)
                 if pod is not None and self._started(pod):
-                    last = written.newest
-                    since = max(1, int((datetime.now(UTC) - last).total_seconds()) + 1) if last else None
                     stream = self.api.pod_log(
                         handle.pod,
                         manifests.TASK_CONTAINER,
                         follow=not ending,
                         timestamps=True,
-                        since_seconds=since,
+                        since_seconds=written.since_seconds(),
                     )
                     for line in written.rest(stream):
                         failures = 0
