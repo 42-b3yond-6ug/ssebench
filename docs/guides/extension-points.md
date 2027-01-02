@@ -561,16 +561,17 @@ owned by root and writable only by root, so the agent can use the sockets in it
 but cannot replace them.
 
 The reference patch is served at `GET /reference/patch` on the admin socket
-only, never on the agent-facing socket or HTTP port, which other run containers
-on the network can reach. Post-agent SDK tooling uses
+only, never on the agent-facing socket or HTTP port, which every container on the
+run's network can reach. Post-agent SDK tooling uses
 `sse.reference.get_reference_patch()`. The [integrity model](/concepts/integrity)
 explains the two kinds of listener.
 
-The LiteLLM proxy is `litellm:4000` on two networks of its Compose project. By
-default the task container joins the internal one, `<project>_agents`
-(`ssebench_agents` by default), which reaches the proxy but not the internet.
-`ssebench run --egress open` puts it on `<project>_default` instead, a normal
-bridge; see [Integrity and egress](/deployment/integrity-and-egress).
+The LiteLLM proxy is `litellm:4000` on the run's own network, which is internal by
+default: it reaches the proxy but not the internet. `ssebench run --egress open`
+makes it a normal bridge; see
+[Integrity and egress](/deployment/integrity-and-egress). A container that you start
+by hand can join `<project>_agents` (`ssebench_agents` by default), which is internal
+and has the proxy on it too.
 
 ### Result files
 

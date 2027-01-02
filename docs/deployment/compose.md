@@ -18,7 +18,7 @@ in the [demo](#the-demo-stack), which adds them.
                  host                                      Compose project
  ssebench CLI --- http://localhost:$LITELLM_PORT ------>  litellm  (port 4000)
                                                           litellm_db  (Postgres)
- run containers --- http://litellm:4000 (<project>_agents network)
+ run containers --- http://litellm:4000 (a network for each run)
 ```
 
 ## Services
@@ -38,14 +38,16 @@ the proxy gets them from `.env` when its container starts.
 | What | Name |
 |---|---|
 | Containers | `<project>-litellm-1`, `<project>-litellm_db-1` |
-| Networks | `<project>_default`, and the internal `<project>_agents` |
+| Networks | `<project>_default`, the internal `<project>_agents`, and `<project>_run_<hash>` for each run |
 | Volume | `<project>_postgres_data`, mounted at `/var/lib/postgresql/data` |
 
 `<project>_default` is an ordinary bridge, through which the proxy reaches the
-model providers. `<project>_agents` is `internal`, so it has no route out of the
-host: run containers join it by default and reach the proxy and nothing else.
-[Integrity and egress](/deployment/integrity-and-egress) explains the two networks
-and the `--egress` option that chooses between them.
+model providers. The network of a run is `internal` by default, so it has no route
+out of the host: the run's containers reach the proxy and nothing else. `ssebench run`
+makes and removes these networks, not Compose. `<project>_agents` is a network of the
+same kind for containers that you start by hand.
+[Integrity and egress](/deployment/integrity-and-egress) explains the networks and the
+`--egress` option.
 
 ::: warning
 The proxy holds the master key and the provider keys, so its port is published on
@@ -129,11 +131,8 @@ docker logs ssebench-litellm-1
 
 ### Stopping while runs are kept
 
-`proxy down` cannot remove `<project>_agents` while a container is still attached
-to it, and prints `Resource is still in use` for the network. That happens when
-you stop the stack while graded `--keep-container` runs are still around. Those
-containers have lost their proxy. Once they are gone, the next `down` removes the
-network.
+A graded run with `--keep-container` keeps its network when you stop the stack, but has
+lost its proxy. The next `ssebench proxy up` puts the new proxy on that network.
 
 ## Two stacks side by side
 

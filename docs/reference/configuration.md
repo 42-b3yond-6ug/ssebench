@@ -45,7 +45,7 @@ checkout, and variables set in the environment take precedence over it.
 | `XAI_API_BASE` | `https://api.x.ai/v1` | Endpoint of the Grok models, for an xAI-compatible endpoint; with the `/v1` suffix. |
 | `LITELLM_PORT` | `4000` | Host port of the LiteLLM proxy. |
 | `LITELLM_BIND` | `127.0.0.1` | Host address that the LiteLLM proxy's port is published on. The proxy holds the master key and the provider keys, so it listens on loopback only; set `0.0.0.0` to reach it from other machines, and only on a network you trust. |
-| `COMPOSE_PROJECT_NAME` | `ssebench` | Compose project of the proxy stack. Its containers, networks (`<project>_default`, and the internal `<project>_agents` that run containers join by default) and database volume (`<project>_postgres_data`) carry this name, so stacks with different names and ports run side by side. |
+| `COMPOSE_PROJECT_NAME` | `ssebench` | Compose project of the proxy stack. Its containers, its networks, those of its runs (`<project>_run_<hash>`) and its database volume (`<project>_postgres_data`) carry this name, so stacks with different names and ports run side by side. |
 | `SSEBENCH_REGISTRY` | `ghcr.io/42-b3yond-6ug/ssebench` | Registry prefix of every image SSEBench builds or pulls, and of the image names that the catalog service returns. |
 | `SSEBENCH_CATALOG` | the bundled pilot manifest | [Task catalog](/reference/cli#task-catalog) that `ssebench run`, `ssebench tasks list` and the web UI get tasks from: the path or URL of a `manifest.json`, a dataset directory, or the URL of a catalog service. `--catalog` overrides it. |
 

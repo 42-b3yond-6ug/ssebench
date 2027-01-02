@@ -263,18 +263,6 @@ def test_names_follow_the_project_and_port(home: Path, monkeypatch: pytest.Monke
     assert stack.service_url() == "http://litellm:4000"
 
 
-def test_run_network_follows_the_egress_policy(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert stack.run_network() == "ssebench_agents"
-    assert stack.run_network("restricted") == "ssebench_agents"
-    assert stack.run_network("open") == "ssebench_default"
-
-    monkeypatch.setenv("COMPOSE_PROJECT_NAME", "other")
-    assert stack.run_network() == "other_agents"
-
-    with pytest.raises(ValueError, match="egress"):
-        _ = stack.run_network("anything")
-
-
 def test_compose_keeps_agents_off_the_internet() -> None:
     compose = yaml.safe_load(paths.compose_file().read_text())
     assert compose["networks"]["agents"]["internal"] is True

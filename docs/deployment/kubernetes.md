@@ -406,7 +406,7 @@ Kubernetes backend adds or changes is around the container.
 | **Root, but few capabilities** | The entrypoint needs root to become other users, so the container runs as uid 0 with all capabilities dropped except `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID` and `SETUID`, which it needs to prepare and enter the users' directories and to become them, and `KILL`, with which root clears the leftover processes of the other users after a check. Without any of the first five a run is not graded. The agent's own processes have no capabilities at all |
 | **No privilege gain** | `allowPrivilegeEscalation: false` (`no_new_privs`), so a setuid program the agent finds gives it nothing, and the container's default seccomp profile (`RuntimeDefault`) |
 | **Results readable only by root** | The results are in a volume whose parent directory in the container is `0700` root, as in Docker. The collector reads them with root and `DAC_READ_SEARCH`; it mounts them read-only, and it is not reachable from the agent's container |
-| **Runs cannot see each other** | Each pod has its own volumes and its own NetworkPolicy, which admits no ingress. One run cannot reach another's daemon on port 4263, unlike two containers on the same Docker network |
+| **Runs cannot see each other** | Each pod has its own volumes and its own NetworkPolicy, which admits no ingress. One run cannot reach another's daemon on port 4263 |
 | **The model key is not in the Job** | It is in a Secret, and the Job refers to the Secret |
 | **Optional sandboxed runtime** | `SSEBENCH_K8S_RUNTIME_CLASS` puts each pod in a gVisor or Kata sandbox, which a Docker run cannot do without extra setup |
 

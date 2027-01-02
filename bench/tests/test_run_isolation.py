@@ -5,10 +5,12 @@ import json
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 
+from ssebench import run_networks
 from ssebench.agents import Agent
 from ssebench.backends import Images
 from ssebench.models import Model
@@ -84,14 +86,23 @@ def docker_is_missing(cmd: list[str], **kwargs: object) -> FakePopen:
 
 @both_modes
 @pytest.mark.parametrize(
-    ("options", "network"),
-    [({}, "mine_agents"), ({"egress": "restricted"}, "mine_agents"), ({"egress": "open"}, "mine_default")],
+    ("options", "egress"),
+    [({}, "restricted"), ({"egress": "restricted"}, "restricted"), ({"egress": "open"}, "open")],
 )
-def test_a_run_joins_the_open_network_only_when_asked_to(
-    options: dict[str, object], network: str, mode: type[Runner], docker: FakeDocker
+def test_a_run_joins_a_network_of_its_own_which_is_open_only_when_asked_to(
+    options: dict[str, object],
+    egress: str,
+    mode: type[Runner],
+    docker: FakeDocker,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    calls: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(run_networks, "create", lambda *args: calls.append(("create", *args)))
+    monkeypatch.setattr(run_networks, "remove", lambda *args: calls.append(("remove", *args)))
     _ = judged_run(mode, **options).run()
 
+    [(_, network, asked_for), *removed] = calls
+    assert asked_for == egress and removed == [("remove", [network])]
     assert len(docker.runs()) == (1 if mode is BenchmarkSandboxRunner else 2)
     for cmd in docker.runs():
         assert values(cmd, "--network", "--net") == [network]

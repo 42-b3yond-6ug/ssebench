@@ -16,14 +16,15 @@ a NetworkPolicy for each run, which needs a network plugin that enforces policy.
 
 ## Networks
 
-The [LiteLLM proxy](/concepts/litellm-proxy)'s Compose project defines two
-networks, both named after the project (`COMPOSE_PROJECT_NAME`, default
-`ssebench`):
+Every run has a Docker network of its own. All names start with the Compose
+project of the [LiteLLM proxy](/concepts/litellm-proxy) (`COMPOSE_PROJECT_NAME`,
+default `ssebench`):
 
 | Network | Kind | Members |
 |---|---|---|
-| `<project>_default` | normal bridge, with internet access | the proxy, its database, and run containers with `--egress open` |
-| `<project>_agents` | `internal: true`: no route out of the host | the proxy, and run containers with `--egress restricted` (the default) |
+| `<project>_default` | normal bridge, with internet access | the proxy and its database |
+| `<project>_run_<hash>` | `internal`, with no route out of the host, or a normal bridge with `--egress open` | the proxy, and the one or two containers of the run |
+| `<project>_agents` | `internal` | the proxy, and containers that you start on it by hand |
 
 ```
                      internet
@@ -31,33 +32,41 @@ networks, both named after the project (`COMPOSE_PROJECT_NAME`, default
                         |
       <project>_default | (bridge)
    +--------------------+----------------------+
-   |  litellm_db     litellm        open runs  |
-   +-------------------+-----------------------+
-                       |
-      <project>_agents | (internal)
-   +-------------------+-----------------------+
-   |               litellm    restricted runs  |
-   +-------------------------------------------+
+   |  litellm_db     litellm                   |
+   +---------------+----+----+-----------------+
+                   |         |
+  <project>_run_A  |         |  <project>_run_B
+   +---------------+---+ +---+-----------------+
+   |  run A    litellm | | litellm      run B  |
+   +-------------------+ +---------------------+
 ```
 
-The proxy is on both, as `litellm`, so `SSE_BASE_URL=http://litellm:4000`
-works on either. The database is on the default network only. The networks
-exist while the stack is up; `ssebench run` starts the stack before every run.
+The proxy is on all of them, as `litellm`, so `SSE_BASE_URL=http://litellm:4000`
+works everywhere. The database is on the default network only.
+
+`ssebench run` makes the network just before the container starts and removes it with
+the container; the network of a [kept container](#keeping-containers) stays with it.
+One that an interrupted command left behind goes when a later run starts. When the
+proxy's container is replaced, `ssebench proxy up` puts the new one on the network of
+every run.
+
+Docker has addresses for about 30 networks by default. SSEBench takes the addresses of
+one of them and divides them among 16 runs or more, so it rarely needs a second. If
+Docker has none left, the run fails with a message that says so: remove the networks
+that nothing uses with `docker network prune`, or give Docker more with
+[`default-address-pools`](https://docs.docker.com/reference/cli/dockerd/#daemon-configuration-file).
 
 ## Egress policies
 
-`ssebench run --egress POLICY` chooses the network. The run summary records
-the choice as `config.egress`.
+`ssebench run --egress POLICY` chooses the kind of the run's network. The run
+summary records the choice as `config.egress`.
 
 ### `restricted` (default)
 
-The run container joins `<project>_agents`. From there it reaches:
+The run's network is internal. From there its containers reach the LiteLLM proxy, at
+`litellm:4000`, and each other in [sidecar mode](/concepts/sandbox-and-sidecar).
 
-- the LiteLLM proxy, at `litellm:4000`;
-- other containers on the same network: the other run containers of the
-  project.
-
-It does not reach the internet, and names outside Docker do not resolve. So
+They do not reach the internet, and names outside Docker do not resolve. So
 the agent cannot clone the upstream repository, read the advisory or the fix
 commit, or download packages while it works. Everything a task needs to build
 and test must be in its case image, and everything an agent needs when it
@@ -132,14 +141,10 @@ comparable.
   the provider, outside this network; the agents in `agents/` turn on none. The
   per-run key limits which model the agent may use and how much it may spend,
   not which features of the provider's API it uses.
-- **Other runs.** Run containers of one Compose project share
-  `<project>_agents` and can connect to each other. The daemon's HTTP port,
-  4263, listens on all interfaces, so one run can reach another's public view
-  and its live diff. It does not serve the reference patch or any grading
-  route there — only the root-only admin socket does — so a concurrent or kept
-  run cannot read another run's answer through it. Use a separate Compose
-  project for each experiment, as below, if even the public view should be
-  private.
+- **The shared proxy.** All runs of a Compose project use one proxy, which is on
+  the network of each. What an agent can make the proxy do can therefore affect
+  other runs, for example by overloading it. Use a separate Compose project for
+  each experiment, as below, if that matters.
 - **The host's kernel.** The network policy does nothing against an escape
   from the container itself.
 
@@ -154,8 +159,8 @@ COMPOSE_PROJECT_NAME=exp-a LITELLM_PORT=4001 uv run ssebench run ...
 COMPOSE_PROJECT_NAME=exp-b LITELLM_PORT=4002 uv run ssebench run ...
 ```
 
-Run containers then join `exp-a_agents` or `exp-b_agents` and cannot reach
-each other. Each project keeps its keys and spend in its own database volume,
+The runs of the two then share no proxy. Each project keeps its keys and spend in
+its own database volume,
 `<project>_postgres_data`. Results go to `results/` under the working
 directory, so run each experiment from its own
 [working directory](/reference/cli#working-directory) if they may run the same
@@ -164,23 +169,21 @@ task, model and agent.
 ## Keeping containers
 
 `--keep-container` keeps the run container running after grading, so you can
-inspect it or watch it in the [web UI](/webui/). The container stays on the
-agents network, and its daemon keeps serving its API on port 4263. That port
-never serves the reference patch or the grading routes, so a kept container
-does not expose its answer to the other runs on the network. Stop kept
-containers when you are done with them:
+inspect it or watch it in the [web UI](/webui/). Its daemon keeps serving its API
+on port 4263, to the host and on the run's own network, where no other run is.
+Remove kept containers when you are done with them:
 
 ```sh
 docker ps --filter label=ssebench.webui=true
-docker stop <container>
+docker rm --force <container>
 ```
 
 ## Checking a deployment
 
-- While the stack is up, this prints `true`:
+- While a run with restricted egress is in progress, this prints `true`:
 
   ```sh
-  docker network inspect <project>_agents --format '{{.Internal}}'
+  docker network ls --filter label=ssebench.run-network --format '{{.Internal}}'
   ```
 
 - The run summary's `config.egress` tells which policy a run had.

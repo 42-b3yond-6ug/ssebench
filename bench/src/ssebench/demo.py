@@ -27,7 +27,7 @@ from pathlib import Path
 import httpx
 from pydantic import ValidationError
 
-from ssebench import arch, doctor, paths, settings, stack
+from ssebench import arch, doctor, paths, run_networks, settings, stack
 from ssebench.agents.agent import get_agent_path
 from ssebench.doctor import Status
 from ssebench.middleware.tools import RUNTIME_IMAGE_ENV, runtime_image
@@ -86,8 +86,8 @@ class Demo:
 
     @property
     def run_networks(self) -> list[str]:
-        """The networks that a run container joins, for either egress policy."""
-        return [stack.agents_network(), stack.network()]
+        """The networks of this stack's runs, and its own."""
+        return [*run_networks.names(), stack.agents_network(), stack.network()]
 
 
 def configure() -> Demo:
@@ -333,6 +333,7 @@ def wait_for(url: str, what: str, timeout: float = 120.0) -> None:
 def start_stack(demo: Demo) -> None:
     check_project(demo)
     stack.compose("up", "--detach", overlays=[paths.demo_compose_file()])
+    stack.join_run_networks()
     stack.wait_healthy(reset="ssebench demo down")
     wait_for(f"{demo.catalog_url}/manifest.json", "The task catalog")
     wait_for(f"{demo.webui_url}/api/health", "The web UI")
@@ -369,6 +370,7 @@ def remove_runs(demo: Demo) -> int:
         result = docker("rm", "--force", *ids)
         if result.returncode != 0:
             raise DemoError(f"Could not remove the run containers: {result.stderr.strip()}")
+    run_networks.remove_unused(older_than=0)
     return len(ids)
 
 

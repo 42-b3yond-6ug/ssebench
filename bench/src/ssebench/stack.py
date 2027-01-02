@@ -17,7 +17,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
@@ -47,24 +47,16 @@ EGRESS_POLICIES = ("restricted", "open")
 
 
 def network() -> str:
-    """The stack's default Compose network: a normal bridge with internet access."""
+    """The stack's default Compose network: a normal bridge with internet access, for the proxy."""
     return f"{settings.compose_project()}_default"
 
 
 def agents_network() -> str:
-    """The stack's internal network: it reaches the proxy but not the internet."""
-    return f"{settings.compose_project()}_agents"
+    """The stack's internal network: it reaches the proxy but not the internet.
 
-
-def run_network(egress: str = "restricted") -> str:
-    """The network a run container joins for an egress policy.
-
-    `restricted` (the default) keeps agents off the internet so they cannot look up the upstream
-    fix; `open` gives them the default bridge. The proxy is on both, as `litellm`.
+    Runs are on networks of their own (`ssebench.run_networks`); this one is for containers started by hand.
     """
-    if egress not in EGRESS_POLICIES:
-        raise ValueError(f"unknown egress policy {egress!r}; expected one of {EGRESS_POLICIES}")
-    return network() if egress == "open" else agents_network()
+    return f"{settings.compose_project()}_agents"
 
 
 def service_url() -> str:
@@ -195,28 +187,37 @@ def build(current: str, force: bool = False) -> bool:
 
 
 @contextmanager
-def _starting() -> Iterator[None]:
-    """Hold the lock that lets one process at a time start the stack.
-
-    Runs launched together each start it, and Compose fails on a container that another `up` is creating.
-    """
-    path = Path(tempfile.gettempdir()) / f"ssebench-{os.getuid()}-{settings.compose_project()}.lock"
+def host_lock(name: str, waiting: str = "") -> Iterator[None]:
+    """Hold the lock `name`, which one process of this user at a time can have. `waiting` is logged when another
+    one has it."""
+    path = Path(tempfile.gettempdir()) / f"ssebench-{os.getuid()}-{name}.lock"
     # Others can write to the directory too, so a link there is refused.
     lock = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            logger.info("Waiting for another ssebench command, which is starting the LiteLLM proxy")
+            if waiting:
+                logger.info(waiting)
             fcntl.flock(lock, fcntl.LOCK_EX)
         yield
     finally:
         os.close(lock)
 
 
+def _starting() -> AbstractContextManager[None]:
+    """Hold the lock that lets one process at a time start the stack.
+
+    Runs launched together each start it, and Compose fails on a container that another `up` is creating.
+    """
+    return host_lock(
+        settings.compose_project(), "Waiting for another ssebench command, which is starting the LiteLLM proxy"
+    )
+
+
 def _would_restart(current: str) -> bool:
     """Whether `up()` would replace a container of the running stack: its image or its settings changed."""
-    found = _service_container(SERVICE)
+    found = service_container(SERVICE)
     if found is None or found[1] != "running":
         return False
     if built_config() != current:
@@ -230,7 +231,7 @@ def _would_restart(current: str) -> bool:
     hashes = subprocess.run(command, env=compose_env(), stdout=subprocess.PIPE, text=True, check=True)
     for line in hashes.stdout.splitlines():
         service, _, wanted = line.partition(" ")
-        container = _service_container(service)
+        container = service_container(service)
         label = '{{ index .Config.Labels "com.docker.compose.config-hash" }}'
         if container and _docker_output("container", "inspect", "--format", label, container[0]) != wanted:
             return True
@@ -249,10 +250,12 @@ def runs_in_progress() -> list[str]:
 
     A kept container that has its grade and a run without a model or a judge do not count.
     """
+    from ssebench import run_networks  # imports this module
     from ssebench.models.model import NO_MODEL  # imports this module
 
     labels = (RUN_ID_LABEL, TASK_LABEL, MODEL_LABEL, JUDGE_LABEL, RESULTS_LABEL)
-    networks = (option for name in (network(), agents_network()) for option in ("--filter", f"network={name}"))
+    on_proxy = (network(), agents_network(), *run_networks.names())
+    networks = (option for name in on_proxy for option in ("--filter", f"network={name}"))
     out = subprocess.run(
         ["docker", "ps", *networks, "--filter", f"label={RUN_ID_LABEL}"]
         + ["--format", "\t".join(f'{{{{.Label "{label}"}}}}' for label in labels)],
@@ -284,6 +287,7 @@ def up(rebuild: bool = False, force: bool = False) -> None:
                 built = build(current, force=rebuild)
                 logger.info(f"Starting the LiteLLM proxy (project {settings.compose_project()}, {host_url()})")
                 compose("up", "--detach")
+                join_run_networks()
                 break
         if runs != waiting_for:
             logger.warning(
@@ -296,6 +300,13 @@ def up(rebuild: bool = False, force: bool = False) -> None:
         time.sleep(RUNS_POLL_SECONDS)
     if built:
         logger.info("The LiteLLM proxy now serves the current models/")
+
+
+def join_run_networks() -> None:
+    """Put the proxy on the network of every run: a replaced container is only on the stack's own."""
+    from ssebench import run_networks  # imports this module
+
+    run_networks.connect_proxy(run_networks.names())
 
 
 def down(volumes: bool = False, force: bool = False) -> None:
@@ -359,7 +370,7 @@ def _ps_service(service: str) -> list[str]:
     return ["ps", "--all", *(a for label in labels for a in ("--filter", f"label=com.docker.compose.{label}"))]
 
 
-def _service_container(service: str) -> tuple[str, str] | None:
+def service_container(service: str) -> tuple[str, str] | None:
     """The ID and state (`running`, `exited`, ...) of a service's container in the stack, if it has one."""
     out = _docker_output(*_ps_service(service), "--format", "{{.ID}} {{.State}}")
     line = out.splitlines()[0].split() if out else []
@@ -418,7 +429,7 @@ def proxy_broke(before: ProxyContainer, until: float) -> bool:
 
 
 def _log_tail(service: str) -> str:
-    found = _service_container(service)
+    found = service_container(service)
     if found is None:
         return ""
     # Docker keeps the two streams of the container apart.
@@ -454,7 +465,7 @@ def wait_healthy(timeout: float = 180.0, interval: float = 2.0, reset: str = "ss
     deadline = time.monotonic() + timeout
     restarts: int | None = None
     while not is_healthy():
-        found = _service_container(SERVICE)
+        found = service_container(SERVICE)
         if found is not None:
             count = int(_docker_output("inspect", "--format", "{{.RestartCount}}", found[0]) or 0)
             # A proxy that crashed during a run has restarted before, which is no failure of this start.

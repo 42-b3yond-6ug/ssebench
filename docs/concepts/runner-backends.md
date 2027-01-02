@@ -299,9 +299,9 @@ with `docker run`:
   the container itself;
 - the run directory and its `archive/` are bind-mounted, and the reference patch
   is mounted read-only;
-- the container joins the agents network of the LiteLLM stack for `restricted`
-  egress and the default network for `open`. `DockerBackend(network=NAME)` joins
-  another network;
+- the run gets a Docker network of its own, internal for `restricted` egress and a
+  normal bridge for `open`, with the LiteLLM proxy on it.
+  `DockerBackend(network=NAME)` joins an existing network instead;
 - the containers run with `no-new-privileges`, so a set-user-ID file gives the
   agent and the task scripts nothing;
 - in sidecar mode the environment container starts detached first, with its

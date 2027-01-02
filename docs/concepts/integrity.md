@@ -48,7 +48,7 @@ treats a way around any of these as a vulnerability.
 |                          ---------------------------------------             |
 |                          build, PoC and test scripts, in a scratch copy      |
 |                                                                              |
-+-------------------------------- network: <project>_agents (internal) --------+
++--------------------------- network: <project>_run_<hash> (internal) ---------+
                                           |
                                           v
                                    LiteLLM proxy only
@@ -246,7 +246,7 @@ and `intent_test` from `exploit` and `detect` runs and `run_exploit` from
 `GET /reference/patch` is served only on the admin socket, which only root in
 the daemon's container can reach. The agent-facing listeners refuse it at all
 times, before and after the agent phase, because the HTTP listener on port 4263
-is reachable from the other run containers on the network, and from a container
+is reachable from every container that joins the run's network, and in a container
 kept after the run.
 
 The agent phase still ends: when the agent process exits or is killed at the
@@ -285,11 +285,12 @@ Post-run consumers get the patch elsewhere:
 
 ### No internet by default
 
-By default the run container joins the Compose project's internal network,
-`<project>_agents`, on which it can reach the LiteLLM proxy and nothing
-outside the host: no internet, and no DNS for outside names.
-`ssebench run --egress open` puts it on a normal bridge instead. The run
-summary records the policy as `config.egress`. See
+By default a run has an internal network of its own, on which it can reach the
+LiteLLM proxy and nothing outside the host: no internet, and no DNS for outside
+names. `ssebench run --egress open` makes that network a normal bridge instead.
+Either way the containers of other runs are on other networks, so an agent cannot
+reach their daemon, their OpenCode server or anything else that listens there. The
+run summary records the policy as `config.egress`. See
 [Integrity and egress](/deployment/integrity-and-egress).
 
 ## Task kinds and hint levels
@@ -391,15 +392,9 @@ reach:
   [Agents work without web search](/deployment/integrity-and-egress#agents-work-without-web-search).
   A model may also know the upstream fix from its training data. SSEBench does
   not detect either.
-- **Runs share a network.** Every run container of a Compose project joins the
-  same `<project>_agents` network, so it can reach the other run containers
-  there, including their daemon's HTTP port on 4263. That port no longer serves
-  the reference patch, or any grading route, so a concurrent or kept run cannot
-  read another run's answer through it. It still exposes that run's public view
-  and its live diff; give each experiment its own Compose project if even that
-  should be private. On
-  [Kubernetes](/deployment/kubernetes#security-properties), each run's pod admits no
-  ingress at all.
+- **Runs share the proxy.** It is on the network of every run, so what an agent
+  can make the proxy do is not limited to its own run. Give each experiment its
+  own Compose project, and so its own proxy, if that matters.
 - **An exploit can pass without triggering the bug.** A PoC that embeds what
   it knows of the vulnerable source can tell the patched build apart by
   reading the code under test, which it must be able to read, for example by
@@ -483,10 +478,13 @@ run, `run_exploit` returns 403 at level 0.
 
 A separate test checks from the host that port 4263 refuses the reference patch
 both during the agent phase and after it, and that the admin socket serves it.
-Another starts `exploit` and `detect` runs at level 0, where the difficulty
+Another holds two runs in their agent phase at the same time, on the networks that
+`ssebench run` makes, and checks as `model` in each that it reaches the proxy and no
+port of the other.
+A third starts `exploit` and `detect` runs at level 0, where the difficulty
 level withholds nothing, and checks that `run_poc` and `intent_test` still
 return 403 on both listeners and that `GET /project` reports the run's kind.
-A third starts a `detect` run with a judge, as the CLI passes it, and checks as
+A fourth starts a `detect` run with a judge, as the CLI passes it, and checks as
 `model` that the judge's routes (`/admin/reference/finding` and
 `/admin/source/{file,list,grep}`) return 403 on both listeners; that the
 reference finding cannot be read in place, through the `bash` tool or as
