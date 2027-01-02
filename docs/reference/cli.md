@@ -632,6 +632,14 @@ One that declares `exploit` gets three `exploit` runs.
 The command starts the [LiteLLM proxy](/concepts/litellm-proxy) once, like
 `ssebench run`, and needs the base images of the tasks (`make -C images/base-images <name>`).
 
+`--jobs` limits the runs at a time. With more than one, each task's case image is
+built first, with its output in `logs/<task>.build.log`, and a job with no task left
+to start helps with the runs of another task, as long as at most two runs of one
+project go side by side. Tests that depend on timing can fail under that load:
+grade such a task again with `--jobs 1`. Runs side by side also add up their
+memory: two runs of a CPython task, whose tests start a process per core, needed
+13 GiB together on 8 cores, and two runs of a Go or a small C task under 1 GiB.
+
 ```sh
 uv run ssebench dataset verify gjson-196-bf4efcb
 uv run ssebench dataset verify --changed-since origin/main --jobs 4
@@ -663,7 +671,7 @@ ssebench dataset verify [-h] [--dir DIR] [--changed-since REV] [--list] [-j JOBS
 | `--dir DIR` | `datasets/pilot` in the SSEBench home | Dataset directory |
 | `--changed-since REV` |  | Verify the tasks that changed since the merge base of REV and HEAD, including those whose base image changed under `images/base-images` |
 | `--list` | off | Print the selected tasks and their base images as JSON; run nothing |
-| `-j, --jobs JOBS` | `2` | Tasks to verify in parallel |
+| `-j, --jobs JOBS` | `2` | Runs at a time, of one task or of several |
 | `-o, --output OUTPUT` | `results/dataset-verify` | Output directory |
 | `--model MODEL` | `claude-sonnet-4-6` | Model of the dummy runs, which make no model calls |
 | `--detect-grader GRADER` | `vulngym` | How detect runs are graded: vulngym (the location match, no model) or judge |
