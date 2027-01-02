@@ -156,3 +156,18 @@ test("an assistant that cannot start says why, and starts when asked again", asy
   expect(assistant.starts()).toHaveLength(0)
   expect((await checkHealth("run-refused")).healthy).toBe(true)
 })
+
+test.each([
+  ["hidden", "being graded"],
+  ["missing", "older version"],
+] as const)(
+  "no assistant starts as another user when its own is %s",
+  async (assistantUser, reason) => {
+    const id = `run-${assistantUser}`
+    show(id, { ...assistant.state(id), assistantUser })
+    const health = await checkHealth(id)
+    expect(health.healthy).toBe(false)
+    expect(health.problem).toContain(reason)
+    expect(assistant.starts()).toHaveLength(0)
+  }
+)

@@ -45,7 +45,6 @@ function isStillOpen(error: unknown): boolean {
 
 interface UseOpenCodeSessionOptions {
   containerId: string
-  workingDir?: string
   sessionId?: string // Existing session ID to load
   initialMessage?: string
   autoCreate?: boolean
@@ -109,7 +108,6 @@ function allowedKey(permission: PendingPermission): string {
  */
 export function useOpenCodeSession({
   containerId,
-  workingDir,
   sessionId: existingSessionId,
   initialMessage,
   autoCreate = true,
@@ -242,10 +240,9 @@ export function useOpenCodeSession({
       // Add to messages list immediately for instant feedback
       setMessages((prev) => [...prev, optimisticUserMessage])
 
-      // The request lasts as long as the turn; the events show its progress.
-      // workingDir tells the server which directory the session belongs to.
+      // The request lasts as long as the turn; the events show its progress
       try {
-        const response = await client.sendMessage(sid, message, workingDir)
+        const response = await client.sendMessage(sid, message)
         console.log("[OpenCode] Message sent, response:", response)
         // No request outlives its turn. When the prompt fails, the turn may
         // go on, and wait for an answer.
@@ -269,7 +266,7 @@ export function useOpenCodeSession({
         setPendingUserMessage(null)
       }
     },
-    [client, workingDir, refreshMessagesInternal]
+    [client, refreshMessagesInternal]
   )
 
   // The session made here, which has nothing to load
@@ -281,7 +278,7 @@ export function useOpenCodeSession({
 
     try {
       console.log("[OpenCode] Creating session...")
-      const session = await client.createSession("Debug Session", workingDir)
+      const session = await client.createSession("Debug Session")
       console.log("[OpenCode] Session created:", session.id)
       createdSessionRef.current = session.id
       setSessionId(session.id)
@@ -299,7 +296,7 @@ export function useOpenCodeSession({
     } finally {
       setIsLoading(false)
     }
-  }, [client, workingDir, initialMessage, sendMessageInternal])
+  }, [client, initialMessage, sendMessageInternal])
 
   // Handle streaming message part updates
   const handleMessagePartUpdate = useCallback(
@@ -388,7 +385,8 @@ export function useOpenCodeSession({
     console.error("[OpenCode] Event stream error:", err)
     // The server cannot reach OpenCode; the next connection tells its state
     setIsBusy(false)
-    // Don't set error state - fallback to polling
+    // The assistant may be gone, as when its run is graded
+    setRetries((n) => n + 1)
   }, [])
 
   // A turn can end between the read of the messages and the first event, or in
@@ -478,7 +476,6 @@ export function useOpenCodeSession({
   useOpenCodeEvents({
     containerId,
     sessionId,
-    directory: workingDir,
     enabled: !!sessionId && isHealthy,
     onMessagePartUpdate: handleMessagePartUpdate,
     onMessageComplete: handleMessageComplete,

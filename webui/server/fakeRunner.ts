@@ -52,6 +52,8 @@ interface State {
   env: Record<string, Record<string, string>>
   /** What `run --help` prints; one that lists every option when absent */
   runHelp?: string
+  /** Why no container has the assistant's user; every one has it when absent */
+  assistantUser?: "hidden" | "missing"
   /** Left out of `runs list` when absent, as an older CLI does */
   supports_agent_settings?: boolean
 }
@@ -179,16 +181,31 @@ switch (command) {
       process.exit(1)
     }
     const words = rest.slice(separator + 1)
-    // The assistant's start script, with a stand-in for the container's OpenCode
-    if (words[0] === "/bin/sh") {
+    if (words[0] === "/usr/local/bin/ssebench-assistant") {
+      const user = rest[rest.indexOf("--user") + 1]
+      if (state.assistantUser !== undefined || user !== "sse-assistant") {
+        console.error(`unable to find user ${user}`)
+        process.exit(126)
+      }
+      // The image's script, with this machine's stand-ins for what it names
+      const script = readFileSync(
+        join(import.meta.dir, "../../images/sandbox/assistant/start.sh"),
+        "utf-8"
+      )
+        .replace("/usr/local/bin/opencode", join(dir, "opencode"))
+        .replace("/home/sse-assistant", join(dir, "home"))
+        .replace("PATH=/usr/local/sbin", `PATH=${process.env.PATH}:/usr/sbin`)
       const child = Bun.spawn({
-        cmd: words.map((word) =>
-          word === "/usr/local/bin/opencode" ? join(dir, "opencode") : word
-        ),
+        cmd: ["/bin/sh", "-c", script],
         env: { ...process.env, ...state.env[run.run_id] },
         stdio: ["inherit", "inherit", "inherit"],
       })
       process.exit(await child.exited)
+    }
+    // `sh -c 'if grep ...'`: say where the assistant's user is
+    if (words[0] === "sh" && words.length === 3) {
+      console.log(state.assistantUser ?? "here")
+      break
     }
     // `sh -c 'for name ...' sh NAME...`: print the variables asked for
     if (words[0] === "sh" && words[1] === "-c") {

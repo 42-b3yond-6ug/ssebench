@@ -26,17 +26,11 @@ export function AIView({ containerId }: AIViewProps) {
   const { project, groundTruthPatch } = useSDKDataContext()
 
   // Session list management
-  // IMPORTANT: Pass project?.source as directory to match session creation
-  // Only enable when project data is loaded (project?.source is available)
   const {
     sessions,
     isLoading: sessionsLoading,
     refresh: refreshSessions,
-  } = useSessionList({
-    containerId,
-    directory: project?.source, // Same directory used when creating sessions
-    enabled: !!project?.source, // Only fetch when directory is available
-  })
+  } = useSessionList({ containerId })
 
   // Active session state
   const [activeSessionId, setActiveSessionId] = useState<string | null>(

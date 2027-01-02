@@ -14,7 +14,7 @@ import {
 } from "./assistantProxy"
 import { ssebenchPath } from "./config"
 import { readLines } from "./lines"
-import { endpointOf, execCommand, runnerEnv } from "./runner"
+import { containerOutput, endpointOf, execCommand, runnerEnv } from "./runner"
 import { resolveRun } from "./runs"
 import { isHosted } from "./security"
 
@@ -25,31 +25,13 @@ const FAILURE_TTL_MS = 30_000
 /** How long a server may take to end before its process is killed */
 const STOP_TIMEOUT_MS = 5_000
 
-/** OpenCode in the tool images */
-const OPENCODE = "/usr/local/bin/opencode"
-
 /**
- * Starts OpenCode, the first argument, in the container. The password and the configuration, which
- * holds the proxy key, come as two lines on standard input: an argument shows
- * in the process list, and not every backend can pass variables.
- *
- * Standard input stays open as long as the web UI wants the server, which
- * ends with it, so none is left behind when the web UI stops or is killed.
+ * Starts OpenCode as the assistant's user, in the tool images. It takes the
+ * password and the configuration on standard input, which it also watches: the
+ * server ends with it. See images/sandbox/assistant/start.sh.
  */
-const START_SCRIPT = `
-IFS= read -r OPENCODE_SERVER_PASSWORD && IFS= read -r OPENCODE_CONFIG_CONTENT || exit 1
-export OPENCODE_SERVER_PASSWORD OPENCODE_CONFIG_CONTENT
-exec 3<&0 </dev/null
-"$1" serve --hostname 0.0.0.0 --port 0 --print-logs 3<&- &
-server=$!
-{ while read -r _; do :; done; kill "$server"; } <&3 >/dev/null 2>&1 &
-watcher=$!
-exec 3<&-
-wait "$server"
-status=$?
-kill "$watcher" 2>/dev/null
-exit "$status"
-`
+const START_COMMAND = "/usr/local/bin/ssebench-assistant"
+const ASSISTANT_USER = "sse-assistant"
 
 export interface AssistantServer {
   /** The assistant's model */
@@ -125,7 +107,9 @@ async function startServer(containerId: string): Promise<AssistantServer> {
   )
   proc.stdin.flush()
   void log(proc.stderr, prefix)
-  const port = await listeningPort(proc, prefix)
+  const port = await listeningPort(proc, prefix).catch(async (error) => {
+    throw (await whyNoUser(run.id)) ?? error
+  })
 
   const authorization = `Basic ${btoa(`opencode:${password}`)}`
   const url = async () => {
@@ -158,10 +142,10 @@ async function startServer(containerId: string): Promise<AssistantServer> {
 
 function startProcess(runId: string) {
   return spawn({
-    // The server listens on the run network, which other containers share,
-    // so it gets the agent's privileges, not root's.
-    cmd: execCommand(runId, ["/bin/sh", "-c", START_SCRIPT, "sh", OPENCODE], {
-      user: "model",
+    // Neither root, since others on the run network reach the server, nor the
+    // agent's user, which could read the key and the conversations
+    cmd: execCommand(runId, [START_COMMAND], {
+      user: ASSISTANT_USER,
       stdin: true,
     }),
     cwd: ssebenchPath(),
@@ -205,6 +189,26 @@ async function listeningPort(
   } finally {
     clearTimeout(timer)
   }
+}
+
+/**
+ * Why the assistant's user is not there, if it is not. The entrypoint hides it
+ * while the run is graded (agentUserLock), and older images have none.
+ */
+async function whyNoUser(runId: string): Promise<AssistantUnavailable | null> {
+  const has = `grep -q '^${ASSISTANT_USER}:'`
+  const answer = await containerOutput(runId, [
+    "sh",
+    "-c",
+    `if ${has} /etc/passwd; then echo here; elif ${has} /etc/passwd.ssebench 2>/dev/null; then echo hidden; else echo missing; fi`,
+  ])
+  const state = answer?.trim()
+  if (state !== "hidden" && state !== "missing") return null
+  return new AssistantUnavailable(
+    state === "hidden"
+      ? "The run is being graded, and no assistant may run next to that. Try again when the grade is there."
+      : "The image of this run has no user for the assistant: an older version of SSEBench built it. Runs started now have one."
+  )
 }
 
 /** Prints what a process prints, until it ends */

@@ -13,40 +13,40 @@ import {
 } from "@opencode-ai/sdk"
 
 /**
- * In-memory map to track which directory each session was created in
- * This is needed because OpenCode requires the x-opencode-directory header
- * on all operations, not just session creation
- */
-const sessionDirectories = new Map<string, string | undefined>()
-
-/**
  * An SDK client for a run's assistant, which is started when it does not run
  *
  * @param containerId Container ID
- * @param directory Optional working directory for OpenCode operations
- * @returns The client, or null when there is no assistant
+ * @returns The client, or why there is no assistant, in words for the user
  */
 async function getSDKClient(
-  containerId: string,
-  directory?: string
-): Promise<OpencodeClient | null> {
+  containerId: string
+): Promise<
+  | { client: OpencodeClient; problem?: undefined }
+  | { client?: undefined; problem: string }
+> {
   try {
-    return await clientOf(await assistantServer(containerId), directory)
-  } catch {
-    // Logged where it failed to start
-    return null
+    return { client: await clientOf(await assistantServer(containerId)) }
+  } catch (error) {
+    return { problem: problemOf(error) }
   }
 }
 
-/** The directory is sent as x-opencode-directory header on all requests */
-async function clientOf(
-  server: AssistantServer,
-  directory?: string
-): Promise<OpencodeClient> {
+/** Why a start failed, in words for the user. The log says more. */
+function problemOf(error: unknown): string {
+  return error instanceof AssistantUnavailable
+    ? error.message
+    : "The assistant did not start. The web UI's log says why."
+}
+
+/**
+ * It names no directory, so every session belongs to the one that the server
+ * started in, the assistant's home. OpenCode loads plugins, commands and
+ * instructions from a session's directory, and the project's are the agent's.
+ */
+async function clientOf(server: AssistantServer): Promise<OpencodeClient> {
   return createOpencodeClient({
     baseUrl: await server.url(),
     fetch: server.fetch as typeof fetch,
-    directory,
     throwOnError: false, // Handle errors ourselves for consistency
   })
 }
@@ -56,28 +56,21 @@ async function clientOf(
  *
  * @param containerId Container ID
  * @param title Optional session title
- * @param workingDir Working directory for the session
  * @returns Session object
  */
 export async function createSession(
   containerId: string,
-  title?: string,
-  workingDir?: string
+  title?: string
 ): Promise<{ data: unknown; status: number }> {
-  // Get SDK client with working directory
-  // The directory is sent as x-opencode-directory header to tell OpenCode where to work
-  const client = await getSDKClient(containerId, workingDir)
+  const { client, problem } = await getSDKClient(containerId)
   if (!client) {
     return {
-      data: { error: "OpenCode SDK client unavailable" },
+      data: { error: problem },
       status: 503,
     }
   }
 
   try {
-    // Create session
-    // Note: We pass directory via SDK client config (as header), not in query parameter
-    // This tells OpenCode where to work without changing the project context
     const result = await client.session.create({
       body: {
         title: title || "Debug Session",
@@ -100,13 +93,7 @@ export async function createSession(
       }
     }
 
-    // Track which directory this session belongs to
-    // This is needed for all future operations on this session
-    sessionDirectories.set(result.data.id, workingDir)
-
-    console.log(
-      `[OpenCode] Session created: ${result.data.id}${workingDir ? ` in ${workingDir}` : ""}`
-    )
+    console.log(`[OpenCode] Session created: ${result.data.id}`)
     return { data: result.data, status: 200 }
   } catch (error) {
     console.error("SDK error in createSession:", error)
@@ -163,21 +150,16 @@ async function denyQuestions(
 export async function sendMessage(
   containerId: string,
   sessionId: string,
-  message: string,
-  directory?: string
+  message: string
 ): Promise<{ data: unknown; status: number }> {
-  // Use provided directory, or look up from cache, or undefined
-  const sessionDir = directory || sessionDirectories.get(sessionId)
-
   console.log(
-    `[OpenCode] sendMessage - sessionId: ${sessionId}, directory: ${sessionDir || "none"}, message length: ${message.length}`
+    `[OpenCode] sendMessage - sessionId: ${sessionId}, message length: ${message.length}`
   )
 
-  // Get SDK client with the directory
-  const client = await getSDKClient(containerId, sessionDir)
+  const { client, problem } = await getSDKClient(containerId)
   if (!client) {
     return {
-      data: { error: "OpenCode SDK client unavailable" },
+      data: { error: problem },
       status: 503,
     }
   }
@@ -223,13 +205,10 @@ export async function getMessages(
   containerId: string,
   sessionId: string
 ): Promise<{ data: unknown; status: number }> {
-  // Look up the directory this session was created in
-  const directory = sessionDirectories.get(sessionId)
-
-  const client = await getSDKClient(containerId, directory)
+  const { client, problem } = await getSDKClient(containerId)
   if (!client) {
     return {
-      data: { error: "OpenCode SDK client unavailable" },
+      data: { error: problem },
       status: 503,
     }
   }
@@ -270,13 +249,10 @@ export async function getSession(
   containerId: string,
   sessionId: string
 ): Promise<{ data: unknown; status: number }> {
-  // Look up the directory this session was created in
-  const directory = sessionDirectories.get(sessionId)
-
-  const client = await getSDKClient(containerId, directory)
+  const { client, problem } = await getSDKClient(containerId)
   if (!client) {
     return {
-      data: { error: "OpenCode SDK client unavailable" },
+      data: { error: problem },
       status: 503,
     }
   }
@@ -311,13 +287,10 @@ export async function deleteSession(
   containerId: string,
   sessionId: string
 ): Promise<{ data: unknown; status: number }> {
-  // Look up the directory this session was created in
-  const directory = sessionDirectories.get(sessionId)
-
-  const client = await getSDKClient(containerId, directory)
+  const { client, problem } = await getSDKClient(containerId)
   if (!client) {
     return {
-      data: { error: "OpenCode SDK client unavailable" },
+      data: { error: problem },
       status: 503,
     }
   }
@@ -330,9 +303,6 @@ export async function deleteSession(
     if (result.error) {
       return { data: result.error, status: 404 }
     }
-
-    // Clean up the directory mapping when session is deleted
-    sessionDirectories.delete(sessionId)
 
     return { data: result.data, status: 200 }
   } catch (error) {
@@ -348,19 +318,15 @@ export async function deleteSession(
  * List all sessions for a container
  *
  * @param containerId Container ID
- * @param directory Optional working directory to filter sessions
  * @returns List of sessions
  */
 export async function listSessions(
-  containerId: string,
-  directory?: string
+  containerId: string
 ): Promise<{ data: unknown; status: number }> {
-  // IMPORTANT: Use same directory as session creation
-  // If directory is provided, get SDK client with that directory
-  const client = await getSDKClient(containerId, directory)
+  const { client, problem } = await getSDKClient(containerId)
   if (!client) {
     return {
-      data: { error: "OpenCode SDK client unavailable" },
+      data: { error: problem },
       status: 503,
     }
   }
@@ -374,7 +340,7 @@ export async function listSessions(
 
     // Debug: Log what the SDK actually returns
     console.log(
-      `[OpenCode] listSessions (directory: ${directory || "none"}):`,
+      "[OpenCode] listSessions:",
       JSON.stringify(result.data, null, 2)
     )
 
@@ -410,11 +376,11 @@ export async function checkHealth(containerId: string): Promise<{
     server = await assistantServer(containerId, true)
     client = await clientOf(server)
   } catch (error) {
-    const problem =
-      error instanceof AssistantUnavailable
-        ? error.message
-        : "The assistant did not start. The web UI's log says why."
-    return { healthy: false, problem, processRunning: false }
+    return {
+      healthy: false,
+      problem: problemOf(error),
+      processRunning: false,
+    }
   }
 
   const status = {
@@ -453,10 +419,7 @@ export async function replyToPermission(
 ): Promise<{ data: unknown; status: number }> {
   const logPrefix = `[OpenCode:${containerId.substring(0, 12)}]`
 
-  // Look up the directory this session was created in
-  const directory = sessionDirectories.get(sessionId)
-
-  const client = await getSDKClient(containerId, directory)
+  const { client, problem } = await getSDKClient(containerId)
   if (!client) {
     // 503 tells the client that the request is gone with its run. A server
     // that is only busy still waits for the answer, and a listing that fails
@@ -467,7 +430,7 @@ export async function replyToPermission(
       () => false
     )
     return {
-      data: { error: "OpenCode SDK client unavailable" },
+      data: { error: problem },
       status: isGone ? 503 : 500,
     }
   }
@@ -482,7 +445,6 @@ export async function replyToPermission(
     const result = await client.postSessionIdPermissionsPermissionId({
       path: { id: sessionId, permissionID: permissionId },
       body: { response: allow ? "once" : "reject" },
-      query: { directory },
     })
 
     if (result.error) {
@@ -508,12 +470,10 @@ export async function replyToPermission(
  * would never learn of them while the turn waits.
  */
 async function openPermissionRequests(
-  server: AssistantServer,
-  directory?: string
+  server: AssistantServer
 ): Promise<Event[]> {
   try {
-    const query = directory ? `?${new URLSearchParams({ directory })}` : ""
-    const response = await server.fetch(`/permission${query}`, {
+    const response = await server.fetch("/permission", {
       signal: AbortSignal.timeout(5000),
     })
     const requests = (await response.json()) as unknown[]
@@ -566,15 +526,9 @@ async function sessionStatus(
  */
 async function openEventStream(
   server: AssistantServer,
-  directory?: string,
   signal?: AbortSignal
 ): Promise<Response> {
-  const response = await server.fetch("/event", {
-    headers: directory
-      ? { "x-opencode-directory": encodeURIComponent(directory) }
-      : {},
-    signal,
-  })
+  const response = await server.fetch("/event", { signal })
   if (!response.ok) throw new Error(`No event stream: ${response.status}`)
   return response
 }
@@ -600,14 +554,12 @@ async function* readEvents(
  * Filters events by sessionId if provided.
  *
  * @param containerId Container ID
- * @param directory Working directory
  * @param sessionId Optional session ID to filter events
  * @param signal Ends the stream and closes its connection
  * @returns AsyncGenerator of events, or null if unavailable
  */
 export async function streamSessionEvents(
   containerId: string,
-  directory?: string,
   sessionId?: string,
   signal?: AbortSignal
 ): Promise<AsyncGenerator<Event> | null> {
@@ -615,13 +567,13 @@ export async function streamSessionEvents(
 
   try {
     const server = await assistantServer(containerId)
-    const client = await clientOf(server, directory)
+    const client = await clientOf(server)
 
     console.log(
-      `${logPrefix} Subscribing to event stream${sessionId ? ` (session: ${sessionId})` : ""}${directory ? ` (directory: ${directory})` : ""}`
+      `${logPrefix} Subscribing to event stream${sessionId ? ` (session: ${sessionId})` : ""}`
     )
 
-    const response = await openEventStream(server, directory, signal)
+    const response = await openEventStream(server, signal)
 
     console.log(`${logPrefix} Event stream created successfully`)
 
@@ -631,7 +583,7 @@ export async function streamSessionEvents(
         // Only now does the stream deliver, so no request falls in between
         if ((event as { type: string }).type === "server.connected") {
           if (sessionId) yield* await sessionStatus(client, sessionId)
-          yield* await openPermissionRequests(server, directory)
+          yield* await openPermissionRequests(server)
         }
       }
     }

@@ -107,7 +107,6 @@ interface PermissionRepliedProperties {
 interface UseOpenCodeEventsOptions {
   containerId: string
   sessionId: string | null
-  directory?: string
   enabled?: boolean
   onMessagePartUpdate?: (
     messageId: string,
@@ -144,7 +143,6 @@ const ATTEMPTS_BEFORE_ERROR = 6
 export function useOpenCodeEvents({
   containerId,
   sessionId,
-  directory,
   enabled = true,
   onMessagePartUpdate,
   onMessageComplete,
@@ -247,9 +245,6 @@ export function useOpenCodeEvents({
       // Build WebSocket URL with query parameters
       const params = new URLSearchParams()
       params.set("sessionId", sessionId)
-      if (directory) {
-        params.set("directory", directory)
-      }
 
       const wsPath = `/api/containers/${containerId}/opencode/events-ws?${params}`
 
@@ -562,7 +557,7 @@ export function useOpenCodeEvents({
       }
       setIsConnected(false)
     }
-  }, [containerId, sessionId, directory, enabled, connectionAttempt])
+  }, [containerId, sessionId, enabled, connectionAttempt])
 
   // Reconnect function exposed to caller
   const reconnect = useCallback(() => {

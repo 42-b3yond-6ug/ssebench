@@ -10,7 +10,6 @@ import { MessageList } from "./MessageList"
 import { ChatInput } from "./ChatInput"
 import { PermissionDialogContainer } from "./PermissionDialog"
 import { useOpenCodeSession } from "../../hooks/useOpenCodeSession"
-import { useSDKDataContext } from "../../context/useSDKDataContext"
 import { ViewContainer } from "../layout/ViewContainer"
 
 interface ChatInterfaceProps {
@@ -26,8 +25,6 @@ export function ChatInterface({
   initialMessage,
   onSessionCreated,
 }: ChatInterfaceProps) {
-  const { project } = useSDKDataContext()
-
   const {
     sessionId: currentSessionId,
     dialogEntries,
@@ -48,7 +45,6 @@ export function ChatInterface({
     retryNotice,
   } = useOpenCodeSession({
     containerId,
-    workingDir: project?.source,
     sessionId, // Load existing session if provided
     initialMessage,
     autoCreate: !sessionId, // Only auto-create if no session provided

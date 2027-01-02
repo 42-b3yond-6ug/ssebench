@@ -407,6 +407,20 @@ export function execCommand(
 
 const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/
 
+/** What a command in a run's container prints, or null when it fails or cannot run there */
+export async function containerOutput(
+  id: string,
+  command: string[]
+): Promise<string | null> {
+  if (!isRunId(id)) return null
+  try {
+    const result = await runCli(["runs", "exec", id, "--", ...command])
+    return result.code === 0 ? result.stdout : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Variables of a running container's environment, by name, or null when the
  * run cannot run commands. The values are read by a command in the
@@ -416,23 +430,15 @@ export async function containerEnv(
   id: string,
   names: string[]
 ): Promise<Record<string, string> | null> {
-  if (!isRunId(id) || !names.every((name) => ENV_NAME.test(name))) return null
-  try {
-    const result = await runCli([
-      "runs",
-      "exec",
-      id,
-      "--",
-      "sh",
-      "-c",
-      'for name in "$@"; do printenv "$name" || echo; done',
-      "sh",
-      ...names,
-    ])
-    if (result.code !== 0) return null
-    const lines = result.stdout.split("\n")
-    return Object.fromEntries(names.map((name, i) => [name, lines[i] ?? ""]))
-  } catch {
-    return null
-  }
+  if (!names.every((name) => ENV_NAME.test(name))) return null
+  const output = await containerOutput(id, [
+    "sh",
+    "-c",
+    'for name in "$@"; do printenv "$name" || echo; done',
+    "sh",
+    ...names,
+  ])
+  if (output === null) return null
+  const lines = output.split("\n")
+  return Object.fromEntries(names.map((name, i) => [name, lines[i] ?? ""]))
 }
