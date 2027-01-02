@@ -270,7 +270,7 @@ export function checkApiRequest(
 }
 
 /** Routes of the AI assistant, which runs commands in the container */
-const ASSISTANT_PATH = /^\/api\/(containers\/[^/]+\/opencode(\/|$)|pty-debug\/)/
+const ASSISTANT_PATH = /^\/api\/containers\/[^/]+\/opencode(\/|$)/
 
 /**
  * Checks an /api request against the hosted mode. Returns the error response

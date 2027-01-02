@@ -382,12 +382,6 @@ describe("server with a token", () => {
         tokenProtocols(TOKEN)
       )
     ).toBe("rejected")
-    expect(
-      await wsOutcome(
-        `${server.wsBase}/api/pty-debug/${SHORT_ID}`,
-        tokenProtocols(TOKEN)
-      )
-    ).toBe("rejected")
   })
 })
 
@@ -759,11 +753,9 @@ describe("hosted server", () => {
   })
 
   test("refuses the terminal", async () => {
-    for (const path of ["pty", "pty-debug"]) {
-      expect(await wsOutcome(`${server.wsBase}/api/${path}/live-run`)).toBe(
-        "rejected"
-      )
-    }
+    expect(await wsOutcome(`${server.wsBase}/api/pty/live-run`)).toBe(
+      "rejected"
+    )
     expect(await callsBesidesListing()).toEqual([])
   })
 

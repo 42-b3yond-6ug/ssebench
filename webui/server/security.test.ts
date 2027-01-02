@@ -178,7 +178,6 @@ describe("checkHostedRequest", () => {
     "/api/containers/run-1/opencode/health",
     "/api/containers/run-1/opencode/sessions",
     "/api/containers/run-1/opencode/events-ws",
-    "/api/pty-debug/run-1",
   ])("refuses the assistant even to read: %s", (path) => {
     expect(checkHostedRequest("GET", path, hosted)?.status).toBe(403)
   })

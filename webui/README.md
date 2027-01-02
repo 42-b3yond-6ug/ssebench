@@ -156,14 +156,13 @@ runs are read from `results/` as plain files; a link in the run directory is
 not followed, since the agent can write to `archive/`.
 
 **Terminal.** The terminal WebSocket (`/api/pty/<id>`) opens a shell in the
-run container as the image's default user, and `/api/pty-debug/<id>` runs
-OpenCode's terminal UI there. Set `SSEBENCH_WEBUI_TERMINAL=0` to refuse both;
-the UI then hides the terminal tabs.
+run container as the image's default user. Set `SSEBENCH_WEBUI_TERMINAL=0` to
+refuse it; the UI then hides the terminal tabs.
 
 **Hosted mode.** `SSEBENCH_WEBUI_HOSTED=1` is for a server that shows runs to
 people who must not change or run anything. Every request other than a
 `GET`, `HEAD` or `OPTIONS` is refused with 403 (launch, cancel, stop, remove),
-so are the terminal routes, every route of the AI assistant, which can run
+so are the terminal, every route of the AI assistant, which can run
 commands in the container, and `/api/launch/doctor`, and the server never starts
 the assistant's OpenCode server. Runs, finished runs, dialogs, diffs, logs and
 grades stay readable. `/api/health` reports `hosted: true`. It limits what the
