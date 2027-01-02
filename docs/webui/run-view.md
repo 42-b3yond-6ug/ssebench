@@ -32,8 +32,9 @@ the runs of one task can ask different things of it. Each tab shows the run's
 (the agent alone for a run without a model, such as the reference agent's), and
 the run's outcome: its
 grade (**Passed**, **Failed** or **Error**, with an edge of the same color) once
-it has one, else **Running**, **Stopped** or **Finished**. Hover a tab for its run
-ID and start time. Within a task the tabs are ordered by kind, then hint level, then
+it has one, also while its container is kept running after the grading, else
+**Running**, **Stopped** or **Finished**. Hover a tab for its run ID and start
+time. Within a task the tabs are ordered by kind, then hint level, then
 difficulty. The bar above the run shows the same three settings, and the
 **Attach to Container** list has them in a column of their own and groups its
 runs under a header per task the same way. A

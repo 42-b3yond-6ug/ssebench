@@ -195,6 +195,15 @@ jobs:
             fi
           done <<< "$pins"
           exit "$status"
+      - name: The Bun images match packageManager in package.json
+        run: |
+          version=$(jq -r '.packageManager | ltrimstr("bun@")' package.json)
+          pins=$(git ls-files -- '*Dockerfile' | xargs grep -noE 'oven/bun:[0-9][0-9.]*')
+          echo "$pins"
+          if [ -z "$pins" ] || grep -qv ":oven/bun:$version\$" <<< "$pins"; then
+            echo "::error::Every oven/bun image in the Dockerfiles must be $version, as packageManager in package.json."
+            exit 1
+          fi
 
   python:
     name: Python

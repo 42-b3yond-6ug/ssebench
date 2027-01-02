@@ -2,10 +2,12 @@ import asyncio
 import json
 import os
 import sys
+import tempfile
 import time
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import httpx
 from httpx_sse import aconnect_sse
@@ -48,8 +50,10 @@ class DialogWriter:
         self.file = open(self.log_path, "w")
 
     def _write(self, entry: dict[str, Any]):
-        self.file.write(json.dumps(entry) + "\n")
-        self.file.flush()
+        # With the disk full, OpenCode goes on without the record of its session.
+        with suppress(OSError):
+            self.file.write(json.dumps(entry) + "\n")
+            self.file.flush()
 
     def _next_seq(self) -> int:
         seq = self.seq
@@ -161,7 +165,8 @@ class DialogWriter:
         return EXIT_STATUS.get(self.status, 1)
 
     def close(self):
-        self.file.close()
+        with suppress(OSError):
+            self.file.close()
 
 
 # =============================================================================
@@ -174,6 +179,9 @@ AGENT_URL = f"http://localhost:{AGENT_PORT}"
 # the request on it, so each readiness probe has a limit of its own, well
 # below the client's, and a probe that hits it is tried again.
 READY_PROBE_TIMEOUT = 5.0
+# The entrypoint starts a server too, at about the same time. Two that set up one
+# database at once can end one of them with "database is locked".
+AGENT_DATABASE = "agent.db"
 
 
 def build_opencode_config(
@@ -204,7 +212,8 @@ def build_opencode_config(
         "model": f"ssebench/{model_name}",
         # A tool that asks for permission (reading outside the project, for one)
         # blocks the session until someone answers, and nobody does.
-        "permission": "allow",
+        # A run measures what the agent does with the repository, so the web tools are off.
+        "permission": {"*": "allow", "webfetch": "deny", "websearch": "deny"},
         "mcp": {
             "ssebench": {
                 "type": "remote",
@@ -225,7 +234,7 @@ OFFLINE_SWITCHES = (
 
 
 async def start_opencode_server(
-    cwd: str, config: dict[str, Any]
+    cwd: str, config: dict[str, Any], output: IO[bytes]
 ) -> asyncio.subprocess.Process:
     """
     Start the agent's own OpenCode server on AGENT_PORT.
@@ -233,11 +242,13 @@ async def start_opencode_server(
     The full config (provider, model, auth, MCP) is passed via the
     OPENCODE_CONFIG_CONTENT env var so the server is ready to use
     immediately after startup. This keeps the agent isolated from
-    the entrypoint's WebUI server on port 4096.
+    the entrypoint's WebUI server on port 4096. What the server prints
+    goes to `output`.
     """
     env = {
         **os.environ,
         "OPENCODE_CONFIG_CONTENT": json.dumps(config),
+        "OPENCODE_DB": AGENT_DATABASE,
         # The run container reaches the LiteLLM proxy only.
         **dict.fromkeys(OFFLINE_SWITCHES, "1"),
     }
@@ -250,11 +261,18 @@ async def start_opencode_server(
         "127.0.0.1",
         cwd=cwd,
         env=env,
-        stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
+        stdout=output,
+        stderr=output,
     )
     print(f"[opencode] Agent server started (PID {proc.pid}) on port {AGENT_PORT}")
     return proc
+
+
+def print_end(output: IO[bytes]):
+    """Print the last part of what the server printed."""
+    output.seek(0)
+    last = output.read().decode(errors="replace").strip()[-2000:]
+    print(f"[opencode] The server's output ends with:\n{last}", file=sys.stderr)
 
 
 class OpenCodeClient:
@@ -278,8 +296,10 @@ class OpenCodeClient:
             timeout=httpx.Timeout(600.0, connect=30.0),
         )
 
-    async def wait_ready(self, timeout: int = 120) -> bool:
-        """Poll GET /session until the OpenCode server is responsive."""
+    async def wait_ready(
+        self, server: asyncio.subprocess.Process, timeout: int = 120
+    ) -> bool:
+        """Poll GET /session until the OpenCode server is responsive or has ended."""
         print(f"[opencode] Waiting for server at {AGENT_URL} (timeout: {timeout}s)...")
         start = time.time()
         while time.time() - start < timeout:
@@ -291,6 +311,12 @@ class OpenCodeClient:
                     return True
             except (httpx.ConnectError, httpx.ReadError, httpx.TimeoutException):
                 pass
+            if server.returncode is not None:
+                print(
+                    f"[opencode] Server ended with code {server.returncode} before it was ready",
+                    file=sys.stderr,
+                )
+                return False
             await asyncio.sleep(1)
         print("[opencode] Server did not become ready in time", file=sys.stderr)
         return False
@@ -577,12 +603,14 @@ async def run_opencode(dialog: DialogWriter):
 
     # Build config and start the agent's own OpenCode server
     config = build_opencode_config(base_url, model_name, api_key)
-    server_proc = await start_opencode_server(cwd, config)
+    server_output = tempfile.TemporaryFile()
+    server_proc = await start_opencode_server(cwd, config, server_output)
     oc = OpenCodeClient(directory=cwd)
 
     try:
         # Wait for the agent's server to become ready
-        if not await oc.wait_ready(timeout=120):
+        if not await oc.wait_ready(server_proc, timeout=120):
+            print_end(server_output)
             dialog.complete("error", message="Agent's OpenCode server did not start")
             return
 
@@ -658,7 +686,17 @@ async def run_opencode(dialog: DialogWriter):
         # If the stream ended without a proper completion event, write one
         if not processor.completed:
             processor._flush_buffered()
-            if processor.dialog.turns > 0:
+            try:
+                # The stream of a server that ends can close a moment before its process is gone.
+                code = await asyncio.wait_for(server_proc.wait(), timeout=5)
+            except TimeoutError:
+                code = None
+            if code is not None:
+                message = f"Agent's OpenCode server ended with code {code}"
+                dialog.complete("error", message=message)
+                print(f"[opencode] {message}", file=sys.stderr)
+                print_end(server_output)
+            elif processor.dialog.turns > 0:
                 dialog.complete("success")
                 print("[opencode] Session completed (stream ended)")
             else:

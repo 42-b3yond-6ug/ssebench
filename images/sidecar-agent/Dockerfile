@@ -26,6 +26,19 @@ COPY runtime/evaluator/pyproject.toml runtime/evaluator/*.py /evaluator/
 COPY runtime/evaluator/judge/*.py runtime/evaluator/judge/*.md runtime/evaluator/judge/*.yaml /evaluator/judge/
 COPY runtime/mcp/pyproject.toml runtime/mcp/*.py /mcp/
 
+# The venvs need neither the shared libpython, since the python binary is static,
+# nor Tk, the C headers and pip, and many tool images store their own copy of this
+# directory. The last command fails the build if the binary stops being static.
+RUN cd /root/.local/share/uv/python && \
+    for python in cpython-*/; do \
+        rm -rf "${python}"include "${python}"share \
+            "${python}"lib/libpython* "${python}"lib/libtcl* "${python}"lib/tcl* \
+            "${python}"lib/libtk* "${python}"lib/tk* "${python}"lib/itcl* "${python}"lib/thread* \
+            "${python}"lib/python3.*/ensurepip "${python}"lib/python3.*/idlelib \
+            "${python}"lib/python3.*/tkinter "${python}"lib/python3.*/site-packages/pip* ; \
+    done && \
+    /evaluator/.venv/bin/python -c "import ssl"
+
 
 # Cross-compiled on the build platform, as in images/runtime, so building for
 # another architecture needs no emulation here.
