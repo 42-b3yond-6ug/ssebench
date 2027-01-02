@@ -384,9 +384,11 @@ give the same file.
 which the wheel carries, or in the file that `SSEBENCH_IMAGES_LOCK` names, for
 example the release asset; see [Case images](/reference/cli#case-images). The
 committed lock is not updated by the workflow, so refresh it in a pull request
-after a publishing run:
+after a publishing run. Delete the old lock first, because `gh run download`
+fails if the file exists:
 
 ```sh
+rm datasets/pilot/images.lock.json
 gh run download <run-id> --name images-lock --dir datasets/pilot
 git add datasets/pilot/images.lock.json
 ```
