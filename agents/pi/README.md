@@ -36,7 +36,9 @@ with 124. The proxy's budget for the run applies as for every agent.
 
 When a model call fails because the provider is overloaded or the proxy
 restarts, pi tries it again up to 6 times, over about two minutes, and then
-ends with an error. Each try counts as a model call.
+ends with an error. Each try counts as a model call. When the provider keeps
+refusing calls because of a rate limit, the proxy also retries each of them for
+about 80 seconds, and pi gives up after about 12 minutes.
 
 One more limit is off unless the run sets it with `--agent-setting`;
 `agent.yaml` declares it:

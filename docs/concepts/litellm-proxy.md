@@ -136,14 +136,27 @@ A provider refuses calls with status 429 when your key sends too many requests
 or tokens in a minute. Runs that work at the same time share the key's limit, so
 this is likeliest when you start many at once.
 
-The proxy sends a refused call again, up to 12 times in about 80 seconds, or
-after the pause that the provider asks for, if that is at most a minute. The
-agent only sees a slow answer. If the limit lasts longer, the agent gets the 429.
-Claude Code, OpenCode and pi then try again themselves; Codex gives up and its
+The proxy sends a refused call again, up to 12 times in about 80 seconds, and the
+agent only sees a slow answer. If the provider asks for a pause of at most a
+minute, the proxy waits that long before each of these tries, so one call can
+take several minutes: 12 pauses of 20 seconds are 4 minutes.
+
+If the limit lasts longer, the agent gets the 429. Claude Code, OpenCode and pi
+then try again themselves, and each of their tries goes through the proxy's
+retries again; pi gives up after about 12 minutes. Codex gives up at once and its
 run ends. The time spent waiting counts towards the agent's time limit.
 
-Some providers also answer 429 when the account has no credit left. Every call
-then takes those 80 seconds to fail.
+The proxy does not always notice that an agent is gone. After you stop a run, it
+can go on for up to about 75 seconds with a call that was waiting, and the
+provider can still answer and bill it. The run's recorded spend leaves that out.
+
+### An account without credit
+
+OpenAI answers 429 when the account has no credit left too, and the proxy cannot
+tell that from a rate limit. A run on such an account therefore takes long to
+end: about a minute and a half with Codex and pi, 10 minutes with OpenCode and 18
+with Claude Code. If you suspect it, check the provider's billing page instead of
+waiting. Anthropic answers 400, which the proxy does not retry.
 
 ## Prompt caching
 
