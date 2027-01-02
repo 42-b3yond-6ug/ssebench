@@ -100,31 +100,47 @@ const defaultSettings: Settings = {
   bottomTabPosition: "top",
 }
 
-export function SettingsProvider({ children }: { children: ReactNode }) {
-  const [settings, setSettings] = useState<Settings>(() => {
-    // Load from localStorage
-    try {
-      const stored = localStorage.getItem(STORAGE_KEY)
-      if (stored) {
-        return { ...defaultSettings, ...JSON.parse(stored) }
-      }
-    } catch (error) {
-      console.error("[Settings] Failed to load from localStorage:", error)
-    }
-    return defaultSettings
-  })
+/** The settings in localStorage, or null when they cannot be read */
+function loadSettings(): Settings | null {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY)
+    return { ...defaultSettings, ...(stored ? JSON.parse(stored) : {}) }
+  } catch (error) {
+    console.error("[Settings] Failed to load from localStorage:", error)
+    return null
+  }
+}
 
-  // Save to localStorage when settings change
+export function SettingsProvider({ children }: { children: ReactNode }) {
+  const [settings, setSettings] = useState<Settings>(
+    () => loadSettings() ?? defaultSettings
+  )
+
+  // Another page of this browser changed them
   useEffect(() => {
+    const handleStorage = (event: StorageEvent) => {
+      // The key is null when the whole storage was cleared
+      if (event.key !== STORAGE_KEY && event.key !== null) return
+      setSettings((prev) => loadSettings() ?? prev)
+    }
+    window.addEventListener("storage", handleStorage)
+    return () => window.removeEventListener("storage", handleStorage)
+  }, [])
+
+  // Changes what is stored, not what this page last knew of it: another page
+  // can have saved or deleted the API key since
+  const change = (changed: Partial<Settings>) => {
+    const next = { ...(loadSettings() ?? settings), ...changed }
+    setSettings(next)
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
     } catch (error) {
       console.error("[Settings] Failed to save to localStorage:", error)
     }
-  }, [settings])
+  }
 
   const setTerminalTheme = (theme: TerminalThemeName) => {
-    setSettings((prev) => ({ ...prev, terminalTheme: theme }))
+    change({ terminalTheme: theme })
   }
 
   const getTerminalTheme = () => {
@@ -132,7 +148,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }
 
   const setAnthropicApiKey = (key: string | null) => {
-    setSettings((prev) => ({ ...prev, anthropicApiKey: key }))
+    change({ anthropicApiKey: key })
   }
 
   const hasAnthropicApiKey = () => {
@@ -143,11 +159,11 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }
 
   const setCenterTabPosition = (pos: DockTabPosition) => {
-    setSettings((prev) => ({ ...prev, centerTabPosition: pos }))
+    change({ centerTabPosition: pos })
   }
 
   const setBottomTabPosition = (pos: DockTabPosition) => {
-    setSettings((prev) => ({ ...prev, bottomTabPosition: pos }))
+    change({ bottomTabPosition: pos })
   }
 
   return (

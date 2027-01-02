@@ -304,6 +304,8 @@ class PerTaskEvaluationResult(_OneGrade):
     # was started, in UTC: what orders the runs of one task, model and agent.
     run_id: str | None = None
     started_at: datetime | None = None
+    # One SHA-256 for the files of the task when the run started; None when they were not known.
+    task_files_sha256: str | None = None
     # How each plugin that ran ended, from the container's plugin report.
     plugin_results: list[PluginOutcome] = []
 
@@ -316,6 +318,7 @@ class PerTaskEvaluationResult(_OneGrade):
         crs: EvaluationResult,
         run_id: str | None = None,
         started_at: datetime | None = None,
+        task_files_sha256: str | None = None,
     ) -> Self:
         return cls(
             task=tm,
@@ -328,4 +331,5 @@ class PerTaskEvaluationResult(_OneGrade):
             judge_spend=frs.judge_spend,
             run_id=run_id,
             started_at=started_at,
+            task_files_sha256=task_files_sha256,
         )

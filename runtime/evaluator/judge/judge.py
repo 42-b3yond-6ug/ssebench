@@ -97,9 +97,11 @@ class LLMError(RuntimeError):
         self.status = status
 
 
-def http_client(cfg: JudgeConfig, retries: int = 3) -> Client:
+def http_client(cfg: JudgeConfig, retries: int = 7) -> Client:
     """A client of ``{base_url}/chat/completions``. The cost comes from LiteLLM's
-    ``x-litellm-response-cost`` header, or from ``usage.cost`` where the endpoint reports it."""
+    ``x-litellm-response-cost`` header, or from ``usage.cost`` where the endpoint reports it.
+
+    The retries take two minutes, because a judgment that fails costs the whole run: nothing judges it again."""
     url = cfg.base_url.rstrip("/") + "/chat/completions"
     headers = {"Authorization": f"Bearer {cfg.api_key}"}
 

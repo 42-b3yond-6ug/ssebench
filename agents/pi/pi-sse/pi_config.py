@@ -51,14 +51,18 @@ MAX_SAFE_INTEGER = 2**53 - 1
 # limits.ts reads the call limit from here, in pi's configuration directory.
 LIMITS_FILE = "ssebench-limits.json"
 
-SETTINGS: dict[str, Any] = {"enableAnalytics": False}
+# pi's default of 3 retries gives up within a minute of an overloaded provider or
+# a restarting proxy, which the other agents outlast. The pause doubles from 2
+# seconds up to a minute. pi never retries when the account has no credit left.
+RETRY: dict[str, Any] = {"maxRetries": 6}
+SETTINGS: dict[str, Any] = {"enableAnalytics": False, "retry": RETRY}
 # With a call limit, every model request must pass limits.ts, which sees only
 # the agent loop's requests. Compaction and cache warming call the model
 # outside it, and provider-level retries resend without it.
 LIMITED_SETTINGS: dict[str, Any] = {
     "compaction": {"enabled": False},
     "cacheWarming": "off",
-    "retry": {"provider": {"maxRetries": 0}},
+    "retry": RETRY | {"provider": {"maxRetries": 0}},
 }
 
 

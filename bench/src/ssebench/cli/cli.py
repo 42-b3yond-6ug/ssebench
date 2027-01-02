@@ -323,6 +323,10 @@ def cmd_run(args: argparse.Namespace) -> int:
         case _:
             logger.error(f"Unknown mode: {args.mode}")
             return 1
+    if getattr(args, "skip_graded", False) and (graded := runner.graded_run()) is not None:
+        directory, status = graded
+        print(f"Skipped: already graded {status} with the same settings in {directory}")
+        return 1 if getattr(args, "require_pass", False) and status != "passed" else 0
     try:
         runner.build()
     except CatalogError as e:
@@ -358,11 +362,11 @@ def cmd_proxy(args: argparse.Namespace) -> int:
             case "build":
                 _ = stack.build(stack.config_hash(), force=args.rebuild)
             case "down":
-                stack.down(volumes=args.volumes)
+                stack.down(volumes=args.volumes, force=args.force)
             case _:
                 logger.error(f"Unknown action: {args.action}")
                 return 1
-    except TimeoutError as e:
+    except (TimeoutError, UserError) as e:
         logger.error(e)
         return 1
     except subprocess.CalledProcessError as e:
@@ -528,6 +532,14 @@ def build_parser(commands: Sequence[Command] = ()) -> tuple[argparse.ArgumentPar
         help="Exit with status 1 unless the run's grade is passed, which needs every check the task has to pass; "
         "without it the command exits 0 whatever the grade. The grade is printed either way",
     )
+    run_parser.add_argument(
+        "--skip-graded",
+        action="store_true",
+        help="Do nothing if the run that the report counts for this task, model and agent is graded passed or failed, "
+        "and its task files and the settings in its summary are the same as now. It does not notice a change of "
+        "--judge-budget, --backend, --prebuilt, the agent's image, the model's definition in models/ or SSEBench "
+        "itself. `just run-all` passes it on, which continues a batch that was stopped without paying twice",
+    )
     run_parser.add_argument("--timeout", type=int, default=3600, metavar="SECONDS", help="How long the agent may run")
     run_parser.add_argument(
         "--agent-setting",
@@ -684,7 +696,7 @@ def build_parser(commands: Sequence[Command] = ()) -> tuple[argparse.ArgumentPar
         "--force",
         action="store_true",
         help="With up, restart a proxy whose configuration changed at once; without it, up waits for the runs "
-        "in progress, whose model calls would fail",
+        "in progress, whose model calls would fail. With down, stop the stack although runs in progress use it",
     )
 
     # ==================== init subcommand ====================

@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 from ssebench import paths, stack
+from ssebench.errors import UserError
 
 VARIABLES = ("LITELLM_MASTER_KEY", "POSTGRES_PASSWORD", "LITELLM_PORT", "COMPOSE_PROJECT_NAME")
 
@@ -445,3 +446,12 @@ def test_the_proxy_broke_only_if_it_did_so_before_the_grade(
 
     graded_at = datetime(2027, 1, 2, 12, 20, tzinfo=UTC).timestamp()
     assert stack.proxy_broke(before, graded_at) is broke
+
+
+def test_down_leaves_the_proxy_to_the_runs_that_use_it_unless_forced(running: RunningStack) -> None:
+    with pytest.raises(UserError, match=r"would fail: demo-1 \(run run-1\)\. .*--force"):
+        stack.down(volumes=True)
+    assert running.compose() == []
+
+    stack.down(force=True)
+    assert [cmd[-1] for cmd in running.compose()] == ["down"]

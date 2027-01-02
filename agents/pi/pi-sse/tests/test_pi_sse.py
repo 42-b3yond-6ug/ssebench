@@ -284,6 +284,22 @@ def test_a_call_limit_reaches_limits_ts_and_turns_off_compaction(
     assert "compaction" not in json.loads((agent / "settings.json").read_text())
 
 
+@pytest.mark.parametrize("calls", [None, 100])
+def test_pi_outlasts_a_provider_or_proxy_that_is_down_for_a_minute(
+    tmp_path: Path, calls: int | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import pi_config
+
+    monkeypatch.setattr(pi_config, "proxy_model", lambda *_: None)
+    _ = write_config(tmp_path, "m", "http://litellm:4000", "k", "http://mcp", 60, calls)
+    retry = json.loads((tmp_path / "settings.json").read_text())["retry"]
+
+    # pi doubles the pause from 2 seconds up to a minute.
+    assert sum(min(2 * 2**n, 60) for n in range(retry["maxRetries"])) > 60
+    # limits.ts does not see the provider's own retries.
+    assert retry.get("provider") == ({"maxRetries": 0} if calls else None)
+
+
 @pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
 def test_a_full_disk_does_not_stop_pi(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path

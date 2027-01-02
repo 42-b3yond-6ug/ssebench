@@ -168,14 +168,33 @@ test("a prompt offers no tool that waits for an answer in a terminal", async () 
   ])
 })
 
+test("a prompt asks no question whatever the session's rules say", async () => {
+  const deny = { permission: "question", pattern: "*", action: "deny" }
+  for (const own of [
+    [deny, { permission: "*", pattern: "*", action: "allow" }],
+    [{ ...deny, pattern: "x" }],
+  ]) {
+    rules = own
+    await sendMessage("run-requests", "ses_a", "Hello", "/src")
+    expect(rules).toEqual([...own, deny])
+  }
+})
+
 test("an answer that OpenCode cannot take says whether the run is gone", async () => {
   const reply = async (run: string) =>
     (await replyToPermission(run, "ses_a", "per_1", true)).status
+  const cli = process.env.SSEBENCH_CLI
   isBusy = true
   try {
     expect(await reply("run-requests")).toBe(500)
     expect(await reply("run-over")).toBe(503)
+    // A listing that fails does not say that the run is gone
+    process.env.SSEBENCH_CLI = "false"
+    refreshRuns()
+    expect(await reply("run-requests")).toBe(500)
   } finally {
+    process.env.SSEBENCH_CLI = cli
+    refreshRuns()
     isBusy = false
   }
 })

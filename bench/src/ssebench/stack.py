@@ -26,6 +26,7 @@ import httpx
 
 from ssebench import paths, settings
 from ssebench.backends.base import MODEL_LABEL, RESULTS_LABEL, RUN_ID_LABEL, TASK_LABEL
+from ssebench.errors import UserError
 from ssebench.pipe import REGISTRY, TAG
 
 logger = logging.getLogger(__name__)
@@ -294,8 +295,17 @@ def up(rebuild: bool = False, force: bool = False) -> None:
         logger.info("The LiteLLM proxy now serves the current models/")
 
 
-def down(volumes: bool = False) -> None:
-    """Stop the stack. Its database volume is kept unless `volumes` is set."""
+def down(volumes: bool = False, force: bool = False) -> None:
+    """Stop the stack. Its database volume is kept unless `volumes` is set.
+
+    Raises:
+        UserError: If runs in progress use the proxy, unless `force` is set.
+    """
+    if not force and (runs := runs_in_progress()):
+        raise UserError(
+            f"The LiteLLM proxy was not stopped, because these runs use it and would fail: {', '.join(runs)}. "
+            "Wait for them to end, or stop it anyway with `ssebench proxy down --force`."
+        )
     compose("down", *(["--volumes"] if volumes else []))
 
 
