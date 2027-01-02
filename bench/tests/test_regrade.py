@@ -19,9 +19,11 @@ from sse.verdict import RESULT_KEYS, TaskKind
 from ssebench import stack
 from ssebench.agents import Agent
 from ssebench.backends import Backend, BackendError, ImageRequest, Images, RunHandle, RunInfo, RunSpec
+from ssebench.backends.base import write_judge_settings
 from ssebench.models import Model
 from ssebench.runner import BenchmarkSandboxRunner, RunOutcome
 from ssebench.runner import runner as runner_module
+from ssebench.runner.judge import Judge
 from ssebench.runner.lifecycle import RunGuard
 from ssebench.runner.regrade import settle, write_replay
 from ssebench.runner.result import EvaluationResult
@@ -144,10 +146,8 @@ def task(tmp_path: Path, make_task: Callable[..., Path], monkeypatch: pytest.Mon
     return LocalTask("demo-1", dataset)
 
 
-def make_runner(
-    task: LocalTask, backend: Backend, spend: float = 0.02, calls: int = 1, keep: bool = False
-) -> BenchmarkSandboxRunner:
-    """A runner whose model has answered `calls` calls for `spend` dollars."""
+def make_model(name: str, spend: float, calls: int) -> Model:
+    """A model that has answered `calls` calls for `spend` dollars."""
 
     def proxy(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/spend/logs/v2":
@@ -155,9 +155,17 @@ def make_runner(
         return httpx.Response(200, json={"user_id": "user", "user_info": {"spend": spend}})
 
     model = Model.__new__(Model)
-    model.host_url, model.user_id, model.model_name = "http://proxy.test", "user", "m"
-    model.api_key, model.service_url, model.uses_stack = "sk-run", "http://proxy.test", False
+    model.host_url, model.user_id, model.model_name = "http://proxy.test", "user", name
+    model.api_key, model.service_url, model.uses_stack = f"sk-{name}", "http://proxy.test", False
     model.client = httpx.Client(transport=httpx.MockTransport(proxy))
+    return model
+
+
+def make_runner(
+    task: LocalTask, backend: Backend, spend: float = 0.02, calls: int = 1, keep: bool = False
+) -> BenchmarkSandboxRunner:
+    """A runner whose model has answered `calls` calls for `spend` dollars."""
+    model = make_model("m", spend, calls)
     runner = BenchmarkSandboxRunner(
         model, Agent("dummy", task_name=task.name), task, 60, 2, keep, run_id="r1", backend=backend
     )
@@ -419,7 +427,7 @@ def test_a_fresh_container_gets_neither_the_key_nor_the_agent(task: LocalTask) -
     outcome = make_runner(task, backend).run()
 
     first, *fresh = backend.specs
-    assert first.command == () and first.env["SSE_API_KEY"] == "sk-run"
+    assert first.command == () and first.env["SSE_API_KEY"] == "sk-m"
     for spec in fresh:
         # The image as it was when the run started, whatever its name means by now.
         assert (first.image, spec.image) == ("built/agent", "built/agent@0 runs")
@@ -564,3 +572,162 @@ def test_the_replay_puts_the_patch_back(task: LocalTask, tmp_path: Path, monkeyp
     _ = subprocess.run(["sh", "-c", text], check=True)
     assert (source / "f").read_text() == "new\n"
     assert sorted(path.name for path in files.iterdir()) == ["deliverable.gz", "replay.sh"]
+
+
+EXAMPLE = Path(__file__).resolve().parents[2] / "tests" / "datasets" / "example"
+JUDGMENT = json.dumps({"status": "ok", "usage": {"calls": 2, "cost_usd": 0.03}})
+
+
+def found(status: str, judgment: str | None = None, exit_code: int = 0, **failure: object) -> Container:
+    """A container of a detect run that saved a finding; `failure` is its `grading_failure`."""
+    container = Container(json.dumps(_detect_result(status, exit_code, failure)))
+    saved = {"finding.json": "{}", "judge.json": judgment}
+    container.files = {name: text for name, text in saved.items() if text} | container.files
+    return container
+
+
+def found_nothing(**failure: object) -> Container:
+    return Container(json.dumps(_detect_result("error", 0, failure)))
+
+
+def killed_while_grading_a_finding() -> Container:
+    container = Container(status=137, out_of_memory=True)
+    container.files = {"finding.json": "{}"}
+    return container
+
+
+def _detect_result(status: str, exit_code: int, failure: Mapping[str, object]) -> dict[str, object]:
+    how = {"agent_duration": 3, "agent_timeout": False, "evaluator_timeout": False, "agent_exit_code": exit_code}
+    return {
+        "detect_result": {"status": status, "grader": "judge"},
+        "runtime_result": {**how, **({"grading_failure": failure} if failure else {})},
+    }
+
+
+NEVER_JUDGED = found("error", step="agent_phase_end", by_run=False)
+
+
+class JudgedBackend(ScriptedBackend):
+    """Hands over the judge's settings as Docker does, and has the files of the example task."""
+
+    supports_judge = True
+
+    @override
+    def start(self, spec: RunSpec) -> RunHandle:
+        write_judge_settings(spec, Path(spec.results.source))
+        return super().start(spec)
+
+    @override
+    def copy_from_image(self, image: str, path: PurePosixPath, dest: Path, platform: str | None = None) -> None:
+        name = path.relative_to("/ssebench")
+        _ = shutil.copyfile(EXAMPLE / "gjson-196-bf4efcb-example" / "sse" / name, dest)
+
+
+def judged_run(*containers: Container) -> tuple[JudgedBackend, RunOutcome]:
+    """A detect run with a judge whose key has cost what the proxy says: nothing so far."""
+    backend = JudgedBackend(*containers)
+    task = LocalTask("gjson-196-bf4efcb-example", EXAMPLE)
+    judge = Judge.__new__(Judge)
+    judge.key, judge.budget, judge.prices = make_model("judge", 0.0, 0), 0.5, None
+    runner = BenchmarkSandboxRunner(
+        make_model("m", 0.02, 1),
+        Agent("dummy", task_name=task.name),
+        task,
+        60,
+        2,
+        run_id="r1",
+        backend=backend,
+        task_kind="detect",
+        detect_grader="judge",
+        judge=judge,
+    )
+    runner.images = Images(agent="built/agent")
+    return backend, runner.run()
+
+
+@pytest.fixture
+def no_wait_for_the_judges_spend(monkeypatch: pytest.MonkeyPatch) -> None:
+    original = Judge.spend
+    monkeypatch.setattr(Judge, "spend", lambda self, judged_cost: original(self, judged_cost, seconds=0))
+
+
+@pytest.mark.usefixtures("task", "no_wait_for_the_judges_spend")
+@pytest.mark.parametrize(
+    ("containers", "status", "saved", "control", "spend"),
+    [
+        pytest.param([NEVER_JUDGED, found("passed", JUDGMENT)], "passed", "passed", None, 0.03, id="a good finding"),
+        pytest.param(
+            [NEVER_JUDGED, found("failed", JUDGMENT), found("passed")],
+            "failed",
+            "failed",
+            "passed",
+            0.03,
+            id="a wrong finding",
+        ),
+        pytest.param(
+            [found_nothing(step="agent_phase_end", by_run=True), found("passed")],
+            "failed",
+            None,
+            "passed",
+            0,
+            id="no finding",
+        ),
+    ],
+)
+def test_a_finding_that_nobody_judged_is_judged_once(
+    containers: list[Container], status: str, saved: str | None, control: str | None, spend: float
+) -> None:
+    backend, outcome = judged_run(*containers)
+
+    assert outcome.summary.grade.status == status
+    record = outcome.summary.regrade
+    assert record is not None and (record.saved, record.control, record.undecided) == (saved, control, None)
+    assert outcome.summary.judge_spend == spend
+    assert len(backend.specs) == len(containers)
+    for spec in backend.specs[1:]:
+        # The judge costs money, so the task's own finding is graded without it.
+        is_control = spec.run_id == "r1.control"
+        assert spec.env["SSE_DETECT_GRADER"] == ("vulngym" if is_control else "judge")
+        assert (spec.judge_settings is None) is is_control
+        assert is_control or json.loads(spec.judge_settings or "")["key"] == "sk-judge"
+    # The web UI reads the judge's reasons there.
+    assert (outcome.directory / "judge.json").exists() is (spend > 0)
+
+
+@pytest.mark.usefixtures("task", "no_wait_for_the_judges_spend")
+@pytest.mark.parametrize(
+    "first",
+    [
+        pytest.param(found("error", JUDGMENT), id="the judge failed"),
+        pytest.param(found("error"), id="the evaluator failed"),
+        pytest.param(found("error", step="grading", by_run=True), id="the evaluator was killed"),
+        pytest.param(killed_while_grading_a_finding(), id="the container was killed"),
+    ],
+)
+def test_a_finding_that_the_judge_may_have_seen_is_not_judged_again(first: Container) -> None:
+    backend, outcome = judged_run(first)
+
+    assert outcome.summary.grade.status == "error"
+    assert outcome.summary.regrade is not None
+    assert outcome.summary.regrade.undecided == "a finding is not judged twice"
+    assert len(backend.specs) == 1
+
+
+@pytest.mark.usefixtures("task", "no_wait_for_the_judges_spend")
+@pytest.mark.parametrize(
+    "again",
+    [
+        pytest.param(found("error", JUDGMENT), id="the judge failed"),
+        pytest.param(found("failed", exit_code=1), id="the finding was not put back"),
+        pytest.param(KILLED, id="the container was killed"),
+        pytest.param(Container(refused=BackendError("no daemon")), id="Docker is down"),
+    ],
+)
+def test_a_judge_that_gives_no_grade_is_not_the_runs_fault(again: Container) -> None:
+    backend, outcome = judged_run(NEVER_JUDGED, again)
+
+    assert outcome.summary.grade.status == "error"
+    assert outcome.summary.regrade is not None and outcome.summary.regrade.undecided is not None
+    assert len(backend.specs) == 2, "the task's own finding says nothing about the judge"
+    assert outcome.summary.judge_spend == (0.03 if "judge.json" in again.files else 0)
+    assert not list(outcome.directory.rglob("judge-settings.json")), "the judge's key is left"
