@@ -216,6 +216,24 @@ pub fn post_to(socket: &Path, path: &str, body: &str) -> String {
     response
 }
 
+/// GET `path` on a fresh connection to `socket` and return the whole response.
+pub fn get(socket: &Path, path: &str) -> String {
+    let mut conn = UnixStream::connect(socket).unwrap();
+    // A daemon that does not answer fails the test while the tool call is
+    // still held.
+    conn.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    write!(
+        conn,
+        "GET {path} HTTP/1.1\r\nHost: daemon\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut response = String::new();
+    conn.read_to_string(&mut response)
+        .unwrap_or_else(|e| panic!("GET {path} got no answer: {e}"));
+    response
+}
+
 /// The number of threads of the daemon process once it has stopped changing:
 /// actix starts its workers after the listeners accept connections, so a count
 /// taken as soon as `start` returns can miss some of them.

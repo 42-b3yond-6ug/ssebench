@@ -4,31 +4,11 @@
 mod common;
 
 use std::fs;
-use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
-use std::path::Path;
 use std::process::Stdio;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::{post_to, start};
-
-fn get(socket: &Path, path: &str) -> String {
-    let mut conn = UnixStream::connect(socket).unwrap();
-    // A daemon that does not answer fails the test while the tool call is
-    // still held.
-    conn.set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
-    write!(
-        conn,
-        "GET {path} HTTP/1.1\r\nHost: daemon\r\nConnection: close\r\n\r\n"
-    )
-    .unwrap();
-    let mut response = String::new();
-    conn.read_to_string(&mut response)
-        .unwrap_or_else(|e| panic!("GET {path} got no answer: {e}"));
-    response
-}
+use common::{get, post_to, start};
 
 fn status(response: &str) -> &str {
     response.lines().next().unwrap_or("")

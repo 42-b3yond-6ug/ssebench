@@ -201,9 +201,14 @@ paths:
       tags: [monitoring]
       summary: The agent's changes so far, as a unified diff.
       description: >-
-        The diff of the source tree against the task's single initial commit,
-        as grading captures it: every change, committed or not, and every new
-        file that is not ignored, whatever the agent did with git.
+        The diff of the source tree against the task's single initial commit:
+        every change, committed or not, and every new file that is not ignored,
+        whatever the agent did with git. Grading captures the patch anew and
+        reads every file. Here, a `.gitattributes` that the agent edits applies
+        only to the files it also changed, and a file that changes during the
+        first request may be missing. Requests that arrive during a capture
+        share the next one, and a capture that takes longer than a minute
+        fails.
       operationId: diff
       x-access: any
       responses:
