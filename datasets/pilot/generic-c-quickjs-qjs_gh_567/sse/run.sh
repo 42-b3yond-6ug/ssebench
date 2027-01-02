@@ -8,16 +8,18 @@ CRASH_KEYWORDS=(
 logfile=$(mktemp)
 
 export ASAN_OPTIONS=detect_leaks=1
-cat <<EOF > a.js
+# A folder of its own: the project can hold files with these names.
+dir=$(mktemp -d)
+cat <<EOF > "$dir/a.js"
 import * as a from "./b.js"
 export function f(x) { return a.g(x) }
 EOF
-cat <<EOF > b.js
+cat <<EOF > "$dir/b.js"
 import {f} from "./a.js"
 export {f}
 export function g(x) { return x }
 EOF
-build/qjs b.js 2>&1 | tee -a "$logfile"
+build/qjs "$dir/b.js" 2>&1 | tee -a "$logfile"
 status=${PIPESTATUS[0]}
 
 # 126 and 127: the program is missing or cannot start. Up to 192: a signal ended
