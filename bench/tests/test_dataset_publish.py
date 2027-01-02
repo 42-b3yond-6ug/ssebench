@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -262,14 +263,62 @@ def test_images_of_changed_tasks_are_dropped(dataset: Path) -> None:
     assert list(lock.images) == ["demo-1"]
 
 
-def test_a_lock_of_another_version_is_not_carried_over(dataset: Path) -> None:
-    previous = ImagesLock(dataset="demo", version="demo-v0", images={"demo-1": image(dataset, "demo-1")})
-
-    assert publish.build_lock(dataset, [], previous).images == {}
+def image(dataset: Path, task: str, revision: str = COMMIT) -> LockedImage:
+    return LockedImage(digest=PUSHED, files_sha256=files_digest(task_files(dataset / task)), revision=revision)
 
 
-def image(dataset: Path, task: str) -> LockedImage:
-    return LockedImage(digest=PUSHED, files_sha256=files_digest(task_files(dataset / task)), revision=COMMIT)
+@pytest.fixture
+def earlier(dataset: Path) -> ImagesLock:
+    """The lock of an earlier version of the dataset, whose images were built at the last commit of its repository."""
+    repo = dataset.parent
+    base = repo / "images" / "base-images" / "generic-c" / "Dockerfile"
+    base.parent.mkdir(parents=True)
+    _ = base.write_text("FROM scratch\n")
+    identity = ("-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false")
+    for args in (("init", "-q"), ("add", "--all"), (*identity, "commit", "-q", "-m", "init")):
+        _ = subprocess.run(["git", "-C", str(repo), *args], check=True)
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True)
+    images = {task: image(dataset, task, head.stdout.strip()) for task in ("demo-1", "demo-2")}
+    return ImagesLock(dataset="demo", version="demo-v0", images=images)
+
+
+def test_a_new_version_keeps_the_images_of_unchanged_tasks(dataset: Path, earlier: ImagesLock) -> None:
+    _ = (dataset / "demo-2" / "sse" / "run.sh").write_text('#!/bin/sh\n./demo --fixed "$1"\n')
+
+    lock = publish.build_lock(dataset, [], earlier)
+
+    assert lock.version == "demo-v1"
+    assert lock.images == {"demo-1": earlier.images["demo-1"]}
+
+
+def test_a_new_version_keeps_no_image_with_another_base(dataset: Path, earlier: ImagesLock) -> None:
+    other = dataset.parent / "images" / "base-images" / "generic-go" / "Dockerfile"
+    other.parent.mkdir()
+    _ = other.write_text("FROM scratch\n")
+    assert list(publish.build_lock(dataset, [], earlier).images) == ["demo-1", "demo-2"]
+
+    _ = (dataset.parent / "images" / "base-images" / "generic-c" / "Dockerfile").write_text("FROM busybox\n")
+    assert publish.build_lock(dataset, [], earlier).images == {}
+
+
+def test_a_new_version_adds_no_task_that_had_no_image(dataset: Path, earlier: ImagesLock) -> None:
+    del earlier.images["demo-2"]
+
+    assert list(publish.build_lock(dataset, [], earlier).images) == ["demo-1"]
+
+
+@pytest.mark.parametrize("missing", ["repository", "commit", "base image"])
+def test_a_new_version_keeps_no_image_that_git_cannot_vouch_for(
+    dataset: Path, earlier: ImagesLock, missing: str
+) -> None:
+    if missing == "repository":
+        shutil.rmtree(dataset.parent / ".git")
+    elif missing == "commit":
+        earlier.images.update({task: image(dataset, task) for task in earlier.images})
+    else:
+        shutil.rmtree(dataset.parent / "images")
+
+    assert publish.build_lock(dataset, [], earlier).images == {}
 
 
 def test_a_record_for_other_task_files_is_an_error(dataset: Path) -> None:

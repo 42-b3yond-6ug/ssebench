@@ -263,9 +263,14 @@ class CatalogTask(Task):
                 return
         folder = self.catalog.task_folder(self.entry)
         if folder is None:
+            published = (
+                ""
+                if self.digest
+                else " SSEBench publishes the images of changed tasks two to three hours after a release."
+            )
             raise CatalogError(
                 f"Cannot pull {source}, and there is no local copy of task {self.name} "
-                "to build it from. Check SSEBENCH_REGISTRY, or run the task from its dataset with --local DIR."
+                f"to build it from.{published} Check SSEBENCH_REGISTRY, or run the task from its dataset with --local DIR."
             )
         if not self.build_locally:
             logger.warning(f"Cannot pull {source}; building it from {folder} instead")

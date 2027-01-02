@@ -168,9 +168,11 @@ verify` fails on any difference.
    uv run ssebench dataset lock <dataset>
    ```
 
-   The lock drops every image it pinned for the old version: a run from the
-   manifest pulls a case image by the new version's tag, or builds it, until
-   you publish the images again with `ssebench dataset publish`. See
+   The lock keeps an image only if neither the task's files nor its base image
+   under `images/base-images` changed since it was published. For every other
+   task, a run from the manifest pulls the case image by the new version's tag,
+   or builds it, until you publish the images again with
+   `ssebench dataset publish`. See
    [Images lock](/dataset/manifest#images-lock).
 4. Validate, and check that each kind and hint level lists the tasks you expect:
 

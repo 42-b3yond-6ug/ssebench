@@ -250,7 +250,9 @@ Fix the key in `.env`, restart the proxy with `ssebench proxy up`, and run again
   from.`** Without `--local`, the case image is pulled from the registry
   (`SSEBENCH_REGISTRY`). The pull failed, because you are offline or the
   registry does not have the image, and a package install has no task folder to
-  build it from. Check your network and `SSEBENCH_REGISTRY`, or use a clone and
+  build it from. Right after a release, the image of a changed task can be
+  missing for two to three hours, until it is verified and published. Check your
+  network and `SSEBENCH_REGISTRY`, or use a clone and
   run the task from its dataset: `just run` adds `--local datasets/pilot`, which
   builds the case image from the task's folder.
 - **A build cannot pull a base image.** Case images build on

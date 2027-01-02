@@ -399,9 +399,13 @@ run then pushes new images, which the release asset pins, and the lock in the
 wheel keeps pinning the earlier ones, which stay in the registry.
 
 A change to a task drops its entry from the lock on the next `ssebench dataset
-lock` (the CLI already skips an entry whose task files changed). Changing
-`version` in `dataset.yaml` starts a lock of its own, so a new dataset version
-begins with `ssebench dataset lock`, which writes an empty one.
+lock` (the CLI already skips an entry whose task files changed). After a change
+of `version` in `dataset.yaml`, `ssebench dataset lock` keeps the images of the
+tasks that are the same in both versions: the task files have the same checksum,
+and no file of the base image under `images/base-images` has changed since the
+commit that the entry names. That needs the Git history back to that commit;
+without it, no image is kept. The other tasks have no entry until a run
+publishes their images, so the CLI pulls them by the tag of the new version.
 
 Never delete a published case image or move a `pilot-v2-<commit>` tag. A broken
 image is fixed forward: change the task, and the next publishing run moves

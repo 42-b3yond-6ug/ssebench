@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 import threading
 from collections.abc import Callable, Iterator
@@ -228,6 +229,21 @@ def test_a_pinned_image_that_cannot_be_pulled_is_built(
 
     assert docker.pulled == [f"{REGISTRY}/case/demo/demo-task@{DIGEST}"]
     assert docker.built == [(folder, task.docker_image_name)]
+
+
+@pytest.mark.parametrize("pinned", [True, False])
+def test_an_image_that_is_nowhere_is_an_error(
+    tmp_path: Path, make_task: Callable[..., Path], monkeypatch: pytest.MonkeyPatch, pinned: bool
+) -> None:
+    dataset, folder = locked_dataset(tmp_path, make_task, pinned=pinned)
+    shutil.rmtree(folder)
+    _ = Docker(monkeypatch, pull_ok=False)
+
+    with pytest.raises(CatalogError, match="no local copy") as error:
+        _ = CatalogTask(load_catalog(str(dataset)), "demo-task").docker_image(None)
+
+    # An image that the lock pins has been published, so waiting for it does not help.
+    assert ("hours after a release" in str(error.value)) is not pinned
 
 
 def test_a_lock_for_other_task_files_is_ignored(

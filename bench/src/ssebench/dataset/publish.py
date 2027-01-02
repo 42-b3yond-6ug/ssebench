@@ -31,7 +31,15 @@ from ssebench.tasks.manifest import (
 
 from .generate import DEFAULT_ARCH, build_manifest
 from .validate import TaskReport
-from .verify import case_image, read_verdict
+from .verify import (
+    BASE_IMAGES_DIR,
+    SelectionError,
+    base_dir_name,
+    case_image,
+    changed_bases,
+    read_verdict,
+    repository,
+)
 
 # The records of published images, next to the verification results in the output directory.
 RECORDS = "published"
@@ -188,8 +196,23 @@ def read_lock(path: Path) -> ImagesLock | None:
         raise LockError(f"{path} is not a valid images lock: {e}") from e
 
 
+def same_bases(dataset: Path, revision: str) -> set[str]:
+    """The folders of the base images that are as they were at `revision`.
+
+    Empty when the repository cannot tell, as in a shallow clone.
+    """
+    try:
+        repo = repository(dataset)
+        return {folder.name for folder in (repo / BASE_IMAGES_DIR).glob("*/")} - changed_bases(repo, revision)
+    except SelectionError:
+        return set()
+
+
 def build_lock(dataset: Path, records: Iterable[Publication], previous: ImagesLock | None) -> ImagesLock:
     """The lock of a dataset: the images of `previous` that still match the task files, with `records` on top.
+
+    An image of an earlier dataset version also needs a base image that has not changed since. The checksum of the task
+    files covers only the name of the base image, and the workflow builds it from the checkout.
 
     Raises:
         generate.InvalidDatasetError: If the dataset is not valid.
@@ -198,8 +221,12 @@ def build_lock(dataset: Path, records: Iterable[Publication], previous: ImagesLo
     manifest = build_manifest(dataset)
     current = {t.id: files_digest(t.files or {}) for t in manifest.tasks}
     images: dict[str, LockedImage] = {}
-    if previous is not None and (previous.dataset, previous.version) == (manifest.dataset, manifest.version):
+    if previous is not None and previous.dataset == manifest.dataset:
         images = {task: image for task, image in previous.images.items() if current.get(task) == image.files_sha256}
+        if previous.version != manifest.version:
+            bases = {t.id: base_dir_name(t.base) for t in manifest.tasks}
+            same = {revision: same_bases(dataset, revision) for revision in {i.revision for i in images.values()}}
+            images = {task: image for task, image in images.items() if bases[task] in same[image.revision]}
     for record in records:
         if (record.dataset, record.version) != (manifest.dataset, manifest.version):
             raise LockError(
