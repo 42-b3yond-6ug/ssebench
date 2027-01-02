@@ -163,9 +163,6 @@ end: about a minute and a half with Codex and pi, 10 minutes with OpenCode and 1
 with Claude Code. If you suspect it, check the provider's billing page instead of
 waiting. Anthropic answers 400, which the proxy does not retry.
 
-A run that fails because the credit ran out is recorded as an
-[`error`](/concepts/grading#the-result), not as `failed`.
-
 ## Prompt caching
 
 An agent sends its whole conversation with every model call. Providers charge

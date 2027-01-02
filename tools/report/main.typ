@@ -14,8 +14,8 @@
 
 // Reference runs apply each task's known fix, so their grades rate the tasks,
 // not a model; they are never scored.
-// A run with the status `error` was not graded, or its agent failed for want of
-// the model, the proxy or the provider's credit: it says nothing about the model, so it is listed but
+// A run with the status `error` was not graded, or its agent failed without the
+// model answering a call: it says nothing about the model, so it is listed but
 // never scored.
 #let all-results = json(case_result_json_file)
 #let model-runs = all-results.filter(r => not r.config.at("reference_run", default: false))

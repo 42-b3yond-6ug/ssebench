@@ -22,7 +22,6 @@
 #let error-reasons = (
   "No answer": "the model answered no call",
   "Proxy restarted": "the LiteLLM proxy restarted or stopped",
-  "No credit": "the account has no credit left",
 )
 #let error-reason(r) = {
   let message = grade-of(r).at("error_msg", default: none)

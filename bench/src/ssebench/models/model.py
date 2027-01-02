@@ -3,10 +3,8 @@
 # then use the /key/generate API to generate a new key with strict limit.
 
 import difflib
-import json
 import logging
 import time
-from datetime import UTC, datetime, timedelta
 from typing import final
 
 import httpx
@@ -101,65 +99,6 @@ class UserInfoResult(BaseModel):
     user_info: UserInfo
 
 
-class CallError(BaseModel):
-    error_code: str | None = None
-    error_message: str | None = None
-
-
-class CallMetadata(BaseModel):
-    status: str | None = None
-    error_information: CallError | None = None
-
-
-class LoggedCall(BaseModel):
-    """One model call in the proxy's log."""
-
-    custom_llm_provider: str | None = None
-    api_base: str | None = None
-    metadata: CallMetadata = CallMetadata()
-
-    def refused_without_credit(self) -> bool:
-        """Whether the provider refused the call because the account has no credit left.
-
-        The agent chooses what it sends, and a provider can quote it in an error, so only an answer that no
-        request can bring about counts. OpenRouter's 402 does not: it also answers a single request that is too
-        expensive, for example through its `max_tokens`. Gemini uses OpenAI's words for a rate limit. The run's own
-        budget is refused by the proxy, without a provider.
-        """
-        error = self.metadata.error_information
-        if error is None or not self.custom_llm_provider:
-            return False
-        if error.error_code == "402":
-            return "openrouter" not in f"{self.custom_llm_provider} {self.api_base}"
-        _, _, answer = (error.error_message or "").partition("Exception - ")
-        match self.custom_llm_provider, error.error_code:
-            case "openai", "429":
-                return any(words in answer.lower() for words in ("exceeded your current quota", "credit balance"))
-            case "anthropic", "400":
-                try:
-                    body, _ = json.JSONDecoder().raw_decode(answer.removeprefix("b'"))
-                    return body["error"]["message"].startswith("Your credit balance is too low")
-                except (ValueError, KeyError, TypeError, AttributeError):
-                    return False
-            case _:
-                return False
-
-
-class CallLog(BaseModel):
-    """A run's model calls, the latest first."""
-
-    data: list[LoggedCall]
-
-    def ends_without_credit(self) -> bool:
-        """Whether the provider refused a call for want of credit after the last one it answered."""
-        for call in self.data:
-            if call.refused_without_credit():
-                return True
-            if call.metadata.status != "failure":
-                return False
-        return False
-
-
 @final
 class Model:
     def __init__(self, model: str, proxy: ProxyEndpoint | None = None, budget: float = MAX_BUDGET):
@@ -242,35 +181,6 @@ class Model:
             time.sleep(1)
             spend = self.get_spend()
         return spend
-
-    def out_of_credit(self, graded_at: float) -> bool:
-        """Whether the run's model calls ended because the provider's account has no credit left.
-
-        The proxy logs a call some seconds after it ended, and the agent had ended by the time of the grade.
-        """
-        while True:
-            # Read first, so that the last answer comes from after the delay.
-            waited = time.time() > graded_at + SPEND_SETTLE_SECONDS
-            now = datetime.now(UTC)
-            params = {
-                "user_id": self.user_id,
-                "start_date": f"{now - timedelta(days=30):%Y-%m-%d %H:%M:%S}",
-                "end_date": f"{now + timedelta(days=1):%Y-%m-%d %H:%M:%S}",
-                "sort_by": "startTime",
-                "sort_order": "desc",
-                "page_size": "50",
-            }
-            try:
-                response = self.client.get(f"{self.host_url}/spend/logs/v2", params=params).raise_for_status()
-                calls = CallLog.model_validate_json(response.text)
-            except (httpx.HTTPError, ValidationError) as e:
-                logger.warning(f"The LiteLLM proxy did not say why the run's last model calls failed: {e}")
-                return False
-            if calls.ends_without_credit():
-                return True
-            if waited:
-                return False
-            time.sleep(1)
 
 
 @final

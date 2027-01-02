@@ -66,20 +66,11 @@ def record(
     settled: Callable[[], float | None] | None,
     kind: TaskKind = "repair",
     proxy_broke: Callable[[float], bool] | None = None,
-    out_of_credit: Callable[[float], bool] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     evaluator_file = tmp_path / "result.json"
     _ = evaluator_file.write_text(result.model_dump_json())
     config = RunConfig(agent="claude-code", model="m", mode="sandbox", timeout=60, difficulty=2, task_kind=kind)
-    record_results(
-        task,
-        config,
-        spend,
-        evaluator_file,
-        settled_spend=settled,
-        proxy_broke=proxy_broke,
-        out_of_credit=out_of_credit,
-    )
+    record_results(task, config, spend, evaluator_file, settled_spend=settled, proxy_broke=proxy_broke)
     return json.loads(evaluator_file.read_text()), json.loads((tmp_path / "summary.json").read_text())
 
 
@@ -263,125 +254,6 @@ def test_a_failed_run_whose_agent_failed_while_the_proxy_broke_is_an_error(
         assert ("the LiteLLM proxy restarted" in (record_["patch_result"]["error_msg"] or "")) is (status == "error")
 
 
-QUOTA = "You exceeded your current quota, please check your plan and billing details."
-BALANCE = "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing."
-
-
-def logged(provider: str | None, code: str | None, message: str, api_base: str = "") -> dict[str, object]:
-    """A failed call as the proxy's log has it; the messages are LiteLLM's."""
-    error = {"error_code": code, "error_class": "RateLimitError", "error_message": message}
-    return {
-        "custom_llm_provider": provider,
-        "api_base": api_base,
-        "metadata": {"status": "failure", "error_information": error},
-    }
-
-
-def anthropic(message: str, code: str = "400") -> dict[str, object]:
-    body = json.dumps({"type": "error", "error": {"type": "invalid_request_error", "message": message}})
-    return logged(
-        "anthropic", code, f"litellm.BadRequestError: AnthropicException - {body}\n\nLiteLLM: model group 'm'"
-    )
-
-
-def openai(message: str, code: str = "429") -> dict[str, object]:
-    return logged("openai", code, f"litellm.RateLimitError: RateLimitError: OpenAIException - {message}\n\nLiteLLM: m")
-
-
-SUCCESS: dict[str, object] = {"custom_llm_provider": "openai", "metadata": {"status": "success"}}
-
-
-@pytest.mark.parametrize(
-    ("call", "no_credit"),
-    [
-        (openai(QUOTA), True),
-        (openai("Your credit balance is exhausted."), True),
-        (anthropic(BALANCE), True),
-        (logged("anthropic", "400", "litellm.BadRequestError: AnthropicException - b'" + json.dumps({"error": {"message": BALANCE}}) + "'"), True),
-        (anthropic("There is an issue with your payment information.", "402"), True),
-        (logged("gemini", "402", "litellm.PaymentRequiredError: GeminiException - {}"), True),
-        (SUCCESS, False),
-        (openai("Rate limit reached for gpt-5.2 on tokens per min (TPM): Limit 30000."), False),
-        # Gemini says this at a rate limit.
-        (logged("gemini", "429", f"litellm.RateLimitError: GeminiException - {QUOTA}"), False),
-        # The run's own budget, which the proxy refuses.
-        (logged(None, "429", "Budget has been exceeded! Current cost: 1.2, Max budget: 1.0"), False),
-        (logged("", "429", f"Budget has been exceeded! {QUOTA}"), False),
-        # An agent can ask for more than the balance covers.
-        (logged("openrouter", "402", "litellm.APIError: OpenrouterException - This request requires more credits"), False),
-        (logged("openai", "402", "litellm.APIError: OpenAIException - more credits", "https://openrouter.ai/api/v1"), False),
-        # An agent can have the provider quote it.
-        (openai(f"Invalid value: {QUOTA}", "400"), False),
-        (anthropic(f"messages.0.role: {BALANCE}"), False),
-        (anthropic(f'", "message": "{BALANCE}'), False),
-        (logged("anthropic", "400", "litellm.BadRequestError: AnthropicException - b'" + json.dumps({"error": {"message": f'", "message": "{BALANCE}'}}).replace("\\", "\\\\") + "'"), False),
-        (logged("anthropic", "400", "litellm.BadRequestError: AnthropicException - [1]"), False),
-    ],
-)  # fmt: skip
-def test_only_the_providers_own_answer_says_that_the_credit_ran_out(call: dict[str, object], no_credit: bool) -> None:
-    asked: list[httpx.QueryParams] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        asked.append(request.url.params)
-        return httpx.Response(200, json={"data": [call], "total": 7})
-
-    assert proxy_model(answer).out_of_credit(graded_at=0) is no_credit
-    assert (asked[0]["user_id"], asked[0]["sort_by"], asked[0]["sort_order"]) == ("user", "startTime", "desc")
-
-
-@pytest.mark.parametrize(
-    ("latest_first", "no_credit"),
-    [
-        ([openai("Connection error.", "500"), openai(QUOTA), SUCCESS], True),
-        ([SUCCESS, openai(QUOTA)], False),
-        ([openai("Connection error.", "500"), SUCCESS, openai(QUOTA)], False),
-        ([], False),
-    ],
-)
-def test_credit_that_came_back_does_not_count(latest_first: list[dict[str, object]], no_credit: bool) -> None:
-    model = proxy_model(lambda _: httpx.Response(200, json={"data": latest_first}))
-    assert model.out_of_credit(graded_at=0) is no_credit
-
-
-def test_the_last_call_is_awaited_until_the_proxy_logs_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    now = [1000.0]
-    monkeypatch.setattr(model_module.time, "time", lambda: now[0])
-    monkeypatch.setattr(model_module.time, "sleep", lambda seconds: now.__setitem__(0, now[0] + seconds))
-
-    def answer(_: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"data": [openai(QUOTA) if now[0] >= 1005 else SUCCESS]})
-
-    assert proxy_model(answer).out_of_credit(graded_at=1000)
-    assert now[0] == 1005
-    assert not proxy_model(lambda _: httpx.Response(200, json={"data": []})).out_of_credit(graded_at=1000)
-    assert now[0] == pytest.approx(1000 + model_module.SPEND_SETTLE_SECONDS, abs=2)
-
-
-@pytest.mark.parametrize(
-    "answer", [refuse, lambda _: httpx.Response(200, text="<html>")], ids=["down", "not-the-proxy"]
-)
-def test_a_proxy_that_does_not_answer_says_nothing_about_the_credit(
-    answer: Callable[[httpx.Request], httpx.Response],
-) -> None:
-    assert not proxy_model(answer).out_of_credit(graded_at=0)
-
-
-@pytest.mark.parametrize(
-    ("exit_code", "patch", "no_credit", "status"),
-    [(1, None, True, "error"), (1, None, False, "failed"), (0, None, True, "failed"), (1, PASSED, True, "passed")],
-)
-def test_a_failed_run_whose_agent_failed_without_credit_is_an_error(
-    exit_code: int, patch: dict[str, object] | None, no_credit: bool, status: str, task: LocalTask, tmp_path: Path
-) -> None:
-    result, summary = record(
-        task, tmp_path, grade(exit_code, patch), 0.02, lambda: 0.02, out_of_credit=lambda graded_at: no_credit
-    )
-
-    for record_ in (result, summary):
-        assert record_["patch_result"]["status"] == status
-        assert ("no credit left" in (record_["patch_result"]["error_msg"] or "")) is (status == "error")
-
-
 def test_the_proxy_counts_until_the_time_of_the_grade(task: LocalTask, tmp_path: Path) -> None:
     asked: list[float] = []
     evaluator_file = tmp_path / "result.json"
@@ -446,27 +318,3 @@ def test_a_run_asks_whether_its_proxy_broke(
 
     assert runner.run().summary.grade.status == status
     assert set(asked) == ({before} if own_stack else set())
-
-
-@pytest.mark.parametrize(("last_call", "status"), [(openai(QUOTA), "error"), (SUCCESS, "failed")])
-def test_a_run_asks_whether_its_credit_ran_out(
-    last_call: dict[str, object], status: str, task: LocalTask, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def execute(backend: object, spec: object, results: Path) -> int:
-        _ = (results / "result.json").write_text(grade(1).model_dump_json())
-        return 1
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/spend/logs/v2":
-            return httpx.Response(200, json={"data": [last_call]})
-        return httpx.Response(200, json={"user_id": "user", "user_info": {"spend": 0.02}})
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(runner_module, "execute", execute)
-    monkeypatch.setattr(model_module, "SPEND_SETTLE_SECONDS", -1)
-    model = proxy_model(answer)
-    model.model_name, model.api_key, model.service_url, model.uses_stack = "m", "key", "http://proxy.test", False
-    runner = BenchmarkSandboxRunner(model, Agent("dummy", task_name=task.name), task, 60, 2, run_id="r1")
-    runner.images = Images(agent="built/agent")
-
-    assert runner.run().summary.grade.status == status
