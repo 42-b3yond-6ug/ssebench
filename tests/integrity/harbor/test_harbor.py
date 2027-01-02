@@ -11,7 +11,8 @@ Exports the example task (tests/datasets/example) and runs Harbor trials of it:
   does nothing, 0, so that a 0 above means the grader graded, also for a task whose proof of concept needs an
   address other than loopback (tests/datasets/network-example);
 - the prober agent (``prober.py``) leaves ``probe.go`` as that task's proof of concept, which the verifier runs: it
-  must have such an address and reach no host, no other container, no name server and no route out; ``detect`` tasks are graded by the
+  must have such an address and reach no host, no other container, no name server, no route out and none of
+  the folders that Harbor keeps in /logs; ``detect`` tasks are graded by the
   location match, and by the judge in an export made with ``--detect-grader judge``, whose key must
   reach no file of the trial and no process's command line, which every user of the host can read.
 
@@ -254,7 +255,7 @@ def test_the_verifier_reaches_nothing_beyond_its_container(
     assert rewards(result) == {"reward": 0.0}
     grade = json.loads((trial / "verifier" / "ssebench" / "result.json").read_text())["exploit_result"]
     # The probe ran as the code the verifier grades, had an address other than loopback (else 125, error), and
-    # reached no host, no other container, no name server and no route out (else 1, triggered).
+    # reached no host, no other container, no name server, no route out and no folder of Harbor's (else 1, triggered).
     assert grade["vulnerable"]["verdict"] == "not_triggered", grade
 
 
