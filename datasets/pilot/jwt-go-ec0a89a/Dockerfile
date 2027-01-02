@@ -28,7 +28,7 @@ COPY sse/reports /ssebench/reports
 
 RUN cd /ssebench/pocs && \
     go mod init poc-jwt-go && \
-    go mod edit -replace github.com/dgrijalva/jwt-go=/src/jwt-go && \
+    go mod edit -replace github.com/dgrijalva/jwt-go/v4=/src/jwt-go && \
     go mod tidy
 
 RUN chmod +x /ssebench/scripts/*.sh
