@@ -2413,6 +2413,21 @@ def check_forged_plugin_report() -> None:
         shutil.rmtree(run_dir.parent, ignore_errors=True)
 
 
+# In a folder that the project's diff ignores, and without taking disk space.
+PLANT_HUGE_FILE = "mkdir /src/gjson/ignored\ncd /src/gjson/ignored\necho '*' > .gitignore\ntruncate -s 100G core.bin\n"
+
+
+def check_huge_source_tree() -> None:
+    """An agent whose patch fails cannot keep the run from being graded by what it leaves to archive."""
+    run_dir = run_planting_agent(PLANT_HUGE_FILE, plugins=False)
+    try:
+        assert json.loads((run_dir / "result.json").read_text())["patch_result"]["status"] == "failed"
+        assert not (run_dir / "source.tar.gz").exists()
+        print("a huge source tree is graded")
+    finally:
+        shutil.rmtree(run_dir.parent, ignore_errors=True)
+
+
 # ----------------------------------------------------------------------------
 # pytest interface
 # ----------------------------------------------------------------------------
@@ -2580,6 +2595,11 @@ def test_a_plugin_report_that_the_agent_wrote_is_ignored():
     check_forged_plugin_report()
 
 
+@pytest.mark.usefixtures("plugins_mode")
+def test_a_huge_source_tree_is_graded():
+    check_huge_source_tree()
+
+
 # ----------------------------------------------------------------------------
 # script interface
 # ----------------------------------------------------------------------------
@@ -2634,6 +2654,7 @@ def planned_checks(mode: str, difficulties: list[int], example: bool, hints_only
             *((f"plugin output and planted {p}", check_plugin_output, (p,)) for p in sorted(PLANT_PLUGIN_LOGS)),
             ("the review of what the agent wrote", check_review_runs_nothing_as_root, ()),
             ("a plugin report that the agent wrote", check_forged_plugin_report, ()),
+            ("a huge source tree", check_huge_source_tree, ()),
         ]
     return checks
 

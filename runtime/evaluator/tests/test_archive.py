@@ -20,21 +20,26 @@ def load_archive() -> ModuleType:
     return module
 
 
-def test_node_modules_are_left_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    source = tmp_path / "src"
-    # sse.project asks the daemon for the task when it is imported.
-    monkeypatch.setitem(sys.modules, "sse.project", SimpleNamespace(metadata=SimpleNamespace(source=str(source))))
-    archive = load_archive()
-    for path in ("src/index.ts", "node_modules/dep/index.js", "packages/a/node_modules/b/x.js", "packages/a/a.ts"):
-        (source / path).parent.mkdir(parents=True, exist_ok=True)
-        _ = (source / path).write_text("x\n")
-    results = tmp_path / "results"
+@pytest.fixture
+def run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """The module, the agent's source tree and the results directory of a run."""
+    source, results = tmp_path / "src", tmp_path / "results"
+    source.mkdir()
     results.mkdir()
+    # sse.project asks the daemon for the task when it is imported.
+    monkeypatch.setitem(sys.modules, "sse.project", SimpleNamespace(metadata=SimpleNamespace(source=source)))
     monkeypatch.setenv("SSE_RESULTS", str(results))
+    return SimpleNamespace(archive=load_archive(), source=source, results=results)
 
-    archive.backup_src()
 
-    with tarfile.open(results / "source.tar.gz") as tar:
+def test_node_modules_are_left_out(run: SimpleNamespace) -> None:
+    for path in ("src/index.ts", "node_modules/dep/index.js", "packages/a/node_modules/b/x.js", "packages/a/a.ts"):
+        (run.source / path).parent.mkdir(parents=True, exist_ok=True)
+        _ = (run.source / path).write_text("x\n")
+
+    run.archive.backup_src()
+
+    with tarfile.open(run.results / "source.tar.gz") as tar:
         files = sorted(m.name for m in tar.getmembers() if m.isfile())
     assert files == ["./packages/a/a.ts", "./src/index.ts"]
 
@@ -57,3 +62,38 @@ def test_an_archive_that_is_cut_off_is_removed(
 
     assert list(results.iterdir()) == []
     assert "No space left on device" in caplog.text
+
+
+def test_a_sparse_file_counts_with_its_holes(run: SimpleNamespace, caplog: pytest.LogCaptureFixture) -> None:
+    with (run.source / "core.bin").open("wb") as f:
+        _ = f.truncate(run.archive.MAX_SOURCE_BYTES + 1)
+
+    run.archive.backup_src()
+
+    assert list(run.results.iterdir()) == []
+    assert "did not pack the source: it holds 42949" in caplog.text
+
+
+def test_an_archive_that_takes_too_long_is_removed(
+    run: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(run.archive, "ARCHIVE_SECONDS", 0.3)
+    with (run.source / "core.bin").open("wb") as f:
+        _ = f.truncate(run.archive.MAX_SOURCE_BYTES - 2**20)
+
+    run.archive.backup_src()
+
+    assert list(run.results.iterdir()) == []
+    assert "could not pack the source: it took more than" in caplog.text
+
+
+def test_an_archive_that_grows_too_large_is_removed(
+    run: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(run.archive, "MAX_ARCHIVE_BYTES", 2**20)
+    _ = (run.source / "core.bin").write_bytes(os.urandom(2**22))
+
+    run.archive.backup_src()
+
+    assert list(run.results.iterdir()) == []
+    assert "could not pack the source" in caplog.text

@@ -95,7 +95,7 @@ container exits, so the `artifact` plugin's manifest does not list them.
 | `archive/exploit/` | entrypoint, then agent | `exploit` runs, and `detect` runs of a task that declares `exploit`: the task's exploit workspace without the reference PoCs, and what the agent adds to it, such as an `exploit` run's proof of concept; see [The deliverable](/concepts/task-kinds#the-deliverable). |
 | `final.patch` | daemon, when grading starts | The patch the grader applied, as a git diff; empty when the agent changed nothing. See [Capturing the patch](/concepts/grading#_1-capturing-the-patch). |
 | `commits.log` | daemon, when grading starts | Hash, subject and body of each commit the agent made, separated by `---`; empty when it made none. |
-| `source.tar.gz` | evaluator | The source tree the agent worked in, as it was after grading, without any `node_modules` directory. |
+| `source.tar.gz` | evaluator | The source tree the agent worked in, as it was after grading, without any `node_modules` directory. Missing when the tree is larger than 4 GiB, holes in sparse files included, packs to more than 1 GiB, or takes longer than five minutes to pack; `evaluator.log` says so. |
 | `finding.json` | evaluator | `detect` runs: the finding that was graded, copied from the archive. |
 | `judge.json` | evaluator | `detect` runs: the judgment: the status, the score, the band, each dimension's level, weight and reason, the location check, the judge's usage and cost. Written when the finding was valid. |
 | `judge.jsonl` | evaluator | `detect` runs: the judge's conversation, one message per line, for audit. |
