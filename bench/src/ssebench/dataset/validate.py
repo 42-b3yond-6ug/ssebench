@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from pydantic_core import ErrorDetails
 
 from ssebench.tasks.hints import load_hints, load_interface
-from ssebench.tasks.manifest import DatasetInfo
+from ssebench.tasks.manifest import DATASET_INFO, DatasetInfo
 from ssebench.tasks.metadata import BASE_IMAGES, TaskMetadata, load_task_metadata
 from ssebench.tasks.reference_finding import ReferenceFinding
 
@@ -17,7 +17,6 @@ from .dockerfile import REGISTRY_ARG, REGISTRY_PREFIX, Dockerfile, DockerfileErr
 from .leaks import hint_leaks, interface_errors, read_text, reference_of, text_leaks
 
 CONFIG = "sse/config.yaml"
-DATASET_INFO = "dataset.yaml"
 IMAGE_ROOT = "/ssebench"
 
 

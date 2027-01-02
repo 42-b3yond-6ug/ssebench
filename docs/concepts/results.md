@@ -99,6 +99,7 @@ container exits, so the `artifact` plugin's manifest does not list them.
 | `finding.json` | evaluator | `detect` runs: the finding that was graded, copied from the archive. |
 | `judge.json` | evaluator | `detect` runs: the judgment: the status, the score, the band, each dimension's level, weight and reason, the location check, the judge's usage and cost. Written when the finding was valid. |
 | `judge.jsonl` | evaluator | `detect` runs: the judge's conversation, one message per line, for audit. |
+| `regrade/saved/`, `regrade/control/` | the CLI's fresh containers | The result and the logs of [grading the run again](/concepts/grading#when-a-run-has-no-grade), and of the untouched project; only when the run ended without a grade. |
 | `exploit/<name>` | evaluator | `exploit` runs: the proof of concept that was graded, copied from the archive. |
 | `reference.patch` | the CLI, after the run | The task's reference patch, copied from the task folder when the task has one, for reports and the web UI. |
 | `post-review.txt` | a reviewer, after the run | An optional plain-text note about the run. Neither the agent nor the runtime writes it; the web UI shows it in a **Review** tab when it is there. It sits at the top of the run directory, not in `archive/`. |
@@ -110,6 +111,7 @@ container exits, so the `artifact` plugin's manifest does not list them.
 | `opencode.log` | entrypoint | The OpenCode server's log; empty unless the image has OpenCode. |
 | `scriptrunner-<ms>.log` | daemon | The command line, exit code, standard output and standard error of one task script, named by the time it started in milliseconds. There is one for each check `test_patch` ran during the run, followed by those of grading. |
 | `patch-<ms>.log` | daemon | The result of applying the hidden tests before an intent test. |
+| `tests-function_test.json`, `tests-intent_test.json` | daemon, in grading | The tests that the check `reported`, and the expected ones that are `missing`; only for a task with [recorded tests](/concepts/grading#recorded-tests). |
 | `plugins/<name>.log`, `plugins/results.json` | entrypoint | The output of each [plugin](/concepts/plugins-and-hooks) and how it ended; only when plugins ran. `archive/plugins/` has a copy, where versions before 1.3 wrote them. |
 | `archive/<plugin>/` | the plugin | A plugin's own output, such as `archive/artifact/manifest.json`. |
 | `archive/<name>.moved-<random>` | the agent | What the agent had left in the place of a plugin's output. The entrypoint renames it; it has no other use, so it is worth a look. |
@@ -160,12 +162,15 @@ above produces:
 | `patch_result.pov_total` | int or null | Proofs of concept the task has. |
 | `patch_result.func_test_success` | bool or null | The project's own tests passed. |
 | `patch_result.intent_test_success` | bool or null | The tests of the upstream fix passed. |
-| `patch_result.error_msg` | string or null | The first failure: `Build failed`, `PoC failed: <poc>`, `Function test failed`, `Intent test failed` or `Patch apply failed`; or, with `status` `error`, why the run was not graded or says nothing about the model: `Timeout (<n>s)`, `Exception: <message>`, `No check ran`, or `The agent exited with status <n> and ...` with what went wrong: `the model answered no call`, `the LiteLLM proxy restarted or stopped during the run` or `the provider refused its model calls because the account has no credit left`. |
+| `patch_result.error_msg` | string or null | The first failure: `Build failed`, `PoC failed: <poc>`, `Function test failed`, `Intent test failed` or `Patch apply failed`, where the two test failures go on with `: exit status 0, but <n> of <m> expected tests were not reported: <the first five>` when the run failed only because [recorded tests](/concepts/grading#recorded-tests) are missing; `The run ended without a grade, ...` for a run that [counts as failed](/concepts/grading#when-a-run-has-no-grade) for that; or, with `status` `error`, why the run was not graded or says nothing about the model: `Timeout (<n>s)`, `Exception: <message>`, `Not graded: <reason>`, `No check ran`, or `The agent exited with status <n> and ...` with what went wrong: `the model answered no call`, `the LiteLLM proxy restarted or stopped during the run` or `the provider refused its model calls because the account has no credit left`. |
 | `patch_result.error_log` | string or null | The output of the check that failed first. Its last line says when the kernel killed a process of the check because [memory ran out](/concepts/grading#out-of-memory). |
+| `patch_result.tests_unchecked` | string | Only when the run was graded without looking for the task's [recorded tests](/concepts/grading#recorded-tests): why, such as `the expected tests are recorded on amd64, and this run is on arm64`. |
 | `runtime_result.agent_duration` | int | Seconds the agent ran. |
 | `runtime_result.agent_timeout` | bool | The agent reached `--timeout` and was stopped, or exited with 124 to say it stopped itself at the limit. |
 | `runtime_result.agent_exit_code` | int or null | The agent's exit status, 124 after a timeout. `null` when the container did not record one, as with a runtime that predates the field. |
 | `runtime_result.evaluator_timeout` | bool | Grading did not finish within the time limit. |
+| `runtime_result.grading_failure` | object | Only when the run has no grade and the container knows at which step that happened: `step` is `agent_phase_end` or `grading`, and `by_run` says whether something that the run did or left behind is known to be the reason. |
+| `regrade` | object | Only when the run ended without a grade: how it was [graded again](/concepts/grading#when-a-run-has-no-grade), as in the [summary](#the-summary). |
 | `config` | object | The run settings, as in the [summary](#the-summary). |
 
 `null` means the check did not run: the task does not have it, or an earlier
@@ -218,6 +223,8 @@ comes from the CLI. For the dummy run (the task config shortened):
   "run_id": "20260929-153012-a1b2c3",
   "started_at": "2026-09-29T15:30:12.418613Z",
   "task_files_sha256": "5c2f0f0b8f3a4a5f6f0c1f0d9f5f7f4f0a3b1c9e8d7c6b5a4f3e2d1c0b9a8f7e",
+  "dataset_version": "pilot-v3",
+  "ssebench_version": "1.3.0",
   "plugin_results": [],
   "patch_scan": {
     "version": 1,
@@ -252,12 +259,26 @@ comes from the CLI. For the dummy run (the task config shortened):
 | `run_id` | The run's ID, the name of its directory. |
 | `started_at` | When the run's container was started, in UTC. It orders the runs of one task, model and agent; [the report](#reports) takes the latest. |
 | `task_files_sha256` | One SHA-256 for all files of the task when the run started, by which `--skip-graded` notices a changed task; `null` when they were not known. |
-| `patch_scan` | What the [patch scan](#patch-scan) found in the patch of a `repair` run; `null` when the patch was not scanned. |
+| `dataset_version` | The [version of the dataset](/dataset/manifest#dataset-version) the task is from; `null` when it has none. A summary from before 1.3 has no such field. |
+| `ssebench_version` | The version of `ssebench` that ran and graded the task. A release can change how runs are graded, which its release notes say. A summary from before 1.3 has no such field. |
 | `plugin_results` | How each [plugin](/concepts/plugins-and-hooks#outcomes) that ran ended: `name`, `hook`, `status` (`ok`, `skipped`, `failed`, `timeout` or `error`), `exit_code`, `duration_seconds`, `reason` for a skipped one and `error` for one that failed. Empty when none ran. |
+| `patch_scan` | What the [patch scan](#patch-scan) found in the patch of a `repair` run; `null` when the patch was not scanned. |
+
+`regrade` is there only when the run [ended without a grade](/concepts/grading#when-a-run-has-no-grade)
+although its model had answered:
+
+| Field | Meaning |
+|---|---|
+| `step` | What the run was at: `agent` (the container ended during the agent's work), `agent_phase_end`, `saving` the patch, proof of concept or finding, or `grading`. |
+| `error` | What the run said when it ended. |
+| `saved` | What grading the saved patch, proof of concept or finding again gave: `passed`, `failed` or `error`; `null` when that was not done. |
+| `control` | The same for the untouched project, or in the other kinds the task's own proof of concept or finding, which shows whether the checks work on this machine; `null` when it was not needed. |
+| `undecided` | Why the run stayed an `error`, such as `the run was stopped` or `the disk of the results is almost full`; `null` when it has a grade. |
+| `finished` | `false` while the run is graded again, and for good if `ssebench run` ended before that was over. |
 
 When the container leaves `result.json` empty, for example because it failed to
-start, the CLI still writes it and the summary, with `status` `error`, every
-check `null`, `error_msg` set to `No result: evaluator did not produce output`,
+start, the CLI still writes it and the summary, with `status` `error` unless the run
+could be graded again, every check `null`, `error_msg` set to `No result: evaluator did not produce output`,
 followed by a short reason when the backend could not finish the run, and
 `agent_duration` 0. The log of `ssebench` has the details of that reason. When `result.json` has no `status`, as from an
 evaluator that predates the field, the CLI derives it from the checks in the
@@ -270,12 +291,10 @@ disk, the command fails and prints it, with the path to save it under.
 
 The CLI also sets `status` to `error`, keeping the checks as graded, when the
 agent exited non-zero (`runtime_result.agent_exit_code`) and the proxy booked no
-spend for the run: the model never answered, for example because the agent
+spend for the run and logged no answered call: the model never answered, for example because the agent
 never started or the provider key is invalid, and the grade is that of the
 unmodified project. `error_msg` says so. Because the proxy books spend in
-batches, the CLI waits up to 15 seconds for it before it decides. A model without prices in `models/` always
-shows a spend of 0, so give it `input_cost_per_token` and `output_cost_per_token`
-for this check to work. When the proxy does not report the spend (`null`), a run
+batches, the CLI waits up to 15 seconds for it before it decides. When the proxy does not report the spend (`null`), a run
 whose agent exited non-zero is an `error` too, because the proxy may have been
 down for the agent as well; a run whose agent exited with 0 keeps its grade.
 
@@ -533,10 +552,15 @@ intent tests, followed by a table of every task. It leaves
 [reference runs](#reference-runs) out and says how many it left out. It also
 leaves out runs with `status` `error`, which were not graded, never got an
 answer from the model, or lost the proxy or the provider's credit, and lists
-them, since they say nothing about the model. A table counts them for each model
-and agent by the reason: the model never answered, the proxy restarted, the
-credit ran out, or another.
-It also lists the runs that passed with a patch that the
+them. A table shows the share of each model and agent's runs that ended in an
+error, and counts them by the reason: the container ended while the agent was
+still working (**Ended early**), the patch was too large to be graded again, the
+model never answered, the proxy restarted, the credit ran out, or another. An
+agent can cause some of these, so a share above 10% is marked; compare it before
+you compare the scores. The last column counts the runs that have `failed`
+[because what they left behind could not be graded](/concepts/grading#when-a-run-has-no-grade).
+
+The report also lists the runs that passed with a patch that the
 [patch scan](#patch-scan) flags, and scans the patches of runs from before the
 scan itself; they count like any other run.
 `just report anonymous` replaces the task IDs with short hashes.
@@ -557,7 +581,30 @@ which it counts:
   a row for each run, numbered `#1`, `#2`, ... from the earliest.
 
 `tools/report/collect.py` applies the rule and writes the JSON that the
-report reads (`--runs latest|all`, `--results`, `--output`).
+report reads (`--runs latest|all`, `--dataset-version`, `--results`,
+`--output`).
+
+### Dataset versions
+
+A new [dataset version](/dataset/manifest#dataset-version) changes what some
+tasks measure, so results of different versions do not belong in one score. The
+report counts the runs of one version: the highest that a model ran on, such as
+`pilot-v3` before `pilot-v2`; runs of the `reference` agent do not decide. The
+command and the report both say how many runs of other versions they left out.
+When models ran on several datasets, such as `pilot-v3` and `example-v1`, the
+command stops and asks for a version. The third argument of `just report` names
+one:
+
+- `just report default latest pilot-v2` reports on that version.
+- `just report default latest unknown` reports on the runs whose summary names
+  no version, which are those from before 1.3. They used `pilot-v2` or
+  `pilot-v1`, and count by default only when no run names a version.
+- `just report default latest all` counts every run, whatever its version. Use
+  it for results of several datasets.
+
+Old results stay valid for the version they were made with. For results on a new
+version, run every task again; [`--skip-graded`](/reference/cli) does not count
+a run of another dataset version as graded.
 
 The report has one section per [task kind](/concepts/task-kinds) that has
 runs, and in each a row per model, agent, hint level and difficulty level,

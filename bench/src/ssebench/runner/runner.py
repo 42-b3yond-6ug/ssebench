@@ -325,6 +325,7 @@ def record_results(
     out_of_credit: Callable[[float], bool] | None = None,
     failure: str | None = None,
     task_files_sha256: str | None = None,
+    dataset_version: str | None = None,
     stopped_at: float | None = None,
 ) -> PerTaskEvaluationResult:
     """Complete the run's result.json with the run settings, write the summary beside it, and return it.
@@ -416,6 +417,7 @@ def record_results(
         run_id=run_id,
         started_at=started_at,
         task_files_sha256=task_files_sha256,
+        dataset_version=dataset_version,
     )
     if per_task_result.over_budget:
         logger.warning(f"The run spent ${spend:.2f}, clearly more than its budget of ${MAX_BUDGET}: look at its calls")
@@ -490,13 +492,14 @@ class BenchmarkRunner(ABC):
         self.hint_level = hint_level
         self.images: Images | None = None
         self.task_files: str | None = None
+        self.dataset_version: str | None = None
 
     def build(self):
         """Make the images of the run available: build the layers, or with `prebuilt` pull the published ones."""
         if not self.prebuilt and not self.backend.builds_images:
             raise UserError(f"The {self.backend.name} backend cannot build images; use prebuilt images")
         # Before the images, which hold these files: they can change during a build.
-        self.task_files = self.task.files_sha256()
+        self.task_files, self.dataset_version = self.task.files_sha256(), self.task.dataset_version()
         self.images = self.backend.prepare_images(self.image_request())
 
     @abstractmethod
@@ -512,7 +515,8 @@ class BenchmarkRunner(ABC):
         """The earlier run that makes this one needless, and its grade, passed or failed.
 
         It is the run that the report counts for this task, model and agent: the latest with the same settings
-        that change what a run measures. Its other settings and the task's files must be the same too.
+        that change what a run measures. Its other settings, the task's files and the dataset version, of which the
+        report counts one, must be the same too.
         """
         config, files = self._run_config(), self.task.files_sha256()
         measured = {"task_kind", "hint_level", "difficulty", "detect_grader", "line_tolerance"}
@@ -532,6 +536,8 @@ class BenchmarkRunner(ABC):
         _, run_id, latest = max(runs, key=lambda run: run[:2])
         status = latest.grade.status
         if status not in ("passed", "failed") or latest.config != config or latest.task_files_sha256 != files:
+            return None
+        if latest.dataset_version != self.task.dataset_version():
             return None
         return directory / run_id, status
 
@@ -626,6 +632,7 @@ class BenchmarkRunner(ABC):
                 out_of_credit=out_of_credit,
                 failure=failure,
                 task_files_sha256=self.task_files,
+                dataset_version=self.dataset_version,
                 stopped_at=stopped_at(),
             )
 

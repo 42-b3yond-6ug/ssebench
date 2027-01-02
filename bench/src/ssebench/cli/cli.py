@@ -536,7 +536,7 @@ def build_parser(commands: Sequence[Command] = ()) -> tuple[argparse.ArgumentPar
         "--skip-graded",
         action="store_true",
         help="Do nothing if the run that the report counts for this task, model and agent is graded passed or failed, "
-        "and its task files and the settings in its summary are the same as now. It does not notice a change of "
+        "and its task files, its dataset version and the settings in its summary are the same as now. It does not notice a change of "
         "--judge-budget, --backend, --prebuilt, the agent's image, the model's definition in models/ or SSEBench "
         "itself. `just run-all` passes it on, which continues a batch that was stopped without paying twice",
     )

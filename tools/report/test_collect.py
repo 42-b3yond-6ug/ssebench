@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from collect import collect, find_summaries, main
+from collect import collect, find_summaries, main, report_data
 
 FIXTURE_RESULTS = Path(__file__).resolve().parent / "fixtures" / "results"
 TEMPLATE = FIXTURE_RESULTS / "gjson-196-bf4efcb/claude-sonnet-4-6/claude-code/20260602-101000-a83c19/summary.json"
@@ -23,12 +23,15 @@ def write_run(
     model: str = "claude-sonnet-4-6",
     agent: str = "claude-code",
     spend: float = 0.0,
+    version: str | None = None,
+    reference: bool = False,
 ) -> Path:
     """A run's summary at its place under `results`, started `minutes` after START; none without a start time."""
     summary: dict[str, Any] = json.loads(TEMPLATE.read_text())
     summary["task"]["id"] = task
-    summary["config"].update(model=model, agent=agent)
+    summary["config"].update(model=model, agent=agent, reference_run=reference)
     summary["spend"] = spend
+    summary["dataset_version"] = version
     summary["run_id"] = run_id
     summary["started_at"] = None if minutes is None else (START + timedelta(minutes=minutes)).isoformat()
     directory = results / task / model / agent / run_id
@@ -185,8 +188,8 @@ def test_main_writes_the_combined_json(tmp_path: Path) -> None:
     assert main(["--results", str(results), "--output", str(output), "--runs", "all"]) == 0
     every = json.loads(output.read_text())
 
-    assert [r["spend"] for r in latest] == [2]
-    assert [r["spend"] for r in every] == [1, 2]
+    assert [r["spend"] for r in latest["runs"]] == [2]
+    assert [r["spend"] for r in every["runs"]] == [1, 2]
 
 
 def test_main_fails_when_there_is_nothing_to_report(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -218,3 +221,59 @@ def test_the_patch_of_a_run_from_before_the_scan_is_scanned_now(tmp_path: Path) 
 
     assert [reason["rule"] for reason in scans["old"]["reasons"]] == ["exit", "startup"]
     assert scans["without-a-patch"] is None
+
+
+def test_runs_of_different_dataset_versions_are_not_mixed(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    _ = write_run(tmp_path, "before-versions", 0)
+    _ = write_run(tmp_path, "old", 10, task="old-only", version="pilot-v2")
+    _ = write_run(tmp_path, "new", 20, version="pilot-v3")
+
+    data = report_data(tmp_path)
+
+    assert ids(data["runs"]) == ["new"]
+    assert (data["dataset_versions"], data["left_out"]) == (["pilot-v3"], {"pilot-v2": 1, "unknown": 1})
+    assert "Left out 2 runs of other dataset versions (pilot-v2: 1, unknown: 1)" in caplog.text
+    assert ids(collect(tmp_path, version="pilot-v2")) == ["old"]
+    assert ids(collect(tmp_path, version="unknown")) == ["before-versions"]
+    assert report_data(tmp_path, "all", "all")["left_out"] == {} and len(collect(tmp_path, "all", "all")) == 3
+
+
+def test_the_highest_version_counts_even_when_an_older_one_ran_last(tmp_path: Path) -> None:
+    _ = write_run(tmp_path, "new", 0, version="pilot-v10")
+    _ = write_run(tmp_path, "old-again", 10, version="pilot-v9")
+
+    assert ids(collect(tmp_path)) == ["new"]
+
+
+def test_a_reference_run_does_not_choose_the_version(tmp_path: Path) -> None:
+    _ = write_run(tmp_path, "model", 0, version="pilot-v3")
+    _ = write_run(tmp_path, "check", 10, agent="reference", model="none", version="pilot-v4", reference=True)
+    _ = write_run(tmp_path, "example", 20, agent="reference", model="none", version="example-v1", reference=True)
+
+    assert ids(collect(tmp_path)) == ["model"]
+
+
+def test_a_reference_run_does_not_hide_runs_from_before_versions(tmp_path: Path) -> None:
+    _ = write_run(tmp_path, "model", 0)
+    _ = write_run(tmp_path, "check", 10, agent="reference", model="none", version="pilot-v3", reference=True)
+
+    assert ids(collect(tmp_path)) == ["model"]
+
+
+def test_runs_of_several_datasets_need_a_version(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    for i in range(5):
+        _ = write_run(tmp_path, f"pilot-{i}", i, task=f"task-{i}", version="pilot-v3")
+    _ = write_run(tmp_path, "example", 10, task="an-example", version="example-v1")
+
+    args = ["--results", str(tmp_path), "--output", str(tmp_path / "out.json")]
+    assert main(args) == 1
+    assert "several datasets (example-v1, pilot-v3)" in caplog.text
+    assert main([*args, "--dataset-version", "pilot-v3"]) == 0
+    assert len(json.loads((tmp_path / "out.json").read_text())["runs"]) == 5
+
+
+def test_a_dataset_version_without_runs_is_an_error(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    _ = write_run(tmp_path, "r1", 0, version="pilot-v3")
+    args = ["--results", str(tmp_path), "--dataset-version", "pilot-v9", "--output", str(tmp_path / "out.json")]
+    assert main(args) == 1
+    assert "No run of dataset version pilot-v9" in caplog.text

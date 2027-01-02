@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from collect import Selection, collect
+from collect import Selection, report_data
 
 REPORT_DIR = Path(__file__).resolve().parent
 FIXTURE_RESULTS = REPORT_DIR / "fixtures" / "results"
@@ -56,7 +56,7 @@ def render(
     report = tmp_path / "report"
     shutil.copytree(REPORT_DIR, report, ignore=shutil.ignore_patterns("fixtures", "__pycache__", "*.py", "*.pdf"))
     # `just report` combines the summaries with tools/report/collect.py.
-    (report / "result.json").write_text(json.dumps(collect(results, runs)))
+    (report / "result.json").write_text(json.dumps(report_data(results, runs)))
 
     assert TYPST is not None
     args = ["--input", f"preset={preset}"]

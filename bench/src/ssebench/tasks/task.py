@@ -74,6 +74,10 @@ class Task(DockerLayerMixin, ABC):
         """One SHA-256 for the task's files as they are now, if they are known: two runs of one task ID can differ."""
         return None
 
+    def dataset_version(self) -> str | None:
+        """The version of the dataset the task is from, such as `pilot-v3`, if it has one."""
+        return None
+
     def task_file(self, relative: Path | str) -> Path | None:
         """A file of the task, by its path in the task config (relative to `sse/`), from the task folder."""
         folder = self.task_folder()

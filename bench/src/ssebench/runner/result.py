@@ -10,6 +10,7 @@ from ssebench.models.model import OVER_BUDGET
 from ssebench.runner.plugin_report import PluginOutcome
 from ssebench.runner.scan import PatchScan
 from ssebench.tasks.metadata import TaskMetadata, read_leniently
+from ssebench.version import VERSION
 
 
 class PatchResult(BaseModel):
@@ -310,6 +311,10 @@ class PerTaskEvaluationResult(_OneGrade):
     started_at: datetime | None = None
     # One SHA-256 for the files of the task when the run started; None when they were not known.
     task_files_sha256: str | None = None
+    # The version of the task's dataset, such as pilot-v3, and the version of SSEBench that graded the run: results of
+    # different versions are not always comparable. None when not known, as in a summary from before 1.3.
+    dataset_version: str | None = None
+    ssebench_version: str | None = None
     # How each plugin that ran ended, from the container's plugin report.
     plugin_results: list[PluginOutcome] = []
     # What a person should look at in the patch of a repair run; it has no part in the grade. None when it was not
@@ -331,6 +336,7 @@ class PerTaskEvaluationResult(_OneGrade):
         run_id: str | None = None,
         started_at: datetime | None = None,
         task_files_sha256: str | None = None,
+        dataset_version: str | None = None,
     ) -> Self:
         return cls(
             task=tm,
@@ -345,4 +351,6 @@ class PerTaskEvaluationResult(_OneGrade):
             run_id=run_id,
             started_at=started_at,
             task_files_sha256=task_files_sha256,
+            dataset_version=dataset_version,
+            ssebench_version=VERSION,
         )

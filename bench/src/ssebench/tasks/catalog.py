@@ -294,5 +294,9 @@ class CatalogTask(Task):
         return files_digest(self.entry.files) if self.entry.files is not None else None
 
     @override
+    def dataset_version(self) -> str | None:
+        return self.catalog.manifest.version
+
+    @override
     def get_task_metadata(self) -> TaskMetadata:
         return self.entry.metadata
