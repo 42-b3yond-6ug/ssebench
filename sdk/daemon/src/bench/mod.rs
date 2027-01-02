@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, anyhow, bail};
 use serde::Serialize;
 
+use crate::tools::evidence::{Evidence, Recorded};
+
 pub use metadata::{
     HintLevel, Hints, InterfaceItem, Metadata, PublicExploit, PublicMetadata,
     PublicTaskDescription, Scripts, TaskKind, check_plain_strings, load_hints, load_interface,
@@ -40,6 +42,8 @@ pub struct BenchCore {
     hints: Option<Hints>,
     /// `repair.interface`, if the task has one.
     interface: Option<Vec<InterfaceItem>>,
+    /// The tests that grading wants to see, if they are recorded.
+    recorded_tests: Recorded,
 }
 
 /// Who asks for `GET /project`, and what the run allows them to see.
@@ -143,6 +147,8 @@ impl BenchCore {
             })
             .transpose()?;
 
+        let recorded_tests = Evidence::of_task(&metadata.id, project_path)?;
+
         Ok(BenchCore {
             root: project_path.to_path_buf(),
             metadata,
@@ -153,7 +159,13 @@ impl BenchCore {
             ground_truth_patch_file,
             hints,
             interface,
+            recorded_tests,
         })
+    }
+
+    /// The tests that grading wants to see, if they are recorded.
+    pub fn recorded_tests(&self) -> &Recorded {
+        &self.recorded_tests
     }
 
     /// The task directory

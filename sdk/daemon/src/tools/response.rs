@@ -6,6 +6,12 @@ pub struct ScriptResult {
     pub code: i32,
     pub stdout: String,
     pub stderr: String,
+    /// Why the daemon counts the run as failed although it exited with status 0.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Why the tests recorded for the task were not looked for in the output.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unchecked: Option<String>,
 }
 
 impl ScriptResult {
@@ -14,6 +20,8 @@ impl ScriptResult {
             code,
             stdout,
             stderr,
+            reason: None,
+            unchecked: None,
         }
     }
 
@@ -24,11 +32,7 @@ impl ScriptResult {
 
 impl From<crate::util::ScriptOutput> for ScriptResult {
     fn from(output: crate::util::ScriptOutput) -> Self {
-        Self {
-            code: output.code,
-            stdout: output.stdout,
-            stderr: output.stderr,
-        }
+        Self::new(output.code, output.stdout, output.stderr)
     }
 }
 

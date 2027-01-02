@@ -9,8 +9,8 @@ use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
 
 use crate::bench::BenchCore;
-use crate::isolation::{TaskRunner, Workspace};
-use crate::util::{ScriptOutput, create_timestamped_log, ssebench_repo_path};
+use crate::isolation::{LineReader, TaskRunner, Workspace};
+use crate::util::{ScriptOutput, create_timestamped_log, results_dir, ssebench_repo_path};
 
 mod exploit;
 
@@ -20,6 +20,7 @@ pub use exploit::{
 };
 
 use super::Tool;
+use super::evidence::{Recorded, ReportedTests, TestCheck};
 use super::response::{ScriptResult, ToolResult};
 use super::{ToolRequest, ToolResponse, parse_and_run};
 
@@ -202,7 +203,16 @@ impl Bencher {
     /// Run a command of a check. One that is still running after `limit` is
     /// killed with everything it started, and the check has failed.
     fn run_check(&self, cmd: Command, limit: Option<Duration>) -> Result<ScriptOutput> {
-        let (mut output, timed_out) = self.runner.run_within(cmd, limit)?;
+        self.run_check_reading(cmd, limit, None)
+    }
+
+    fn run_check_reading(
+        &self,
+        cmd: Command,
+        limit: Option<Duration>,
+        readers: Option<[LineReader; 2]>,
+    ) -> Result<ScriptOutput> {
+        let (mut output, timed_out) = self.runner.run_reading(cmd, limit, readers)?;
         if timed_out {
             // It can have exited with 0 just before it was killed.
             output.code = TIMED_OUT;
@@ -321,9 +331,43 @@ impl Bencher {
             .clone()
             .ok_or_else(|| anyhow!("test script not configured"))?;
         let workspace = self.project_workspace(grading)?;
-        let mut cmd = self.runner.command(&script);
+        self.run_test_script(&script, &workspace, TestCheck::Function, grading, limit)
+    }
+
+    /// Run the test script in `workspace`. When `grading`, a run that exits
+    /// with status 0 must also report the tests that are recorded for the
+    /// task. During the agent phase it need not: recording can make the output
+    /// longer, and the agent reads that.
+    fn run_test_script(
+        &self,
+        script: &Path,
+        workspace: &Workspace,
+        check: TestCheck,
+        grading: bool,
+        limit: Option<Duration>,
+    ) -> Result<BencherResult> {
+        let mut cmd = self.runner.command(script);
         cmd.current_dir(workspace.src());
-        self.run_check(cmd, limit).map(Into::into)
+        let evidence = match self.bench.recorded_tests() {
+            Recorded::Tests(evidence) if grading => evidence,
+            recorded => {
+                let mut result: BencherResult = self.run_check(cmd, limit)?.into();
+                if let (Recorded::Unchecked(why), true) = (recorded, grading) {
+                    result.unchecked = Some(why.clone());
+                }
+                return Ok(result);
+            }
+        };
+        evidence.set_env(&mut cmd);
+        let reported = ReportedTests::default();
+        let readers = [evidence.reader(&reported)?, evidence.reader(&reported)?];
+        let output = self.run_check_reading(cmd, limit, Some(readers))?;
+        let (result, report) = evidence.judge(check, output.into(), reported);
+        let path = results_dir().join(format!("tests-{}.json", check.name()));
+        if let Err(e) = std::fs::write(&path, serde_json::to_vec(&report)?) {
+            log::warn!("failed to write {}: {e}", path.display());
+        }
+        Ok(result)
     }
 
     /// Run test with a patch. The patch can be used to add new tests, or modify existing tests.
@@ -379,9 +423,7 @@ impl Bencher {
             );
         }
 
-        let mut cmd = self.runner.command(&script);
-        cmd.current_dir(workspace.src());
         let left = limit.map(|d| d.saturating_sub(started.elapsed()));
-        self.run_check(cmd, left).map(Into::into)
+        self.run_test_script(&script, &workspace, TestCheck::Intent, grading, left)
     }
 }

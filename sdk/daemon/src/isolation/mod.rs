@@ -19,8 +19,8 @@ pub use account::{
     Account, agent_account, assistant_account, effective_uid, is_root, parse_passwd,
 };
 pub use exec::{
-    TrackedGroup, kill_all_processes_of, kill_live_groups, processes_of, run_captured,
-    run_captured_within,
+    LineReader, TrackedGroup, kill_all_processes_of, kill_live_groups, processes_of, run_captured,
+    run_captured_reading, run_captured_within,
 };
 pub use fs::{
     chmod_dir, copy_file, copy_tree, cut_deep_folders, remove_owned_by, remove_owned_by_except,

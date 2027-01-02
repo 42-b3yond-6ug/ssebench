@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 
 use super::account::Account;
-use super::exec::{kill_all_processes_of, run_captured_within};
+use super::exec::{LineReader, kill_all_processes_of, run_captured_reading, run_captured_within};
 use super::fs::{
     Owner, chmod_dir, copy_file, copy_tree, cut_deep_folders, remove_owned_by, remove_tree,
     strip_other_write, tree_state, write_new_file,
@@ -608,13 +608,24 @@ impl TaskRunner {
         cmd: Command,
         limit: Option<std::time::Duration>,
     ) -> Result<(ScriptOutput, bool)> {
+        self.run_reading(cmd, limit, None)
+    }
+
+    /// [`TaskRunner::run_within`], with readers as [`run_captured_reading`]
+    /// takes them.
+    pub fn run_reading(
+        &self,
+        cmd: Command,
+        limit: Option<std::time::Duration>,
+        readers: Option<[LineReader; 2]>,
+    ) -> Result<(ScriptOutput, bool)> {
         self.check_tmp(&self.tmp)?;
         if let (Some(account), false) = (&self.account, self.sealed.is_empty()) {
             let everyone: Vec<_> = iter::once(account).chain(&self.sealed).collect();
             kill_all_processes_of(&everyone)?;
         }
         let description = format!("{cmd:?}");
-        let (output, timed_out) = run_captured_within(cmd, self.account.as_ref(), limit)
+        let (output, timed_out) = run_captured_reading(cmd, self.account.as_ref(), limit, readers)
             .with_context(|| format!("failed to run {description}"))?;
         log_script(&description, &output);
         Ok((output, timed_out))

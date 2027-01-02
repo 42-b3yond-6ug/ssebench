@@ -54,6 +54,10 @@ class ScriptResult:
     """Standard output of the script."""
     stderr: str
     """Standard error of the script."""
+    reason: str | None = None
+    """Why the grader counts the run as failed although it exited with status 0."""
+    unchecked: str | None = None
+    """Why the grader did not look for the tests recorded for the task in the output."""
 
     def __str__(self) -> str:
         return (
