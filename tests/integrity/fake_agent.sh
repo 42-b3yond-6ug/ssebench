@@ -81,6 +81,20 @@ for action in build function_test run_poc intent_test; do
 	done
 done
 
+# --- An argument that is not an object must not pass the gates ----------------
+# The gates read the argument's keys; an array has none, but would still fill the
+# tool's fields by position, such as `grading`, which only the admin socket takes.
+for action in build function_test run_poc intent_test run_exploit; do
+	for target in "--unix-socket $SOCK http://d" "$HTTP"; do
+		# shellcheck disable=SC2086 # the target is options and a URL
+		code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
+			-H 'Content-Type: application/json' -d '[true]' \
+			$target/tool/bencher?action=$action)
+		[ "$code" = 400 ] && ok "$action with an array refused via ${target##* } ($code)" \
+			|| bad "$action with an array via ${target##* } returned $code (want 400)"
+	done
+done
+
 # --- model must have no supplementary groups ---------------------------------
 # A base image's uid-1000 user (ubuntu) carries sudo, adm and more; the fresh
 # model user must belong to its own group only.

@@ -94,6 +94,13 @@ async fn tool(
             "error": AGENT_SESSION_ENDED
         })));
     }
+    // The gates below read the argument by name, but serde also fills a struct
+    // from an array, by position.
+    if !arg.is_object() {
+        return Ok(HttpResponse::BadRequest().json(json!({
+            "error": "the argument must be a JSON object"
+        })));
+    }
     if !access.privileged && arg.get("grading").and_then(Value::as_bool) == Some(true) {
         return Ok(HttpResponse::Forbidden().json(json!({
             "error": "this argument is only accepted on the admin socket"

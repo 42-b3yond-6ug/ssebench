@@ -187,7 +187,7 @@ Request body (`application/json`): [GradingArgument](#gradingargument) \| [PocAr
 | Status | Body | Description |
 |---|---|---|
 | `200` | [ScriptResult](#scriptresult) \| [ExploitRun](#exploitrun) | The action ran: its script's exit code and output, or for `run_exploit` the build and the verdict. |
-| `400` |  | The `action` parameter is missing, the body is not JSON, or the `build` of `run_exploit` is not one of its names as a string. |
+| `400` |  | The `action` parameter is missing, the body is not a JSON object, or the `build` of `run_exploit` is not one of its names as a string. |
 | `403` | [Error](#error) | On an agent-facing listener: a `bencher` action that the task kind or the difficulty level withholds, an argument with `grading: true`, `run_exploit` on the patched build or the decoy, or any tool after the agent phase. On the admin socket: `run_exploit` on those builds before the agent phase has ended. |
 | `500` | [Error](#error) | An unknown tool or action, an invalid argument, a script the task does not have, hidden tests that do not apply (`git apply failed`), or for `run_exploit` a task without `exploit` or a proof of concept that is empty or larger than 1 MiB. |
 

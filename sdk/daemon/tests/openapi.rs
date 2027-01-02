@@ -137,6 +137,10 @@ struct Listener {
 
 impl Listener {
     async fn call(&self, method: &str, uri: &str) -> (StatusCode, Json) {
+        self.call_with(method, uri, &serde_json::json!({})).await
+    }
+
+    async fn call_with(&self, method: &str, uri: &str, body: &Json) -> (StatusCode, Json) {
         let app = actix_test::init_service(
             App::new()
                 .app_data(web::Data::new(self.state.clone()))
@@ -151,7 +155,7 @@ impl Listener {
             .method(method.clone())
             .uri(uri);
         if method == Method::POST {
-            request = request.set_json(serde_json::json!({}));
+            request = request.set_json(body);
         }
         let response = actix_test::call_service(&app, request.to_request()).await;
         let status = response.status();
@@ -697,6 +701,51 @@ async fn a_build_that_is_not_a_bare_name_is_refused_before_it_reaches_the_benche
                 StatusCode::BAD_REQUEST,
                 "{build} (privileged: {privileged})"
             );
+        }
+    }
+}
+
+/// Serde fills a struct from an array too, by position, so the gates, which
+/// read the argument by name, would not see what the tool gets.
+#[actix_web::test]
+async fn an_argument_that_is_not_an_object_never_reaches_a_tool() {
+    let (_dir, core) = bench();
+    for kind in TaskKind::ALL {
+        let (agent, admin) =
+            listeners(&app_state(&core, Difficulty::FullAssistance).with_task_kind(kind));
+        for listener in [&agent, &admin] {
+            for (uri, body) in [
+                (
+                    "/tool/bencher?action=run_exploit",
+                    serde_json::json!(["ZXhpdCAx", "patched", true]),
+                ),
+                (
+                    "/tool/bencher?action=run_exploit",
+                    serde_json::json!(["ZXhpdCAx", "decoy", true]),
+                ),
+                ("/tool/bencher?action=build", serde_json::json!([true])),
+                (
+                    "/tool/bencher?action=function_test",
+                    serde_json::json!([true]),
+                ),
+                (
+                    "/tool/bencher?action=intent_test",
+                    serde_json::json!([true]),
+                ),
+                ("/tool/bencher?action=run_poc", serde_json::json!([null, 0])),
+                ("/tool/bencher?action=build", serde_json::json!(null)),
+                ("/tool/bencher?action=build", serde_json::json!("grading")),
+                ("/tool/bash?action=execute", serde_json::json!(["id"])),
+            ] {
+                let (status, _) = listener.call_with("post", uri, &body).await;
+                assert_eq!(
+                    status,
+                    StatusCode::BAD_REQUEST,
+                    "{uri} with {body} in a {} run (privileged: {})",
+                    kind.as_str(),
+                    listener.privileged
+                );
+            }
         }
     }
 }

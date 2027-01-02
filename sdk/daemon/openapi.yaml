@@ -173,8 +173,8 @@ paths:
                   - $ref: "#/components/schemas/ExploitRun"
         "400":
           description: >-
-            The `action` parameter is missing, the body is not JSON, or the
-            `build` of `run_exploit` is not one of its names as a string.
+            The `action` parameter is missing, the body is not a JSON object, or
+            the `build` of `run_exploit` is not one of its names as a string.
         "403":
           description: >-
             On an agent-facing listener: a `bencher` action that the task kind
